@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>LULU</title>
+<style>
+html,body{margin:0;height:100%;background:#FFFAF7;color:#2A1B1A;font:16px/1.5 system-ui,-apple-system,sans-serif}
+@media (prefers-color-scheme:dark){html,body{background:#181615;color:#F4EDE4}}
+.fd{min-height:100%;display:grid;place-items:center;text-align:center;padding:24px;box-sizing:border-box}
+.w{font:400 44px/1 Georgia,serif;letter-spacing:.34em;color:#961E1F;margin-left:.34em}
+@media (prefers-color-scheme:dark){.w{color:#FFFAF7}}
+.s{margin-top:14px;font-size:15px;opacity:.7}
+.e{display:none;margin-top:18px;max-width:420px}
+.e button{margin-top:12px;min-height:44px;padding:0 22px;border:0;border-radius:12px;background:#961E1F;color:#FFFAF7;font:600 15px system-ui,sans-serif;cursor:pointer}
+.bar{width:140px;height:3px;margin:18px auto 0;border-radius:3px;background:rgba(150,30,31,.15);overflow:hidden}
+.bar i{display:block;height:100%;width:40%;background:#961E1F;animation:m 1.2s ease-in-out infinite}
+@keyframes m{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}
+</style>
+</head>
+<body>
+<div class="fd"><div><div class="w">LULU</div><div class="s" id="s">Opening…</div><div class="bar"><i></i></div>
+<div class="e" id="e"><div id="em"></div><button type="button" onclick="location.reload()">Try again</button></div></div></div>
+<script>
+{
+const EXEC = 'https://script.google.com/macros/s/AKfycbyTCreHEnZA8gwO8bFjB3Kbsw-1YOWGu0moLPjT4rV8GEZd2cMABRjsLpNIl3caMfE59Q/exec';
+
+/* Stands in for google.script.* : the same calls, sent to the app without Google cookies. */
+function shim(EXEC) {
+  function call(f, a, ok, bad, uo) {
+    fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', body: JSON.stringify({ f: f, a: a }) })
+      .then(function (r) { if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
+      .then(function (d) { if (d && d.ok) { if (ok) ok(d.v, uo); } else { var er = new Error((d && d.e) || 'Something went wrong'); if (bad) bad(er, uo); else console.error(er); } })
+      .catch(function (er) { var x = new Error('No connection to the app. Check the internet and try again. (' + er.message + ')'); if (bad) bad(x, uo); else console.error(x); });
+  }
+  function runner(ok, bad, uo) {
+    return new Proxy({}, { get: function (t, p) {
+      if (p === 'withSuccessHandler') return function (h) { return runner(h, bad, uo); };
+      if (p === 'withFailureHandler') return function (h) { return runner(ok, h, uo); };
+      if (p === 'withUserObject') return function (o) { return runner(ok, bad, o); };
+      if (typeof p !== 'string' || p === 'then') return undefined;
+      return function () { call(p, Array.prototype.slice.call(arguments), ok, bad, uo); };
+    } });
+  }
+  function loc() {
+    var q = new URLSearchParams(location.search), one = {}, all = {};
+    q.forEach(function (v, k) { if (!(k in one)) one[k] = v; (all[k] = all[k] || []).push(v); });
+    return { parameter: one, parameters: all, hash: location.hash.replace(/^#/, '') };
+  }
+  function h(x) { return typeof x === 'string' && x ? '#' + x : location.pathname + location.search + location.hash; }
+  window.google = { script: {
+    run: runner(),
+    url: { getLocation: function (cb) { cb(loc()); } },
+    history: {
+      push: function (s, p, x) { history.pushState(s || null, '', h(x)); },
+      replace: function (s, p, x) { history.replaceState(s || null, '', h(x)); },
+      setChangeHandler: function (fn) { addEventListener('popstate', function (ev) { fn({ state: ev.state, location: loc() }); }); }
+    },
+    host: { origin: location.origin, close: function () {}, setHeight: function () {}, setWidth: function () {}, editor: { focus: function () {} } }
+  } };
+}
+
+const say = (t) => { document.getElementById('s').textContent = t; };
+const fail = (t) => { say('Could not open the page'); document.querySelector('.bar').style.display = 'none'; document.getElementById('em').textContent = t; document.getElementById('e').style.display = 'block'; };
+const slow = setTimeout(() => say('Still opening… the first visit of the day can take a little longer.'), 6000);
+
+const q = new URLSearchParams(location.search); q.set('fd', '1');
+fetch(EXEC + '?' + q.toString(), { credentials: 'omit', redirect: 'follow' })
+  .then((r) => { if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
+  .then((d) => {
+    clearTimeout(slow);
+    if (!d || !d.ok) throw new Error((d && d.e) || 'The app sent no page.');
+    const head = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow">' +
+      '<title>' + String(d.title || 'LULU').replace(/[<&]/g, '') + '</title><script>(' + shim.toString() + ')(' + JSON.stringify(EXEC) + ');<\/script>';
+    let html = String(d.html || '');
+    if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => m + head);
+    else html = head + html;
+    if (!/^\s*<!doctype/i.test(html)) html = '<!DOCTYPE html>' + html;
+    document.open(); document.write(html); document.close();
+  })
+  .catch((er) => { clearTimeout(slow); fail(er.message); });
+}
+</script>
+</body>
+</html>
