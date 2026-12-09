@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://script.google.com">
+<link rel="preconnect" href="https://script.googleusercontent.com">
 <title>LULU</title>
 <meta property="og:title" content="LULU team">
 <meta property="og:description" content="Clock in, rota, close the day and control centre.">
@@ -71,21 +73,44 @@ const say = (t) => { document.getElementById('s').textContent = t; };
 const fail = (t) => { say('Could not open the page'); document.querySelector('.bar').style.display = 'none'; document.getElementById('em').textContent = t; document.getElementById('e').style.display = 'block'; };
 const slow = setTimeout(() => say('Still opening… the first visit of the day can take a little longer.'), 6000);
 
-const q = new URLSearchParams(location.search); q.set('fd', '1');
-fetch(EXEC + '?' + q.toString(), { credentials: 'omit', redirect: 'follow' })
-  .then((r) => { if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
-  .then((d) => {
+const q = new URLSearchParams(location.search); q.delete('fd'); q.sort();
+const KEY = location.origin + location.pathname + '__shell?' + q.toString();
+q.set('fd', '1');
+const BOX = 'lulu-shell-1';
+const render = (d) => {
+  const head = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow">' +
+    '<title>' + String(d.title || 'LULU').replace(/[<&]/g, '') + '</title><script>(' + shim.toString() + ')(' + JSON.stringify(EXEC) + ');<\/script>';
+  let html = String(d.html || '');
+  if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => m + head);
+  else html = head + html;
+  if (!/^\s*<!doctype/i.test(html)) html = '<!DOCTYPE html>' + html;
+  document.open(); document.write(html); document.close();
+};
+const keep = (t) => { try { caches.open(BOX).then((c) => c.put(KEY, new Response(t, { headers: { 'Content-Type': 'application/json' } }))).catch(() => {}); } catch (e) {} };
+/* Speed: the page itself is kept on this phone and opens at once; the app is asked in the background
+   for the newest copy, which is kept for the next open. Data always comes fresh from the app. */
+const fresh = fetch(EXEC + '?' + q.toString(), { credentials: 'omit', redirect: 'follow' })
+  .then((r) => { if (!r.ok) throw new Error('The app answered ' + r.status); return r.text(); });
+(async () => {
+  let cached = '';
+  try { const c = await caches.open(BOX); const r = await c.match(KEY); if (r) cached = await r.text(); } catch (e) {}
+  let cd = null; try { cd = cached ? JSON.parse(cached) : null; } catch (e) { cd = null; }
+  if (cd && cd.ok && cd.html) {
     clearTimeout(slow);
+    let touched = false;
+    fresh.then((t) => { if (t !== cached) { try { const d = JSON.parse(t); if (d && d.ok && d.html) { keep(t); if (!touched) setTimeout(() => location.reload(), 300); } } catch (e) {} } }).catch(() => {});
+    render(cd);
+    setTimeout(() => { const mark = () => { touched = true; }; ['pointerdown', 'keydown', 'touchstart'].forEach((k) => addEventListener(k, mark, { capture: true, once: true })); }, 0);
+    return;
+  }
+  fresh.then((t) => {
+    clearTimeout(slow);
+    const d = JSON.parse(t);
     if (!d || !d.ok) throw new Error((d && d.e) || 'The app sent no page.');
-    const head = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow">' +
-      '<title>' + String(d.title || 'LULU').replace(/[<&]/g, '') + '</title><script>(' + shim.toString() + ')(' + JSON.stringify(EXEC) + ');<\/script>';
-    let html = String(d.html || '');
-    if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => m + head);
-    else html = head + html;
-    if (!/^\s*<!doctype/i.test(html)) html = '<!DOCTYPE html>' + html;
-    document.open(); document.write(html); document.close();
-  })
-  .catch((er) => { clearTimeout(slow); fail(er.message); });
+    keep(t);
+    render(d);
+  }).catch((er) => { clearTimeout(slow); fail(er.message); });
+})();
 }
 </script>
 </body>
