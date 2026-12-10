@@ -73,7 +73,14 @@ const say = (t) => { document.getElementById('s').textContent = t; };
 const fail = (t) => { say('Could not open the page'); document.querySelector('.bar').style.display = 'none'; document.getElementById('em').textContent = t; document.getElementById('e').style.display = 'block'; };
 const slow = setTimeout(() => say('Still opening… the first visit of the day can take a little longer.'), 6000);
 
-const q = new URLSearchParams(location.search); q.delete('fd'); q.sort();
+/* one-61: manager pages now live inside the control centre (Close the day stays its own page) */
+{ const p0 = new URLSearchParams(location.search), pg = p0.get('page') || '';
+  if (/^(admin|worked|approve|clock|hr|po|receive|count|transfers|upload)$/.test(pg) && p0.get('embed') !== '1' && p0.get('back') !== 'night' && p0.get('old') !== '1') {
+    p0.delete('page'); p0.delete('fd'); const rest = p0.toString();
+    location.replace(location.pathname + '?page=cc&go=' + pg + (rest ? '&' + rest : ''));
+    throw new Error('moved');
+  } }
+const q = new URLSearchParams(location.search); ['fd', 'go', 'sup', 'po'].forEach((k) => q.delete(k)); q.sort(); /* one-61: data in the link does not change the page shell */
 const KEY = location.origin + location.pathname + '__shell?' + q.toString();
 q.set('fd', '1');
 const BOX = 'lulu-shell-1';
