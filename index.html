@@ -21,14 +21,50 @@ html,body{margin:0;height:100%;background:#FFFAF7;color:#2A1B1A;font:16px/1.5 sy
 .s{margin-top:14px;font-size:15px;opacity:.7}
 .e{display:none;margin-top:18px;max-width:420px}
 .e button{margin-top:12px;min-height:44px;padding:0 22px;border:0;border-radius:12px;background:#961E1F;color:#FFFAF7;font:600 15px system-ui,sans-serif;cursor:pointer}
-.bar{width:140px;height:3px;margin:18px auto 0;border-radius:3px;background:rgba(150,30,31,.15);overflow:hidden}
+.bar{width:140px;height:3px;margin:18px auto 0;border-radius:3px;background:rgba(42,27,26,.10);overflow:hidden}
 .bar i{display:block;height:100%;width:40%;background:#961E1F;animation:m 1.2s ease-in-out infinite}
 @keyframes m{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
 @media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}
+
+/* one-71: the start page is drawn here at once, no wait for the app */
+.st{display:none;min-height:100%;box-sizing:border-box;padding:max(56px,12vh) 20px 40px}
+.st main{max-width:520px;margin:0 auto}
+.st .b{font:400 13px/1 Marcellus,Georgia,serif;letter-spacing:.34em;color:#961E1F;margin:0 0 18px}
+.st h1{font:400 30px/1.2 Marcellus,Georgia,serif;margin:0 0 6px}
+.st .l{margin:0 0 22px;color:#7A706B;font-size:15px}
+.st a.o{display:flex;align-items:center;gap:16px;text-decoration:none;color:inherit;background:#fff;border:1px solid #ECE6E2;border-radius:14px;padding:16px 18px;margin:0 0 12px;min-height:72px;box-sizing:border-box;box-shadow:0 1px 2px rgba(42,27,26,.04);transition:transform .22s cubic-bezier(.34,1.56,.64,1),border-color .2s,box-shadow .2s;animation:up .45s cubic-bezier(.22,1,.36,1) both}
+.st a.o:nth-of-type(2){animation-delay:.06s}
+.st a.o:hover,.st a.o:focus-visible{transform:translateY(-2px);border-color:#DDD5D0;box-shadow:0 10px 26px rgba(42,27,26,.08);outline:0}
+.st a.o:active{transform:scale(.98)}
+.st .ic{flex:0 0 40px;height:40px;border-radius:12px;background:#F3EEEB;display:grid;place-items:center}
+.st .ic svg{width:20px;height:20px;fill:none;stroke:#961E1F;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.st .t{font-weight:600;font-size:17px}.st .s2{display:block;font-size:13px;color:#7A706B;margin-top:2px}
+.st .h{margin-left:auto;font-size:12px;color:#7A706B;white-space:nowrap;padding-left:10px}
+.st .sw{display:inline-block;margin-top:10px;font-size:14px;color:#2A1B1A;text-decoration:underline;text-decoration-color:rgba(42,27,26,.35);text-underline-offset:3px;background:none;border:0;padding:8px 0;cursor:pointer;font-family:inherit}
+.st [hidden]{display:none!important}
+@keyframes up{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.st a.o{animation:none;transition:none}}
+@media (prefers-color-scheme:dark){.st a.o{background:#201D1C;border-color:#34302E}.st .ic{background:#2A2624}.st .ic svg{stroke:#F4EDE4}.st .b{color:#F4EDE4}.st .l,.st .s2,.st .h{color:#A69C96}.st .sw{color:#F4EDE4}}
+@media (max-width:480px){.st .h{display:none}}
 </style>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus&display=swap" media="print" onload="this.media='all'">
 </head>
 <body>
-<div class="fd"><div><div class="w">LULU</div><div class="s" id="s">Opening…</div><div class="bar"><i></i></div>
+<div class="st" id="st"><main>
+<p class="b">LULU</p>
+<div id="st-doors"><h1>How would you like to sign in?</h1><p class="l">Are you on the team, or a manager?</p>
+<a class="o" href="#staff" data-door="staff"><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.9-3.8 3.6-5.8 7-5.8s6.1 2 7 5.8"/></svg></span><span><span class="t">Staff</span><span class="s2">My schedule, clock in, days off and leave, documents</span></span></a>
+<a class="o" href="#manager" data-door="manager"><span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></span><span><span class="t">Manager</span><span class="s2">Close the day and the control centre</span></span></a></div>
+<div id="st-staff" hidden><h1>Staff</h1><p class="l">Pick what you are here to do.</p>
+<a class="o" href="?page=me"><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span><span class="t">My Lulu</span><span class="s2">Clock in and out, ask for days off, leave and swaps, documents</span></span><span class="h">Phone + PIN</span></a>
+<a class="o" href="?page=rota"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></span><span><span class="t">My schedule</span><span class="s2">See the team&rsquo;s shifts</span></span><span class="h">No sign-in</span></a></div>
+<div id="st-manager" hidden><h1>Manager</h1><p class="l">Pick what you are here to do.</p>
+<a class="o" href="?page=night"><span class="ic"><svg viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/></svg></span><span><span class="t">Close the day</span><span class="s2">Duty manager at the end of the night</span></span><span class="h">Name + PIN</span></a>
+<a class="o" href="?page=cc"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg></span><span><span class="t">Control centre</span><span class="s2">Admin, attendance, hours, deliveries, HR and finance</span></span><span class="h">Email + password + 2-step</span></a></div>
+<button type="button" class="sw" id="st-sw" hidden></button>
+</main></div>
+<div class="fd" id="fd"><div><div class="w">LULU</div><div class="s" id="s">Opening…</div><div class="bar"><i></i></div>
 <div class="e" id="e"><div id="em"></div><button type="button" onclick="location.reload()">Try again</button></div></div></div>
 <script>
 {
@@ -69,6 +105,32 @@ function shim(EXEC) {
   } };
 }
 
+
+/* one-71: no page asked = the start page, drawn here at once. The app is warmed in the background
+   and the page the person picks is fetched ahead, so it opens fast too. */
+if (!new URLSearchParams(location.search).get('page')) {
+  document.getElementById('fd').style.display = 'none';
+  document.getElementById('st').style.display = 'block';
+  const K = 'lulu-door', D = document.getElementById('st-doors'), SW = document.getElementById('st-sw');
+  const ahead = (pg) => {
+    const k = location.origin + location.pathname + '__shell?page=' + pg;
+    caches.open('lulu-shell-1').then((c) => c.match(k).then((r) => { if (r) return;
+      fetch(EXEC + '?fd=1&page=' + pg, { credentials: 'omit', redirect: 'follow' }).then((x) => x.ok ? x.text() : '')
+        .then((t) => { try { const d = JSON.parse(t); if (d && d.ok && d.html) c.put(k, new Response(t, { headers: { 'Content-Type': 'application/json' } })); } catch (e) {} }).catch(() => {});
+    })).catch(() => {});
+  };
+  const pick = (d) => {
+    D.hidden = !!d; ['staff', 'manager'].forEach((k) => { document.getElementById('st-' + k).hidden = d !== k; });
+    SW.hidden = !d; SW.textContent = d === 'staff' ? 'I am a manager' : d === 'manager' ? 'I am on the staff' : '';
+    try { if (d) localStorage.setItem(K, d); else localStorage.removeItem(K); } catch (e) {}
+    if (d === 'staff') ahead('me'); if (d === 'manager') ahead('night');
+  };
+  document.querySelectorAll('[data-door]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); pick(b.dataset.door); }));
+  SW.addEventListener('click', () => pick(null));
+  let saved = ''; try { saved = localStorage.getItem(K) || ''; } catch (e) {}
+  pick(saved === 'staff' || saved === 'manager' ? saved : null);
+  throw new Error('start');
+}
 const say = (t) => { document.getElementById('s').textContent = t; };
 const fail = (t) => { say('Could not open the page'); document.querySelector('.bar').style.display = 'none'; document.getElementById('em').textContent = t; document.getElementById('e').style.display = 'block'; };
 const slow = setTimeout(() => say('Still opening… the first visit of the day can take a little longer.'), 6000);
