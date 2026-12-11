@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>LULU critical path</title>
+<meta property="og:title" content="LULU critical path">
+<meta property="og:description" content="Opening tasks, site problems and photos.">
+<link rel="preconnect" href="https://script.google.com">
+<style>
+html,body{margin:0;height:100%;background:#FFFAF7;color:#2A1B1A;font:16px/1.5 system-ui,-apple-system,sans-serif}
+.w{min-height:100%;display:grid;place-items:center;text-align:center;padding:24px;box-sizing:border-box}
+.l{font:400 40px/1 Georgia,serif;letter-spacing:.34em;margin-left:.34em;color:#961E1F}
+p{margin:14px 0 22px;color:#7A706B}
+a.b{display:inline-block;background:#961E1F;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600}
+a.g{display:block;margin-top:16px;color:#2A1B1A}
+</style>
+</head>
+<body>
+<div class="w"><div>
+<div class="l">LULU</div>
+<p>Opening the critical path…</p>
+<a class="b" id="go" href="#">Open the critical path</a>
+<a class="g" href="guide.pdf">How to use it (staff guide)</a>
+</div></div>
+<script>
+/* Short, stable link for the critical path app. Change APP here if the app link ever changes. */
+var APP = 'https://script.google.com/macros/s/AKfycbx3YCoPZ7HlTS3QoVolsbYQFM-ezcSLsxCdmkftONvW3YSOCgfXZukz24FBHzlysYqL9Q/exec';
+var q = location.search || '';
+document.getElementById('go').href = APP + q;
+if (!/[?&]stay=1/.test(q)) location.replace(APP + q);
+</script>
+</body>
+</html>
