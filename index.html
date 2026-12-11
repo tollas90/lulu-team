@@ -73,17 +73,24 @@ const EXEC = 'https://script.google.com/macros/s/AKfycbyTCreHEnZA8gwO8bFjB3Kbsw-
 /* Stands in for google.script.* : the same calls, sent to the app without Google cookies. */
 function shim(EXEC) {
   /* one-98: at most 6 calls in flight (Google refuses bursts), and read calls (RD list) are tried again twice on a refused or dropped call.
-     Writes are never sent twice by themselves. */
+     Saves are sent again only with the same request id (one-100), so the app never runs one twice. */
   var Q = [], busy = 0, MAX = 6, RD = /^(get[A-Z]\w*|read[A-Z]\w*|hrBoot|hrPerson|hrDocGet|hrEos|myPay|myPayslip|myLetters|myLetterGet|myReq|luluHealth|poData|poCode|workedBoard|receiveFinanceData|releaseCheck|clockBoard|clockSelfie|ccLater)$/;
   function pump() { while (busy < MAX && Q.length) { busy++; Q.shift()(); } }
-  function call(f, a, ok, bad, uo, n) {
-    n = n || 0;
+  /* one-100: a save carries a request id (rid). If the line drops, the same rid is sent again: the app runs it once and
+     hands back the first answer, so nothing is saved twice. 'pending' = still running on the app: ask again shortly. */
+  function rid() { var c = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2)); return String(c).replace(/[^A-Za-z0-9-]/g, '').slice(0, 40); }
+  function call(f, a, ok, bad, uo, n, id, pw) {
+    n = n || 0; pw = pw || 0; var rd = RD.test(f); if (!rd && !id) id = rid();
     Q.push(function () {
-      fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', body: JSON.stringify({ f: f, a: a }) })
+      fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', body: JSON.stringify(rd ? { f: f, a: a } : { f: f, a: a, rid: id }) })
         .then(function (r) { if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
-        .then(function (d) { busy--; pump(); if (d && d.ok) { if (ok) ok(d.v, uo); } else { var er = new Error((d && d.e) || 'Something went wrong'); if (bad) bad(er, uo); else console.error(er); } },
+        .then(function (d) { busy--; pump();
+            if (d && d.pending && !rd && pw < 40) { setTimeout(function () { call(f, a, ok, bad, uo, n, id, pw + 1); }, 3000); return; }
+            if (d && d.ok && d.big) { var eb = new Error('Saved. Reload the page to see the change.'); if (bad) bad(eb, uo); else console.error(eb); return; }
+            if (d && d.ok) { if (ok) ok(d.v, uo); } else { var er = new Error((d && d.e) || 'Something went wrong'); if (bad) bad(er, uo); else console.error(er); } },
           function (er) { busy--; pump();
-            if (n < 2 && RD.test(f)) { setTimeout(function () { call(f, a, ok, bad, uo, n + 1); }, 1200 * (n + 1) + Math.random() * 600); return; }
+            if (rd && n < 2) { setTimeout(function () { call(f, a, ok, bad, uo, n + 1); }, 1200 * (n + 1) + Math.random() * 600); return; }
+            if (!rd && n < 15) { setTimeout(function () { call(f, a, ok, bad, uo, n + 1, id, pw); }, Math.min(6000, 1000 * (n + 1)) + Math.random() * 500); return; }
             var x = new Error('No connection to the app. Check the internet and try again. (' + er.message + ')'); if (bad) bad(x, uo); else console.error(x); });
     });
     pump();
