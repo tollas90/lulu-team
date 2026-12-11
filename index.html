@@ -182,7 +182,7 @@ const keep = (t) => { try { caches.open(BOX).then((c) => c.put(KEY, new Response
 const getPage = (n) => { const ac = window.AbortController ? new AbortController() : null; const tm = ac ? setTimeout(() => ac.abort(), 20000) : 0;
   return fetch(EXEC + '?' + q.toString(), { credentials: 'omit', redirect: 'follow', signal: ac ? ac.signal : undefined })
     .then((r) => { clearTimeout(tm); if (!r.ok) throw new Error('The app answered ' + r.status); return r.text(); })
-    .catch((er) => { clearTimeout(tm); if (n < 2) { say('Still opening… trying again.'); return new Promise((ok) => setTimeout(ok, 800)).then(() => getPage(n + 1)); } throw er; }); };
+    .catch((er) => { clearTimeout(tm); if (n < 4) { say('Still opening… trying again.'); return new Promise((ok) => setTimeout(ok, 1500 * (n + 1) + Math.random() * 800)).then(() => getPage(n + 1)); } throw er; }); };
 const fresh = getPage(0);
 (async () => {
   let cached = '';
