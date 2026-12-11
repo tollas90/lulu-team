@@ -74,7 +74,7 @@ const EXEC = 'https://script.google.com/macros/s/AKfycbyTCreHEnZA8gwO8bFjB3Kbsw-
 function shim(EXEC) {
   /* one-98: at most 6 calls in flight (Google refuses bursts), and read calls (RD list) are tried again twice on a refused or dropped call.
      Writes are never sent twice by themselves. */
-  var Q = [], busy = 0, MAX = 6, RD = /^(get[A-Z]\w*|read[A-Z]\w*|hrBoot|hrPerson|hrDocGet|myReq|luluHealth|poData|poCode|workedBoard|receiveFinanceData|releaseCheck|clockBoard|clockSelfie|ccLater)$/;
+  var Q = [], busy = 0, MAX = 6, RD = /^(get[A-Z]\w*|read[A-Z]\w*|hrBoot|hrPerson|hrDocGet|hrEos|myPay|myPayslip|myLetters|myLetterGet|myReq|luluHealth|poData|poCode|workedBoard|receiveFinanceData|releaseCheck|clockBoard|clockSelfie|ccLater)$/;
   function pump() { while (busy < MAX && Q.length) { busy++; Q.shift()(); } }
   function call(f, a, ok, bad, uo, n) {
     n = n || 0;
