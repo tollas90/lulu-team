@@ -82,13 +82,16 @@ function shim(EXEC) {
   function call(f, a, ok, bad, uo, n, id, pw) {
     n = n || 0; pw = pw || 0; var rd = RD.test(f); if (!rd && !id) id = rid();
     Q.push(function () {
-      fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', body: JSON.stringify(rd ? { f: f, a: a } : { f: f, a: a, rid: id }) })
-        .then(function (r) { if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
+      /* one-100: an answer can hang on the way back for a minute (seen live) while the app finished in seconds:
+         stop waiting (a save after 20 s, a read after 30 s, its last try 60 s) and ask again; a save asks with the same rid, so it is not run twice. */
+      var ac = window.AbortController ? new AbortController() : null, tm = ac ? setTimeout(function () { ac.abort(); }, rd ? (n >= 2 ? 60000 : 30000) : 20000) : 0;
+      fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', signal: ac ? ac.signal : undefined, body: JSON.stringify(rd ? { f: f, a: a } : { f: f, a: a, rid: id }) })
+        .then(function (r) { clearTimeout(tm); if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
         .then(function (d) { busy--; pump();
             if (d && d.pending && !rd && pw < 40) { setTimeout(function () { call(f, a, ok, bad, uo, n, id, pw + 1); }, 3000); return; }
             if (d && d.ok && d.big) { var eb = new Error('Saved. Reload the page to see the change.'); if (bad) bad(eb, uo); else console.error(eb); return; }
             if (d && d.ok) { if (ok) ok(d.v, uo); } else { var er = new Error((d && d.e) || 'Something went wrong'); if (bad) bad(er, uo); else console.error(er); } },
-          function (er) { busy--; pump();
+          function (er) { clearTimeout(tm); busy--; pump();
             if (rd && n < 2) { setTimeout(function () { call(f, a, ok, bad, uo, n + 1); }, 1200 * (n + 1) + Math.random() * 600); return; }
             if (!rd && n < 15) { setTimeout(function () { call(f, a, ok, bad, uo, n + 1, id, pw); }, Math.min(6000, 1000 * (n + 1)) + Math.random() * 500); return; }
             var x = new Error('No connection to the app. Check the internet and try again. (' + er.message + ')'); if (bad) bad(x, uo); else console.error(x); });
