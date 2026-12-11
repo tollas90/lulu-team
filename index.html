@@ -72,11 +72,21 @@ const EXEC = 'https://script.google.com/macros/s/AKfycbyTCreHEnZA8gwO8bFjB3Kbsw-
 
 /* Stands in for google.script.* : the same calls, sent to the app without Google cookies. */
 function shim(EXEC) {
-  function call(f, a, ok, bad, uo) {
-    fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', body: JSON.stringify({ f: f, a: a }) })
-      .then(function (r) { if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
-      .then(function (d) { if (d && d.ok) { if (ok) ok(d.v, uo); } else { var er = new Error((d && d.e) || 'Something went wrong'); if (bad) bad(er, uo); else console.error(er); } })
-      .catch(function (er) { var x = new Error('No connection to the app. Check the internet and try again. (' + er.message + ')'); if (bad) bad(x, uo); else console.error(x); });
+  /* one-98: at most 6 calls in flight (Google refuses bursts), and read calls (RD list) are tried again twice on a refused or dropped call.
+     Writes are never sent twice by themselves. */
+  var Q = [], busy = 0, MAX = 6, RD = /^(get[A-Z]\w*|read[A-Z]\w*|hrBoot|hrPerson|hrDocGet|myReq|luluHealth|poData|poCode|workedBoard|receiveFinanceData|releaseCheck|clockBoard|clockSelfie|ccLater)$/;
+  function pump() { while (busy < MAX && Q.length) { busy++; Q.shift()(); } }
+  function call(f, a, ok, bad, uo, n) {
+    n = n || 0;
+    Q.push(function () {
+      fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', body: JSON.stringify({ f: f, a: a }) })
+        .then(function (r) { if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
+        .then(function (d) { busy--; pump(); if (d && d.ok) { if (ok) ok(d.v, uo); } else { var er = new Error((d && d.e) || 'Something went wrong'); if (bad) bad(er, uo); else console.error(er); } },
+          function (er) { busy--; pump();
+            if (n < 2 && RD.test(f)) { setTimeout(function () { call(f, a, ok, bad, uo, n + 1); }, 1200 * (n + 1) + Math.random() * 600); return; }
+            var x = new Error('No connection to the app. Check the internet and try again. (' + er.message + ')'); if (bad) bad(x, uo); else console.error(x); });
+    });
+    pump();
   }
   function runner(ok, bad, uo) {
     return new Proxy({}, { get: function (t, p) {
