@@ -76,7 +76,7 @@ function shim(EXEC) {
      Saves are sent again only with the same request id (one-100), so the app never runs one twice. */
   var Q = [], busy = 0, MAX = 6, RD = /^(get[A-Z]\w*|read[A-Z]\w*|hrBoot|hrPerson|hrDocGet|hrEos|myPay|myPayslip|myLetters|myLetterGet|myReq|luluHealth|poData|poCode|workedBoard|receiveFinanceData|releaseCheck|clockBoard|clockSelfie|ccLater)$/;
   /* one-108: document readers need a signed-in person: send this browser's sign-in codes with them (the app checks them). */
-  var SG = /^(readApproval|readCount|readDailyClose|readDeliveryItems|readTransfers|extractInvoice)$/;
+  var SG = /^(readApproval|readCount|readDailyClose|readDeliveryItems|readTransfers|extractInvoice|readNightEx)$/;
   var SR = /^(getApproveOptions|getReceiveItemsOptions|getReceiveOpenDocs|getUploadOptions|getBlindSheet)$/; /* one-109b: reads that need a sign-in */
   function fdU() { var c = [], t = []; ['lulu-staff', 'lulu-admin', 'lulu-night'].forEach(function (k) { try { var o = JSON.parse(localStorage.getItem(k) || 'null'); if (o && o.c) c.push(String(o.c)); } catch (e) {} });
     try { var m = JSON.parse(localStorage.getItem('lulu-me') || 'null'); if (m && m.t) t.push(String(m.t)); } catch (e) {} return { c: c.slice(0, 4), t: t.slice(0, 2) }; }
