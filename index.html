@@ -75,6 +75,10 @@ function shim(EXEC) {
   /* one-98: at most 6 calls in flight (Google refuses bursts), and read calls (RD list) are tried again twice on a refused or dropped call.
      Saves are sent again only with the same request id (one-100), so the app never runs one twice. */
   var Q = [], busy = 0, MAX = 6, RD = /^(get[A-Z]\w*|read[A-Z]\w*|hrBoot|hrPerson|hrDocGet|hrEos|myPay|myPayslip|myLetters|myLetterGet|myReq|luluHealth|poData|poCode|workedBoard|receiveFinanceData|releaseCheck|clockBoard|clockSelfie|ccLater)$/;
+  /* one-108: document readers need a signed-in person: send this browser's sign-in codes with them (the app checks them). */
+  var SG = /^(readApproval|readCount|readDailyClose|readDeliveryItems|readTransfers|extractInvoice)$/;
+  function fdU() { var c = [], t = []; ['lulu-staff', 'lulu-admin', 'lulu-night'].forEach(function (k) { try { var o = JSON.parse(localStorage.getItem(k) || 'null'); if (o && o.c) c.push(String(o.c)); } catch (e) {} });
+    try { var m = JSON.parse(localStorage.getItem('lulu-me') || 'null'); if (m && m.t) t.push(String(m.t)); } catch (e) {} return { c: c.slice(0, 4), t: t.slice(0, 2) }; }
   function pump() { while (busy < MAX && Q.length) { busy++; Q.shift()(); } }
   /* one-100: a save carries a request id (rid). If the line drops, the same rid is sent again: the app runs it once and
      hands back the first answer, so nothing is saved twice. 'pending' = still running on the app: ask again shortly. */
@@ -85,7 +89,7 @@ function shim(EXEC) {
       /* one-100: an answer can hang on the way back for a minute (seen live) while the app finished in seconds:
          stop waiting (a save after 20 s, a read after 30 s, its last try 60 s) and ask again; a save asks with the same rid, so it is not run twice. */
       var ac = window.AbortController ? new AbortController() : null, tm = ac ? setTimeout(function () { ac.abort(); }, rd ? (n >= 4 ? 60000 : 30000) : 20000) : 0;
-      fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', signal: ac ? ac.signal : undefined, body: JSON.stringify(rd ? { f: f, a: a } : { f: f, a: a, rid: id }) })
+      fetch(EXEC, { method: 'POST', credentials: 'omit', redirect: 'follow', signal: ac ? ac.signal : undefined, body: JSON.stringify(rd ? (SG.test(f) ? { f: f, a: a, u: fdU() } : { f: f, a: a }) : (SG.test(f) ? { f: f, a: a, rid: id, u: fdU() } : { f: f, a: a, rid: id })) })
         .then(function (r) { clearTimeout(tm); if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
         .then(function (d) { busy--; pump();
             if (d && d.pending && !rd && pw < 40) { setTimeout(function () { call(f, a, ok, bad, uo, n, id, pw + 1); }, 3000); return; }
