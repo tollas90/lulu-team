@@ -84,7 +84,7 @@ function shim(EXEC) {
      hands back the first answer, so nothing is saved twice. 'pending' = still running on the app: ask again shortly. */
   function rid() { var c = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2)); return String(c).replace(/[^A-Za-z0-9-]/g, '').slice(0, 40); }
   function call(f, a, ok, bad, uo, n, id, pw) {
-    n = n || 0; pw = pw || 0; var rd = RD.test(f); if (!rd && !id) id = rid();
+    n = n || 0; pw = pw || 0; var rd = RD.test(f) && !SG.test(f); /* one-109: a document read is sent once with a request id and waited for, never re-sent and billed again */ if (!rd && !id) id = rid();
     Q.push(function () {
       /* one-100: an answer can hang on the way back for a minute (seen live) while the app finished in seconds:
          stop waiting (a save after 20 s, a read after 30 s, its last try 60 s) and ask again; a save asks with the same rid, so it is not run twice. */
@@ -195,7 +195,14 @@ const fresh = getPage(0);
   if (cd && cd.ok && cd.html) {
     clearTimeout(slow);
     let touched = false;
-    fresh.then((t) => { if (t !== cached) { try { const d = JSON.parse(t); if (d && d.ok && d.html) { keep(t); if (!touched) setTimeout(() => location.reload(), 300); } } catch (e) {} } }).catch(() => {});
+    fresh.then(async (t) => { if (t !== cached) { try { const d = JSON.parse(t); if (d && d.ok && d.html) {
+      try { const c = await caches.open(BOX); await c.put(KEY, new Response(t, { headers: { 'Content-Type': 'application/json' } })); } catch (e) {}
+      if (!touched) { location.reload(); return; }
+      /* one-109: the person already started working on the old copy: offer the new one instead of keeping it silent */
+      const bar = document.createElement('button'); bar.type = 'button'; bar.textContent = 'A new version is ready. Tap to update.';
+      bar.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483647;padding:12px 18px;border:0;border-radius:999px;background:#961E1F;color:#FFFAF7;font:600 15px system-ui,sans-serif;box-shadow:0 6px 20px rgba(42,27,26,.25);cursor:pointer';
+      bar.onclick = () => location.reload(); (document.body || document.documentElement).appendChild(bar);
+    } } catch (e) {} } }).catch(() => {});
     render(cd);
     setTimeout(() => { const mark = () => { touched = true; }; ['pointerdown', 'keydown', 'touchstart'].forEach((k) => addEventListener(k, mark, { capture: true, once: true })); }, 0);
     return;
