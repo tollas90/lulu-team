@@ -175,8 +175,12 @@ const render = (d) => {
 const keep = (t) => { try { caches.open(BOX).then((c) => c.put(KEY, new Response(t, { headers: { 'Content-Type': 'application/json' } }))).catch(() => {}); } catch (e) {} };
 /* Speed: the page itself is kept on this phone and opens at once; the app is asked in the background
    for the newest copy, which is kept for the next open. Data always comes fresh from the app. */
-const fresh = fetch(EXEC + '?' + q.toString(), { credentials: 'omit', redirect: 'follow' })
-  .then((r) => { if (!r.ok) throw new Error('The app answered ' + r.status); return r.text(); });
+/* one-100: a page request that hangs (seen live after an install) is stopped after 20 s and asked again, up to 3 times. */
+const getPage = (n) => { const ac = window.AbortController ? new AbortController() : null; const tm = ac ? setTimeout(() => ac.abort(), 20000) : 0;
+  return fetch(EXEC + '?' + q.toString(), { credentials: 'omit', redirect: 'follow', signal: ac ? ac.signal : undefined })
+    .then((r) => { clearTimeout(tm); if (!r.ok) throw new Error('The app answered ' + r.status); return r.text(); })
+    .catch((er) => { clearTimeout(tm); if (n < 2) { say('Still opening… trying again.'); return new Promise((ok) => setTimeout(ok, 800)).then(() => getPage(n + 1)); } throw er; }); };
+const fresh = getPage(0);
 (async () => {
   let cached = '';
   try { const c = await caches.open(BOX); const r = await c.match(KEY); if (r) cached = await r.text(); } catch (e) {}
