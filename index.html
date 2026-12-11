@@ -85,7 +85,7 @@ function shim(EXEC) {
      hands back the first answer, so nothing is saved twice. 'pending' = still running on the app: ask again shortly. */
   function rid() { var c = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2)); return String(c).replace(/[^A-Za-z0-9-]/g, '').slice(0, 40); }
   function call(f, a, ok, bad, uo, n, id, pw) {
-    n = n || 0; pw = pw || 0; var rd = RD.test(f) && !SG.test(f); /* one-109: a document read is sent once with a request id and waited for, never re-sent and billed again */ if (!rd && !id) id = rid();
+    n = n || 0; pw = pw || 0; var rd = (RD.test(f) || (f === 'api' && a && a[0] && /^(me|read|health|pre|owner|staff|weeklate|mfa_list|mfa_opts)$/.test(String(a[0].op || '')))) && !SG.test(f); /* one-120: control-centre reads are reads (no request id, longer wait, tried again), so a slow read never comes back as 'Saved' */ /* one-109: a document read is sent once with a request id and waited for, never re-sent and billed again */ if (!rd && !id) id = rid();
     Q.push(function () {
       /* one-100: an answer can hang on the way back for a minute (seen live) while the app finished in seconds:
          stop waiting (a save after 20 s, a read after 30 s, its last try 60 s) and ask again; a save asks with the same rid, so it is not run twice. */
@@ -94,7 +94,8 @@ function shim(EXEC) {
         .then(function (r) { clearTimeout(tm); if (!r.ok) throw new Error('The app answered ' + r.status); return r.json(); })
         .then(function (d) { busy--; pump();
             if (d && d.pending && !rd && pw < 40) { setTimeout(function () { call(f, a, ok, bad, uo, n, id, pw + 1); }, 3000); return; }
-            if (d && d.ok && d.big) { var eb = new Error('Saved. Reload the page to see the change.'); if (bad) bad(eb, uo); else console.error(eb); return; }
+            if (d && d.pending) { var ep = new Error('Still saving on the server. Wait a minute, reload the page and check before trying again.'); if (bad) bad(ep, uo); else console.error(ep); return; }
+            if (d && d.ok && d.big) { if (ok) ok(null, uo); return; } /* one-120: a save already done whose answer was too big to keep: it is saved; the page reloads its data */
             if (d && d.ok) { if (ok) ok(d.v, uo); } else { var er = new Error((d && d.e) || 'Something went wrong'); if (bad) bad(er, uo); else console.error(er); } },
           function (er) { clearTimeout(tm); busy--; pump();
             if (rd && n < 4) { setTimeout(function () { call(f, a, ok, bad, uo, n + 1); }, 1500 * (n + 1) + Math.random() * 800); return; } /* one-100: 4 tries over ~15 s (Google refuses bursts for a few seconds) */
