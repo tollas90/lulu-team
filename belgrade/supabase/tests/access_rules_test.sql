@@ -254,4 +254,64 @@ select pg_temp.check((public.whoami() ->> 'full_name') = 'Manager'
                      and jsonb_array_length(public.whoami() -> 'restaurants') = 1, 'whoami returns name and restaurants');
 reset role;
 
+-- ---------------------------------------------------------------- logins: second step and PINs
+-- A manager signed in without the second step (aal1) is treated as staff only.
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select set_config('request.jwt.claims', '{"aal": "aal1"}', false);
+select pg_temp.check(not app.is_manager((select id from public.restaurants where code = 'BOTTEGA-GAL')),
+                     'manager without the second step has no manager rights');
+select pg_temp.check((select count(*) from public.people) = 1, 'manager without the second step sees only their own record');
+select pg_temp.check(coalesce((public.whoami() ->> 'strong')::boolean, true) = false, 'whoami says the session is not strong');
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '4821')$$),
+                     'manager without the second step cannot set a PIN');
+select set_config('request.jwt.claims', '{"aal": "aal1", "amr": [{"method": "passkey"}]}', false);
+select pg_temp.check(app.is_manager((select id from public.restaurants where code = 'BOTTEGA-GAL')),
+                     'a passkey sign-in counts as the second step');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select pg_temp.check(app.is_manager((select id from public.restaurants where code = 'BOTTEGA-GAL')),
+                     'manager with the second step has manager rights');
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '1234')$$), 'easy PIN 1234 refused');
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '7777')$$), 'easy PIN 7777 refused');
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000c', '4821')$$), 'no PIN for a manager');
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '12a4')$$), 'PIN must be digits');
+select public.set_pin('10000000-0000-0000-0000-00000000000d', '4821');
+select pg_temp.check((select has_pin from public.pin_status((select id from public.restaurants where code = 'BOTTEGA-GAL'))
+                      where person_id = '10000000-0000-0000-0000-00000000000d'), 'PIN status shows the PIN is set');
+select pg_temp.check(pg_temp.refused($$select * from public.staff_pins$$), 'nobody reads PIN hashes through the API');
+select pg_temp.check(pg_temp.refused($$select public.pin_login('BOTTEGA-GAL', 'Staff One', '4821')$$),
+                     'pages cannot call the PIN check directly');
+select set_config('request.jwt.claims', '', false);
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);
+set role authenticated;
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '5930')$$),
+                     'a manager of another restaurant cannot set the PIN');
+reset role;
+
+set role service_role;
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', '  staff   ONE ', '4821') ->> 'status') = 'ok', 'name + PIN signs in, name in any case');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff Two', '4821') ->> 'status') = 'no_pin', 'someone without a PIN cannot sign in');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Manager', '4821') ->> 'status') = 'use_manager_login', 'managers cannot sign in with a PIN');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') ->> 'status') = 'wrong', 'wrong PIN refused');
+select public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') from generate_series(1, 3);
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') ->> 'status') = 'locked', 'fifth wrong PIN locks the person out');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '4821') ->> 'status') = 'locked', 'even the right PIN waits while locked');
+reset role;
+set role anon;
+select pg_temp.check((select count(*) from public.login_restaurants()) = 2, 'sign-in page lists restaurant names');
+reset role;
+
+-- ---------------------------------------------------------------- control centre report
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check((select net_sales from public.report('2027-03-01', '2027-03-01')) = 250000, 'manager report shows sales');
+select pg_temp.check((select labour_cost from public.report('2027-03-01', '2027-03-01')) is null, 'manager report hides labour cost');
+select pg_temp.check((select sales_per_hour from public.report('2027-03-01', '2027-03-01')) = 31250, 'sales per labour hour = 250000 / 8');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select labour_pct from public.report('2027-03-01', '2027-03-01')) = 1.9, 'GM report shows labour % (4800 / 250000)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.report('2027-03-01', '2027-03-01')) = 0, 'staff get no report');
+reset role;
+
 \echo ALL TESTS PASSED

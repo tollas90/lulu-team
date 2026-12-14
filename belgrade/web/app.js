@@ -1,10 +1,12 @@
-// Belgrade group back office: sign-in, home, my schedule, days off and leave, the manager's rota and requests.
+// Belgrade group back office.
+// Staff: name + PIN; my schedule, days off and leave.
+// Managers: email + strong password + 2-step; Close the day, hours, rota, requests, people and access, control centre.
 // Everything a person can see or change is decided by the database's access rules;
 // these pages only show what the database returns.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 const sb = window.__MOCK_SB__ || (await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'))
-  .createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, detectSessionInUrl: true } });
+  .createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, detectSessionInUrl: true, experimental: { passkey: true } } });
 
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
@@ -27,7 +29,7 @@ const hhmm = (ts) => (ts ? ts.slice(11, 16) : '');
 const dayLabel = (s) => parseYmd(s).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const shiftHours = (s) => s.kind !== 'work' ? 0
   : ((new Date(s.end_at) - new Date(s.start_at)) / 60000 - (s.break_min || 0)) / 60;
-const isManagerOf = (rid) => me?.roles.some((r) => MANAGER_ROLES.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
+const isManagerOf = (rid) => !!me?.strong && me.roles.some((r) => MANAGER_ROLES.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
 const managedRestaurants = () => (me?.restaurants || []).filter((r) => isManagerOf(r.id));
 
 function fail(err) {
@@ -45,47 +47,218 @@ function route() {
 }
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
-// ------------------------------------------------------------------ sign-in
-function showSignIn(msg = '') {
+// ------------------------------------------------------------------ sign-in (signed out)
+// Two doors, as in LULU: staff with name + PIN, managers with email + strong password + a second step.
+const LOCK_ICON = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+const PERSON_ICON = '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20.5c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg>';
+
+function signedOutPage(path) {
   setChrome(false);
-  view.innerHTML = `
-    <div class="narrow">
-      <p class="eyebrow">Team</p>
-      <h1>Sign in</h1>
-      <p class="lead">Staff and managers use the same door. Enter the email your manager has on file and we'll email you a sign-in link.</p>
-      <form id="f-email">
-        <label for="email">Email</label>
-        <input id="email" type="email" autocomplete="email" required>
-        <div class="row" style="margin-top:20px"><button class="primary" type="submit" style="width:100%">Email me a link</button></div>
-      </form>
-      <form id="f-code" hidden>
-        <p>Check your email and tap the link. If the email shows a 6-digit code instead, enter it here.</p>
-        <label for="code">Code</label>
-        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}">
-        <div class="row end" style="margin-top:14px">
-          <button class="link" type="button" id="again">Use another email</button>
-          <button class="primary" type="submit">Sign in</button>
-        </div>
-      </form>
-      <p class="error" id="msg">${esc(msg)}</p>
-    </div>`;
-  const fe = $('#f-email'), fc = $('#f-code');
-  fe.onsubmit = async (e) => {
+  view.className = 'narrowpage';
+  if (path === '/login/staff') return showStaffLogin();
+  if (path === '/login/manager') return showManagerLogin();
+  view.innerHTML = `<div class="narrow" style="margin-top:4vh">
+    <p class="eyebrow">Team</p>
+    <h1>How would you like to sign in?</h1>
+    <p class="lead">Are you on the team, or a manager?</p>
+    <div class="tiles">
+      <a class="tile" href="#/login/staff"><span class="ic">${PERSON_ICON}</span>
+        <span class="t"><b>Staff</b><span>My schedule, days off and leave</span></span><span class="badge">Name + PIN</span></a>
+      <a class="tile" href="#/login/manager"><span class="ic">${ICON.grid}</span>
+        <span class="t"><b>Manager</b><span>Close the day, hours, rota, HR and the control centre</span></span><span class="badge">Email + password + 2-step</span></a>
+    </div></div>`;
+}
+
+async function showStaffLogin() {
+  view.innerHTML = `<div class="narrow" style="margin-top:4vh">
+    <p class="eyebrow">Staff</p><h1>Sign in</h1>
+    <p class="lead">Your full name as your manager wrote it, and your PIN.</p>
+    <form id="f-pin" autocomplete="off">
+      <div id="rwrap"><label for="rest">Restaurant</label><select id="rest" required></select></div>
+      <label for="uname">Full name</label><input id="uname" autocomplete="name" autocapitalize="words" required minlength="3">
+      <label for="upin">PIN</label><input id="upin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required autocomplete="off">
+      <p class="error" id="msg" role="alert"></p>
+      <button class="primary" type="submit" style="width:100%">Sign in</button>
+    </form>
+    <p style="margin-top:24px"><a href="#/">‹ Back</a> · <span class="muted">Forgot your PIN? Your manager can reset it.</span></p></div>`;
+  const sel = $('#rest');
+  let list = [];
+  try { list = await q(sb.rpc('login_restaurants')); } catch (e) { console.error(e); }
+  const saved = localStorage.getItem('restaurant');
+  sel.innerHTML = list.map((r) => `<option value="${esc(r.code)}" ${r.code === saved ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
+  if (list.length === 1) $('#rwrap').hidden = true;
+  $('#uname').value = localStorage.getItem('staff_name') || '';
+  ($('#uname').value ? $('#upin') : $('#uname')).focus();
+  $('#f-pin').onsubmit = async (e) => {
     e.preventDefault();
-    const btn = fe.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
-    const { error } = await sb.auth.signInWithOtp({
-      email: $('#email').value.trim(),
-      options: { emailRedirectTo: location.origin + location.pathname },
-    });
-    btn.disabled = false;
-    if (error) { $('#msg').textContent = error.message; return; }
-    fe.hidden = true; fc.hidden = false; $('#code').focus();
+    const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
+    try {
+      const body = { restaurant: sel.value, name: $('#uname').value.trim(), pin: $('#upin').value.trim() };
+      const { data, error } = await sb.functions.invoke('staff-login', { body });
+      let msg = data?.error;
+      if (error) { try { msg = (await error.context.json()).error; } catch { msg = msg || 'Sign-in is not working right now. Try again.'; } }
+      if (msg || !data?.token_hash) throw new Error(msg || 'Sign-in failed. Try again.');
+      const v = await sb.auth.verifyOtp({ token_hash: data.token_hash, type: 'email' });
+      if (v.error) throw v.error;
+      localStorage.setItem('restaurant', sel.value); localStorage.setItem('staff_name', body.name);
+      me = null; go('#/');
+    } catch (err) { $('#msg').textContent = err.message; $('#upin').value = ''; btn.disabled = false; }
   };
-  $('#again').onclick = () => { fc.hidden = true; fe.hidden = false; };
-  fc.onsubmit = async (e) => {
+}
+
+const passkeysOn = () => typeof sb.auth.signInWithPasskey === 'function';
+
+function showManagerLogin(note = '') {
+  view.innerHTML = `<div class="narrow" style="margin-top:4vh">
+    <p class="eyebrow">Manager</p><h1>Sign in</h1>
+    <p class="lead">Email and password, then a code from your authenticator app.</p>
+    ${note ? `<div class="ok">${note}</div>` : ''}
+    <form id="f-pw">
+      <label for="em">Email</label><input id="em" type="email" autocomplete="username" required value="${esc(localStorage.getItem('mgr_email') || '')}">
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+      <p class="error" id="msg" role="alert"></p>
+      <button class="primary" type="submit" style="width:100%">Sign in</button>
+    </form>
+    ${passkeysOn() ? '<button id="pk" style="width:100%;margin-top:10px">Sign in with a passkey</button>' : ''}
+    <p style="margin-top:24px"><button class="link" id="firsttime">First time, or forgot your password?</button></p>
+    <p><a href="#/">‹ Back</a></p></div>`;
+  const em = $('#em');
+  (em.value ? $('#pw') : em).focus();
+  $('#f-pw').onsubmit = async (e) => {
     e.preventDefault();
-    const { error } = await sb.auth.verifyOtp({ email: $('#email').value.trim(), token: $('#code').value.trim(), type: 'email' });
-    if (error) $('#msg').textContent = 'That code did not work. Ask for a new link.';
+    const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
+    const { error } = await sb.auth.signInWithPassword({ email: em.value.trim(), password: $('#pw').value });
+    if (error) { $('#msg').textContent = 'Email or password is wrong.'; btn.disabled = false; return; }
+    localStorage.setItem('mgr_email', em.value.trim());
+    me = null; go('#/');
+  };
+  if ($('#pk')) $('#pk').onclick = async () => {
+    const { error } = await sb.auth.signInWithPasskey();
+    if (error) { $('#msg').textContent = 'No passkey sign-in: ' + error.message; return; }
+    me = null; go('#/');
+  };
+  $('#firsttime').onclick = async () => {
+    const email = em.value.trim();
+    if (!email || !em.checkValidity()) { $('#msg').textContent = 'Enter your email first.'; em.focus(); return; }
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error) { $('#msg').textContent = error.message; return; }
+    localStorage.setItem('mgr_email', email);
+    showManagerLogin(`We emailed a link to <b>${esc(email)}</b>. Open it on this device to set your password.`);
+  };
+}
+
+// ------------------------------------------------------------------ second step and passwords (signed in)
+function sessionMethods(session) {
+  try {
+    const p = JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return (p.amr || []).map((m) => m.method);
+  } catch { return []; }
+}
+const hasManagerRole = () => (me?.roles || []).some((r) => r.role !== 'staff');
+
+const PW_RULES = [
+  [(p) => p.length >= 12, 'at least 12 characters'],
+  [(p) => /[a-z]/.test(p) && /[A-Z]/.test(p), 'upper and lower case letters'],
+  [(p) => /\d/.test(p), 'a number'],
+  [(p) => /[^A-Za-z0-9]/.test(p), 'a symbol'],
+];
+
+function showSetPassword(after) {
+  view.className = 'narrowpage';
+  view.innerHTML = `<div class="narrow"><p class="eyebrow">Manager · step 1 of 2</p><h1>Set your password</h1>
+    <p class="lead">Use a password you do not use anywhere else.</p>
+    <form id="f-new">
+      <input type="email" autocomplete="username" value="${esc(me?.email || '')}" hidden>
+      <label for="p1">New password</label><input id="p1" type="password" autocomplete="new-password" required>
+      <ul class="rules" id="rules">${PW_RULES.map(([, t]) => `<li>${t}</li>`).join('')}</ul>
+      <label for="p2">Same password again</label><input id="p2" type="password" autocomplete="new-password" required>
+      <p class="error" id="msg" role="alert"></p>
+      <button class="primary" type="submit" style="width:100%">Save password</button>
+    </form><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
+  $('#out').onclick = signOut;
+  const p1 = $('#p1');
+  p1.oninput = () => $('#rules').querySelectorAll('li').forEach((li, i) => li.classList.toggle('met', PW_RULES[i][0](p1.value)));
+  p1.focus();
+  $('#f-new').onsubmit = async (e) => {
+    e.preventDefault();
+    const pw = p1.value;
+    const missing = PW_RULES.filter(([ok]) => !ok(pw)).map(([, t]) => t);
+    if (missing.length) { $('#msg').textContent = 'The password needs ' + missing.join(', ') + '.'; return; }
+    if (pw !== $('#p2').value) { $('#msg').textContent = 'The two passwords are not the same.'; return; }
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    const { error } = await sb.auth.updateUser({ password: pw });
+    if (error) { $('#msg').textContent = error.message; btn.disabled = false; return; }
+    sessionStorage.setItem('pw_set', '1');
+    after();
+  };
+}
+
+async function showSecondStep() {
+  view.className = 'narrowpage';
+  const { data, error } = await sb.auth.mfa.listFactors();
+  if (error) throw error;
+  const verified = (data.totp || []).filter((f) => f.status === 'verified');
+  if (verified.length) {
+    view.innerHTML = `<div class="narrow"><p class="eyebrow">Manager · 2-step</p><h1>Enter your code</h1>
+      <p class="lead">Open your authenticator app and type the 6-digit code for Bottega team.</p>
+      <form id="f-code"><label for="code">Code</label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <p class="error" id="msg" role="alert"></p>
+        <button class="primary" type="submit" style="width:100%">Continue</button></form>
+      <p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
+    $('#code').focus();
+    $('#out').onclick = signOut;
+    $('#f-code').onsubmit = (e) => verifyCode(e, verified[0].id);
+    return;
+  }
+  // No authenticator yet: set one up now. Old unfinished set-ups are cleared first.
+  for (const f of (data.all || []).filter((x) => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: f.id });
+  const en = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Bottega team ' + new Date().toISOString().slice(0, 10) });
+  if (en.error) throw en.error;
+  view.innerHTML = `<div class="narrow"><p class="eyebrow">Manager · ${sessionStorage.getItem('pw_set') ? 'step 2 of 2' : '2-step'}</p>
+    <h1>Turn on 2-step sign-in</h1>
+    <p class="lead">Managers see pay, hours and the takings, so every sign-in needs a code from your phone as well as your password.</p>
+    <ol class="steps"><li>Install an authenticator app (Google Authenticator, Microsoft Authenticator or 1Password).</li>
+      <li>In the app, add an account and scan this code.</li>
+      <li>Type the 6-digit code the app shows.</li></ol>
+    <div class="qr"><img alt="Code to scan with your authenticator app" src="${en.data.totp.qr_code}"></div>
+    <p class="muted" style="font-size:13px">Can't scan? Enter this key in the app: <code>${esc(en.data.totp.secret)}</code></p>
+    <form id="f-code"><label for="code">Code from the app</label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      <p class="error" id="msg" role="alert"></p>
+      <button class="primary" type="submit" style="width:100%">Turn on</button></form>
+    <p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
+  $('#out').onclick = signOut;
+  $('#f-code').onsubmit = (e) => verifyCode(e, en.data.id);
+}
+
+async function verifyCode(e, factorId) {
+  e.preventDefault();
+  const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
+  const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: $('#code').value.trim() });
+  if (error) { $('#msg').textContent = 'That code did not work. Check the time on your phone and try the next code.'; btn.disabled = false; return; }
+  sessionStorage.removeItem('pw_set');
+  me = null; go('#/');
+}
+
+async function showSecurity() {
+  view.className = 'narrowpage';
+  const { data } = await sb.auth.mfa.listFactors();
+  const totp = (data?.totp || []).filter((f) => f.status === 'verified');
+  view.innerHTML = `<p class="eyebrow">My account</p><h1>Sign-in and security</h1>
+    <div class="list">
+      <div class="card item"><div class="t"><b>Password</b><span class="muted">At least 12 characters with upper and lower case, a number and a symbol.</span></div>
+        <button id="chpw">Change</button></div>
+      <div class="card item"><div class="t"><b>2-step code</b><span class="muted">${totp.length ? 'On: ' + totp.map((f) => esc(f.friendly_name || 'authenticator app')).join(', ') : 'Off'}</span></div>
+        <span class="pill ${totp.length ? 'approved' : 'pending'}">${totp.length ? 'On' : 'Off'}</span></div>
+      ${passkeysOn() ? `<div class="card item"><div class="t"><b>Passkey</b><span class="muted">Sign in with Face ID, Touch ID or Windows Hello instead of password and code.</span></div>
+        <button id="addpk">Add a passkey</button></div>` : ''}
+    </div><p class="error" id="msg"></p>`;
+  $('#chpw').onclick = () => showSetPassword(() => go('#/'));
+  if ($('#addpk')) $('#addpk').onclick = async () => {
+    const { error } = await sb.auth.registerPasskey();
+    $('#msg').textContent = error ? 'Could not add the passkey: ' + error.message : '';
+    if (!error) $('#msg').outerHTML = '<div class="ok">Passkey added. Next time choose "Sign in with a passkey".</div>';
   };
 }
 
@@ -102,7 +275,7 @@ function showNotOnList(email) {
     Ask your manager to add it, then sign in again.</p></div>`;
 }
 
-// Header and menu: the Bottega look (black bar, centred logo, side menu), LULU's page list.
+// ------------------------------------------------------------------ header, menu and home tiles
 const ICON = {
   cal: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   leave: '<svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/></svg>',
@@ -112,6 +285,8 @@ const ICON = {
   check: '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/></svg>',
   chart: '<svg viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/></svg>',
+  people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.3"/><path d="M3 20c.9-3.2 3.2-5 6-5s5.1 1.8 6 5"/><path d="M15.5 5.5a3.2 3.2 0 0 1 0 6.2M18 15.3c1.5.7 2.5 2.3 3 4.7"/></svg>',
+  lock: LOCK_ICON,
 };
 // [hash, title, description, icon, ready]
 const STAFF_PAGES = [
@@ -120,13 +295,19 @@ const STAFF_PAGES = [
   ['/clock', 'Clock in', 'Start and end your shift on your phone', 'clock', false],
   ['/documents', 'Documents', 'Contract, payslips and certificates', 'doc', false],
 ];
-const MANAGER_PAGES = [
+const TONIGHT_PAGES = [
+  ['/close', 'Close the day', 'Takings, covers and the cash count at the end of the night', 'moon', true],
+  ['/hours', 'Hours', 'Check and confirm who worked and how long', 'clock', true],
+];
+const TEAM_PAGES = [
   ['/rota', 'Rota', 'Plan, publish and lock the week', 'grid', true],
   ['/requests', 'Requests', 'Approve or decline days off and leave', 'check', true],
-  ['/close', 'Close the day', 'Duty manager at the end of the night', 'moon', false],
-  ['/cc', 'Control centre', 'Every restaurant at a glance', 'chart', false],
+  ['/people', 'People and access', 'HR records, roles and PINs', 'people', true],
 ];
-const pagesFor = () => ({ staff: STAFF_PAGES, manager: managedRestaurants().length ? MANAGER_PAGES : [] });
+const CC_PAGES = [['/cc', 'Control centre', 'Revenue, labour and alerts for every restaurant', 'chart', true]];
+const pagesFor = () => managedRestaurants().length
+  ? { staff: STAFF_PAGES.filter((p) => me.restaurant_id && p[4]), tonight: TONIGHT_PAGES, team: TEAM_PAGES, cc: CC_PAGES }
+  : { staff: STAFF_PAGES, tonight: [], team: [], cc: [] };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -135,13 +316,15 @@ function setChrome(signedIn) {
 }
 function renderNav(path) {
   setChrome(true);
-  const { staff, manager } = pagesFor();
+  const g = pagesFor();
   const link = ([h, t, , , ready]) => ready ? `<a href="#${h}" class="${path === h ? 'on' : ''}">${t}</a>` : '';
+  const group = (title, list) => list.length ? `<div class="group">${title}</div>${list.map(link).join('')}` : '';
   $('#drawer').innerHTML = `<nav aria-label="Menu"><button class="close" aria-label="Close menu">×</button>
     <a href="#/" class="${path === '/' ? 'on' : ''}">Home</a>
-    <div class="group">My work</div>${staff.map(link).join('')}
-    ${manager.length ? `<div class="group">Manager</div>${manager.map(link).join('')}` : ''}
-    <div class="group">${esc(me.full_name)}</div><button class="dl" id="d-signout">Sign out</button></nav>`;
+    ${group('Control centre', g.cc)}${group('Tonight', g.tonight)}${group('Team', g.team)}${group('My work', g.staff)}
+    <div class="group">${esc(me.full_name)}</div>
+    ${me.strong ? '<a href="#/security">Sign-in and security</a>' : ''}
+    <button class="dl" id="d-signout">Sign out</button></nav>`;
   const d = $('#drawer');
   d.onclick = (e) => { if (e.target === d || e.target.closest('a') || e.target.closest('.close')) closeDrawer(); };
   $('#d-signout').onclick = () => signOut();
@@ -152,11 +335,12 @@ function closeDrawer() { const d = $('#drawer'); if (d) d.hidden = true; }
 function tiles(list, counts = {}) {
   return `<div class="tiles">${list.map(([h, t, desc, ic, ready]) => {
     const badge = !ready ? '<span class="badge">Coming next</span>'
-      : counts[h] ? `<span class="badge dark">${counts[h]} waiting</span>` : '';
+      : counts[h] ? `<span class="badge dark">${counts[h]}</span>` : '';
     const inner = `<span class="ic">${ICON[ic]}</span><span class="t"><b>${t}</b><span>${desc}</span></span>${badge}`;
     return ready ? `<a class="tile" href="#${h}">${inner}</a>` : `<div class="tile soon" aria-disabled="true">${inner}</div>`;
   }).join('')}</div>`;
 }
+
 
 // ------------------------------------------------------------------ my schedule
 async function showSchedule() {
@@ -317,21 +501,484 @@ function editCell({ rid, pid, day, dept, name, existing, after }) {
 // ------------------------------------------------------------------ home
 async function showHub() {
   view.className = 'narrowpage';
-  const { staff, manager } = pagesFor();
+  const g = pagesFor();
   const counts = {};
-  if (manager.length) {
-    const ids = managedRestaurants().map((r) => r.id);
-    const { count } = await sb.from('requests').select('id', { count: 'exact', head: true })
-      .in('restaurant_id', ids).eq('status', 'pending').neq('person_id', me.person_id);
-    if (count) counts['/requests'] = count;
+  const managed = managedRestaurants();
+  if (managed.length) {
+    const ids = managed.map((r) => r.id);
+    const [{ count: reqs }, closes] = await Promise.all([
+      sb.from('requests').select('id', { count: 'exact', head: true }).in('restaurant_id', ids).eq('status', 'pending').neq('person_id', me.person_id),
+      sb.from('daily_closes').select('restaurant_id').in('restaurant_id', ids).eq('business_date', addDays(today(), -1)),
+    ]);
+    if (reqs) counts['/requests'] = `${reqs} waiting`;
+    const missing = ids.length - (closes.data || []).length;
+    if (missing > 0) counts['/close'] = ids.length > 1 ? `${missing} not closed` : 'Yesterday open';
   }
-  const where = me.restaurants.find((r) => r.id === me.restaurant_id)?.name || '';
+  const where = me.restaurants.find((r) => r.id === me.restaurant_id)?.name || (managed.length > 1 ? 'All restaurants' : '');
   view.innerHTML = `<p class="eyebrow">${esc(where)}</p>
     <h1>Hello, ${esc(me.full_name.split(' ')[0])}</h1>
     <p class="lead">Pick what you are here to do.</p>
-    ${manager.length ? '<h2>My work</h2>' : ''}${tiles(staff)}
-    ${manager.length ? `<h2>Manager</h2>${tiles(manager, counts)}` : ''}`;
+    ${managed.length ? `${tiles(g.cc)}<h2>Tonight</h2>${tiles(g.tonight, counts)}<h2>Team</h2>${tiles(g.team, counts)}
+      ${g.staff.length ? `<h2>My work</h2>${tiles(g.staff)}` : ''}` : tiles(g.staff)}`;
 }
+
+// ------------------------------------------------------------------ numbers
+const rsd = (n) => n == null ? '–' : Math.round(n).toLocaleString('en-GB');
+const pct = (n, d = 1) => n == null || !isFinite(n) ? '–' : n.toFixed(d) + '%';
+const delta = (now, before) => before ? ((now - before) / before) * 100 : null;
+const sum = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+const LABOUR_TARGET = 28;   // % of net sales
+
+function totals(rows) {
+  const sales = sum(rows, 'net_sales'), covers = sum(rows, 'covers'), hours = sum(rows, 'hours');
+  const costRows = rows.filter((r) => r.labour_cost != null);
+  const cost = costRows.length ? sum(costRows, 'labour_cost') : null;
+  return { sales, covers, hours, cost,
+    avg: covers ? sales / covers : null,
+    labourPct: cost != null && sales ? (100 * cost) / sales : null,
+    splh: hours ? sales / hours : null,
+    cash: sum(rows, 'cash_diff'),
+    voids: sum(rows, 'voids_comps'),
+    missing: rows.filter((r) => !r.closed && r.business_date < today()).length };
+}
+
+// ------------------------------------------------------------------ control centre
+function periodRange(p) {
+  const y = addDays(today(), -1);
+  if (p === 'y') return [y, y, addDays(y, -7), addDays(y, -7), 'Yesterday', 'same day last week'];
+  if (p === 'mtd') {
+    const first = today().slice(0, 8) + '01';
+    const from = first > y ? addDays(first, -1).slice(0, 8) + '01' : first;
+    const to = first > y ? y : y;
+    const prevFrom = ymd(new Date(parseYmd(from).getFullYear(), parseYmd(from).getMonth() - 1, 1));
+    const days = (parseYmd(to) - parseYmd(from)) / 864e5;
+    return [from, to, prevFrom, addDays(prevFrom, days), 'Month to date', 'same days last month'];
+  }
+  const n = p === '30' ? 30 : 7;
+  return [addDays(y, -(n - 1)), y, addDays(y, -(2 * n - 1)), addDays(y, -n), `Last ${n} days`, `the ${n} days before`];
+}
+
+async function showCC(params) {
+  const mine = managedRestaurants();
+  if (!mine.length) { go('#/'); return; }
+  const p = params.get('p') || '7';
+  const rsel = params.get('r') || 'all';
+  const [from, to, pFrom, pTo, label, vsLabel] = periodRange(p);
+  const [allNow, allPrev, pending] = await Promise.all([
+    q(sb.rpc('report', { d_from: from, d_to: to })),
+    q(sb.rpc('report', { d_from: pFrom, d_to: pTo })),
+    q(sb.from('requests').select('restaurant_id').in('restaurant_id', mine.map((r) => r.id)).eq('status', 'pending')),
+  ]);
+  const pick = (rows) => rsel === 'all' ? rows : rows.filter((r) => r.restaurant_id === rsel);
+  const now = pick(allNow), prev = pick(allPrev);
+  const t = totals(now), tp = totals(prev);
+  const seesPay = now.some((r) => r.labour_cost != null);
+
+  // one number per tile, the change against the period before underneath
+  const kpi = (title, value, d, better = 'up', note = '') => {
+    const flat = d != null && Math.abs(d) < 0.05;
+    const cls = d == null || flat ? '' : (d >= 0) === (better === 'up') ? 'good' : 'bad';
+    const arrow = flat ? '=' : d >= 0 ? '▲' : '▼';
+    return `<div class="kpi"><span class="k">${title}</span><span class="v">${value}</span>
+      <span class="d ${cls}">${d == null ? note || '&nbsp;' : `${arrow} ${Math.abs(d).toFixed(1)}% vs ${vsLabel}`}</span></div>`;
+  };
+  const kpis = [
+    kpi('Net sales, RSD', rsd(t.sales), delta(t.sales, tp.sales)),
+    kpi('Covers', rsd(t.covers), delta(t.covers, tp.covers)),
+    kpi('Average spend, RSD', rsd(t.avg), delta(t.avg, tp.avg)),
+    seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `Target ${LABOUR_TARGET}%`)
+      .replace(/% vs/, ' pts vs') : kpi('Labour hours', rsd(t.hours), delta(t.hours, tp.hours), 'down'),
+    kpi('Sales per labour hour', rsd(t.splh), delta(t.splh, tp.splh)),
+  ].join('');
+
+  // daily sales, all chosen restaurants together
+  const byDay = {};
+  for (const r of now) {
+    const d = (byDay[r.business_date] ||= { date: r.business_date, sales: 0, closed: 0, n: 0, cost: 0, hasCost: false, hours: 0 });
+    d.sales += Number(r.net_sales) || 0; d.n += 1; d.closed += r.closed ? 1 : 0; d.hours += Number(r.hours) || 0;
+    if (r.labour_cost != null) { d.cost += Number(r.labour_cost); d.hasCost = true; }
+  }
+  const days = Object.values(byDay).sort((a, b) => a.date.localeCompare(b.date));
+
+  // mother board: one row per restaurant
+  const boardRows = mine.filter((r) => rsel === 'all' || r.id === rsel).map((r) => {
+    const a = totals(allNow.filter((x) => x.restaurant_id === r.id));
+    const b = totals(allPrev.filter((x) => x.restaurant_id === r.id));
+    return { r, a, d: delta(a.sales, b.sales) };
+  }).sort((x, y) => y.a.sales - x.a.sales);
+
+  const restOptions = mine.length > 1
+    ? `<select id="cc-r"><option value="all">All restaurants</option>${mine.map((r) => `<option value="${r.id}" ${r.id === rsel ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : '';
+  view.innerHTML = `<p class="eyebrow">Control centre</p>
+    <div class="row"><h1 style="margin:0">${esc(rsel === 'all' ? (mine.length > 1 ? 'All restaurants' : mine[0].name) : mine.find((r) => r.id === rsel)?.name)}</h1><span class="spacer"></span>
+      ${restOptions ? `<div style="min-width:220px">${restOptions}</div>` : ''}</div>
+    <div class="seg" role="group" aria-label="Period">${[['y', 'Yesterday'], ['7', '7 days'], ['30', '30 days'], ['mtd', 'Month to date']]
+      .map(([k, txt]) => `<button data-p="${k}" class="${k === p ? 'on' : ''}" aria-pressed="${k === p}">${txt}</button>`).join('')}</div>
+    <p class="muted" style="margin:6px 0 20px">${label}: ${dayLabel(from)}${from !== to ? ' – ' + dayLabel(to) : ''}. From Close the day and confirmed hours.</p>
+    <div class="kpis">${kpis}</div>
+    <h2>What needs a look</h2>
+    <div class="list" id="insights">${insights(now, prev, t, tp, mine, pending, seesPay).map((i) =>
+      `<div class="insight lv-${i.level}"><span class="tag">${i.tag}</span><span>${i.text}</span></div>`).join('') || '<div class="ok">Nothing unusual in this period.</div>'}</div>
+    ${days.length > 1 ? `<div class="row" style="margin-top:32px"><h2 style="margin:0">Net sales by day</h2><span class="spacer"></span>
+      <button class="link" id="tbl">Show as table</button></div>
+      <div id="chart">${salesChart(days)}</div><div id="daytable" hidden>${dayTable(days, seesPay)}</div>` : ''}
+    ${mine.length > 1 || true ? `<h2>Restaurants</h2>
+    <div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">Net sales</th><th class="n">vs before</th><th class="n">Covers</th>
+      <th class="n">Avg spend</th>${seesPay ? '<th class="n">Labour</th>' : ''}<th class="n">Sales / hour</th><th class="n">Not closed</th><th class="n">Cash diff</th></tr></thead>
+      <tbody>${boardRows.map(({ r, a, d }) => `<tr><td><a href="#/cc?p=${p}&r=${r.id}">${esc(r.name)}</a></td><td class="n">${rsd(a.sales)}</td>
+        <td class="n ${d == null ? '' : d >= 0 ? 'good' : 'bad'}">${d == null ? '–' : (d >= 0 ? '+' : '') + d.toFixed(1) + '%'}</td><td class="n">${rsd(a.covers)}</td>
+        <td class="n">${rsd(a.avg)}</td>${seesPay ? `<td class="n ${a.labourPct > LABOUR_TARGET ? 'bad' : ''}">${pct(a.labourPct)}</td>` : ''}
+        <td class="n">${rsd(a.splh)}</td><td class="n ${a.missing ? 'bad' : ''}">${a.missing || ''}</td><td class="n ${a.cash ? 'bad' : ''}">${a.cash ? rsd(a.cash) : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+
+  view.querySelectorAll('.seg button').forEach((b) => { b.onclick = () => go(`#/cc?p=${b.dataset.p}&r=${rsel}`); });
+  if ($('#cc-r')) $('#cc-r').onchange = (e) => go(`#/cc?p=${p}&r=${e.target.value}`);
+  if ($('#tbl')) $('#tbl').onclick = (e) => {
+    const show = $('#daytable').hidden; $('#daytable').hidden = !show; $('#chart').hidden = show;
+    e.target.textContent = show ? 'Show as chart' : 'Show as table';
+  };
+}
+
+// Plain-language findings, worst first.
+function insights(now, prev, t, tp, mine, pending, seesPay) {
+  const out = [];
+  const name = (id) => mine.length > 1 ? esc(mine.find((r) => r.id === id)?.name || '') + ': ' : '';
+  const missing = now.filter((r) => !r.closed && r.business_date < today());
+  if (missing.length) out.push({ level: 'bad', tag: 'Not closed', text: missing.length <= 4
+    ? missing.map((r) => name(r.restaurant_id) + dayLabel(r.business_date)).join(', ') + ' has no Close the day yet.'
+    : `${missing.length} days have no Close the day yet.` });
+  for (const r of now.filter((x) => Number(x.cash_diff))) {
+    out.push({ level: 'bad', tag: 'Cash', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${Number(r.cash_diff) > 0 ? '+' : ''}${rsd(r.cash_diff)} RSD. ${esc(r.diff_reason || '')}` });
+  }
+  if (seesPay) {
+    const high = now.filter((r) => r.labour_pct != null && Number(r.labour_pct) > LABOUR_TARGET + 4);
+    if (high.length) out.push({ level: 'warn', tag: 'Labour', text: `Labour cost above ${LABOUR_TARGET + 4}% of sales on ${high.length} day${high.length > 1 ? 's' : ''}: ` +
+      high.slice(0, 4).map((r) => `${name(r.restaurant_id)}${dayLabel(r.business_date)} ${pct(Number(r.labour_pct))}`).join(', ') + '.' });
+  }
+  const dSales = delta(t.sales, tp.sales);
+  if (dSales != null && Math.abs(dSales) >= 5) out.push({ level: dSales < 0 ? 'warn' : 'good', tag: 'Sales',
+    text: `Net sales ${dSales < 0 ? 'down' : 'up'} ${Math.abs(dSales).toFixed(1)}% on the period before (${rsd(t.sales)} against ${rsd(tp.sales)} RSD).` });
+  const dAvg = delta(t.avg, tp.avg), dCov = delta(t.covers, tp.covers);
+  if (dAvg != null && dCov != null && Math.sign(dAvg) !== Math.sign(dCov) && Math.abs(dAvg) >= 3) out.push({ level: 'info', tag: 'Spend',
+    text: `Covers ${dCov >= 0 ? 'up' : 'down'} ${Math.abs(dCov).toFixed(0)}% but average spend ${dAvg >= 0 ? 'up' : 'down'} ${Math.abs(dAvg).toFixed(0)}%: worth a look at upselling.` });
+  if (t.sales && t.voids / t.sales > 0.02) out.push({ level: 'warn', tag: 'Voids', text: `Voids and comps are ${pct(100 * t.voids / t.sales)} of sales (keep under 2%).` });
+  const dSplh = delta(t.splh, tp.splh);
+  if (dSplh != null && dSplh <= -8) out.push({ level: 'warn', tag: 'Rota', text: `Sales per labour hour fell ${Math.abs(dSplh).toFixed(0)}%: more hours for less business. Check the rota against covers.` });
+  const wk = {};
+  for (const r of now.filter((x) => x.closed)) { const k = parseYmd(r.business_date).getDay(); (wk[k] ||= []).push(Number(r.net_sales)); }
+  const avgs = Object.entries(wk).map(([k, v]) => [Number(k), v.reduce((a, b) => a + b, 0) / v.length]).sort((a, b) => b[1] - a[1]);
+  if (avgs.length >= 5) {
+    const dn = (k) => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][k];
+    out.push({ level: 'info', tag: 'Pattern', text: `Busiest day ${dn(avgs[0][0])} (${rsd(avgs[0][1])} RSD on average), quietest ${dn(avgs.at(-1)[0])} (${rsd(avgs.at(-1)[1])}).` });
+  }
+  if (pending.length) out.push({ level: 'info', tag: 'Team', text: `${pending.length} day-off and leave request${pending.length > 1 ? 's' : ''} waiting. <a href="#/requests">Open requests</a>` });
+  const order = { bad: 0, warn: 1, good: 2, info: 3 };
+  return out.sort((a, b) => order[a.level] - order[b.level]);
+}
+
+// One series, so no legend. Each bar has a hover tooltip; a table view sits beside it.
+function salesChart(days) {
+  const W = 760, H = 220, padL = 56, padB = 26, padT = 10;
+  const max = Math.max(...days.map((d) => d.sales), 1);
+  const step = niceStep(max / 4), top = Math.ceil(max / step) * step;
+  const bw = (W - padL) / days.length, gap = Math.max(2, bw * 0.25);
+  const y = (v) => padT + (H - padT - padB) * (1 - v / top);
+  const grid = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step).map((v) =>
+    `<line x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="gl"/><text x="${padL - 8}" y="${y(v) + 4}" class="ax" text-anchor="end">${v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : Math.round(v / 1000) + 'k'}</text>`).join('');
+  const every = Math.ceil(days.length / 10);
+  const bars = days.map((d, i) => {
+    const x = padL + i * bw + gap / 2, w = bw - gap, h = Math.max(0, y(0) - y(d.sales));
+    const r = Math.min(4, w / 2, h);
+    const path = h ? `M${x},${y(0)} V${y(d.sales) + r} Q${x},${y(d.sales)} ${x + r},${y(d.sales)} H${x + w - r} Q${x + w},${y(d.sales)} ${x + w},${y(d.sales) + r} V${y(0)} Z` : '';
+    const tip = `${dayLabel(d.date)}: ${rsd(d.sales)} RSD${d.closed < d.n ? ` (${d.n - d.closed} not closed)` : ''}${d.hasCost && d.sales ? `, labour ${pct(100 * d.cost / d.sales)}` : ''}`;
+    return `<g class="bar${d.closed < d.n ? ' open' : ''}"><rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padT - padB}" class="hit"><title>${tip}</title></rect>
+      ${path ? `<path d="${path}"><title>${tip}</title></path>` : `<text x="${x + w / 2}" y="${y(0) - 6}" class="ax" text-anchor="middle">–</text>`}
+      ${i % every === 0 ? `<text x="${x + w / 2}" y="${H - 8}" class="ax" text-anchor="middle">${parseYmd(d.date).getDate()}</text>` : ''}</g>`;
+  }).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Net sales by day">${grid}<line x1="${padL}" x2="${W}" y1="${y(0)}" y2="${y(0)}" class="base"/>${bars}</svg>`;
+}
+function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw); }
+function dayTable(days, seesPay) {
+  return `<div class="grid-wrap"><table class="board"><thead><tr><th>Day</th><th class="n">Net sales, RSD</th><th class="n">Labour hours</th>${seesPay ? '<th class="n">Labour</th>' : ''}<th class="n">Closed</th></tr></thead>
+    <tbody>${days.map((d) => `<tr><td>${dayLabel(d.date)}</td><td class="n">${rsd(d.sales)}</td><td class="n">${rsd(d.hours)}</td>
+      ${seesPay ? `<td class="n">${d.hasCost && d.sales ? pct(100 * d.cost / d.sales) : '–'}</td>` : ''}<td class="n">${d.closed}/${d.n}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// ------------------------------------------------------------------ Close the day
+const businessDay = () => (new Date().getHours() < 6 ? addDays(today(), -1) : today());
+
+async function showClose(params) {
+  const mine = managedRestaurants();
+  if (!mine.length) { go('#/'); return; }
+  view.className = 'narrowpage';
+  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
+  const day = params.get('d') || businessDay();
+  const [existing, people, recent] = await Promise.all([
+    q(sb.from('daily_closes').select('*').eq('restaurant_id', rid).eq('business_date', day)),
+    q(sb.from('people').select('id, full_name').eq('restaurant_id', rid).is('end_date', null).order('full_name')),
+    q(sb.from('daily_closes').select('business_date, net_sales, covers, cash_diff, closed_by').eq('restaurant_id', rid).order('business_date', { ascending: false }).limit(7)),
+  ]);
+  const c = existing[0] || {};
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || '';
+  const num = (id, label, v, hint = '') => `<div><label for="${id}">${label}</label><input id="${id}" type="number" inputmode="decimal" min="0" step="any" value="${v ?? ''}" ${hint}></div>`;
+  view.innerHTML = `<p class="eyebrow">Tonight</p><h1>Close the day</h1>
+    <p class="lead">${existing.length ? `Closed by ${esc(nameOf(c.closed_by) || 'a manager')}. You can correct it.` : 'Copy the figures from the POS end-of-day report, then count the cash.'}</p>
+    <form id="f-close" class="card">
+      <div class="two">
+        ${mine.length > 1 ? `<div><label for="c-r">Restaurant</label><select id="c-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+        <div><label for="c-d">Business day</label><input id="c-d" type="date" value="${day}" max="${today()}" required></div>
+      </div>
+      <h2>Sales</h2>
+      <div class="two">${num('c-sales', 'Net sales, RSD', c.net_sales, 'required')}${num('c-covers', 'Covers', c.covers, 'step="1" required')}</div>
+      <div class="two">${num('c-voids', 'Voids', c.voids ?? 0)}${num('c-comps', 'Comps', c.comps ?? 0)}</div>
+      <div class="two">${num('c-disc', 'Discounts', c.discounts ?? 0)}${num('c-ref', 'Refunds', c.refunds ?? 0)}</div>
+      <h2>Cash</h2>
+      <div class="two">${num('c-exp', 'Cash expected (POS)', c.cash_expected, 'required')}${num('c-cnt', 'Cash counted', c.cash_counted, 'required')}</div>
+      <div id="diffbox" class="notice" hidden>
+        <strong id="difftxt"></strong>
+        <label for="c-why">Reason for the difference</label><input id="c-why" value="${esc(c.diff_reason || '')}">
+        <label for="c-wit">Witness (counted with you)</label><select id="c-wit"><option value="">Choose…</option>
+          ${people.filter((p) => p.id !== me.person_id).map((p) => `<option value="${p.id}" ${p.id === c.witness_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>
+      </div>
+      <label for="c-notes">Notes for the GM (optional)</label><textarea id="c-notes" rows="3">${esc(c.notes || '')}</textarea>
+      <p class="error" id="msg" role="alert"></p>
+      <div class="row end"><button class="primary" type="submit">${existing.length ? 'Save changes' : 'Close the day'}</button></div>
+    </form>
+    <h2>Last closes</h2>
+    <div class="list">${recent.length ? recent.map((r) => `<a class="card item" style="text-decoration:none" href="#/close?r=${rid}&d=${r.business_date}">
+      <div class="t"><b>${dayLabel(r.business_date)}</b><span class="muted">${rsd(r.net_sales)} RSD · ${r.covers} covers · ${esc(nameOf(r.closed_by))}</span></div>
+      ${Number(r.cash_diff) ? `<span class="pill declined">Cash ${rsd(r.cash_diff)}</span>` : '<span class="pill approved">Cash OK</span>'}</a>`).join('') : '<p class="muted">No closes yet.</p>'}</div>`;
+
+  const val = (id) => Number($(id).value || 0);
+  const upd = () => {
+    const d = val('#c-cnt') - val('#c-exp');
+    const show = $('#c-cnt').value !== '' && $('#c-exp').value !== '' && Math.abs(d) >= 0.005;
+    $('#diffbox').hidden = !show;
+    $('#difftxt').textContent = show ? `Cash is ${d > 0 ? 'over' : 'short'} by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.` : '';
+  };
+  $('#c-exp').oninput = upd; $('#c-cnt').oninput = upd; upd();
+  const reload = () => go(`#/close?r=${$('#c-r')?.value || rid}&d=${$('#c-d').value}`);
+  $('#c-d').onchange = reload; if ($('#c-r')) $('#c-r').onchange = reload;
+  $('#f-close').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true; $('#msg').textContent = '';
+    try {
+      const diff = !$('#diffbox').hidden;
+      if (diff && (!$('#c-why').value.trim() || !$('#c-wit').value)) throw new Error('A cash difference needs a reason and a witness.');
+      const row = { restaurant_id: rid, business_date: $('#c-d').value, net_sales: val('#c-sales'), covers: Math.round(val('#c-covers')),
+        voids: val('#c-voids'), comps: val('#c-comps'), discounts: val('#c-disc'), refunds: val('#c-ref'),
+        cash_expected: val('#c-exp'), cash_counted: val('#c-cnt'),
+        diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff ? $('#c-wit').value : null,
+        notes: $('#c-notes').value.trim() || null };
+      if (existing.length) await q(sb.from('daily_closes').update(row).eq('id', c.id));
+      else await q(sb.from('daily_closes').insert({ ...row, closed_by: me.person_id }));
+      view.insertAdjacentHTML('afterbegin', '<div class="ok">Saved. The control centre has the new figures.</div>');
+      setTimeout(reload, 900);
+    } catch (err) { $('#msg').textContent = err.message; btn.disabled = false; }
+  };
+}
+
+// ------------------------------------------------------------------ hours (managers)
+async function showHours(params) {
+  const mine = managedRestaurants();
+  if (!mine.length) { go('#/'); return; }
+  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
+  const day = params.get('d') || addDays(today(), -1);
+  const [hours, shifts, people] = await Promise.all([
+    q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by').eq('restaurant_id', rid).eq('work_date', day)),
+    q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
+    q(sb.from('people').select('id, full_name, department_id').eq('restaurant_id', rid).order('full_name')),
+  ]);
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || '';
+  const rows = hours.slice().sort((a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id)));
+  const planned = shifts.filter((s) => s.kind === 'work');
+  const notIn = planned.filter((s) => !hours.some((h) => h.person_id === s.person_id));
+  const total = rows.reduce((a, h) => a + ((new Date(h.end_at) - new Date(h.start_at)) / 6e4 - h.break_min) / 60, 0);
+  const unconfirmed = rows.filter((h) => !h.confirmed_by).length;
+  view.className = '';
+  view.innerHTML = `<p class="eyebrow">Tonight</p>
+    <div class="row weekbar"><h1 style="margin:0">Hours</h1>
+      ${mine.length > 1 ? `<div style="min-width:200px"><select id="h-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+      <span class="spacer"></span>
+      <button class="icon" id="prev" aria-label="Previous day">‹</button><strong>${dayLabel(day)}</strong>
+      <button class="icon" id="next" aria-label="Next day" ${day >= today() ? 'disabled' : ''}>›</button></div>
+    <p class="lead" style="margin-top:10px">${rows.length} people, ${total.toFixed(1)} hours. ${unconfirmed ? `<b>${unconfirmed} not confirmed yet.</b>` : rows.length ? 'All confirmed.' : ''}</p>
+    ${notIn.length ? `<div class="notice">${notIn.length} people were on the rota but have no hours yet. <button id="fill" style="margin-left:8px">Fill from the rota</button></div>` : ''}
+    <div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">Hours</th><th></th></tr></thead>
+    <tbody>${rows.map((h) => {
+      const s = planned.find((x) => x.person_id === h.person_id);
+      const hrs = ((new Date(h.end_at) - new Date(h.start_at)) / 6e4 - h.break_min) / 60;
+      return `<tr data-id="${h.id}"><td>${esc(nameOf(h.person_id))}</td><td class="muted">${s ? `${hhmm(s.start_at)}–${hhmm(s.end_at)}` : 'Not on rota'}</td>
+        <td><input type="time" class="hs" value="${hhmm(h.start_at)}"></td><td><input type="time" class="he" value="${hhmm(h.end_at)}"></td>
+        <td class="n"><input type="number" class="hb" min="0" step="5" value="${h.break_min}" style="max-width:90px"></td>
+        <td class="n">${hrs.toFixed(2)}</td><td>${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : '<span class="pill pending">To check</span>'}</td></tr>`;
+    }).join('') || '<tr><td colspan="7" class="muted">No hours for this day.</td></tr>'}</tbody></table></div>
+    <p class="error" id="msg"></p>
+    ${rows.length ? '<div class="row end" style="margin-top:12px"><button class="primary" id="confirm">Save and confirm all</button></div>' : ''}`;
+  const nav = (d, r = rid) => go(`#/hours?r=${r}&d=${d}`);
+  $('#prev').onclick = () => nav(addDays(day, -1));
+  $('#next').onclick = () => nav(addDays(day, 1));
+  if ($('#h-r')) $('#h-r').onchange = (e) => nav(day, e.target.value);
+  if ($('#fill')) $('#fill').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('hours_from_rota', { rid, d: day })); nav(day); } catch (err) { fail(err); } };
+  if ($('#confirm')) $('#confirm').onclick = async (e) => {
+    e.target.disabled = true; $('#msg').textContent = '';
+    try {
+      for (const tr of view.querySelectorAll('tr[data-id]')) {
+        const s = tr.querySelector('.hs').value, en = tr.querySelector('.he').value;
+        if (!s || !en) throw new Error(`Enter a start and end for ${tr.cells[0].textContent}`);
+        const orig = rows.find((h) => h.id === tr.dataset.id);
+        const start_at = `${day}T${s}:00`, end_at = `${en <= s ? addDays(day, 1) : day}T${en}:00`;
+        const changed = hhmm(orig.start_at) !== s || hhmm(orig.end_at) !== en || orig.break_min !== Number(tr.querySelector('.hb').value);
+        await q(sb.from('hours').update({ start_at, end_at, break_min: Math.max(0, Number(tr.querySelector('.hb').value) || 0),
+          source: changed ? 'changed' : orig.source, confirmed_by: me.person_id, confirmed_at: new Date().toISOString() }).eq('id', orig.id));
+      }
+      nav(day);
+    } catch (err) { $('#msg').textContent = err.message; e.target.disabled = false; }
+  };
+}
+
+// ------------------------------------------------------------------ people and access (HR)
+const ROLE_LABEL = { staff: 'Staff', manager: 'Manager', gm: 'GM', area_manager: 'Area manager', group_hr: 'Group HR', owner: 'Owner' };
+const isHrOf = (rid) => me?.strong && me.roles.some((r) => ['gm', 'group_hr', 'owner'].includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
+const isOwner = () => me?.strong && me.roles.some((r) => r.role === 'owner');
+
+async function showPeople(params) {
+  const mine = managedRestaurants();
+  if (!mine.length) { go('#/'); return; }
+  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
+  const [people, depts, pins, roles] = await Promise.all([
+    q(sb.from('people').select('id, full_name, department_id, email, phone, employment_type, start_date, end_date').eq('restaurant_id', rid).order('full_name')),
+    q(sb.from('departments').select('id, name, section').eq('restaurant_id', rid).order('sort_order')),
+    q(sb.rpc('pin_status', { rid })),
+    isHrOf(rid) ? q(sb.from('role_assignments').select('person_id, role')) : Promise.resolve([]),
+  ]);
+  const showLeft = params.get('left') === '1';
+  const list = people.filter((p) => showLeft ? p.end_date && p.end_date < today() : !p.end_date || p.end_date >= today());
+  const pin = (id) => pins.find((x) => x.person_id === id);
+  const rolesOf = (id) => roles.filter((r) => r.person_id === id && r.role !== 'staff').map((r) => ROLE_LABEL[r.role]);
+  view.className = '';
+  view.innerHTML = `<p class="eyebrow">Team</p>
+    <div class="row"><h1 style="margin:0">People and access</h1>
+      ${mine.length > 1 ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+      <span class="spacer"></span><button class="primary" id="add">Add a person</button></div>
+    <div class="row" style="margin:16px 0"><input id="find" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
+      <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
+    <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code.</p>
+    ${depts.concat([{ id: null, name: 'No department' }]).map((d) => {
+      const ps = list.filter((p) => (p.department_id || null) === d.id);
+      return ps.length ? `<h2>${esc(d.name)} <span class="muted" style="font-weight:300">${ps.length}</span></h2><div class="list">${ps.map((p) => {
+        const pi = pin(p.id), rl = rolesOf(p.id);
+        return `<a class="card item person" href="#/person?id=${p.id}" data-name="${esc(p.full_name.toLowerCase())}" style="text-decoration:none">
+          <div class="t"><b>${esc(p.full_name)}</b><span class="muted">${p.employment_type === 'casual' ? 'Casual' : 'Employee'}${p.start_date ? ' since ' + parseYmd(p.start_date).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : ''}</span></div>
+          ${rl.map((r) => `<span class="pill">${r}</span>`).join('')}
+          ${rl.length ? '<span class="pill">Email sign-in</span>' : pi?.locked ? '<span class="pill declined">PIN locked</span>' : pi?.has_pin ? '<span class="pill approved">PIN set</span>' : '<span class="pill pending">No PIN</span>'}</a>`;
+      }).join('')}</div>` : '';
+    }).join('')}`;
+  if ($('#p-r')) $('#p-r').onchange = (e) => go(`#/people?r=${e.target.value}`);
+  $('#left').onclick = () => go(`#/people?r=${rid}${showLeft ? '' : '&left=1'}`);
+  $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
+  $('#find').oninput = (e) => { const t = e.target.value.trim().toLowerCase();
+    view.querySelectorAll('.person').forEach((a) => { a.hidden = t && !a.dataset.name.includes(t); }); };
+}
+
+async function showPerson(params) {
+  const isNew = params.get('new') === '1';
+  let p = { restaurant_id: params.get('r'), employment_type: 'employee' };
+  if (!isNew) {
+    const rows = await q(sb.from('people').select('*').eq('id', params.get('id')));
+    if (!rows.length) { go('#/people'); return; }
+    p = rows[0];
+  }
+  const rid = p.restaurant_id;
+  if (!isManagerOf(rid)) { go('#/'); return; }
+  const hr = isHrOf(rid);
+  const [depts, roles, pins, rates] = await Promise.all([
+    q(sb.from('departments').select('id, name').eq('restaurant_id', rid).order('sort_order')),
+    !isNew && hr ? q(sb.from('role_assignments').select('id, role, restaurant_id').eq('person_id', p.id)) : Promise.resolve([]),
+    !isNew ? q(sb.rpc('pin_status', { rid })) : Promise.resolve([]),
+    !isNew && hr ? q(sb.from('pay_rates').select('*').eq('person_id', p.id).order('effective_from', { ascending: false })) : Promise.resolve([]),
+  ]);
+  const pin = pins.find((x) => x.person_id === p.id);
+  const above = roles.filter((r) => r.role !== 'staff');
+  const rate = rates[0];
+  const grantable = isOwner() ? ['manager', 'gm', 'area_manager', 'group_hr', 'owner'] : ['manager', 'gm'];
+  view.className = 'narrowpage';
+  view.innerHTML = `<p class="eyebrow"><a href="#/people?r=${rid}">People and access</a></p>
+    <h1>${isNew ? 'Add a person' : esc(p.full_name)}</h1>
+    <form id="f-p" class="card">
+      <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
+      <p class="muted" style="font-size:13px;margin:4px 0 0">Staff type this name to sign in, so write it as they will.</p>
+      <div class="two"><div><label for="pd">Department</label><select id="pd"><option value="">None</option>${depts.map((d) => `<option value="${d.id}" ${d.id === p.department_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
+        <div><label for="pt">Contract</label><select id="pt"><option value="employee">Employee</option><option value="casual" ${p.employment_type === 'casual' ? 'selected' : ''}>Casual</option></select></div></div>
+      <div class="two"><div><label for="pe">Email</label><input id="pe" type="email" value="${esc(p.email || '')}"></div>
+        <div><label for="pp">Phone</label><input id="pp" type="tel" value="${esc(p.phone || '')}"></div></div>
+      <div class="two"><div><label for="ps">Start date</label><input id="ps" type="date" value="${p.start_date || ''}"></div>
+        <div><label for="pl">Leave days a year</label><input id="pl" type="number" min="0" step="0.5" placeholder="Legal minimum" value="${p.annual_leave_days ?? ''}"></div></div>
+      <label for="px">Last day (when someone leaves)</label><input id="px" type="date" value="${p.end_date || ''}">
+      <p class="error" id="msg"></p>
+      <div class="row end"><button class="primary" type="submit">${isNew ? 'Add' : 'Save'}</button></div>
+    </form>
+    ${isNew ? '' : `
+    <h2>Sign-in</h2>
+    <div class="card">${above.length ? `<p>Signs in as a manager with <b>${esc(p.email || 'no email yet')}</b>, a strong password and a 2-step code. ${p.email ? '' : '<span class="error">Add an email above first.</span>'}</p>
+      <p class="muted" style="font-size:13px">First time: on the manager sign-in page they enter this email and choose "First time, or forgot your password?".</p>`
+      : `<p>${pin?.locked ? '<span class="pill declined">Locked after 5 wrong PINs</span> Setting a new PIN unlocks it.' : pin?.has_pin ? `PIN set ${new Date(pin.set_at).toLocaleDateString('en-GB')}.` : 'No PIN yet: this person cannot sign in.'}</p>
+      <form id="f-pin" class="row"><input id="newpin" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" placeholder="4 to 6 digits" style="max-width:180px" required>
+        <button type="button" id="gen">Make one up</button><button class="primary" type="submit">${pin?.has_pin ? 'Reset PIN' : 'Set PIN'}</button></form>
+      <p class="muted" style="font-size:13px">Tell the person their PIN face to face. It is stored scrambled, so nobody can look it up later.</p>`}
+      <p class="error" id="pinmsg"></p></div>
+    ${hr ? `<h2>Access</h2><div class="card">
+      <p class="muted" style="margin-top:0">Everyone is staff. A role above staff opens manager pages for this restaurant (or all, for group roles).</p>
+      ${grantable.map((r) => { const has = roles.find((x) => x.role === r);
+        return `<label class="check"><input type="checkbox" data-role="${r}" ${has ? 'checked' : ''}> ${ROLE_LABEL[r]}${['area_manager', 'group_hr', 'owner'].includes(r) ? ' <span class="muted">(every restaurant)</span>' : ''}</label>`; }).join('')}
+      ${roles.filter((x) => x.role !== 'staff' && !grantable.includes(x.role)).map((x) => `<p class="muted">${ROLE_LABEL[x.role]}: only the owner can change this.</p>`).join('')}
+      <p class="error" id="rmsg"></p></div>
+    <h2>Pay</h2><div class="card">
+      <p>${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month gross, ' : ''}${rsd(rate.hourly_rate)} RSD an hour, from ${dayLabel(rate.effective_from)}.` : 'No pay rate yet.'}</p>
+      <form id="f-rate"><div class="two"><div><label for="rh">New hourly rate, RSD</label><input id="rh" type="number" min="0" step="1" required></div>
+        <div><label for="rf">From</label><input id="rf" type="date" value="${today()}" required></div></div>
+        <div class="row end" style="margin-top:12px"><button type="submit">Save rate</button></div></form>
+      <p class="error" id="paymsg"></p></div>` : '<p class="muted">Roles and pay are set by the GM or HR.</p>'}`}`;
+
+  $('#f-p').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
+    const row = { full_name: $('#pn').value.trim().replace(/\s+/g, ' '), department_id: $('#pd').value || null, employment_type: $('#pt').value,
+      email: $('#pe').value.trim() || null, phone: $('#pp').value.trim() || null, start_date: $('#ps').value || null,
+      annual_leave_days: $('#pl').value === '' ? null : Number($('#pl').value), end_date: $('#px').value || null };
+    try {
+      if (isNew) {
+        const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id'));
+        if (hr) await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));
+        go(`#/person?id=${made.id}`);
+      } else { await q(sb.from('people').update(row).eq('id', p.id)); go(`#/person?id=${p.id}`); render(); }
+    } catch (err) { $('#msg').textContent = err.message; btn.disabled = false; }
+  };
+  if ($('#gen')) $('#gen').onclick = () => {
+    let v; do { v = String(Math.floor(1000 + Math.random() * 9000)); } while (/^(\d)\1+$/.test(v) || '0123456789'.includes(v) || '9876543210'.includes(v));
+    $('#newpin').value = v;
+  };
+  if ($('#f-pin')) $('#f-pin').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await q(sb.rpc('set_pin', { pid: p.id, pin: $('#newpin').value.trim() })); $('#pinmsg').outerHTML = `<div class="ok">PIN saved: <b>${esc($('#newpin').value)}</b>. Tell ${esc(p.full_name.split(' ')[0])} now; it will not be shown again.</div>`; $('#newpin').value = ''; }
+    catch (err) { $('#pinmsg').textContent = err.message; }
+  };
+  view.querySelectorAll('[data-role]').forEach((cb) => { cb.onchange = async () => {
+    const role = cb.dataset.role, group = ['area_manager', 'group_hr', 'owner'].includes(role);
+    $('#rmsg').textContent = '';
+    if (cb.checked && !p.email) { $('#rmsg').textContent = 'Add an email first: managers sign in with email.'; cb.checked = false; return; }
+    try {
+      if (cb.checked) await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: group ? null : rid }));
+      else await q(sb.from('role_assignments').delete().eq('person_id', p.id).eq('role', role));
+      render();
+    } catch (err) { $('#rmsg').textContent = err.message; cb.checked = !cb.checked; }
+  }; });
+  if ($('#f-rate')) $('#f-rate').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await q(sb.from('pay_rates').upsert({ restaurant_id: rid, person_id: p.id, effective_from: $('#rf').value, hourly_rate: Number($('#rh').value) }, { onConflict: 'person_id,effective_from' })); render(); }
+    catch (err) { $('#paymsg').textContent = err.message; }
+  };
+}
+
 
 // ------------------------------------------------------------------ days off and leave (staff)
 const REQ_LABEL = { day_off: 'Day off', annual_leave: 'Annual leave', swap: 'Shift swap' };
@@ -437,30 +1084,41 @@ async function showRequests(params) {
   }; });
 }
 
+
 // ------------------------------------------------------------------ router
 async function render() {
   try {
+    closeDrawer();
     const { data: { session } } = await sb.auth.getSession();
-    if (!session) { showSignIn(); return; }
+    const { path, params } = route();
+    if (!session) { me = null; signedOutPage(path); return; }
     if (!me) await loadMe();
     if (!me) { showNotOnList(session.user.email); return; }
-    const { path, params } = route();
+    if (hasManagerRole() && !me.strong) {
+      // Managers finish the strong sign-in before anything else.
+      setChrome(true); $('#burger').hidden = true;
+      if (sessionMethods(session).includes('password') || sessionStorage.getItem('pw_set')) await showSecondStep();
+      else showSetPassword(() => render());
+      return;
+    }
     renderNav(path);
     view.className = '';
-    if (path === '/rota') await showRota(params);
-    else if (path === '/schedule') await showSchedule();
-    else if (path === '/leave') await showLeave();
-    else if (path === '/requests') await showRequests(params);
-    else await showHub();
+    const pages = { '/rota': showRota, '/schedule': showSchedule, '/leave': showLeave, '/requests': showRequests,
+      '/cc': showCC, '/close': showClose, '/hours': showHours, '/people': showPeople, '/person': showPerson, '/security': showSecurity };
+    await (pages[path] || showHub)(params);
+    window.scrollTo(0, 0);
   } catch (e) { fail(e); }
 }
 
-async function signOut() { closeDrawer(); await sb.auth.signOut(); me = null; location.hash = ''; render(); }
+async function signOut() { closeDrawer(); await sb.auth.signOut(); me = null; sessionStorage.removeItem('pw_set'); location.hash = ''; render(); }
 $('#signout').onclick = signOut;
 $('#burger').onclick = openDrawer;
 $('#logo-img').onerror = () => { $('#logo-img').style.display = 'none'; const t = $('#logo-text'); t.hidden = false; t.style.cssText = 'display:flex;flex-direction:column;align-items:center'; };
 if ($('#logo-img').complete && !$('#logo-img').naturalWidth) $('#logo-img').onerror();
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDrawer(); if (!sheet.hidden) { sheet.hidden = true; sheet.innerHTML = ''; } } });
-sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_IN' && !me) render(); });
+sb.auth.onAuthStateChange((event) => {
+  if (event === 'SIGNED_IN' && !me) setTimeout(render, 0);
+  if (event === 'SIGNED_OUT') { me = null; setTimeout(render, 0); }
+});
 window.addEventListener('hashchange', render);
 render();

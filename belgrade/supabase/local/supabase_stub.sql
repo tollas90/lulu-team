@@ -25,3 +25,12 @@ $$;
 
 grant usage on schema auth to anon, authenticated, service_role;
 grant execute on function auth.uid() to anon, authenticated, service_role;
+
+-- Supabase's auth.jwt() returns the request's JWT claims. Tests set them with
+--   set local request.jwt.claims = '{"aal": "aal1"}';
+-- When a test sets none, this stub (and only this stub) behaves as a session with the second step done.
+create or replace function auth.jwt() returns jsonb
+language sql stable as $$
+  select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{"aal": "aal2"}')::jsonb
+$$;
+grant execute on function auth.jwt() to anon, authenticated, service_role;

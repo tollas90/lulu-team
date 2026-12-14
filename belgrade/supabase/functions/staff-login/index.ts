@@ -1,0 +1,71 @@
+// Staff sign-in with name + PIN.
+// The database checks the PIN and counts wrong tries (public.pin_login, 5 wrong = 15 minutes locked).
+// On success this function makes a one-time sign-in token for that person, which the page exchanges
+// for a normal session. No email is sent. The service role key never leaves this function.
+// Deploy with JWT verification OFF (the page calls it before anyone is signed in).
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
+const MESSAGES: Record<string, string> = {
+  wrong: 'That name and PIN do not match. Check the spelling of your name as your manager wrote it.',
+  ambiguous: 'Two people have that name here. Ask your manager to tell your records apart.',
+  no_pin: 'You have no PIN yet. Ask your manager to set one.',
+  locked: 'Too many wrong tries. Wait 15 minutes, or ask your manager to reset your PIN.',
+  no_restaurant: 'Pick your restaurant.',
+  use_manager_login: 'Managers sign in with email and password. Use the manager sign-in.',
+};
+
+function cors(req: Request) {
+  const origin = req.headers.get('origin') ?? '';
+  const ok = ALLOWED.includes(origin) || /^https:\/\/[a-z0-9]+\.belgrade-backoffice\.pages\.dev$/.test(origin);
+  return {
+    'Access-Control-Allow-Origin': ok ? origin : ALLOWED[0],
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  };
+}
+
+Deno.serve(async (req) => {
+  const headers = { ...cors(req), 'Content-Type': 'application/json' };
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
+  if (req.method === 'OPTIONS') return new Response('ok', { headers });
+  if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
+  try {
+    const { restaurant, name, pin } = await req.json();
+    if (typeof restaurant !== 'string' || typeof name !== 'string' || typeof pin !== 'string'
+        || name.trim().length < 3 || name.length > 120 || !/^\d{4,6}$/.test(pin)) {
+      return reply({ error: 'Enter your full name and your 4 to 6 digit PIN.' }, 400);
+    }
+    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+      { auth: { persistSession: false, autoRefreshToken: false } });
+
+    const { data: r, error } = await admin.rpc('pin_login', { rcode: restaurant, uname: name, upin: pin });
+    if (error) throw error;
+    if (r.status !== 'ok') {
+      // the same short pause for every failure makes guessing slower
+      await new Promise((ok) => setTimeout(ok, 600));
+      return reply({ error: MESSAGES[r.status] ?? MESSAGES.wrong }, r.status === 'locked' ? 423 : 401);
+    }
+
+    let email: string | null = r.email;
+    if (!r.user_id) {
+      // First PIN sign-in: give the person a sign-in account. Its address is never written to.
+      email = `staff-${r.person_id}@pin.lafayette.rs`;
+      const { data: u, error: ue } = await admin.auth.admin.createUser({
+        email, email_confirm: true, user_metadata: { full_name: r.full_name, pin_login: true },
+      });
+      if (ue) throw ue;
+      const { error: le } = await admin.from('people').update({ user_id: u.user!.id }).eq('id', r.person_id).is('user_id', null);
+      if (le) throw le;
+    }
+    if (!email) throw new Error('Person has a sign-in without an email');
+
+    const { data: link, error: ge } = await admin.auth.admin.generateLink({ type: 'magiclink', email });
+    if (ge) throw ge;
+    return reply({ token_hash: link.properties.hashed_token });
+  } catch (e) {
+    console.error('staff-login failed', e);
+    return reply({ error: 'Sign-in is not working right now. Try again, or ask your manager.' }, 500);
+  }
+});
