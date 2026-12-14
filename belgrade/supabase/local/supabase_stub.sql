@@ -1,0 +1,27 @@
+-- LOCAL TESTING ONLY. Never run this on the real Supabase project.
+-- Recreates the small part of Supabase the migrations rely on, so they can be
+-- tested on a plain Postgres: the auth schema, auth.uid(), and the two API roles.
+
+create extension if not exists pgcrypto;
+
+do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+  if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+  if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if;
+end $$;
+
+create schema if not exists auth;
+create table if not exists auth.users (
+  id uuid primary key default gen_random_uuid(),
+  email text unique
+);
+
+-- Supabase reads the signed-in user from the request's JWT. Tests set it with
+--   set local request.jwt.claim.sub = '<user id>';
+create or replace function auth.uid() returns uuid
+language sql stable as $$
+  select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+$$;
+
+grant usage on schema auth to anon, authenticated, service_role;
+grant execute on function auth.uid() to anon, authenticated, service_role;

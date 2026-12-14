@@ -1,0 +1,234 @@
+-- Tests for the access rules and labour rules. Run on a LOCAL database only:
+--   tests/run_local.sh
+-- Every check raises an error when it fails, so the script stops at the first failure.
+\set ON_ERROR_STOP on
+\set QUIET on
+
+-- ---------------------------------------------------------------- test data (as the database owner)
+insert into public.restaurants (code, name) values ('OTHER', 'Other restaurant');
+
+insert into auth.users (id, email) values
+ ('00000000-0000-0000-0000-00000000000a', 'owner@test'),
+ ('00000000-0000-0000-0000-00000000000b', 'manager@test'),
+ ('00000000-0000-0000-0000-00000000000c', 'gm@test'),
+ ('00000000-0000-0000-0000-00000000000d', 'staff1@test'),
+ ('00000000-0000-0000-0000-00000000000e', 'staff2@test'),
+ ('00000000-0000-0000-0000-00000000000f', 'othermgr@test'),
+ ('00000000-0000-0000-0000-000000000010', 'grouphr@test');
+
+insert into public.people (id, user_id, restaurant_id, full_name)
+select p.id::uuid, p.uid::uuid, r.id, p.name
+from (values
+  ('10000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000a', 'BOTTEGA-GAL', 'Owner'),
+  ('10000000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-00000000000b', 'BOTTEGA-GAL', 'Manager'),
+  ('10000000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-00000000000c', 'BOTTEGA-GAL', 'GM'),
+  ('10000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-00000000000d', 'BOTTEGA-GAL', 'Staff One'),
+  ('10000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-00000000000e', 'BOTTEGA-GAL', 'Staff Two'),
+  ('10000000-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-00000000000f', 'OTHER',       'Other Manager'),
+  ('10000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000010', 'BOTTEGA-GAL', 'Group HR')
+) p(id, uid, code, name) join public.restaurants r on r.code = p.code;
+
+insert into public.role_assignments (person_id, role, restaurant_id)
+select p::uuid, role::public.app_role, (select id from public.restaurants where code = c)
+from (values
+  ('10000000-0000-0000-0000-00000000000a', 'owner',    null),
+  ('10000000-0000-0000-0000-00000000000b', 'manager',  'BOTTEGA-GAL'),
+  ('10000000-0000-0000-0000-00000000000c', 'gm',       'BOTTEGA-GAL'),
+  ('10000000-0000-0000-0000-00000000000d', 'staff',    'BOTTEGA-GAL'),
+  ('10000000-0000-0000-0000-00000000000e', 'staff',    'BOTTEGA-GAL'),
+  ('10000000-0000-0000-0000-00000000000f', 'manager',  'OTHER'),
+  ('10000000-0000-0000-0000-000000000010', 'group_hr', null)
+) x(p, role, c);
+
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate)
+select id, '10000000-0000-0000-0000-00000000000d', '2026-01-01', 600 from public.restaurants where code = 'BOTTEGA-GAL';
+
+create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
+begin
+  if ok is distinct from true then raise exception 'FAILED: %', what; end if;
+  raise notice 'ok  %', what;
+end $$;
+
+-- Run a statement and report whether the database refused it.
+create or replace function pg_temp.refused(stmt text) returns boolean language plpgsql as $$
+begin
+  execute stmt;
+  return false;
+exception when others then
+  return true;
+end $$;
+
+\set QUIET off
+set client_min_messages = notice;
+
+-- ---------------------------------------------------------------- calculations
+select pg_temp.check(app.night_minutes('2027-03-01 18:00', '2027-03-02 02:00') = 240, 'night minutes 18:00-02:00 = 240');
+select pg_temp.check(app.night_minutes('2027-03-01 09:00', '2027-03-01 17:00') = 0,   'no night minutes in a day shift');
+select pg_temp.check(app.night_minutes('2027-03-01 04:00', '2027-03-01 08:00') = 120, 'night minutes 04:00-08:00 = 120');
+
+-- ---------------------------------------------------------------- signed out
+set role anon;
+select pg_temp.check(pg_temp.refused('select * from public.people'), 'signed out: cannot read people');
+reset role;
+
+-- ---------------------------------------------------------------- staff
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.restaurants) = 1, 'staff sees only their own restaurant');
+select pg_temp.check((select count(*) from public.pay_rates) = 0, 'staff sees no pay rates, not even their own');
+select pg_temp.check(pg_temp.refused($$update public.group_settings set rules_on = false$$)
+                     or (select rules_on from public.group_settings), 'staff cannot switch the rules off');
+reset role;
+
+-- ---------------------------------------------------------------- other restaurant's manager
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);
+select pg_temp.check((select count(*) from public.people where full_name = 'Staff One') = 0,
+                     'another restaurant''s manager cannot see Bottega staff');
+select pg_temp.check(pg_temp.refused($$insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at)
+  select r.id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 09:00', '2027-03-01 17:00'
+  from public.restaurants r where r.code = 'BOTTEGA-GAL'$$) or
+  (select count(*) from public.shifts) = 0, 'another restaurant''s manager cannot write Bottega shifts');
+reset role;
+
+-- ---------------------------------------------------------------- rota: draft, publish, lock
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+insert into public.rota_weeks (restaurant_id, week_start)
+  select id, '2027-03-01' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 09:00', '2027-03-01 23:00', 30
+  from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select count(*) from public.shifts) = 1, 'manager writes a shift');
+select pg_temp.check((select count(*) from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01')
+                      where warning like '%on one day%') = 1, 'rules on: 13.5 h day is warned');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.shifts) = 0, 'staff cannot see a draft week');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+update public.rota_weeks set status = 'published', published_at = now(), published_by = app.me();
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.shifts) = 1, 'staff sees the published week');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+update public.rota_weeks set status = 'locked';
+update public.shifts set end_at = '2027-03-01 17:00';
+select pg_temp.check((select end_at from public.shifts) = '2027-03-01 23:00', 'a locked week cannot be changed');
+reset role;
+
+-- rules switch off: no warnings
+update public.group_settings set rules_on = false;
+select pg_temp.check((select count(*) from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01')) = 0,
+                     'rules off: no warnings');
+update public.group_settings set rules_on = true;
+
+-- ---------------------------------------------------------------- requests
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date)
+  select '20000000-0000-0000-0000-000000000001', id, app.me(), 'annual_leave', '2027-06-07', '2027-06-11'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(pg_temp.refused($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
+  select id, '10000000-0000-0000-0000-00000000000e', 'day_off', '2027-06-07', '2027-06-07'
+  from public.restaurants where code = 'BOTTEGA-GAL'$$), 'staff cannot file a request for someone else');
+update public.requests set status = 'approved', decided_by = app.me() where id = '20000000-0000-0000-0000-000000000001';
+select pg_temp.check((select status from public.requests where id = '20000000-0000-0000-0000-000000000001') = 'pending',
+                     'staff cannot approve their own request');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused($$update public.requests set status = 'declined', decided_by = app.me()
+  where id = '20000000-0000-0000-0000-000000000001'$$), 'a decline needs a reason');
+update public.requests set status = 'approved', decided_by = app.me(), decided_at = now()
+  where id = '20000000-0000-0000-0000-000000000001';
+select pg_temp.check((select status from public.requests where id = '20000000-0000-0000-0000-000000000001') = 'approved',
+                     'manager approves a staff request');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date)
+  select '20000000-0000-0000-0000-000000000002', id, app.me(), 'day_off', '2027-06-14', '2027-06-14'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+update public.requests set status = 'approved', decided_by = app.me() where id = '20000000-0000-0000-0000-000000000002';
+select pg_temp.check((select status from public.requests where id = '20000000-0000-0000-0000-000000000002') = 'pending',
+                     'manager cannot approve their own request');
+reset role;
+
+select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2027) = 15,
+                     'leave left: 20 days minus 5 approved = 15');
+
+-- ---------------------------------------------------------------- pay changes: two people
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check((select count(*) from public.pay_rates) = 0, 'manager sees no pay rates');
+insert into public.pay_changes (id, restaurant_id, person_id, kind, amount, effective_date, requested_by)
+  select '30000000-0000-0000-0000-000000000001', id, '10000000-0000-0000-0000-00000000000d', 'advance', 10000, '2027-03-15', app.me()
+  from public.restaurants where code = 'BOTTEGA-GAL';
+update public.pay_changes set status = 'approved', decided_by = app.me();
+select pg_temp.check((select status from public.pay_changes) = 'pending', 'manager cannot approve a pay change');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select count(*) from public.pay_rates) = 1, 'GM sees pay rates');
+update public.pay_changes set status = 'approved', decided_by = app.me(), decided_at = now();
+select pg_temp.check((select status from public.pay_changes) = 'approved', 'GM approves a pay change asked for by someone else');
+reset role;
+
+-- ---------------------------------------------------------------- Close the day
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, closed_by)
+  select id, '2027-03-01', 250000, 80, 40000, 39500, app.me() from public.restaurants where code = 'BOTTEGA-GAL'$$),
+  'a cash difference needs a reason and a witness');
+select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, diff_reason, witness_id, closed_by)
+  select id, '2027-03-01', 250000, 80, 40000, 39500, 'short change', app.me(), app.me() from public.restaurants where code = 'BOTTEGA-GAL'$$),
+  'the witness cannot be the person closing');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by)
+  select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me()
+  from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, confirmed_at)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30', 30, app.me(), now()
+  from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select night_hours from public.hours_detail) = 2.5, 'hours: 2.5 night hours from 22:00 to 00:30');
+reset role;
+
+-- ---------------------------------------------------------------- mother board
+select pg_temp.check(app.build_daily_summary('2027-03-01') = 2, 'nightly summary built for both restaurants');
+select pg_temp.check((select labour_cost from public.daily_summary s join public.restaurants r on r.id = s.restaurant_id
+                      where r.code = 'BOTTEGA-GAL') = 4800, 'labour cost = 8 h x 600 RSD');
+select pg_temp.check((select closed from public.daily_summary s join public.restaurants r on r.id = s.restaurant_id
+                      where r.code = 'OTHER') = false, 'missing Close the day is flagged');
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.daily_summary) = 0, 'staff cannot see the mother board');
+select pg_temp.check(pg_temp.refused($$select app.build_daily_summary('2027-03-01')$$), 'staff cannot run the nightly job');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select count(*) from public.daily_summary) = 1, 'GM sees only their restaurant on the mother board');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check((select count(*) from public.daily_summary) = 2, 'owner sees every restaurant on the mother board');
+select pg_temp.check((select count(*) from public.audit_log where table_name = 'pay_changes') >= 2, 'pay changes are in the audit log');
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check((select count(*) from public.pay_rates) = 1, 'group HR sees pay rates');
+select pg_temp.check((select count(*) from public.daily_summary) = 2, 'group HR sees every restaurant');
+reset role;
+
+\echo ALL TESTS PASSED
