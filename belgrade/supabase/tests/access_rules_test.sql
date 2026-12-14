@@ -200,9 +200,16 @@ select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaura
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by)
   select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me()
   from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(pg_temp.refused($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30'
+  from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a manager cannot add hours in a locked week');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, confirmed_at)
-  select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30', 30, app.me(), now()
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30', 30,
+         '10000000-0000-0000-0000-00000000000a', now()
   from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select confirmed_by from public.hours) = '10000000-0000-0000-0000-00000000000c',
+                     'hours are confirmed by whoever confirms, not whoever is typed in');
 select pg_temp.check((select night_hours from public.hours_detail) = 2.5, 'hours: 2.5 night hours from 22:00 to 00:30');
 reset role;
 
@@ -312,6 +319,87 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c
 select pg_temp.check((select labour_pct from public.report('2027-03-01', '2027-03-01')) = 1.9, 'GM report shows labour % (4800 / 250000)');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check((select count(*) from public.report('2027-03-01', '2027-03-01')) = 0, 'staff get no report');
+reset role;
+
+-- ---------------------------------------------------------------- board review fixes
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(pg_temp.refused($$update public.people set user_id = '00000000-0000-0000-0000-00000000000b' where id = '10000000-0000-0000-0000-00000000000a'$$),
+                     'nobody changes a sign-in link through the API');
+select pg_temp.check(pg_temp.refused($$update public.people set email = 'evil@test' where id = '10000000-0000-0000-0000-00000000000a'$$),
+                     'a manager cannot change the owner''s email');
+select pg_temp.check(pg_temp.refused($$update public.people set full_name = 'X' where id = '10000000-0000-0000-0000-00000000000c'$$),
+                     'a manager cannot edit the GM''s record');
+select pg_temp.check(pg_temp.refused($$update public.people set email = 'x@test' where id = '10000000-0000-0000-0000-00000000000e'$$),
+                     'a manager cannot change a staff email (HR only)');
+update public.people set phone = '061 000' where id = '10000000-0000-0000-0000-00000000000e';
+reset role;
+select pg_temp.check((select user_id from public.people where id = '10000000-0000-0000-0000-00000000000a') = '00000000-0000-0000-0000-00000000000a'
+                     and (select phone from public.people where id = '10000000-0000-0000-0000-00000000000e') = '061 000',
+                     'owner keeps their sign-in; managers still edit staff details');
+
+-- linking waits for a confirmed email
+select set_config('request.jwt.claim.sub', '', false);
+insert into public.people (restaurant_id, full_name, email)
+  select id, 'Late Starter', 'late@test' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into auth.users (id, email, email_confirmed_at) values ('00000000-0000-0000-0000-000000000013', 'late@test', null);
+select pg_temp.check((select user_id from public.people where full_name = 'Late Starter') is null, 'an unconfirmed email is not linked');
+update auth.users set email_confirmed_at = now() where id = '00000000-0000-0000-0000-000000000013';
+select pg_temp.check((select user_id from public.people where full_name = 'Late Starter') = '00000000-0000-0000-0000-000000000013',
+                     'linked once the email is confirmed');
+
+-- roles
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id)
+  select '10000000-0000-0000-0000-00000000000e', 'gm', id from public.restaurants where code = 'BOTTEGA-GAL'$$),
+                     'a GM cannot make another GM');
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id)
+  select '10000000-0000-0000-0000-00000000000f', 'manager', id from public.restaurants where code = 'BOTTEGA-GAL'$$),
+                     'a GM cannot give roles to another restaurant''s people');
+select pg_temp.check(pg_temp.refused($$insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate)
+  select id, '10000000-0000-0000-0000-00000000000f', '2027-01-01', 9999 from public.restaurants where code = 'BOTTEGA-GAL'$$),
+                     'pay rates only for people of the restaurant');
+-- the GM cannot approve a bonus for themselves
+reset role;
+insert into public.pay_changes (id, restaurant_id, person_id, kind, amount, effective_date, requested_by)
+  select '30000000-0000-0000-0000-000000000009', id, '10000000-0000-0000-0000-00000000000c', 'bonus', 5000, '2027-03-15',
+         '10000000-0000-0000-0000-00000000000b' from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated;
+update public.pay_changes set status = 'approved', decided_by = app.me() where id = '30000000-0000-0000-0000-000000000009';
+select pg_temp.check((select status from public.pay_changes where id = '30000000-0000-0000-0000-000000000009') = 'pending',
+                     'nobody approves their own bonus');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check(pg_temp.refused($$update public.pay_changes set status = 'approved', decided_by = app.me(), amount = 500000
+  where id = '30000000-0000-0000-0000-000000000009'$$), 'the amount cannot change while approving');
+update public.pay_changes set status = 'approved', decided_by = app.me() where id = '30000000-0000-0000-0000-000000000009';
+update public.pay_changes set status = 'rejected' where id = '30000000-0000-0000-0000-000000000009';
+select pg_temp.check((select status from public.pay_changes where id = '30000000-0000-0000-0000-000000000009') = 'approved',
+                     'a decided pay change stays decided');
+
+-- locked weeks stay locked for managers
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused($$update public.rota_weeks set status = 'draft' where status = 'locked'$$)
+                     or (select count(*) from public.rota_weeks where status = 'locked') > 0, 'a manager cannot unlock a week');
+select pg_temp.check((select count(*) from public.rota_weeks where status = 'locked') > 0, 'the week is still locked');
+
+-- who closed the day never changes
+select pg_temp.check(pg_temp.refused($$update public.daily_closes set closed_by = '10000000-0000-0000-0000-00000000000d'$$),
+                     'who closed the day cannot be changed');
+reset role;
+
+-- a PIN lock that ran out starts a fresh count
+update public.staff_pins set locked_until = now() - interval '1 minute' where person_id = '10000000-0000-0000-0000-00000000000d';
+set role service_role;
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') ->> 'status') = 'wrong', 'after a lock runs out, one wrong PIN does not lock again');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '4821') ->> 'status') = 'ok', 'and the right PIN works');
+reset role;
+
+-- leavers lose access after their last day
+update public.people set end_date = current_date - 1 where id = '10000000-0000-0000-0000-00000000000e';
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);
+select pg_temp.check((select count(*) from public.restaurants) = 0, 'a leaver sees nothing after their last day');
 reset role;
 
 \echo ALL TESTS PASSED

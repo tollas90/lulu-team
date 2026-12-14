@@ -5,7 +5,14 @@
 // these pages only show what the database returns.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
-const sb = window.__MOCK_SB__ || (await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'))
+// Pinned to an exact version so a new release can never change sign-in without us testing it first.
+let lib = null;
+try { lib = window.__MOCK_SB__ ? null : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm'); }
+catch (e) {
+  document.querySelector('#view').innerHTML = '<div class="narrow" style="margin-top:4vh"><h1>No connection</h1><p class="lead">The page could not load. Check the wifi, then <a href="">try again</a>.</p></div>';
+  throw e;
+}
+const sb = window.__MOCK_SB__ || lib
   .createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, detectSessionInUrl: true, experimental: { passkey: true } } });
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -87,8 +94,8 @@ async function showStaffLogin() {
   const saved = localStorage.getItem('restaurant');
   sel.innerHTML = list.map((r) => `<option value="${esc(r.code)}" ${r.code === saved ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
   if (list.length === 1) $('#rwrap').hidden = true;
-  $('#uname').value = localStorage.getItem('staff_name') || '';
-  ($('#uname').value ? $('#upin') : $('#uname')).focus();
+  localStorage.removeItem('staff_name');
+  $('#uname').focus();
   $('#f-pin').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
@@ -100,7 +107,7 @@ async function showStaffLogin() {
       if (msg || !data?.token_hash) throw new Error(msg || 'Sign-in failed. Try again.');
       const v = await sb.auth.verifyOtp({ token_hash: data.token_hash, type: 'email' });
       if (v.error) throw v.error;
-      localStorage.setItem('restaurant', sel.value); localStorage.setItem('staff_name', body.name);
+      localStorage.setItem('restaurant', sel.value);
       me = null; go('#/');
     } catch (err) { $('#msg').textContent = err.message; $('#upin').value = ''; btn.disabled = false; }
   };
@@ -211,17 +218,25 @@ async function showSecondStep() {
     $('#f-code').onsubmit = (e) => verifyCode(e, verified[0].id);
     return;
   }
-  // No authenticator yet: set one up now. Old unfinished set-ups are cleared first.
-  for (const f of (data.all || []).filter((x) => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: f.id });
-  const en = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Bottega team ' + new Date().toISOString().slice(0, 10) });
-  if (en.error) throw en.error;
+  // No authenticator yet: set one up now. A set-up started earlier in this session is shown again (same code),
+  // so leaving the page to install the app does not make the scanned code useless. Other unfinished set-ups are cleared.
+  let en = null;
+  try { const kept = JSON.parse(sessionStorage.getItem('totp_setup') || 'null');
+        if (kept && (data.all || []).some((x) => x.id === kept.id && x.status !== 'verified')) en = { data: kept }; } catch { /* ignore */ }
+  if (!en) {
+    for (const f of (data.all || []).filter((x) => x.status !== 'verified')) await sb.auth.mfa.unenroll({ factorId: f.id });
+    en = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Bottega team ' + new Date().toISOString().slice(0, 16) });
+    if (en.error) throw en.error;
+    sessionStorage.setItem('totp_setup', JSON.stringify({ id: en.data.id, totp: { qr_code: en.data.totp.qr_code, secret: en.data.totp.secret, uri: en.data.totp.uri } }));
+  }
   view.innerHTML = `<div class="narrow"><p class="eyebrow">Manager · ${sessionStorage.getItem('pw_set') ? 'step 2 of 2' : '2-step'}</p>
     <h1>Turn on 2-step sign-in</h1>
     <p class="lead">Managers see pay, hours and the takings, so every sign-in needs a code from your phone as well as your password.</p>
     <ol class="steps"><li>Install an authenticator app (Google Authenticator, Microsoft Authenticator or 1Password).</li>
       <li>In the app, add an account and scan this code.</li>
       <li>Type the 6-digit code the app shows.</li></ol>
-    <div class="qr"><img alt="Code to scan with your authenticator app" src="${en.data.totp.qr_code}"></div>
+    <div class="qr"><img alt="Code to scan with your authenticator app" src="${esc(en.data.totp.qr_code)}"></div>
+    ${en.data.totp.uri ? `<p><a class="button" href="${esc(en.data.totp.uri)}">On this phone? Open in authenticator app</a></p>` : ''}
     <p class="muted" style="font-size:13px">Can't scan? Enter this key in the app: <code>${esc(en.data.totp.secret)}</code></p>
     <form id="f-code"><label for="code">Code from the app</label>
       <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
@@ -237,7 +252,7 @@ async function verifyCode(e, factorId) {
   const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
   const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: $('#code').value.trim() });
   if (error) { $('#msg').textContent = 'That code did not work. Check the time on your phone and try the next code.'; btn.disabled = false; return; }
-  sessionStorage.removeItem('pw_set');
+  sessionStorage.removeItem('pw_set'); sessionStorage.removeItem('totp_setup');
   me = null; go('#/');
 }
 
@@ -482,7 +497,13 @@ function editCell({ rid, pid, day, dept, name, existing, after }) {
   const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
   $('#cancel', sheet).onclick = close;
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
-  const run = async (fn) => { try { await fn(); close(); after(); } catch (e) { $('#emsg', sheet).textContent = e.message; } };
+  let busy = false;
+  const run = async (fn) => {
+    if (busy) return; busy = true;
+    sheet.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try { await fn(); close(); after(); }
+    catch (e) { $('#emsg', sheet).textContent = e.message; sheet.querySelectorAll('button').forEach((b) => { b.disabled = false; }); busy = false; }
+  };
   if (existing) $('#clear', sheet).onclick = () => run(() => q(sb.from('shifts').delete().eq('id', existing.id)));
   $('#save', sheet).onclick = () => run(async () => {
     const row = { restaurant_id: rid, person_id: pid, department_id: dept, work_date: day, kind, start_at: null, end_at: null, break_min: 0 };
@@ -551,8 +572,10 @@ function periodRange(p) {
     const from = first > y ? addDays(first, -1).slice(0, 8) + '01' : first;
     const to = first > y ? y : y;
     const prevFrom = ymd(new Date(parseYmd(from).getFullYear(), parseYmd(from).getMonth() - 1, 1));
-    const days = (parseYmd(to) - parseYmd(from)) / 864e5;
-    return [from, to, prevFrom, addDays(prevFrom, days), 'Month to date', 'same days last month'];
+    const days = Math.round((parseYmd(to) - parseYmd(from)) / 864e5);
+    const prevEnd = addDays(from, -1);
+    const pTo = addDays(prevFrom, days) > prevEnd ? prevEnd : addDays(prevFrom, days);
+    return [from, to, prevFrom, pTo, first > y ? 'Last month' : 'Month to date', 'same days last month'];
   }
   const n = p === '30' ? 30 : 7;
   return [addDays(y, -(n - 1)), y, addDays(y, -(2 * n - 1)), addDays(y, -n), `Last ${n} days`, `the ${n} days before`];
@@ -561,8 +584,8 @@ function periodRange(p) {
 async function showCC(params) {
   const mine = managedRestaurants();
   if (!mine.length) { go('#/'); return; }
-  const p = params.get('p') || '7';
-  const rsel = params.get('r') || 'all';
+  const p = ['y', '7', '30', 'mtd'].includes(params.get('p')) ? params.get('p') : '7';
+  const rsel = mine.some((r) => r.id === params.get('r')) ? params.get('r') : 'all';
   const [from, to, pFrom, pTo, label, vsLabel] = periodRange(p);
   const [allNow, allPrev, pending] = await Promise.all([
     q(sb.rpc('report', { d_from: from, d_to: to })),
@@ -625,7 +648,7 @@ async function showCC(params) {
     ${mine.length > 1 || true ? `<h2>Restaurants</h2>
     <div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">Net sales</th><th class="n">vs before</th><th class="n">Covers</th>
       <th class="n">Avg spend</th>${seesPay ? '<th class="n">Labour</th>' : ''}<th class="n">Sales / hour</th><th class="n">Not closed</th><th class="n">Cash diff</th></tr></thead>
-      <tbody>${boardRows.map(({ r, a, d }) => `<tr><td><a href="#/cc?p=${p}&r=${r.id}">${esc(r.name)}</a></td><td class="n">${rsd(a.sales)}</td>
+      <tbody>${boardRows.map(({ r, a, d }) => `<tr><td><a href="#/cc?p=${esc(p)}&r=${esc(r.id)}">${esc(r.name)}</a></td><td class="n">${rsd(a.sales)}</td>
         <td class="n ${d == null ? '' : d >= 0 ? 'good' : 'bad'}">${d == null ? '–' : (d >= 0 ? '+' : '') + d.toFixed(1) + '%'}</td><td class="n">${rsd(a.covers)}</td>
         <td class="n">${rsd(a.avg)}</td>${seesPay ? `<td class="n ${a.labourPct > LABOUR_TARGET ? 'bad' : ''}">${pct(a.labourPct)}</td>` : ''}
         <td class="n">${rsd(a.splh)}</td><td class="n ${a.missing ? 'bad' : ''}">${a.missing || ''}</td><td class="n ${a.cash ? 'bad' : ''}">${a.cash ? rsd(a.cash) : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
@@ -668,7 +691,7 @@ function insights(now, prev, t, tp, mine, pending, seesPay) {
   const avgs = Object.entries(wk).map(([k, v]) => [Number(k), v.reduce((a, b) => a + b, 0) / v.length]).sort((a, b) => b[1] - a[1]);
   if (avgs.length >= 5) {
     const dn = (k) => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][k];
-    out.push({ level: 'info', tag: 'Pattern', text: `Busiest day ${dn(avgs[0][0])} (${rsd(avgs[0][1])} RSD on average), quietest ${dn(avgs.at(-1)[0])} (${rsd(avgs.at(-1)[1])}).` });
+    out.push({ level: 'info', tag: 'Pattern', text: `Busiest day ${dn(avgs[0][0])} (${rsd(avgs[0][1])} RSD on average), quietest ${dn(avgs[avgs.length - 1][0])} (${rsd(avgs[avgs.length - 1][1])}).` });
   }
   if (pending.length) out.push({ level: 'info', tag: 'Team', text: `${pending.length} day-off and leave request${pending.length > 1 ? 's' : ''} waiting. <a href="#/requests">Open requests</a>` });
   const order = { bad: 0, warn: 1, good: 2, info: 3 };
@@ -822,8 +845,10 @@ async function showHours(params) {
   if ($('#confirm')) $('#confirm').onclick = async (e) => {
     e.target.disabled = true; $('#msg').textContent = '';
     try {
+      let skippedOwn = false;
       for (const tr of view.querySelectorAll('tr[data-id]')) {
         const s = tr.querySelector('.hs').value, en = tr.querySelector('.he').value;
+        if (rows.find((h) => h.id === tr.dataset.id)?.person_id === me.person_id) { skippedOwn = true; continue; }
         if (!s || !en) throw new Error(`Enter a start and end for ${tr.cells[0].textContent}`);
         const orig = rows.find((h) => h.id === tr.dataset.id);
         const start_at = `${day}T${s}:00`, end_at = `${en <= s ? addDays(day, 1) : day}T${en}:00`;
@@ -831,8 +856,9 @@ async function showHours(params) {
         await q(sb.from('hours').update({ start_at, end_at, break_min: Math.max(0, Number(tr.querySelector('.hb').value) || 0),
           source: changed ? 'changed' : orig.source, confirmed_by: me.person_id, confirmed_at: new Date().toISOString() }).eq('id', orig.id));
       }
+      if (skippedOwn) sessionStorage.setItem('flash', 'Saved. Your own hours wait for another manager to confirm.');
       nav(day);
-    } catch (err) { $('#msg').textContent = err.message; e.target.disabled = false; }
+    } catch (err) { $('#msg').textContent = err.message; e.target.disabled = false; nav(day); }
   };
 }
 
@@ -968,7 +994,11 @@ async function showPerson(params) {
     if (cb.checked && !p.email) { $('#rmsg').textContent = 'Add an email first: managers sign in with email.'; cb.checked = false; return; }
     try {
       if (cb.checked) await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: group ? null : rid }));
-      else await q(sb.from('role_assignments').delete().eq('person_id', p.id).eq('role', role));
+      else {
+        let del = sb.from('role_assignments').delete().eq('person_id', p.id).eq('role', role);
+        del = group ? del.is('restaurant_id', null) : del.eq('restaurant_id', rid);
+        await q(del);
+      }
       render();
     } catch (err) { $('#rmsg').textContent = err.message; cb.checked = !cb.checked; }
   }; });
@@ -1086,7 +1116,15 @@ async function showRequests(params) {
 
 
 // ------------------------------------------------------------------ router
-async function render() {
+let rendering = null, renderAgain = false;
+function render() {
+  if (rendering) { renderAgain = true; return rendering; }
+  rendering = (async () => { do { renderAgain = false; await renderOnce(); } while (renderAgain); })()
+    .finally(() => { rendering = null; });
+  return rendering;
+}
+
+async function renderOnce() {
   try {
     closeDrawer();
     const { data: { session } } = await sb.auth.getSession();
@@ -1106,11 +1144,27 @@ async function render() {
     const pages = { '/rota': showRota, '/schedule': showSchedule, '/leave': showLeave, '/requests': showRequests,
       '/cc': showCC, '/close': showClose, '/hours': showHours, '/people': showPeople, '/person': showPerson, '/security': showSecurity };
     await (pages[path] || showHub)(params);
+    const flash = sessionStorage.getItem('flash');
+    if (flash) { sessionStorage.removeItem('flash'); view.insertAdjacentHTML('afterbegin', `<div class="ok" role="status">${esc(flash)}</div>`); }
     window.scrollTo(0, 0);
   } catch (e) { fail(e); }
 }
 
-async function signOut() { closeDrawer(); await sb.auth.signOut(); me = null; sessionStorage.removeItem('pw_set'); location.hash = ''; render(); }
+async function signOut() {
+  closeDrawer();
+  try { const { error } = await sb.auth.signOut(); if (error) throw error; }
+  catch { await sb.auth.signOut({ scope: 'local' }); }
+  me = null; sessionStorage.removeItem('pw_set'); sessionStorage.removeItem('totp_setup'); location.hash = ''; render();
+}
+
+// Shared restaurant devices: sign out after a quiet spell.
+let lastActive = Date.now();
+['pointerdown', 'keydown', 'scroll'].forEach((ev) => window.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));
+setInterval(() => {
+  if (!me) return;
+  const limit = (hasManagerRole() ? 30 : 10) * 60e3;
+  if (Date.now() - lastActive > limit) { lastActive = Date.now(); signOut(); }
+}, 30e3);
 $('#signout').onclick = signOut;
 $('#burger').onclick = openDrawer;
 $('#logo-img').onerror = () => { $('#logo-img').style.display = 'none'; const t = $('#logo-text'); t.hidden = false; t.style.cssText = 'display:flex;flex-direction:column;align-items:center'; };

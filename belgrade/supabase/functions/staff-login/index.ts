@@ -8,13 +8,15 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { withSupabase } from 'jsr:@supabase/server@^1';
 
 const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
+// One message for every mismatch, so the page never reveals who works where or who is a manager.
+const NOT_RECOGNISED = 'Name or PIN not recognised. Check your name as your manager wrote it, or ask them to reset your PIN. Managers use the manager sign-in.';
 const MESSAGES: Record<string, string> = {
-  wrong: 'That name and PIN do not match. Check the spelling of your name as your manager wrote it.',
-  ambiguous: 'Two people have that name here. Ask your manager to tell your records apart.',
-  no_pin: 'You have no PIN yet. Ask your manager to set one.',
+  wrong: NOT_RECOGNISED,
+  ambiguous: NOT_RECOGNISED,
+  no_pin: NOT_RECOGNISED,
+  use_manager_login: NOT_RECOGNISED,
   locked: 'Too many wrong tries. Wait 15 minutes, or ask your manager to reset your PIN.',
   no_restaurant: 'Pick your restaurant.',
-  use_manager_login: 'Managers sign in with email and password. Use the manager sign-in.',
 };
 
 function cors(req: Request) {

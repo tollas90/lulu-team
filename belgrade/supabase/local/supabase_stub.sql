@@ -13,7 +13,8 @@ end $$;
 create schema if not exists auth;
 create table if not exists auth.users (
   id uuid primary key default gen_random_uuid(),
-  email text unique
+  email text unique,
+  email_confirmed_at timestamptz default now()
 );
 
 -- Supabase reads the signed-in user from the request's JWT. Tests set it with
