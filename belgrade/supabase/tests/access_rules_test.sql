@@ -236,4 +236,22 @@ select pg_temp.check((select count(*) from public.pay_rates) = 1, 'group HR sees
 select pg_temp.check((select count(*) from public.daily_summary) = 2, 'group HR sees every restaurant');
 reset role;
 
+-- ---------------------------------------------------------------- sign-in linking
+insert into public.people (restaurant_id, full_name, email)
+  select id, 'New Starter', 'New.Starter@Test ' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000011', 'new.starter@test');
+select pg_temp.check((select user_id from public.people where full_name = 'New Starter') = '00000000-0000-0000-0000-000000000011',
+                     'first sign-in is linked to the person by email');
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000012', 'stranger@test');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000012', false);
+select pg_temp.check(public.whoami() is null and (select count(*) from public.restaurants) = 0,
+                     'an unknown email signs in but sees nothing');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check((public.whoami() ->> 'full_name') = 'Manager'
+                     and jsonb_array_length(public.whoami() -> 'restaurants') = 1, 'whoami returns name and restaurants');
+reset role;
+
 \echo ALL TESTS PASSED
