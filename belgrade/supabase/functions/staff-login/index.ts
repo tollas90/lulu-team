@@ -2,8 +2,10 @@
 // The database checks the PIN and counts wrong tries (public.pin_login, 5 wrong = 15 minutes locked).
 // On success this function makes a one-time sign-in token for that person, which the page exchanges
 // for a normal session. No email is sent. The service role key never leaves this function.
-// Deploy with JWT verification OFF (the page calls it before anyone is signed in).
-import { createClient } from 'npm:@supabase/supabase-js@2';
+// The page calls it with the project's publishable key, before anyone is signed in, so deploy it with
+// "Verify JWT" OFF: withSupabase checks the publishable key instead.
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import { withSupabase } from 'jsr:@supabase/server@^1';
 
 const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
 const MESSAGES: Record<string, string> = {
@@ -26,10 +28,9 @@ function cors(req: Request) {
   };
 }
 
-Deno.serve(async (req) => {
+const handler = withSupabase({ auth: 'publishable' }, async (req: Request, ctx: any) => {
   const headers = { ...cors(req), 'Content-Type': 'application/json' };
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
-  if (req.method === 'OPTIONS') return new Response('ok', { headers });
   if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
   try {
     const { restaurant, name, pin } = await req.json();
@@ -37,8 +38,7 @@ Deno.serve(async (req) => {
         || name.trim().length < 3 || name.length > 120 || !/^\d{4,6}$/.test(pin)) {
       return reply({ error: 'Enter your full name and your 4 to 6 digit PIN.' }, 400);
     }
-    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-      { auth: { persistSession: false, autoRefreshToken: false } });
+    const admin = ctx.supabaseAdmin;   // server-side only; bypasses row level security
 
     const { data: r, error } = await admin.rpc('pin_login', { rcode: restaurant, uname: name, upin: pin });
     if (error) throw error;
@@ -69,3 +69,13 @@ Deno.serve(async (req) => {
     return reply({ error: 'Sign-in is not working right now. Try again, or ask your manager.' }, 500);
   }
 });
+
+export default {
+  async fetch(req: Request) {
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: cors(req) });
+    const res = await handler(req);
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(cors(req))) out.headers.set(k, v);
+    return out;
+  },
+};
