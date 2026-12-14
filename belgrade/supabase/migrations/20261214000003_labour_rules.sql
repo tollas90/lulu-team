@@ -154,6 +154,7 @@ end $$;
 revoke execute on function app.build_daily_summary(date) from authenticated, public;
 
 grant select on public.hours_detail, public.hours_weekly to authenticated;
+revoke all on public.hours_detail, public.hours_weekly from anon;
 grant execute on function public.rota_warnings(uuid, date), public.cancel_request(uuid),
                           public.agree_swap(uuid), public.leave_left(uuid, int) to authenticated;
 revoke execute on function public.rota_warnings(uuid, date), public.cancel_request(uuid),
