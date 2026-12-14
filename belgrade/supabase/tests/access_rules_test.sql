@@ -76,6 +76,9 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check((select count(*) from public.restaurants) = 1, 'staff sees only their own restaurant');
 select pg_temp.check((select count(*) from public.pay_rates) = 0, 'staff sees no pay rates, not even their own');
+select pg_temp.check((select count(*) from public.people) = 1, 'staff sees only their own personal record');
+select pg_temp.check((select count(*) from public.colleagues) = 6, 'staff sees colleagues by name only (6 at Bottega)');
+select pg_temp.check(pg_temp.refused($$select email from public.colleagues$$), 'colleague list carries no contact details');
 select pg_temp.check(pg_temp.refused($$update public.group_settings set rules_on = false$$)
                      or (select rules_on from public.group_settings), 'staff cannot switch the rules off');
 reset role;
@@ -83,6 +86,8 @@ reset role;
 -- ---------------------------------------------------------------- other restaurant's manager
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);
+select pg_temp.check((select count(*) from public.colleagues where full_name = 'Staff One') = 0,
+                     'another restaurant''s manager cannot see Bottega names');
 select pg_temp.check((select count(*) from public.people where full_name = 'Staff One') = 0,
                      'another restaurant''s manager cannot see Bottega staff');
 select pg_temp.check(pg_temp.refused($$insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at)
