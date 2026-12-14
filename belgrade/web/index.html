@@ -4,18 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>Back office</title>
+<meta name="theme-color" content="#0b0b0b">
+<title>Bottega · Team</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand" id="brand">Back office</div>
-  <nav id="nav" hidden></nav>
-  <button id="signout" class="link" hidden>Sign out</button>
+  <button class="burger" id="burger" aria-label="Menu" hidden><span></span></button>
+  <a class="logo" href="#/" aria-label="Home">
+    <img id="logo-img" src="https://bottegagalerija.rs/wp-content/uploads/2022/10/bottega-logo.png" alt="Bottega restaurant">
+    <span id="logo-text" hidden><span class="word">BOTTEGA</span><span class="sub">RESTAURANT</span></span>
+  </a>
+  <div class="right"><button id="signout" class="outline-w" hidden>Sign out</button></div>
 </header>
+<div id="drawer" class="drawer" hidden></div>
 <main id="view" aria-live="polite">
   <p class="muted">Loading…</p>
 </main>
+<footer class="foot">Team back office</footer>
 <div id="sheet" class="sheet" hidden></div>
 <script type="module" src="app.js"></script>
 </body>
