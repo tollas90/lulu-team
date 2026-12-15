@@ -260,8 +260,8 @@ a.item:hover { border-color: var(--black); }
 .tabs { display: none; }
 @media (max-width: 640px) {
   .tabs:not([hidden]) { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; background: var(--black);
-    padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid #222; }
-  .tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 2px 8px; color: #9a9a9a;
+    padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid rgba(0,0,0,.2); }
+  .tabs a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 2px 8px; color: rgba(255,255,255,.72);
     text-decoration: none; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
   .tabs a.on { color: #fff; }
   .tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -474,9 +474,9 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .slip .muted { font-size: 12px; }
 @media print { .slips { grid-template-columns: 1fr 1fr; } }
 /* EN / SR switch in the header */
-.lang { display: flex; border: 1px solid rgba(255,255,255,.5); }
-.lang button { background: transparent; color: #fff; border: 0; padding: 6px 9px; font-size: 11px; letter-spacing: .12em; min-height: 0; cursor: pointer; opacity: .65; }
-.lang button.on { background: #fff; color: #0b0b0b; opacity: 1; }
+.lang { display: flex; border: 1px solid var(--hd-fg); }
+.lang button { background: transparent; color: var(--hd-fg); border: 0; padding: 6px 9px; font-size: 11px; letter-spacing: .12em; min-height: 0; cursor: pointer; opacity: .65; }
+.lang button.on { background: var(--hd-fg); color: var(--hd); opacity: 1; }
 @media print { .lang { display: none; } }
 /* language switch inside the side menu too */
 .dlang { display: flex; gap: 8px; margin: 8px 0 4px; }
@@ -486,11 +486,11 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .dates2 label { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 12px; }
 .pos { display: block; font-size: 11px; color: var(--muted, #6b6b6b); letter-spacing: .02em; font-weight: 400; }
 .shift small.pos { display: inline; font-size: 10px; }
-.card.item.me { border-color: #0b0b0b; border-width: 2px; }
+.card.item.me { border-color: var(--black); border-width: 2px; }
 .dbar { display: inline-block; width: 60px; height: 6px; background: #ececec; vertical-align: middle; margin-right: 6px; }
-.dbar i { display: block; height: 100%; background: #0b0b0b; }
+.dbar i { display: block; height: 100%; background: var(--black); }
 @media (max-width: 640px) { .dbar { width: 36px; } }
-.chipbtn { border: 1px solid #0b0b0b; background: #fff; padding: 6px 12px; font: inherit; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; min-height: 0; }
+.chipbtn { border: 1px solid var(--black); background: #fff; padding: 6px 12px; font: inherit; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; min-height: 0; }
 .chipbtn.warn { border-color: #a45a00; color: #a45a00; }
 .warnlist { padding-left: 18px; } .warnlist li { margin: 6px 0; }
 
@@ -538,9 +538,9 @@ details.todofold[open] > summary { margin-bottom: 12px; }
 .legend .sw { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--black); vertical-align: middle; margin-right: 6px; }
 .legend .sw.fc { border-top: 2px dashed #8a8a8a; }
 .chart .ln { fill: none; stroke-width: 2; }
-.chart .ln.act { stroke: #0b0b0b; }
+.chart .ln.act { stroke: var(--black); }
 .chart .ln.fc { stroke: #8a8a8a; stroke-dasharray: 5 4; }
-.chart .pt { fill: #0b0b0b; stroke: #fff; stroke-width: 2; }
+.chart .pt { fill: var(--black); stroke: #fff; stroke-width: 2; }
 .board.heat td, .board.heat th { padding: 8px 6px; min-width: 34px; font-size: 12.5px; }
 @media (max-width: 700px) { .ccsel > div { min-width: 0; width: 100%; } }
 
@@ -564,11 +564,13 @@ input:disabled, select:disabled, textarea:disabled { background: #f3f3f1; color:
    A restaurant brings only its logo and colours (header, accent). */
 body.hd-light .top { border-bottom: 1px solid #e3ded5; }
 .logo img { max-height: 64px; max-width: 220px; object-fit: contain; }
-body.grp { background: var(--oat); }
-body.grp .top { border-bottom: 1px solid #e3ded5; }
+/* Same frame at group and restaurant level: oat page, light cards, hairline under the header.
+   Only the header colour, the logo and the accent (buttons, table heads, charts, tabs) change per restaurant. */
+body { background: var(--oat); }
+body .top { border-bottom: 1px solid #e3ded5; }
 body.grp .logo img { height: 40px; }
-body.grp .card, body.grp .kpis, body.grp .board, body.grp .grid-wrap { background: var(--oat-card); }
-body.grp .foot { background: var(--oat); }
+body .card, body .kpis, body .board, body .grid-wrap { background: var(--oat-card); }
+body .foot { background: var(--oat); }
 /* doors (signed out): no header, the frame fills the screen */
 body.doors { background: var(--oat); }
 body.doors .top, body.doors .foot, body.doors #tabs { display: none; }

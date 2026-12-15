@@ -111,10 +111,22 @@ async function doors() {
   if (!doorList) doorList = await q(sb.rpc('login_restaurants'));
   return doorList;
 }
+function lum(hex) {
+  const c = hex.replace('#', '').match(/../g).map((h) => { const v = parseInt(h, 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function readableOnWhite(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return '#0b0b0b';
+  let c = hex.replace('#', '').match(/../g).map((h) => parseInt(h, 16));
+  for (let i = 0; i < 20 && 1.05 / (lum('#' + c.map((v) => v.toString(16).padStart(2, '0')).join('')) + 0.05) < 4.5; i++) c = c.map((v) => Math.round(v * 0.92));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+}
 function applyTheme(th, name) {
   const t = { ...LAF, ...(th || {}) };
   const st = document.documentElement.style;
-  st.setProperty('--hd', t.header); st.setProperty('--hd-fg', t.text); st.setProperty('--accent', t.accent);
+  // Buttons, table heads, tabs and charts take the restaurant's accent, darkened if needed so white text on it stays readable (4.5:1).
+  const acc = readableOnWhite(t.accent);
+  st.setProperty('--hd', t.header); st.setProperty('--hd-fg', t.text); st.setProperty('--accent', acc); st.setProperty('--black', acc);
   document.body.classList.toggle('hd-light', t.tone === 'light');
   const img = $('#logo-img');
   if (img && img.getAttribute('src') !== t.logo) img.src = t.logo;
@@ -670,7 +682,7 @@ async function showToday() {
   const managed = managedRestaurants();
   const hrOnly = !managed.length && hrRestaurants().length > 0;   // Group HR without a manager role
   const hasShifts = !!me.restaurant_id;
-  const where = me.restaurants.find((r) => r.id === me.restaurant_id)?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
+  const where = currentRestaurant()?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   const [mine, todo, st, glance] = await Promise.all([
