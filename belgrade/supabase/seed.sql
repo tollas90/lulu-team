@@ -42,8 +42,9 @@ insert into public.public_holidays (country, day, name) values
 on conflict do nothing;
 
 -- Pilot restaurant. POS type is not known yet.
-insert into public.restaurants (code, name, pos_type)
-values ('BOTTEGA-GAL', 'Bottega, Galerija', null)
+insert into public.restaurants (code, name, pos_type, slug, location, theme)
+values ('BOTTEGA-GAL', 'Bottega, Galerija', null, 'bottega', 'Galerija · Belgrade',
+        '{"logo":"/logos/bottega.png","header":"#0b0b0b","text":"#ffffff","accent":"#0b0b0b","tone":"dark"}')
 on conflict (code) do nothing;
 
 -- Starting departments; the manager can rename, add and remove them in the app.

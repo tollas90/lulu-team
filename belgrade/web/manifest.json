@@ -1,7 +1,7 @@
 {
-  "name": "Bottega Team",
+  "name": "Lafayette Group Team",
   "short_name": "Team",
-  "description": "Shifts, clock in, days off, rota and end of day for the Bottega team.",
+  "description": "Shifts, clock in, days off, rota and end of day for Lafayette Group restaurant teams.",
   "start_url": "/#/",
   "scope": "/",
   "display": "standalone",

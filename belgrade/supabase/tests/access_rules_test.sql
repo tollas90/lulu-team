@@ -6,6 +6,7 @@
 
 -- ---------------------------------------------------------------- test data (as the database owner)
 insert into public.restaurants (code, name) values ('OTHER', 'Other restaurant');
+update public.restaurants set active = false where code = 'MIYA-GAL';   -- the older tests count two restaurants; Miya is tested at the end
 
 alter table auth.users disable trigger only_known_emails;   -- fixture users are made before their people rows
 insert into auth.users (id, email) values
@@ -966,6 +967,47 @@ update public.staff_pins set must_change = true, set_at = now() - interval '8 da
  where person_id = '10000000-0000-0000-0000-00000000000d';
 set role service_role;
 select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '730518') ->> 'status') = 'expired', 'a PIN someone else set stops working after 7 days');
+reset role;
+
+-- ---------------------------------------------------------------- group doors, designs, CEO
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+update public.restaurants set active = true where code = 'MIYA-GAL';
+insert into public.people (id, restaurant_id, full_name, email)
+  select '10000000-0000-0000-0000-000000000020', id, 'Chief Executive', 'ceo@test'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000020', 'ceo@test');
+update public.people set user_id = '00000000-0000-0000-0000-000000000020' where id = '10000000-0000-0000-0000-000000000020' and user_id is null;
+insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-000000000020', 'ceo', null);
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id)
+  select '10000000-0000-0000-0000-00000000000d', 'ceo', id from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a CEO is a group level, not one restaurant''s');
+-- the doors see names, address names and designs before sign-in
+set role anon;
+select pg_temp.check((select count(*) from public.login_restaurants() where slug in ('bottega', 'miya')) = 2, 'the doors list Bottega and Miya with their address names');
+select pg_temp.check((select theme->>'accent' from public.login_restaurants() where slug = 'miya') = '#68789a', 'Miya brings its own colours');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000020', false);   -- the CEO
+select pg_temp.check(app.has_role((select id from public.restaurants where code = 'MIYA-GAL'), array['owner']::public.app_role[]), 'the CEO sees what the owner sees');
+select pg_temp.check(not app.is_owner(), 'the CEO is not an owner');
+select pg_temp.check(app.is_hr((select id from public.restaurants where code = 'BOTTEGA-GAL')), 'the CEO sees pay and HR records');
+select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-00000000000d', 'owner', null), 'the CEO cannot make an owner');
+select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-00000000000d', 'ceo', null), 'the CEO cannot make another CEO');
+select pg_temp.check(app.can_grant('10000000-0000-0000-0000-00000000000d', 'area_manager', null), 'the CEO can make an area manager');
+select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-000000000020', 'manager', (select id from public.restaurants where code = 'BOTTEGA-GAL')), 'the CEO cannot change their own access');
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"accent":"#000000"}', 'x')$$), 'only an owner changes a design');
+select pg_temp.check(pg_temp.refused($$update public.restaurants set theme = '{}' where code = 'MIYA-GAL'$$) or
+  (select theme->>'accent' from public.restaurants where code = 'MIYA-GAL') = '#68789a', 'the CEO cannot write designs directly');
+select pg_temp.check((public.whoami()->>'is_ceo')::boolean, 'whoami tells the page this is a CEO');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'),
+  '{"logo":"/logos/miya.png","header":"#ffffff","text":"#68789a","accent":"#5a6a8c","tone":"light"}', 'Galerija · Belgrade', 'Test d.o.o.', '123456789');
+select pg_temp.check((select theme->>'accent' from public.restaurants where code = 'MIYA-GAL') = '#5a6a8c', 'an owner can change a design');
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"logo":"https://evil.example/x.png"}', 'x')$$), 'a logo must be a file on this site');
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"accent":"red; background:url(x)"}', 'x')$$), 'colours must be plain hex values');
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"accent":"#000000","script":"x"}', 'x')$$), 'unknown design values are refused');
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{}', 'x', null, '12AB')$$), 'a PIB is 9 digits');
 reset role;
 
 \echo ALL TESTS PASSED
