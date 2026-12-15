@@ -567,10 +567,10 @@ async function managerTodo(managed) {
   }
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || 'Someone';
   const shown = reqs.slice(0, 5);
-  const reqHtml = shown.length ? `<p class="label">Days off and leave waiting (${reqs.length})</p><div class="list">${shown.map((r) => requestCard(r, (multi ? rn(r.restaurant_id) : '') + nameOf(r.person_id),
+  const reqHtml = shown.length ? `<details class="asks reqs"><summary><b>${reqs.length} ${reqs.length === 1 ? 'request' : 'requests'} for days off and leave waiting</b> <span class="muted">${esc([...new Set(reqs.map((r) => nameOf(r.person_id)))].slice(0, 3).join(', '))}${reqs.length > 3 ? '…' : ''}</span></summary><div class="list">${shown.map((r) => requestCard(r, (multi ? rn(r.restaurant_id) : '') + nameOf(r.person_id),
     `<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `)).join('')}</div>
-    <p style="margin:8px 0 0"><a href="#/requests">${reqs.length > shown.length ? `All ${reqs.length} requests` : 'All requests and past decisions'}</a></p>` : '';
-  const html = lines.length || reqHtml ? `<div class="list">${lines.join('')}</div>${reqHtml}`
+    <p style="margin:8px 0 0"><a href="#/requests">${reqs.length > shown.length ? `All ${reqs.length} requests` : 'All requests and past decisions'}</a></p></details>` : '';
+  const html = lines.length || reqHtml ? `<div class="list">${lines.join('')}</div>${reqHtml ? `<div style="margin-top:12px">${reqHtml}</div>` : ''}`
     : '<div class="ok">All done. Nothing is waiting for you.</div><p style="margin:8px 0 0"><a href="#/requests">Past requests and decisions</a></p>';
   return { html };
 }
@@ -691,7 +691,7 @@ async function showRota(params) {
       <span class="spacer"></span>${actions}</div>
     ${warnings.length ? `<details class="asks warnings"><summary><b>${warnings.length} labour rule ${warnings.length === 1 ? 'warning' : 'warnings'}</b> <span class="muted">${esc([...new Set(warnings.map((w) => w.full_name).filter(Boolean))].slice(0, 3).join(', '))}</span></summary><ul>${warnings.map((w) =>
       `<li>${w.full_name ? esc(w.full_name) + ': ' : ''}${w.work_date && w.full_name ? dayLabel(w.work_date) + ', ' : ''}${esc(w.warning)}</li>`).join('')}</ul></details>` : ''}
-    ${pendingAsks.length ? `<details class="asks" open><summary><b>${pendingAsks.length} ${pendingAsks.length === 1 ? 'request' : 'requests'} waiting this week</b></summary>
+    ${pendingAsks.length ? `<details class="asks"><summary><b>${pendingAsks.length} ${pendingAsks.length === 1 ? 'request' : 'requests'} waiting this week</b></summary>
       <div class="list">${pendingAsks.map((a) => requestCard(a, nameOfP(a.person_id))).join('')}</div></details>` : ''}
     ${status === 'none' ? '<p class="muted">Start the week to plan shifts. Staff see it only after you publish.</p>' : ''}
     ${phone ? dayView() : `<div class="grid-wrap"><table class="rota"><thead><tr><th>Name</th>${days.map((d) => `<th>${dayLabel(d)}</th>`).join('')}<th>Week</th></tr></thead>

@@ -350,3 +350,4 @@ details.asks .list { margin-top: 10px; }
 @media (max-width: 640px) { .goto { display: none; } .item.todo .pill { display: none; } }
 details.warnings ul { margin: 10px 0 0; padding-left: 18px; }
 details.warnings summary .muted { font-weight: 300; margin-left: 6px; }
+details.asks summary .muted { font-weight: 300; margin-left: 6px; }
