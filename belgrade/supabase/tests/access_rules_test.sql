@@ -1351,4 +1351,7 @@ select pg_temp.check((select (hours, night_hours) = (4.5, 3.0) from public.hours
 delete from public.hours where id = '20000000-0000-0000-0000-0000000000d1';
 select pg_temp.check(exists (select 1 from pg_proc where proname = 'report' and pronargs = 3), 'report can be asked for one restaurant');
 
+select pg_temp.check((select count(*) = 2 and bool_and(m.days_left is not distinct from public.leave_left(m.person_id))
+                      from public.leave_left_many(array['10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000e']::uuid[]) m),
+                     'leave left for many people matches one at a time');
 \echo ALL TESTS PASSED

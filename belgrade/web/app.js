@@ -906,8 +906,8 @@ async function managerGlance(managed) {
   const t = businessDay(), y = addDays(t, -1), ids = managed.map((r) => r.id), multi = ids.length > 1;
   const nowMs = Date.now(), hour = Number(nowBG().slice(11, 13));
   const [shifts, clocks, notes, last, tonight, plans] = await Promise.all([
-    q(sb.from('shifts').select('restaurant_id, person_id, department_id, start_at, end_at').in('restaurant_id', ids).eq('work_date', t).eq('kind', 'work').order('start_at')),
-    q(sb.from('clock_entries').select('restaurant_id, person_id, in_at, out_at').in('restaurant_id', ids).eq('work_date', t)).catch(() => []),
+    allRows(() => sb.from('shifts').select('restaurant_id, person_id, department_id, start_at, end_at').in('restaurant_id', ids).eq('work_date', t).eq('kind', 'work').order('start_at').order('id')),
+    allRows(() => sb.from('clock_entries').select('restaurant_id, person_id, in_at, out_at').in('restaurant_id', ids).eq('work_date', t).order('id')).catch(() => []),
     q(sb.from('rota_notes').select('restaurant_id, title, detail').in('restaurant_id', ids).eq('day', t).order('created_at')).catch(() => []),
     q(sb.from('daily_closes').select('restaurant_id, ' + HANDOVER.map(([k]) => k).join(', ')).in('restaurant_id', ids).eq('business_date', y)).catch(() => []),
     q(sb.from('daily_closes').select('restaurant_id').in('restaurant_id', ids).eq('business_date', t)).catch(() => []),
@@ -915,7 +915,7 @@ async function managerGlance(managed) {
   ]);
   const pids = [...new Set(shifts.map((x) => x.person_id))];
   const [people, depts] = await Promise.all([
-    pids.length ? q(sb.from('people').select('id, full_name').in('id', pids)) : [],
+    pids.length ? inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [],
     q(sb.from('departments').select('id, name, sort_order').in('restaurant_id', ids).order('sort_order')),
   ]);
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Someone';
@@ -958,14 +958,14 @@ async function managerTodo(managed, hrOnly = false) {
   const none = Promise.resolve([]);
   const [closes, open, weeks, reqs, alerts] = await Promise.all(hrOnly ? [none, none, none, none, q(sb.rpc('hr_alerts')).catch(() => [])] : [
     q(sb.from('daily_closes').select('restaurant_id, business_date').in('restaurant_id', ids).gte('business_date', addDays(bd, -8)).lte('business_date', y)),
-    q(sb.from('hours').select('restaurant_id, work_date, person_id').in('restaurant_id', ids).is('confirmed_by', null)
-      .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id)),
+    allRows(() => sb.from('hours').select('restaurant_id, work_date, person_id').in('restaurant_id', ids).is('confirmed_by', null)
+      .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id).order('id')),
     q(sb.from('rota_weeks').select('restaurant_id, status').in('restaurant_id', ids).eq('week_start', nextWeek)),
-    q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, swap_agreed_at').in('restaurant_id', ids)
-      .eq('status', 'pending').neq('person_id', me.person_id).order('start_date')),
+    allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, swap_agreed_at').in('restaurant_id', ids)
+      .eq('status', 'pending').neq('person_id', me.person_id).order('start_date').order('id')),
     q(sb.rpc('hr_alerts')).catch(() => []),
   ]);
-  const names = reqs.length ? await q(sb.from('people').select('id, full_name').in('id', [...new Set(reqs.map((r) => r.person_id))])) : [];
+  const names = reqs.length ? await inChunks([...new Set(reqs.map((r) => r.person_id))], (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
   const lines = [];
   const line = (href, title, sub, tag, lv = '') => lines.push(`<a class="card item todo ${lv}" href="${href}"><div class="t"><b>${title}</b><span class="muted">${sub}</span></div>${tag ? `<span class="pill ${lv === 'bad' ? 'declined' : 'pending'}">${tag}</span>` : ''}<span class="chev">›</span></a>`);
   // Every day of the last week that was not closed, oldest first: a missed Sunday stays here until it is done.
@@ -1108,6 +1108,7 @@ async function rotaSetup(rid, done) {
   try { await draw(); } catch (e) { fail(e); }
 }
 
+let rotaQuick = false, rotaStatic = null;
 async function showRota(params) {
   const mine = managedRestaurants();
   if (!mine.length) { return noAccess(); }
@@ -1119,9 +1120,14 @@ async function showRota(params) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
   let warnFailed = false;
 
+  // After saving a cell, the lists that a cell save cannot change (departments, people, positions, groups, usual shifts)
+  // are reused for up to 2 minutes, so a save re-reads only the week itself.
+  const ckey = `${rid}|${week}`, quick = rotaQuick && rotaStatic?.key === ckey && Date.now() - rotaStatic.at < 120000;
+  rotaQuick = false;
+  const keep = (i, make) => (quick ? Promise.resolve(rotaStatic.data[i]) : make());
   const [depts, people, weeks, shifts, warnings, notes, plan, asks, positions, rgroups, rmembers, openShifts, recent] = await Promise.all([
-    q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')),
-    q(sb.from('people').select('id, full_name, department_id, end_date, job_title').eq('restaurant_id', rid).eq('off_rota', false).order('full_name')),
+    keep(0, () => q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order').order('name'))),
+    keep(1, () => q(sb.from('people').select('id, full_name, department_id, end_date, job_title').eq('restaurant_id', rid).eq('off_rota', false).order('full_name'))),
     q(sb.from('rota_weeks').select('id, status, published_at').eq('restaurant_id', rid).eq('week_start', week)),
     q(sb.from('shifts').select('id, person_id, department_id, work_date, kind, start_at, end_at, break_min, job_title').eq('restaurant_id', rid)
       .gte('work_date', week).lte('work_date', end)),
@@ -1131,15 +1137,16 @@ async function showRota(params) {
     q(sb.from('requests').select('id, person_id, kind, start_date, end_date, status, note').eq('restaurant_id', rid)
       .in('kind', ['day_off', 'annual_leave', 'sick', 'paid_leave', 'unpaid_leave', 'maternity']).in('status', ['approved', 'pending']).lte('start_date', end).gte('end_date', week)),
     // rota order: department, then group, then highest position first (empty until the tables exist)
-    q(sb.from('positions').select('id, name, rank').eq('restaurant_id', rid)).catch(() => []),
-    q(sb.from('rota_groups').select('id, department_id, name, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')).catch(() => []),
-    q(sb.from('rota_group_members').select('person_id, group_id').eq('restaurant_id', rid)).catch(() => []),
+    keep(8, () => q(sb.from('positions').select('id, name, rank').eq('restaurant_id', rid)).catch(() => [])),
+    keep(9, () => q(sb.from('rota_groups').select('id, department_id, name, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')).catch(() => [])),
+    keep(10, () => q(sb.from('rota_group_members').select('person_id, group_id').eq('restaurant_id', rid)).catch(() => [])),
     // shifts freed by approved leave, waiting for someone to cover them
     q(sb.from('open_shifts').select('id, department_id, work_date, start_at, end_at, job_title, from_person, reason').eq('restaurant_id', rid)
       .is('filled_at', null).gte('work_date', week).lte('work_date', end).order('work_date').order('start_at')).catch(() => []),
     // the shifts this restaurant uses most (last 4 weeks): one-tap presets in the cell editor
-    q(sb.from('shifts').select('start_at, end_at, break_min').eq('restaurant_id', rid).eq('kind', 'work').gte('work_date', addDays(week, -28)).lt('work_date', week).limit(2000)).catch(() => []),
+    keep(12, () => q(sb.from('shifts').select('start_at, end_at, break_min').eq('restaurant_id', rid).eq('kind', 'work').gte('work_date', addDays(week, -28)).lt('work_date', week).limit(2000)).catch(() => [])),
   ]);
+  rotaStatic = { key: ckey, at: quick ? rotaStatic.at : Date.now(), data: { 0: depts, 1: people, 8: positions, 9: rgroups, 10: rmembers, 12: recent } };
   const presets = Object.values(recent.reduce((m, x) => { const k = `${hhmm(x.start_at)}-${hhmm(x.end_at)}-${x.break_min || 0}`;
     (m[k] ||= { s: hhmm(x.start_at), e: hhmm(x.end_at), b: x.break_min || 0, n: 0 }).n++; return m; }, {})).sort((a, b) => b.n - a.n).slice(0, 6).sort((a, b) => a.s.localeCompare(b.s));
   // A shift on an approved day off is a warning like any other (red, and it opens the cell).
@@ -1449,7 +1456,7 @@ async function showRota(params) {
     td.onclick = (e) => {
       if (e.target.closest('button')) return;
       const base = { rid, pid: td.dataset.p, day: td.dataset.d, dept: td.dataset.dept || null,
-        name: active.find((p) => p.id === td.dataset.p).full_name, title: active.find((p) => p.id === td.dataset.p).job_title || '', after: () => nav(week),
+        name: active.find((p) => p.id === td.dataset.p).full_name, title: active.find((p) => p.id === td.dataset.p).job_title || '', after: () => { rotaQuick = true; nav(week); },
         presets, restOfWeek: days.filter((d) => d > td.dataset.d && !cellOf(td.dataset.p, d).length && !asks.some((a) => a.status === 'approved' && a.person_id === td.dataset.p && d >= a.start_date && d <= a.end_date)) };
       const list = cellOf(td.dataset.p, td.dataset.d);
       if (list.length < 2) { editCell({ ...base, existing: list[0], canAdd: list[0]?.kind === 'work' }); return; }
@@ -1632,7 +1639,7 @@ async function showCC(params) {
   const [allNow, allPrev, pending, adopt, deptNow, deptPrev, wk] = await Promise.all([
     q(sb.rpc('report', { d_from: from, d_to: to })),
     q(sb.rpc('report', { d_from: pFrom, d_to: pTo })),
-    q(sb.from('requests').select('restaurant_id').in('restaurant_id', mine.map((r) => r.id)).eq('status', 'pending')),
+    allRows(() => sb.from('requests').select('restaurant_id').in('restaurant_id', mine.map((r) => r.id)).eq('status', 'pending').order('id')),
     q(sb.rpc('adoption', { d_from: addDays(today(), -14), d_to: addDays(today(), -1) })).catch(() => []),
     q(sb.rpc('labour_by_department', { d_from: from, d_to: to })).catch(() => []),
     q(sb.rpc('labour_by_department', { d_from: pFrom, d_to: pTo })).catch(() => []),
@@ -1734,7 +1741,7 @@ async function showCC(params) {
     e.target.disabled = true;
     try {
       const [a, b, m] = monthRange();
-      const rows = (await q(sb.from('daily_closes').select('*').in('restaurant_id', chosen.map((r) => r.id)).gte('business_date', a).lte('business_date', b).order('business_date'))) || [];
+      const rows = (await allRows(() => sb.from('daily_closes').select('*').in('restaurant_id', chosen.map((r) => r.id)).gte('business_date', a).lte('business_date', b).order('business_date').order('id'))) || [];
       const rn = (id) => mine.find((r) => r.id === id)?.name || '';
       downloadCsv(`takings-${m}.csv`, ['Restaurant', 'Date', 'Z report', 'Sales incl. VAT', 'VAT 20%', 'VAT 10%', 'Sales without VAT', 'Covers', 'Cash (POS)', 'Cards (POS)', 'Other payments',
         'Card terminals', 'Float', 'Paid-outs', 'Paid-out reason', 'Card tips paid in cash', 'Cash counted', 'Cash difference', 'Card difference', 'Cash tips', 'Card tips', 'Voids', 'Comps', 'Discounts', 'Refunds'],
@@ -2496,12 +2503,12 @@ async function showPeople(params) {
   const mine = peopleRestaurants();
   if (!mine.length) { return noAccess(); }
   const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
-  const [people, depts, pins, roles] = await Promise.all([
-    q(sb.from('people').select('id, full_name, department_id, email, phone, employment_type, start_date, end_date').eq('restaurant_id', rid).order('full_name')),
+  const [people, depts, pins] = await Promise.all([
+    allRows(() => sb.from('people').select('id, full_name, department_id, email, phone, employment_type, start_date, end_date').eq('restaurant_id', rid).order('full_name').order('id')),
     q(sb.from('departments').select('id, name, section').eq('restaurant_id', rid).order('sort_order')),
     q(sb.rpc('pin_status', { rid })),
-    isHrOf(rid) ? q(sb.from('role_assignments').select('person_id, role')) : Promise.resolve([]),
   ]);
+  const roles = isHrOf(rid) && people.length ? await inChunks(people.map((p) => p.id), (c) => sb.from('role_assignments').select('person_id, role').in('person_id', c).order('id')) : [];
   const showLeft = params.get('left') === '1';
   const list = people.filter((p) => showLeft ? p.end_date && p.end_date < today() : !p.end_date || p.end_date >= today());
   const pin = (id) => pins.find((x) => x.person_id === id);
@@ -3299,14 +3306,13 @@ async function showRequests(params) {
   const reqs = await q(query);
   const pids = [...new Set(reqs.map((r) => r.person_id))];
   const allIds = [...new Set(pids.concat(reqs.map((r) => r.swap_person_id).filter(Boolean)))];
-  const people = allIds.length ? await q(sb.from('people').select('id, full_name').in('id', allIds)) : [];
+  const people = allIds.length ? await inChunks(allIds, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Someone';
   const notice = (r) => { const n = Math.round((parseYmd(r.start_date) - parseYmd(today())) / 864e5);
     if (!(r.kind === 'annual_leave' && r.status === 'pending' && n < LEAVE_NOTICE)) return '';
     const when = n < 0 ? (n === -1 ? 'Started yesterday' : `Started ${-n} days ago`) : n === 0 ? 'Starts today' : `Starts in ${n} ${n === 1 ? 'day' : 'days'}`;
     return `<b class="warn">${when}: the law asks for the decision ${LEAVE_NOTICE} days before.</b> `; };
-  const left = {};
-  await Promise.all(pids.map(async (pid) => { left[pid] = await q(sb.rpc('leave_left', { pid })); }));
+  const left = await leaveLeftMany(pids);
   const rname = (id) => mine.length > 1 ? ` · ${esc(mine.find((r) => r.id === id)?.name || '')}` : '';
 
   view.innerHTML = `<p class="eyebrow"><a href="#/">Today</a></p><div class="row"><h1 style="margin:0">Requests</h1><span class="spacer"></span>
@@ -3327,7 +3333,7 @@ async function showRequests(params) {
     catch (err) { fail(err); b.disabled = false; }
   }; });
   $('#absent').onclick = async () => {
-    const staff = await q(sb.from('people').select('id, full_name, restaurant_id, end_date').in('restaurant_id', mine.map((r) => r.id)).neq('id', me.person_id).order('full_name'));
+    const staff = await allRows(() => sb.from('people').select('id, full_name, restaurant_id, end_date').in('restaurant_id', mine.map((r) => r.id)).neq('id', me.person_id).order('full_name').order('id'));
     const t = today();
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="Record an absence"><h2 style="margin-top:0">Record an absence</h2>
       <label for="ab-p">Person</label><select id="ab-p" required><option value="">Choose…</option>${staff.filter((p) => !p.end_date || p.end_date >= t).map((p) => `<option value="${p.id}" data-r="${p.restaurant_id}">${esc(p.full_name)}${rname(p.restaurant_id)}</option>`).join('')}</select>
@@ -3640,6 +3646,15 @@ async function allRows(make) {
   for (let from = 0; ; from += 1000) { const page = (await q(make().range(from, from + 999))) || []; out.push(...page); if (page.length < 1000) break; }
   return out;
 }
+// Leave left for many people in one question per 500 people: { person_id: days }.
+async function leaveLeftMany(pids, yr) {
+  const out = {};
+  for (let i = 0; i < pids.length; i += 500) {
+    const args = { pids: pids.slice(i, i + 500) }; if (yr) args.yr = yr;
+    ((await q(sb.rpc('leave_left_many', args))) || []).forEach((r) => { out[r.person_id] = r.days_left; });
+  }
+  return out;
+}
 // Big "in" lists split up so the address stays short.
 async function inChunks(ids, make) {
   const out = [];
@@ -3840,14 +3855,13 @@ async function showHrLeave(params) {
     shown.map((p) => { const t = tally[p.id] || {}; return [pick.rn(p.restaurant_id), p.full_name, p.job_title, ...KINDS.map((k) => t[k] || 0), pending[p.id] || 0, left[p.id] ?? '']; }));
   $('#hl-csv2').onclick = () => downloadCsv(`leave-requests-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Type', 'From', 'To', 'Status', 'Doctor\'s note', 'Note', 'Asked on'],
     list.map((r) => [pick.rn(r.restaurant_id), nameOf(r.person_id), REQ_LABEL[r.kind] || r.kind, r.start_date, r.end_date, r.status, r.kind === 'sick' ? (r.doctor_note ? 'Yes' : 'No') : '', r.note, (r.created_at || '').slice(0, 10)]));
-  // Leave left fills in after the page shows: one question per person, a few at a time.
-  const todo = shown.slice(0, 300);
-  for (let i = 0; i < todo.length; i += 8) {
-    await Promise.all(todo.slice(i, i + 8).map(async (p) => {
-      try { const v = await q(sb.rpc('leave_left', { pid: p.id, yr })); left[p.id] = v == null || Number.isNaN(Number(v)) ? null : Number(v); } catch { left[p.id] = null; }
-      const cell = view.querySelector(`tr[data-pid="${p.id}"] .left`); if (cell) cell.textContent = left[p.id] == null ? '–' : n2(left[p.id]);
-    }));
+  // Leave left fills in after the page shows: one question for up to 500 people at a time.
+  for (let i = 0; i < shown.length; i += 500) {
+    const part = shown.slice(i, i + 500);
+    let got = {}; try { got = await leaveLeftMany(part.map((p) => p.id), yr); } catch { got = {}; }
     if (!view.isConnected || !view.querySelector('#hl-csv1')) return;
+    part.forEach((p) => { const v = got[p.id]; left[p.id] = v == null || Number.isNaN(Number(v)) ? null : Number(v);
+      const cell = view.querySelector(`tr[data-pid="${p.id}"] .left`); if (cell) cell.textContent = left[p.id] == null ? '–' : n2(left[p.id]); });
   }
 }
 
