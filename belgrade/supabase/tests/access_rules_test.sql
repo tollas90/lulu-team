@@ -1010,4 +1010,80 @@ select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((sele
 select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{}', 'x', null, '12AB')$$), 'a PIB is 9 digits');
 reset role;
 
+-- ---------------------------------------------------------------- access presets and extra access
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select count(*) from public.access_presets) = 104, 'the matrix has 8 levels x 13 areas');
+select pg_temp.check(not exists (select 1 from public.access_presets where level <> app.access_default(role, area)), 'presets start as the standard ones');
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+select id, '10000000-0000-0000-0000-00000000000e', '2027-10-04', '2027-10-04 10:00', '2027-10-04 18:00', 0, 'rota'
+from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget, labour_target_pct)
+select id, '2027-10-01', 1000000, 28 from public.restaurants where code = 'BOTTEGA-GAL' on conflict do nothing;
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+-- staff: no other people's hours until extra access is given
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.hours where person_id = '10000000-0000-0000-0000-00000000000e') = 0, 'staff do not see a colleague''s hours');
+select pg_temp.check((select level from public.my_access((select id from public.restaurants where code = 'BOTTEGA-GAL')) where area = 'hours') = 0, 'my_access says hours: none for staff');
+select pg_temp.check(pg_temp.refused($$select public.grant_extra_access('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'hours', 1::smallint)$$), 'nobody gives themselves access');
+select pg_temp.check(pg_temp.refused($$select public.set_access_preset('staff', 'hours', 2::smallint)$$), 'staff cannot change presets');
+-- the manager has no access-giving rights
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused($$select public.grant_extra_access('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'hours', 1::smallint)$$), 'a manager cannot give extra access');
+select pg_temp.check((select count(*) from public.restaurant_budgets where month = '2027-10-01') = 1, 'a manager sees the budget (sales: limited)');
+-- the GM gives Staff One view access to hours
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.grant_extra_access('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'group', 1::smallint)$$, 'group reporting'), 'only the CEO or an owner gives group reporting');
+select pg_temp.check(pg_temp.refused_with($$select public.grant_extra_access('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'hours', 1::smallint, '2020-01-01')$$, 'past'), 'an end date cannot be in the past');
+select public.grant_extra_access('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'hours', 1::smallint, null, 'Helps with Saturday hours');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.hours where person_id = '10000000-0000-0000-0000-00000000000e') >= 1, 'with extra access (hours: view) staff see the team''s hours');
+select pg_temp.check(pg_temp.refused($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+  select id, '10000000-0000-0000-0000-00000000000e', '2027-10-05', '2027-10-05 10:00', '2027-10-05 18:00', 0, 'rota' from public.restaurants where code = 'BOTTEGA-GAL'$$)
+  or not exists (select 1 from public.hours where work_date = '2027-10-05'), 'view access cannot add hours');
+select pg_temp.check((select count(*) from public.access_extras where person_id = app.me()) = 1, 'people see their own extra access');
+-- other restaurants are not affected
+select pg_temp.check((select count(*) from public.restaurant_budgets) = 0, 'extra access to hours does not open budgets');
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+update public.access_extras set until = current_date - 1 where person_id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.hours where person_id = '10000000-0000-0000-0000-00000000000e') = 0, 'extra access stops after its end date');
+-- an owner changes a preset: managers lose the budget view, then Reset brings it back
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.set_access_preset('manager', 'sales', 0::smallint)$$, 'Only an Owner'), 'only an owner changes presets');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check(pg_temp.refused($$select public.set_access_preset('owner', 'pay', 0::smallint)$$), 'the Owner column stays full');
+select pg_temp.check(pg_temp.refused($$select public.set_access_preset('staff', 'own', 0::smallint)$$), 'own shifts and leave stay full for everyone');
+select public.set_access_preset('manager', 'sales', 0::smallint);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check((select count(*) from public.restaurant_budgets where month = '2027-10-01') = 0, 'after the preset change managers no longer see budgets');
+select pg_temp.check((select count(*) from public.report(current_date - 1, current_date - 1)) >= 0, 'report still runs');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select public.reset_access_presets();
+select pg_temp.check(not exists (select 1 from public.access_presets where level <> app.access_default(role, area)), 'Reset brings back the standard presets');
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select count(*) from public.audit_log where table_name = 'access_presets') >= 2, 'preset changes are logged');
+select pg_temp.check((select count(*) from public.audit_log where table_name = 'access_extras') >= 1, 'extra access is logged');
+-- rota Limited = own department only
+insert into public.departments (id, restaurant_id, name, section, sort_order)
+select '40000000-0000-0000-0000-000000000001', id, 'Test Bar', 'FOH', 90 from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.departments (id, restaurant_id, name, section, sort_order)
+select '40000000-0000-0000-0000-000000000002', id, 'Test Kitchen', 'BOH', 91 from public.restaurants where code = 'BOTTEGA-GAL';
+update public.people set department_id = '40000000-0000-0000-0000-000000000001' where id in ('10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000e');
+insert into public.access_extras (person_id, restaurant_id, area, level, granted_by)
+select '10000000-0000-0000-0000-00000000000d', id, 'rota_edit', 1, '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(not pg_temp.refused($$insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000e', '40000000-0000-0000-0000-000000000001', '2027-10-11', 'work', '2027-10-11 10:00', '2027-10-11 18:00', 0 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'rota Limited can plan their own department');
+select pg_temp.check(pg_temp.refused($$insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000e', '40000000-0000-0000-0000-000000000002', '2027-10-12', 'work', '2027-10-12 10:00', '2027-10-12 18:00', 0 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'rota Limited cannot plan another department');
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+delete from public.access_extras;
+
 \echo ALL TESTS PASSED

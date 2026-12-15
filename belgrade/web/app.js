@@ -59,7 +59,9 @@ const hhmm = (ts) => (ts ? ts.slice(11, 16) : '');
 const dayLabel = (s) => parseYmd(s).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const shiftHours = (s) => s.kind !== 'work' ? 0
   : ((tsMs(s.end_at) - tsMs(s.start_at)) / 60000 - (s.break_min || 0)) / 60;
-const isManagerOf = (rid) => !!me?.strong && me.roles.some((r) => MANAGER_ROLES.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
+// With the access presets loaded, the pages follow them; otherwise (older database) the levels as before.
+const canAt = (rid, area, lvl = 1) => ((me?.acc?.[rid] || {})[area] || 0) >= lvl;
+const isManagerOf = (rid) => me?.acc ? !!me.strong && (canAt(rid, 'rota_edit') || canAt(rid, 'hours', 2) || canAt(rid, 'end_of_day', 2)) : !!me?.strong && me.roles.some((r) => MANAGER_ROLES.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
 const managedRestaurants = () => (me?.restaurants || []).filter((r) => isManagerOf(r.id));
 
 // Network trouble in plain words; anything else as the database said it.
@@ -131,9 +133,9 @@ const GROUP_PATHS = /^\/(cc|people|person|hr|letter|g)(\/|$)/;
 const groupRoles = () => (me?.strong ? me.roles.filter((r) => ['owner', 'ceo', 'group_hr', 'area_manager'].includes(r.role)) : []);
 const coversRole = (roles, rid) => me?.strong && me.roles.some((r) => roles.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
 // Reporting at group level: owners, the CEO and area managers (their own restaurants).
-const reportRestaurants = () => (me?.restaurants || []).filter((r) => coversRole(['owner', 'ceo', 'area_manager'], r.id));
+const reportRestaurants = () => (me?.restaurants || []).filter((r) => me?.acc ? me.strong && canAt(r.id, 'group') && canAt(r.id, 'sales') : coversRole(['owner', 'ceo', 'area_manager'], r.id));
 // The HR hub at group level: group HR, owners and the CEO.
-const groupHrRestaurants = () => (me?.restaurants || []).filter((r) => coversRole(['owner', 'ceo', 'group_hr'], r.id));
+const groupHrRestaurants = () => (me?.restaurants || []).filter((r) => me?.acc ? me.strong && canAt(r.id, 'group') && canAt(r.id, 'hr_records', 2) : coversRole(['owner', 'ceo', 'group_hr'], r.id));
 const isGroupUser = () => reportRestaurants().length > 0 || groupHrRestaurants().length > 0;
 
 // ------------------------------------------------------------------ sign-in (signed out)
@@ -437,6 +439,11 @@ async function showSecurity() {
 async function loadMe() {
   await sb.rpc('link_me');
   me = await q(sb.rpc('whoami'));
+  // What this person can reach, per restaurant, from the access presets and any extra access.
+  if (me) {
+    const rows = await q(sb.rpc('my_access_all')).catch(() => null);
+    if (Array.isArray(rows)) { me.acc = {}; for (const x of rows) (me.acc[x.restaurant_id] ||= {})[x.area] = x.level; }
+  }
   // "This is my phone" belongs to the person who ticked it, not to the device.
   if (me && localStorage.getItem('my_phone') === '1' && !localStorage.getItem('my_phone_pid')) localStorage.setItem('my_phone_pid', me.person_id);
   return me;
@@ -494,7 +501,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 // All HR data lives at group level now; restaurants keep only the Team page (PINs and clock times).
 const peopleRestaurants = () => groupHrRestaurants();
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/g': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/access': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -2074,7 +2081,7 @@ async function showEnd(params) {
 const ROLE_LABEL = { staff: 'Staff', manager: 'Manager', gm: 'GM', area_manager: 'Area manager', group_hr: 'Group HR', owner: 'Owner' };
 const LEVEL_NOTE = { staff: 'own schedule, days off, clock in', manager: 'rota, end of day, requests here', gm: 'plus pay, access and settings here',
   area_manager: 'manager in every restaurant', group_hr: 'HR in every restaurant', owner: 'everything' };
-const isHrOf = (rid) => me?.strong && me.roles.some((r) => ['gm', 'group_hr', 'owner'].includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
+const isHrOf = (rid) => me?.acc ? !!me.strong && canAt(rid, 'hr_records', 2) : me?.strong && me.roles.some((r) => ['gm', 'group_hr', 'owner'].includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
 const isOwner = () => me?.strong && me.roles.some((r) => r.role === 'owner');
 
 async function showPeople(params) {
@@ -3017,7 +3024,7 @@ function render() {
 
 // ------------------------------------------------------------------ HR hub: one place for people, contracts, leave, pay items, payroll and exports
 // GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
-const HR_TABS = [['/people', 'People'], ['/hr/checks', 'Contracts and checks'], ['/hr/leave', 'Leave and absence'], ['/hr/pay', 'Pay items'], ['/hr/payroll', 'Payroll'], ['/hr/export', 'Exports']];
+const HR_TABS = [['/people', 'People'], ['/hr/checks', 'Contracts and checks'], ['/hr/leave', 'Leave and absence'], ['/hr/pay', 'Pay items'], ['/hr/payroll', 'Payroll'], ['/hr/export', 'Exports'], ['/hr/access', 'Access']];
 // Group HR is not a manager role but still gets the HR hub, for every restaurant.
 const hrRestaurants = () => groupHrRestaurants();
 function hrTabs(active, rid) {
@@ -3113,6 +3120,69 @@ async function holidaysFor(restaurants, from, to) {
   const rows = await q(sb.from('public_holidays').select('country, day').in('country', countries).gte('day', from).lte('day', to)).catch(() => []);
   const by = {}; for (const c of countries) by[c] = new Set(rows.filter((x) => x.country === c).map((x) => x.day));
   return (rid) => by[restaurants.find((r) => r.id === rid)?.country || 'RS'] || new Set();
+}
+
+// ---- Access: presets per level (the Owner changes them) and extra access for one person at one restaurant
+const ACC_LEVELS = [['staff', 'Team'], ['supervisor', 'Supervisor'], ['manager', 'Manager'], ['gm', 'General manager'], ['area_manager', 'Area manager'], ['group_hr', 'Group HR'], ['ceo', 'CEO'], ['owner', 'Owner']];
+const ACC_AREAS = [
+  ['own', 'Own shifts, hours, leave', ''], ['rota_view', 'Team rota', 'Limited: published weeks'], ['rota_edit', 'Make the rota', 'Limited: own department'],
+  ['hours', 'Confirm hours', 'Limited: view only'], ['end_of_day', 'End of day', 'Limited: view only'], ['sales', 'Sales and budgets', 'Limited: view, no changes'],
+  ['labour', 'Labour cost', 'Limited: hours, no money'], ['pay', 'Pay rates', 'Limited: view only'], ['hr_records', 'HR records', 'Limited: basic details'],
+  ['payroll', 'Payroll and pay items', 'Limited: view only'], ['control_centre', 'Restaurant reporting', 'Limited: basic report'],
+  ['group', 'Group reporting', 'Limited: summary only'], ['access', 'Give access', 'Limited: levels below your own']];
+const ACC_LV = ['No access', 'Limited', 'Full'];
+async function showHrAccess(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params); if (pick.rsel === 'all') pick.rsel = pick.mine[0]?.id;
+  const rid = pick.rsel;
+  const [presets, extras, people] = await Promise.all([
+    q(sb.from('access_presets').select('role, area, level')),
+    q(sb.from('access_extras').select('id, person_id, area, level, until, note, created_at').eq('restaurant_id', rid).order('created_at', { ascending: false })),
+    q(sb.from('people').select('id, full_name, job_title, end_date').eq('restaurant_id', rid).is('end_date', null).order('full_name'))]);
+  const lv = {}; for (const x of presets) lv[x.role + ':' + x.area] = x.level;
+  const pn = (id) => people.find((x) => x.id === id)?.full_name || '–';
+  const own = isOwner();
+  const dot = (v) => `<i class="lvdot l${v}" aria-hidden="true"></i>`;
+  view.innerHTML = `${hrHead('Access', '/hr/access', pick)}${hrFilters('/hr/access', pick, {}, { periods: false })}
+    <h2>Access presets</h2>
+    <p class="muted" style="margin-top:-8px">${own ? 'Tap a cell to change it. A change applies to everyone on that level, in every restaurant.' : 'Only an Owner changes the presets. For one person, add extra access below.'}</p>
+    <div class="grid-wrap"><table class="board accm"><thead><tr><th>Area</th>${ACC_LEVELS.map(([, t]) => `<th class="c">${t}</th>`).join('')}</tr></thead>
+    <tbody>${ACC_AREAS.map(([a, t, d]) => `<tr><td>${t}${d ? `<small class="muted" style="display:block">${d}</small>` : ''}</td>${ACC_LEVELS.map(([r, rt]) => {
+      const v = lv[r + ':' + a] ?? 0, fixed = !own || a === 'own' || r === 'owner';
+      return `<td class="c">${fixed ? `<span title="${ACC_LV[v]}">${dot(v)}<span class="sr-only">${ACC_LV[v]}</span></span>` : `<button type="button" class="lvbtn" data-r="${r}" data-a="${a}" data-v="${v}" aria-label="${esc(t)}, ${rt}: ${ACC_LV[v]}">${dot(v)}</button>`}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="muted lvkey">${dot(2)} Full ${dot(1)} Limited ${dot(0)} No access${own ? ' · <button type="button" class="link" id="acc-reset">Back to the standard presets</button>' : ''}</p>
+    <p class="error" id="acc-m" role="alert"></p>
+    <h2>Extra access</h2>
+    <p class="muted" style="margin-top:-8px">For one person at this restaurant, on top of their level. It can end on a date. People with extra access sign in with email and 2-step, like managers.</p>
+    ${extras.length ? `<div class="list">${extras.map((x) => `<div class="card item"><div class="t"><b>${esc(pn(x.person_id))}</b><span class="muted">${esc(trText(ACC_AREAS.find((a) => a[0] === x.area)?.[1] || x.area))}: ${trText(ACC_LV[x.level])}${x.until ? ` · ${trText('Until')} ${fullDate(x.until)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}</span></div><button type="button" class="link" data-rm="${x.id}">Remove</button></div>`).join('')}</div>` : '<p class="muted">No extra access at this restaurant.</p>'}
+    <form id="acc-add" class="card" style="padding:16px;margin-top:12px">
+      <div class="two"><div><label for="ax-p">Person</label><select id="ax-p" required><option value="">Choose…</option>${people.filter((x) => x.id !== me.person_id).map((x) => `<option value="${x.id}">${esc(x.full_name)}${x.job_title ? ' · ' + esc(x.job_title) : ''}</option>`).join('')}</select></div>
+      <div><label for="ax-a">Area</label><select id="ax-a">${ACC_AREAS.filter(([a]) => !['own', 'access'].includes(a)).map(([a, t]) => `<option value="${a}">${t}</option>`).join('')}</select></div></div>
+      <div class="two"><div><label for="ax-l">Level</label><select id="ax-l"><option value="1">Limited</option><option value="2">Full</option></select></div>
+      <div><label for="ax-u">Until (optional)</label><input type="date" id="ax-u" min="${today()}"></div></div>
+      <label for="ax-n">Why (optional)</label><input id="ax-n" maxlength="300" placeholder="e.g. Covers the bar rota in January">
+      <button class="primary" type="submit">Give extra access</button>
+      <p class="error" id="ax-m" role="alert"></p>
+    </form>`;
+  bindHrFilters('/hr/access', pick, {});
+  const again = () => showHrAccess(new URLSearchParams(`r=${rid}`));
+  view.querySelectorAll('.lvbtn').forEach((b) => { b.onclick = async () => {
+    const v = (Number(b.dataset.v) + 2) % 3; b.disabled = true;
+    try { await q(sb.rpc('set_access_preset', { p_role: b.dataset.r, p_area: b.dataset.a, p_level: v })); again(); }
+    catch (e) { $('#acc-m').textContent = plainError(e); b.disabled = false; } }; });
+  if ($('#acc-reset')) $('#acc-reset').onclick = async () => {
+    try { await q(sb.rpc('reset_access_presets')); again(); } catch (e) { $('#acc-m').textContent = plainError(e); } };
+  view.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true; try { await q(sb.rpc('remove_extra_access', { p_id: b.dataset.rm })); again(); } catch (e) { $('#acc-m').textContent = plainError(e); b.disabled = false; } }; });
+  $('#acc-add').onsubmit = async (e) => {
+    e.preventDefault(); $('#ax-m').textContent = '';
+    const b = e.target.querySelector('button[type=submit]'); b.disabled = true;
+    try {
+      await q(sb.rpc('grant_extra_access', { p_person: $('#ax-p').value, p_rid: rid, p_area: $('#ax-a').value, p_level: Number($('#ax-l').value),
+        p_until: $('#ax-u').value || null, p_note: $('#ax-n').value.trim() || null }));
+      again();
+    } catch (err) { $('#ax-m').textContent = plainError(err); b.disabled = false; }
+  };
 }
 
 // ---- Contracts and checks: what HR must act on, soonest first
@@ -3949,7 +4019,7 @@ async function renderOnce() {
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     const pages = { '/report': showReport, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/cc/rank': showCCRank, '/cc/export': showCCExport, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/export': showHrExport, '/privacy': () => showPrivacy(true), '/me': showMe };
+      '/hr/checks': showHrChecks, '/cc/rank': showCCRank, '/cc/export': showCCExport, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/export': showHrExport, '/hr/access': showHrAccess, '/privacy': () => showPrivacy(true), '/me': showMe };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     await ((path === '/security' && !isMgr) ? showToday : (pages[path] || showToday))(params);
     const flash = sessionStorage.getItem('flash');

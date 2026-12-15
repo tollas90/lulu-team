@@ -621,3 +621,12 @@ ul.plain { list-style: none; margin: 0 0 12px; padding: 0; }
 ul.plain li { padding: 10px 0; border-bottom: 1px solid var(--line); }
 a.btn { display: inline-flex; align-items: center; min-height: 46px; padding: 0 18px; border: 1px solid var(--ink); color: var(--ink); text-decoration: none; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; }
 .dlt { display: block; margin: 6px 0 18px; font-size: 12px; }
+/* access matrix */
+.accm td.c, .accm th.c { text-align: center; }
+.lvdot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #1a1916; vertical-align: middle; }
+.lvdot.l1 { background: linear-gradient(90deg, #1a1916 50%, transparent 50%); }
+.lvdot.l2 { background: #1a1916; }
+.lvbtn { border: 0; background: none; padding: 10px; min-width: 44px; min-height: 44px; cursor: pointer; }
+.lvbtn:hover .lvdot { box-shadow: 0 0 0 3px #e1e4e2; }
+.lvkey .lvdot { margin: 0 4px 0 10px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
