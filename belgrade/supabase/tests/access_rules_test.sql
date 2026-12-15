@@ -387,6 +387,45 @@ reset role;
 select pg_temp.check((select count(*) from public.hours h join public.clock_entries c on c.hours_id = h.id
                       where h.source = 'clock' and h.confirmed_by is null and abs(extract(epoch from (h.end_at - h.start_at)) / 3600 - 8) < 0.05) = 1, 'clock-out writes an unconfirmed hours row');
 
+-- ---------------------------------------------------------------- rota notes, plan and warnings
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+insert into public.rota_weeks (restaurant_id, week_start) select id, '2027-04-05' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.rota_notes (restaurant_id, day, kind, title, detail)
+  select id, '2027-04-08', 'event', 'Wedding, 80 guests', 'Terrace closed from 17:00' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at)
+  select id, '10000000-0000-0000-0000-00000000000d', d::date, (d::date + time '16:00'), (d::date + 1 + time '00:30')
+  from public.restaurants, (values ('2027-04-05'), ('2027-04-07')) v(d) where code = 'BOTTEGA-GAL';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-04-06', '2027-04-06 09:00', '2027-04-06 15:00'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+reset role;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, decided_by)
+  select id, '10000000-0000-0000-0000-00000000000d', 'annual_leave', '2027-04-07', '2027-04-07', 'approved', '10000000-0000-0000-0000-00000000000c'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated;
+select pg_temp.check(exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05')
+                     where warning like 'only 8.5 h rest%'), 'warns about less than 12 h rest between shifts');
+select pg_temp.check(exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05')
+                     where warning = 'rostered on approved annual leave'), 'warns about a shift on approved leave');
+select pg_temp.check((select count(*) from public.rota_plan((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05')) = 7
+                     and (select planned_hours from public.rota_plan((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05') where day = '2027-04-06') = 6
+                     and (select planned_cost from public.rota_plan((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05') limit 1) is null,
+                     'week plan: 7 days, planned hours, no pay figures for a manager');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check((select count(*) from public.rota_notes) = 0, 'staff do not see notes on a draft week');
+select pg_temp.check(pg_temp.refused($$insert into public.rota_notes (restaurant_id, day, title) select id, '2027-04-09', 'x' from public.restaurants where code = 'BOTTEGA-GAL'$$),
+                     'staff cannot add notes');
+select pg_temp.check((select count(*) from public.rota_plan((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05')) = 0, 'staff get no week plan');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+update public.rota_weeks set status = 'published' where week_start = '2027-04-05';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select title from public.rota_notes) = 'Wedding, 80 guests', 'staff see the note once the week is published');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM sees pay
+select pg_temp.check((select planned_cost from public.rota_plan((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05') where day = '2027-04-06') is not null,
+                     'GM sees planned labour cost');
+reset role;
+
 -- ---------------------------------------------------------------- board review fixes
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager

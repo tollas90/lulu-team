@@ -381,9 +381,9 @@ async function showClock(params) {
   const canSet = isHrOf(rid);
   view.className = 'narrowpage';
   view.innerHTML = `<div class="narrow"><p class="eyebrow">My work</p><h1>${open ? 'You are clocked in' : 'Clock in'}</h1>
-    <p class="lead">${open ? `Since ${timeBG(open.in_at)} at ${esc(open.restaurant)}.` : `You need to be within ${place.radius} m of ${esc(place.name)}. Your phone shares its location once, only to check that.`}</p>
+    <p class="lead">${open ? `Since ${timeBG(open.in_at)} at ${esc(open.restaurant)}.` : place.anywhere ? `Test mode: you can clock in from anywhere for ${esc(place.name)}.` : `You need to be within ${place.radius} m of ${esc(place.name)}. Your phone shares its location once, only to check that.`}</p>
     ${!open && places.length > 1 ? `<label for="c-r">Restaurant</label><select id="c-r">${places.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : ''}
-    ${place.located ? `<button class="primary block" id="c-go" style="width:100%;padding:22px;font-size:15px;margin-top:16px">${open ? 'Clock out' : 'Clock in'}</button>`
+    ${place.located || place.anywhere ? `<button class="primary block" id="c-go" style="width:100%;padding:22px;font-size:15px;margin-top:16px">${open ? 'Clock out' : 'Clock in'}</button>`
       : `<div class="notice">The restaurant's location is not set yet. ${canSet ? 'Set it below while you are inside.' : 'Ask your GM to set it.'}</div>`}
     <p class="error" id="c-msg" role="alert"></p><div id="c-ok" role="status"></div>
     ${st.today.length ? `<h2>Today</h2><div class="list">${st.today.map((t) => `<div class="item"><span class="t">${timeBG(t.in_at)} – ${t.out_at ? timeBG(t.out_at) : 'now'}</span></div>`).join('')}</div>` : ''}
@@ -395,8 +395,9 @@ async function showClock(params) {
   if ($('#c-go')) $('#c-go').onclick = async (e) => {
     const b = e.target; b.disabled = true; $('#c-msg').textContent = ''; b.textContent = 'Checking your location…';
     try {
-      const pos = await getPosition();
-      const r = await q(sb.rpc('clock', { rid, act: open ? 'out' : 'in', lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy }));
+      let c = { latitude: null, longitude: null, accuracy: null };
+      try { c = (await getPosition()).coords; } catch (geoErr) { if (!place.anywhere) throw geoErr; }
+      const r = await q(sb.rpc('clock', { rid, act: open ? 'out' : 'in', lat: c.latitude, lng: c.longitude, acc: c.accuracy }));
       const msg = {
         too_far: `You are about ${r.distance_m} m away. Clocking works within ${r.radius_m} m of the restaurant.`,
         weak_signal: `Your location is too rough right now (about ${r.accuracy_m} m). Step near a window or the entrance and try again.`,
