@@ -39,5 +39,6 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261216000032', 'back_office_off_rota'),
   ('20261216000033', 'ux_never_stuck'),
   ('20261216000034', 'report_speed'),
-  ('20261216000035', 'leave_left_many');
+  ('20261216000035', 'leave_left_many'),
+  ('20261216000036', 'hours_figures_locked');
 commit;

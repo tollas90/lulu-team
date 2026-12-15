@@ -1354,4 +1354,15 @@ select pg_temp.check(exists (select 1 from pg_proc where proname = 'report' and 
 select pg_temp.check((select count(*) = 2 and bool_and(m.days_left is not distinct from public.leave_left(m.person_id))
                       from public.leave_left_many(array['10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000e']::uuid[]) m),
                      'leave left for many people matches one at a time');
+-- nobody can write the stored night or holiday hours: they are always worked out again
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min)
+select '20000000-0000-0000-0000-0000000000d2', id, '10000000-0000-0000-0000-00000000000d', '2027-12-07', '2027-12-07 20:00', '2027-12-08 02:00', 0
+from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+update public.hours set calc_night = 99, calc_holiday = 99, note = 'x' where id = '20000000-0000-0000-0000-0000000000d2';
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select note = 'x' and (calc_hours, calc_night, calc_holiday) = (6.0, 4.0, 0.0) from public.hours where id = '20000000-0000-0000-0000-0000000000d2'),
+                     'stored hour figures cannot be written by hand');
+delete from public.hours where id = '20000000-0000-0000-0000-0000000000d2';
 \echo ALL TESTS PASSED
