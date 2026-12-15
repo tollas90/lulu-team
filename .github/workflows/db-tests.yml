@@ -34,7 +34,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: JavaScript syntax check
-        run: for f in belgrade/web/*.js; do node --check "$f"; done
+        run: for f in belgrade/web/*.js; do node --input-type=module --check < "$f" || exit 1; done
+      - name: No English left in Serbian
+        run: node belgrade/tests/i18n_check.mjs
   migration-tool:
     # Checks that the Supabase CLI accepts our migrations folder, the same way the deploy job will use it.
     runs-on: ubuntu-latest

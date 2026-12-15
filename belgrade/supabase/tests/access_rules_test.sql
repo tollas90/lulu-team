@@ -1314,4 +1314,21 @@ select pg_temp.check((select off_rota from public.people where id = '10000000-00
                      and (select off_rota from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'HR can mark back office staff; group roles stay off the rota');
 update public.people set off_rota = false where id = '10000000-0000-0000-0000-00000000000d';
 
+-- never stuck: a manager clocks out someone who forgot (the hours wait to be confirmed); nobody else can
+insert into public.clock_entries (id, restaurant_id, person_id, work_date, in_at, in_distance_m, in_accuracy_m)
+select '20000000-0000-0000-0000-0000000000c1', id, '10000000-0000-0000-0000-00000000000e', '2026-11-10', '2026-11-10 10:02:00+01', 0, 0 from public.restaurants where code = 'BOTTEGA-GAL';
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($q$select public.close_clock_entry('20000000-0000-0000-0000-0000000000c1', '2026-11-10 18:00')$q$, 'Only a manager'), 'staff cannot clock a colleague out');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($q$select public.close_clock_entry('20000000-0000-0000-0000-0000000000c1', '2026-11-10 09:00')$q$, 'after the clock-in'), 'a clock-out before the clock-in is refused');
+select pg_temp.check((public.close_clock_entry('20000000-0000-0000-0000-0000000000c1', '2026-11-10 18:07') ->> 'status') = 'out', 'the GM clocks out someone who forgot');
+select pg_temp.check(pg_temp.refused_with($q$select public.close_clock_entry('20000000-0000-0000-0000-0000000000c1', '2026-11-10 19:00')$q$, 'already clocked out'), 'a closed clock-in cannot be closed twice');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check(exists (select 1 from public.hours h join public.clock_entries c on c.hours_id = h.id
+                              where c.id = '20000000-0000-0000-0000-0000000000c1' and h.confirmed_by is null and h.clock_out = '2026-11-10 18:07' and h.end_at = '2026-11-10 18:00'),
+                     'the hours are made unconfirmed, rounded to 15 minutes, for the manager to confirm');
+-- notifications open the page they are about
+select pg_temp.check(position('#/team?w=' in pg_get_functiondef('app.notify_rota'::regproc)) > 0, 'rota published opens that week''s team rota');
+
 \echo ALL TESTS PASSED

@@ -669,3 +669,88 @@ form.addg input { width: 190px; }
 .rli[hidden] { display: none; }
 .news { margin: 8px 0 20px; }
 .earlynote { display: block; font-size: 13px; color: #6b6b6b; margin-top: 4px; }
+
+/* ---------------------------------------------------------------- UX review packages (15 Dec) */
+/* never stuck: error, not found, no access, item gone */
+.errpage, .outcome { margin-top: 4vh; }
+.errpage details { margin-top: 20px; font-size: 13px; }
+.errpage code { display: block; margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+.ndnote { margin: 0 auto 12px; max-width: 520px; padding: 10px 14px; background: var(--warn-bg); border-left: 3px solid var(--warn); font-size: 14px; }
+.locknote { font-size: 13px; }
+ul.setup li { padding: 4px 0; }
+ul.setup li.good { color: var(--good); }
+ul.setup li.warn { color: var(--warn); }
+
+/* feels fast: a thin bar and a dimmed page while the next one loads */
+body.loading #view { opacity: .55; transition: opacity .15s; pointer-events: none; }
+body.loading::before { content: ""; position: fixed; top: 0; left: 0; height: 3px; width: 40%; z-index: 30; background: var(--accent);
+  animation: loadbar 1.1s ease-in-out infinite; }
+@keyframes loadbar { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+@media (prefers-reduced-motion: reduce) { body.loading::before { animation: none; width: 100%; opacity: .5; } }
+
+/* staff */
+.daychips.one { display: flex; gap: 6px; overflow-x: auto; flex-wrap: nowrap; }
+.daychips.one button { flex: 1 0 44px; display: flex; flex-direction: column; align-items: center; padding: 6px 4px; min-width: 44px; }
+.daychips.one button span { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+.pushoffer { margin: 16px 0; }
+#me-push.hl { outline: 2px solid var(--accent); outline-offset: 2px; }
+.swapask { border-left: 3px solid var(--accent); }
+
+/* GM */
+.presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.presets .chipbtn small { opacity: .7; }
+.ask.bad { color: var(--bad); border-color: var(--bad); font-weight: 500; }
+.chipmore { position: relative; }
+.chipmore > summary { list-style: none; cursor: pointer; border: 1px solid var(--black); padding: 6px 12px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; background: #fff; }
+.chipmore.warn > summary { border-color: #a45a00; color: #a45a00; }
+.chipmore > summary::-webkit-details-marker { display: none; }
+.chipmore .chipbox { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.closefirst { margin-top: 0; border-left: 3px solid var(--accent); }
+#c-msg ol { margin: 6px 0 0; padding-left: 20px; }
+#c-msg ol a { color: var(--bad); }
+
+/* owner: tables that hold 20 restaurants */
+table.sortable th[data-sort] { cursor: pointer; user-select: none; }
+table.sortable th[aria-sort="ascending"]::after { content: " ▲"; font-size: 9px; }
+table.sortable th[aria-sort="descending"]::after { content: " ▼"; font-size: 9px; }
+.sticky1 table td:first-child, .sticky1 table th:first-child { position: sticky; left: 0; background: var(--oat-card); z-index: 1; }
+.board tfoot tr.total td { font-weight: 500; color: var(--ink); border-top: 2px solid var(--ink); }
+
+/* one design: a danger style, one sheet footer (Cancel left, action right), pills that are not buttons */
+button.danger, .btn.danger { color: var(--bad); border-color: var(--bad); background: #fff; }
+button.danger.primary { background: var(--bad); color: #fff; }
+.sheet .row.end { flex-wrap: wrap; }
+.sheet .row.end > button.primary { order: 10; }
+.sheet .row.end > :is(#cancel, #no, #co-c, #ul-c, #fc-cl, #n-c, #rq-c, #sh-c) { order: -1; margin-right: auto; }
+.pill { cursor: default; pointer-events: none; border-radius: 999px; background: var(--soft); }
+button .pill, a .pill { pointer-events: none; }
+
+/* access matrix scrolls on its own, the page never slides sideways */
+.grid-wrap:has(> table.accm) { max-width: 100%; overflow-x: auto; }
+#view { overflow-x: clip; }
+
+/* desktop: the same tabs as on phones, as a bar under the header (decision 6) */
+@media (min-width: 900px) {
+  .tabs:not([hidden]) { display: flex; justify-content: center; gap: 4px; position: sticky; top: 84px; z-index: 9;
+    background: var(--hd); border-bottom: 1px solid var(--line); padding: 0 20px; }
+  .tabs a { display: flex; align-items: center; gap: 8px; padding: 12px 18px; color: var(--hd-fg); text-decoration: none;
+    font-size: 12px; letter-spacing: .12em; text-transform: uppercase; border-bottom: 2px solid transparent; opacity: .75; }
+  .tabs a.on { opacity: 1; border-bottom-color: var(--accent); }
+  .tabs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+  body.doors .tabs { display: none; }
+}
+/* group line in the header for group users inside a restaurant */
+.top .right { justify-self: end; font-size: 12px; letter-spacing: .08em; }
+.top .right a { color: inherit; }
+@media (max-width: 640px) { .top .right .crumb { display: none; } }
+a.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+/* Serbian is longer: designed at Serbian length on a 360 px phone */
+.seg { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+.seg button { white-space: nowrap; }
+@media (max-width: 640px) {
+  .tabs a span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding: 0 2px; }
+  .two { grid-template-columns: 1fr; }
+  label { overflow-wrap: anywhere; }
+}
+.seg { max-width: 100%; }
+.sticky1 table thead th:first-child { background: var(--black); }
