@@ -662,6 +662,7 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check(not app.is_manager((select id from public.restaurants where code = 'BOTTEGA-GAL')), 'a manager who has left has no manager access');
 reset role;
+select set_config('request.jwt.claim.sub', '', false);
 update public.people set end_date = null where id = '10000000-0000-0000-0000-00000000000b';
 -- staff see only their own shifts
 set role authenticated;
@@ -786,5 +787,57 @@ reset role;
 select pg_temp.check((select person_id from public.shifts where work_date = '2027-05-12') = '10000000-0000-0000-0000-00000000000c', 'approving a swap moves the shift');
 select pg_temp.check((select bool_and(public.login_allowed('10.0.0.1')) from generate_series(1, 30)), '30 sign-in tries from one connection are allowed');
 select pg_temp.check(not public.login_allowed('10.0.0.1'), 'the 31st try within 15 minutes is refused');
+
+-- ---------------------------------------------------------------- bug hunt 2 (migration 18)
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+select set_config('request.jwt.claims', '', false);
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date)
+select '20000000-0000-0000-0000-000000000099', restaurant_id, id, 'day_off', '2027-08-03', '2027-08-03' from public.people where id = app.me();
+select public.cancel_request('20000000-0000-0000-0000-000000000099');
+select pg_temp.check((select status from public.requests where id = '20000000-0000-0000-0000-000000000099') = 'cancelled', 'staff can cancel their own pending request');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
+select restaurant_id, id, 'day_off', '2027-11-02', '2027-11-02' from public.people where id = app.me();
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
+select restaurant_id, id, 'paid_leave', '2027-10-04', '2027-10-06', 'approved', 'Your wedding' from public.people where id = '10000000-0000-0000-0000-00000000000e';
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
+  select restaurant_id, id, 'paid_leave', '2027-10-11', '2027-10-13', 'approved', 'Moving house' from public.people where id = '10000000-0000-0000-0000-00000000000e'$$, 'a year'),
+  'paid leave is 5 working days a year in total');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+select restaurant_id, id, 'sick', '2027-11-02', '2027-11-02', 'approved' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(true, 'sickness can be recorded over a day off or annual leave');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
+  select restaurant_id, id, 'advance', 100000000, '2027-06-01', app.me(), true, 100000000 from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'over the limit of a third of pay. Spread'),
+  'a manager over the deduction cap gets no pay figures');
+select pg_temp.check(pg_temp.refused_with($$update public.people set annual_leave_days = 60 where id = app.me()$$, 'contact details'),
+  'a manager cannot raise their own leave days');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, closed_by, z_number, voids, void_approver_id, void_reason)
+  select restaurant_id, '2027-04-07', 100000, 10, 0, 0, app.me(), 'Z1', 40000, app.me(), 'party' from public.people where id = app.me()$$, 'not the person closing'),
+  'the person closing cannot approve their own voids');
+select pg_temp.check(not public.start_login_reset('10000000-0000-0000-0000-00000000000c'), 'a manager cannot reset the GM''s sign-in');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(public.start_login_reset('10000000-0000-0000-0000-00000000000b'), 'the GM can reset a manager''s sign-in');
+select pg_temp.check((select count(*) from public.labour_by_department('2027-01-01', '2027-12-31')) >= 0, 'labour by department runs');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
+select pg_temp.check((select count(*) from public.team_rota((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-05-10')) >= 0, 'staff can read the team rota');
+select pg_temp.check((select count(*) from public.labour_by_department('2027-01-01', '2027-12-31')) = 0, 'staff see no labour figures');
+-- anonymising a leaver removes the sign-in
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+alter table auth.users disable trigger only_known_emails;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000099', 'old@test');
+alter table auth.users enable trigger only_known_emails;
+insert into public.people (id, user_id, restaurant_id, full_name, email, start_date, end_date)
+select '10000000-0000-0000-0000-000000000098', '00000000-0000-0000-0000-000000000099', id, 'Old Leaver', 'old@test', '2015-01-01', '2020-01-01' from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select public.anonymise_leavers(3);
+reset role;
+select pg_temp.check((select user_id is null and email is null and full_name like 'Former employee%' from public.people where id = '10000000-0000-0000-0000-000000000098'), 'anonymising clears the name, email and sign-in link');
+select pg_temp.check(not exists (select 1 from auth.users where id = '00000000-0000-0000-0000-000000000099'), 'anonymising removes the sign-in account');
+select pg_temp.check(not exists (select 1 from public.audit_log where row_id = '10000000-0000-0000-0000-000000000098' and coalesce(old_row, new_row)::text like '%Old Leaver%'), 'the audit trail no longer has the old name');
 
 \echo ALL TESTS PASSED

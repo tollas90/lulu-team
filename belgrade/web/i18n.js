@@ -863,10 +863,196 @@ const SR = {
   'Add their email first.': 'Prvo upiši imejl.',
   'Staff sign in with their name and a PIN. Give them manager access first.': 'Zaposleni se prijavljuju imenom i PIN-om. Prvo im daj pristup menadžera.',
   "Only someone above this person's level, at HR level, can do this.": 'Ovo može samo neko iznad nivoa ove osobe, na nivou HR-a.',
+  // ---- added after bug hunt 2 ----
+  'A shift cannot start at 24:00. Use 00:00 on the next day.': 'Smena ne može da počne u 24:00. Upiši 00:00 sledećeg dana.',
+  '{n} requests waiting': 'Molbe na čekanju: {n}',
+  '{n} request waiting': 'Molba na čekanju: {n}',
+  'Labour rule warnings': 'Upozorenja o radnim propisima',
+  'Requests waiting this week': 'Molbe na čekanju ove nedelje',
+  'Team rota': 'Raspored tima',
+  'Who works when this week': 'Ko radi kada ove nedelje',
+  'Week of {d}': 'Nedelja od {d}',
+  'Previous week': 'Prethodna nedelja',
+  'Next week': 'Sledeća nedelja',
+  'This week is not published yet.': 'Raspored za ovu nedelju još nije objavljen.',
+  'Nobody is on the rota on {d}.': '{d} niko nije na rasporedu.',
+  'View only. To change a shift, ask for a swap in Days off and leave, or talk to your manager.': 'Samo za pregled. Za promenu smene zatraži zamenu u delu Slobodni dani i odsustva ili razgovaraj sa menadžerom.',
+  'Position': 'Pozicija',
+  'Position on this shift': 'Pozicija u ovoj smeni',
+  'e.g. Waiter': 'npr. Konobar',
+  'e.g. Waiter, Chef de partie': 'npr. Konobar, Šef partije',
+  'Waiter': 'Konobar', 'Head waiter': 'Šef sale', 'Runner': 'Raner', 'Host': 'Hostesa', 'Bartender': 'Barmen', 'Barista': 'Barista',
+  'Sommelier': 'Somelijer', 'Cashier': 'Kasir', 'Restaurant manager': 'Menadžer restorana', 'Head chef': 'Šef kuhinje', 'Sous chef': 'Zamenik šefa kuhinje',
+  'Chef de partie': 'Šef partije', 'Cook': 'Kuvar', 'Commis': 'Pomoćni kuvar', 'Pastry chef': 'Poslastičar', 'Pizza chef': 'Picajolo',
+  'Kitchen porter': 'Pomoćni radnik u kuhinji', 'Dishwasher': 'Perač posuđa', 'Cleaner': 'Higijeničar',
+  'Labour by department': 'Trošak rada po sektorima',
+  'Department': 'Sektor',
+  'Hours': 'Sati',
+  'Labour cost, RSD': 'Trošak rada, RSD',
+  '% of sales': '% prometa',
+  'Share of labour cost': 'Udeo u trošku rada',
+  'Share of hours': 'Udeo u satima',
+  'Total': 'Ukupno',
+  'No department': 'Bez sektora',
+  'Not confirmed yet': 'Još nije potvrđeno',
+  "Confirmed hours and labour cost (pay, premiums, salaries, paid absences and employer contributions), by each person's department. Change is against {x}.": 'Potvrđeni sati i trošak rada (zarada, dodaci, plate, plaćena odsustva i doprinosi poslodavca), po sektoru svake osobe. Promena je u odnosu na {x}.',
+  "Confirmed hours, by each person's department. Change is against {x}.": 'Potvrđeni sati, po sektoru svake osobe. Promena je u odnosu na {x}.',
+  'An account with this email already exists and has its own 2-step code. Ask the owner to check it before giving a password.': 'Nalog sa ovim imejlom već postoji i ima svoj kod za prijavu u 2 koraka. Zamoli vlasnika da ga proveri pre davanja lozinke.',
+  'name, department, start date, contract, email, hourly rate, position': 'ime, sektor, datum početka, ugovor, imejl, satnica, pozicija',
+  'Starts today: the law asks for the decision {n} days before.': 'Počinje danas: zakon traži rešenje {n} dana unapred.',
+  'Started yesterday: the law asks for the decision {n} days before.': 'Počelo juče: zakon traži rešenje {n} dana unapred.',
+  'Started {n} days ago: the law asks for the decision {n} days before.': 'Počelo pre {n} dana: zakon traži rešenje {n} dana unapred.',
+  'Import the rest': 'Uvezi ostatak',
+  'Rate {n} RSD an hour?': 'Satnica {n} RSD po satu?',
+  'Check': 'Provera',
+  'Language / Jezik': 'Language / Jezik',
+  'Budget {n} RSD': 'Budžet {n} RSD',
+  'Budget {n} RSD · {n} day not closed is left out': 'Budžet {n} RSD · {n} nezatvoren dan nije uračunat',
+  'Budget {n} RSD · {n} days not closed are left out': 'Budžet {n} RSD · {n} nezatvorenih dana nije uračunato',
+  'Same weekdays, {n} RSD': 'Isti dani u nedelji, {n} RSD',
+  'Same weekdays, {n} RSD · {n} day not closed is left out': 'Isti dani u nedelji, {n} RSD · {n} nezatvoren dan nije uračunat',
+  'Same weekdays, {n} RSD · {n} days not closed are left out': 'Isti dani u nedelji, {n} RSD · {n} nezatvorenih dana nije uračunato',
+  'Target {n}%': 'Cilj {n}%',
+  'Labour cost above target on {n} day: {x}': 'Trošak rada iznad cilja ({n} dan): {x}',
+  'Labour cost above target on {n} days: {x}': 'Trošak rada iznad cilja (dana: {n}): {x}',
+  'Hello,': 'Zdravo,',
+  'Cash is over by {n} RSD. Give a reason and a witness.': 'Gotovine ima {n} RSD više. Upiši razlog i svedoka.',
+  'Cash is short by {n} RSD. Give a reason and a witness.': 'Gotovine nedostaje {n} RSD. Upiši razlog i svedoka.',
+  'Expected in the till: {n} RSD': 'Očekivano u kasi: {n} RSD',
+  'POS cash': 'gotovina po kasi',
+  'paid-outs': 'isplate iz kase',
+  'tips paid': 'isplaćeni bakšiš',
+  'float': 'početni kusur',
+  'Check the amounts: one of them is not a number.': 'Proveri iznose: jedan od njih nije broj.',
+  'Check the amounts': 'Proveri iznose',
+  'The card terminals show {n} RSD more than the POS. Give a reason.': 'Kartični terminali pokazuju {n} RSD više od kase. Upiši razlog.',
+  'The card terminals show {n} RSD less than the POS. Give a reason.': 'Kartični terminali pokazuju {n} RSD manje od kase. Upiši razlog.',
+  'Payments {n} RSD · matches sales': 'Plaćanja {n} RSD · slaže se sa prometom',
+  'Payments {n} RSD · {n} above sales': 'Plaćanja {n} RSD · {n} više od prometa',
+  'Payments {n} RSD · {n} below sales': 'Plaćanja {n} RSD · {n} manje od prometa',
+  'Over {n} RSD': 'Višak {n} RSD',
+  'Short {n} RSD': 'Manjak {n} RSD',
+  'Cash over {n} RSD': 'Višak gotovine {n} RSD',
+  'Cash short {n} RSD': 'Manjak gotovine {n} RSD',
+  'Cards over {n} RSD': 'Kartice više {n} RSD',
+  'Cards short {n} RSD': 'Kartice manje {n} RSD',
+  '{d} is closed. Now confirm the hours below.': '{d} je zatvoren. Sada potvrdi sate ispod.',
+  '{d} is closed. The control centre has the new figures.': '{d} je zatvoren. Kontrolni centar ima nove brojke.',
+  'Hours for {d} confirmed.': 'Sati za {d} su potvrđeni.',
+  'Hours for {d} confirmed. Your own hours wait for another manager.': 'Sati za {d} su potvrđeni. Tvoje sate potvrđuje drugi menadžer.',
+  '{n} of {n} confirmed, then it stopped: {x}': 'Potvrđeno {n} od {n}, zatim je stalo: {x}',
+  'Enter a start and end for {x}': 'Upiši početak i kraj za: {x}',
+  '{x}: the break is longer than the shift': '{x}: pauza je duža od smene',
+  '{x}: the break is in whole minutes, e.g. 30': '{x}: pauza se upisuje u celim minutima, npr. 30',
+  'Forecast for {d} saved.': 'Prognoza za {d} je sačuvana.',
+  'Forecast for {d}': 'Prognoza za {d}',
+  'Location saved (accurate to about {n} m).': 'Lokacija je sačuvana (tačnost oko {n} m).',
+  'Check the figures for {x}': 'Proveri brojke za: {x}',
+  '{x} start': '{x}, početak',
+  '{x} end': '{x}, kraj',
+  '{x} unpaid break in minutes': '{x}, neplaćena pauza u minutima',
+  'Changed by {x}, {x}.': 'Izmenio/la {x}, {x}.',
+  'Since {x}': 'Od {x}',
+  'Casual, since {x}': 'Povremeno, od {x}',
+  'PIN set {x}.': 'PIN postavljen {x}.',
+  'Starts today': 'Počinje danas',
+  'Started {n} days ago': 'Počelo pre {n} dana',
+  'Started yesterday': 'Počelo juče',
+  'Someone else approves your own pay items': 'Tvoje stavke zarade odobrava neko drugi',
+  'Done on': 'Urađeno',
+  'Expires': 'Ističe',
+  'No PIN made for {x}: {x}': 'PIN nije napravljen za: {x}: {x}',
+  'Leave the page? What you typed is not saved yet.': 'Napustiti stranicu? Ono što si upisao/la još nije sačuvano.',
+  'Enter VAT 20% and VAT 10% (0 if none). Without VAT the sales without VAT are overstated.': 'Upiši PDV 20% i PDV 10% (0 ako ga nema). Bez PDV-a je promet bez PDV-a prevelik.',
+  '{x}: "{x}" is not an amount. Write it like {n} or {n} or {n}': '{x}: „{x}” nije iznos. Piši ovako: {n} ili {n} ili {n}',
+  '"{x}" is not an amount. Write it like {n} or {n} or {n}': '„{x}” nije iznos. Piši ovako: {n} ili {n} ili {n}',
+  'Against budget, closed days only': 'Prema budžetu, samo zatvoreni dani',
+  '{n} days not closed are left out': '{n} nezatvorenih dana nije uračunato',
+  '1 day not closed is left out': '1 nezatvoren dan nije uračunat',
+  // rota law warnings from the database
+  '{n} h on one day; the limit is {n} h': '{n} h u jednom danu; granica je {n} h',
+  '{n} h on one day, counting another restaurant; the limit is {n} h': '{n} h u jednom danu, uz drugi restoran; granica je {n} h',
+  '{n} h this week: {n} h overtime; the limit is {n} h': '{n} h ove nedelje: {n} h prekovremeno; granica je {n} h',
+  '{n} h this week, counting another restaurant: {n} h overtime; the limit is {n} h': '{n} h ove nedelje, uz drugi restoran: {n} h prekovremeno; granica je {n} h',
+  'only {n} h rest before this shift; at least {n} h is needed': 'samo {n} h odmora pre ove smene; potrebno je najmanje {n} h',
+  'longest rest this week is {n} h; at least {n} h in a row is needed ({n} h + {n} h)': 'najduži odmor ove nedelje je {n} h; potrebno je najmanje {n} h bez prekida ({n} h + {n} h)',
+  'rostered on approved annual leave': 'na rasporedu tokom odobrenog godišnjeg odmora',
+  'rostered on approved day off': 'na rasporedu tokom odobrenog slobodnog dana',
+  'Week starts in {n} days; the rota must be published {n} days ahead (48 h only in exceptional cases)': 'Nedelja počinje za {n} dana; raspored mora biti objavljen {n} dana ranije (48 h samo u izuzetnim slučajevima)',
+  'Week starts in {n} days; the rota must be published {n} days ahead': 'Nedelja počinje za {n} dana; raspored mora biti objavljen {n} dana ranije',
+  'Under 18: {n} h on one day; the limit is {n} h': 'Mlađi od 18: {n} h u jednom danu; granica je {n} h',
+  'Under 18: {n} h this week; the limit is {n} h': 'Mlađi od 18: {n} h ove nedelje; granica je {n} h',
+  'Protected period: {n} h this week; no overtime above {n} h': 'Zaštićeni period: {n} h ove nedelje; bez prekovremenog rada preko {n} h',
+  // database messages
+  '{x} has worked hours, shifts, pay or requests on record. Set a last day instead of deleting': '{x} ima evidentirane sate, smene, zaradu ili molbe. Umesto brisanja upiši poslednji radni dan',
+  'A PIN is 4 to 6 digits': 'PIN ima 4 do 6 cifara',
+  'A PIN is 6 digits': 'PIN ima 6 cifara',
+  'A locked week cannot be deleted': 'Zaključana nedelja ne može da se obriše',
+  'A sign-in needs an email address': 'Za prijavu je potrebna imejl adresa',
+  'An advance or loan is paid back from pay only with the person': 'Akontacija ili pozajmica se vraća iz zarade samo uz saglasnost zaposlenog',
+  'Card terminals must be a list': 'Kartični terminali moraju biti lista',
+  'Choose up to {n} days': 'Izaberi najviše {n} dana',
+  'Choose up to {n} days at a time': 'Izaberi najviše {n} dana odjednom',
+  'Each card terminal needs a name and an amount of 0 or more': 'Svaki kartični terminal mora imati naziv i iznos 0 ili veći',
+  'Give a reason to reopen the week': 'Upiši razlog za ponovno otvaranje nedelje',
+  'Hours cannot be moved to another person, restaurant or day. Add a new row instead': 'Sati ne mogu da se prebace na drugu osobu, restoran ili dan. Dodaj novi red',
+  'Keep at least one year': 'Čuvaj najmanje godinu dana',
+  'Managers only': 'Samo za menadžere',
+  'Managers sign in with email, password and a second step, not a PIN': 'Menadžeri se prijavljuju imejlom, lozinkom i drugim korakom, ne PIN-om',
+  'No such person': 'Ta osoba ne postoji',
+  'Only HR can change an email address': 'Samo HR može da promeni imejl adresu',
+  'Only a manager can set a PIN': 'Samo menadžer može da postavi PIN',
+  'Only an owner can anonymise records': 'Samo vlasnik može da anonimizuje podatke',
+  'Only the GM or HR can export payroll': 'Samo GM ili HR može da izveze obračun zarada',
+  'Only the GM or HR can set card terminals': 'Samo GM ili HR može da podesi kartične terminale',
+  'Only the GM or HR can set the restaurant location': 'Samo GM ili HR može da podesi lokaciju restorana',
+  'Only your own pending request can be cancelled': 'Možeš da otkažeš samo svoju molbu koja čeka',
+  'Paid leave is up to 5 working days': 'Plaćeno odsustvo je najviše 5 radnih dana',
+  'Paid leave is up to 5 working days a year': 'Plaćeno odsustvo je najviše 5 radnih dana godišnje',
+  'Pay up to {x} is locked with its week. Date the new rate from {x} or later, or ask HR to reopen the week': 'Zarada do {x} je zaključana sa nedeljom. Upiši novu satnicu od {x} ili kasnije, ili zamoli HR da ponovo otvori nedelju',
+  'Someone else must approve your own hours': 'Tvoje sate mora da odobri neko drugi',
+  'Someone else must confirm your own hours': 'Tvoje sate mora da potvrdi neko drugi',
+  'Someone here already has the name {x}. Add something to tell them apart, e.g. "{x} (bar)", and tell them to sign in with it': 'Ovde već postoji neko sa imenom {x}. Dodaj nešto po čemu se razlikuju, npr. „{x} (šank)”, i reci im da se prijavljuju sa tim',
+  'That PIN is too easy to guess': 'Taj PIN je previše lako pogoditi',
+  'The approver must work in this restaurant': 'Onaj ko odobrava mora da radi u ovom restoranu',
+  'The approver must be a manager, and not the person closing': 'Onaj ko odobrava mora biti menadžer, a ne onaj ko zatvara dan',
+  'The location is too rough (about {n} m). Step near a window or outside the entrance and try again': 'Lokacija je previše neprecizna (oko {n} m). Priđi prozoru ili izađi ispred ulaza i pokušaj ponovo',
+  'The week of {x} is locked. HR can reopen it with a reason': 'Nedelja od {x} je zaključana. HR može ponovo da je otvori uz razlog',
+  'The witness must work in this restaurant': 'Svedok mora da radi u ovom restoranu',
+  'These hours overlap other hours for the same person': 'Ovi sati se preklapaju sa drugim satima iste osobe',
+  'This email is not on the staff list. Ask HR to add it first': 'Ovaj imejl nije na spisku zaposlenih. Zamoli HR da ga prvo doda',
+  'This is the last owner. Make someone else owner first': 'Ovo je poslednji vlasnik. Prvo nekog drugog postavi za vlasnika',
+  'This person already signs in. Their email cannot be changed here': 'Ova osoba se već prijavljuje. Njen imejl ne može da se promeni ovde',
+  'This person signs in with their email, so a PIN cannot be set': 'Ova osoba se prijavljuje imejlom, pa PIN ne može da se postavi',
+  'This swap is not waiting for you': 'Ova zamena ne čeka tebe',
+  'This week is locked': 'Ova nedelja je zaključana',
+  'This week is locked. Ask the GM to unlock it': 'Ova nedelja je zaključana. Zamoli GM-a da je otključa',
+  'Unknown action': 'Nepoznata radnja',
+  'Up to 8 terminals': 'Najviše 8 terminala',
+  'Voids and comps over {n} RSD need the name of who approved them and a reason': 'Storna i gratis preko {n} RSD traže ime onoga ko ih je odobrio i razlog',
+  'Who closed, where and which day cannot be changed': 'Ko je zatvorio, gde i koji dan ne može da se menja',
+  'You already have a request for some of these days': 'Već imaš molbu za neke od ovih dana',
+  'You are not on the staff list': 'Nisi na spisku zaposlenih',
+  'You cannot change the record of someone at your level or above': 'Ne možeš da menjaš podatke nekoga na tvom ili višem nivou',
+  'You cannot delete someone at your level or above': 'Ne možeš da obrišeš nekoga na tvom ili višem nivou',
+  'You cannot delete your own record': 'Ne možeš da obrišeš svoje podatke',
+  'You cannot remove your own owner level. Another owner can': 'Ne možeš sebi da ukloniš nivo vlasnika. Drugi vlasnik može',
+  'You clocked in at another restaurant': 'Prijavio/la si dolazak u drugom restoranu',
+  'You do not work at this restaurant': 'Ne radiš u ovom restoranu',
+  'Your manager needs to set the restaurant': 'Tvoj menadžer mora da podesi restoran',
+  'Your phone did not share its location': 'Tvoj telefon nije podelio lokaciju',
+  'The deductions are over the limit of a third of pay. Spread them over more months': 'Odbici prelaze granicu od trećine zarade. Rasporedi ih na više meseci',
+  'You can change only your contact details on your own record. HR changes the rest': 'U svojim podacima možeš da menjaš samo kontakt. Ostalo menja HR',
+  'The colleague must work in this restaurant, and cannot approve their own swap': 'Kolega mora da radi u ovom restoranu i ne može sam da odobri svoju zamenu',
+  'The person who agrees to a swap cannot approve it': 'Ko pristane na zamenu ne može i da je odobri',
 };
 
 // Sentences with a name or other words inside: [English pattern with {x}, Serbian].
-const SR_X = Object.entries(SR).filter(([k]) => k.includes('{x}'));
+// Longest first, so a longer sentence wins over a short one that its {x} would swallow.
+const NUM_SRC = '[−-]?\\d+(?:[.,:]\\d+)*';
+const SR_X = Object.entries(SR).filter(([k]) => k.includes('{x}')).sort((a, b) => b[0].length - a[0].length)
+  .map(([k, v]) => [new RegExp('^' + k.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{n\}/g, `(${NUM_SRC})`)
+    .replace(/\{d\}/g, '((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d{1,2} [A-Z][a-z]{2})').replace(/\{x\}/g, '(.+?)') + '$'), v, /\{x\}/.test(k)]);
 
 const DAYS = { Mon: 'pon', Tue: 'uto', Wed: 'sre', Thu: 'čet', Fri: 'pet', Sat: 'sub', Sun: 'ned' };
 const LONGDAYS = { Monday: 'ponedeljak', Tuesday: 'utorak', Wednesday: 'sreda', Thursday: 'četvrtak', Friday: 'petak', Saturday: 'subota', Sunday: 'nedelja' };
@@ -879,7 +1065,13 @@ const RE_DAY = /\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}) (Jan|Feb|Mar|Apr|May|J
 const RE_LONG = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) (\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|December)\b/g;
 const RE_MONTH = /\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g;
 const RE_SHORT = /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g;
-const RE_NUM = /(?<![\w{])[−-]?\d[\d.,:]*(?![\w}])/g;
+const RE_NUM = /(?<![\w{])[−-]?\d+(?:[.,:]\d+)*(?![\w}])/g;
+// English number style to Serbian: 1,200.50 -> 1.200,50 and 7.5 -> 7,5. Times (18:58) and dates (15.12.2026) stay.
+function srNum(n) {
+  if (/^[−-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(n)) return n.replace(/[.,]/g, (c) => (c === ',' ? '.' : ','));
+  if (/^[−-]?\d+\.\d{1,2}$/.test(n)) return n.replace('.', ',');
+  return n;
+}
 
 // Dates are always turned into Serbian, wherever they are.
 function srDates(s) {
@@ -891,7 +1083,8 @@ function srDates(s) {
 
 const cache = new Map();
 export function tr(text) {
-  if (lang() !== 'sr' || !text || !/[A-Za-z]/.test(text)) return text;
+  if (lang() !== 'sr' || !text) return text;
+  if (!/[A-Za-z]/.test(text)) return /\d[.,]\d/.test(text) ? text.replace(RE_NUM, srNum) : text;
   if (cache.has(text)) return cache.get(text);
   const lead = text.match(/^\s*/)[0], tail = text.match(/\s*$/)[0];
   let core = text.trim().replace(/\s+/g, ' ');
@@ -908,20 +1101,21 @@ export function tr(text) {
       out = SR[key].replace(/\{n\}/g, () => nums[i++] ?? '').replace(/\{d\}/g, () => srDates(dates[j++] ?? ''));
     } else {
       // 3 a name or words inside
-      for (const [k, v] of SR_X) {
-        const re = new RegExp('^' + k.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{n\}/g, '([−-]?\\d[\\d.,:]*)').replace(/\{d\}/g, '((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d{1,2} [A-Z][a-z]{2})').replace(/\{x\}/g, '(.+?)') + '$');
+      for (const [re, v] of SR_X) {
         const m = core.match(re);
         if (m) {
           const parts = m.slice(1); let p = 0;
-          out = v.replace(/\{[nxd]\}/g, () => { const s = parts[p++] ?? ''; return SR[s] != null ? SR[s] : srDates(s); });
+          out = v.replace(/\{[nxd]\}/g, () => { const s = parts[p++] ?? ''; return SR[s] != null && s.length > 3 && !/^[A-ZČĆŠĐŽ][a-zčćšđž]+ [A-ZČĆŠĐŽ]/.test(s) ? SR[s] : srDates(s); });
           break;
         }
       }
     }
   }
   if (out == null) out = srDates(core);
+  out = out.replace(RE_NUM, srNum);
   const res = lead + out + tail;
-  if (cache.size < 5000) cache.set(text, res);
+  if (cache.size >= 5000) cache.delete(cache.keys().next().value);
+  cache.set(text, res);
   return res;
 }
 

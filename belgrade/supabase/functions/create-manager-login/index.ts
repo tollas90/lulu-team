@@ -8,7 +8,6 @@ import { withSupabase } from 'jsr:@supabase/server@^1';
 
 const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
 const ORDER = ['staff', 'manager', 'gm', 'area_manager', 'group_hr', 'owner'];
-const HR = ['gm', 'group_hr', 'owner'];
 
 function cors(req: Request) {
   const origin = req.headers.get('origin') ?? '';
@@ -57,12 +56,11 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
     const theirRank = Math.max(0, ...roles.map((r: any) => ORDER.indexOf(r.role)));
     if (theirRank === 0) return reply({ error: 'Staff sign in with their name and a PIN. Give them manager access first.' }, 400);
 
-    const mine = (caller.roles as any[]).filter((r) => r.restaurant_id === null || r.restaurant_id === p.restaurant_id);
-    const myRank = Math.max(-1, ...mine.map((r) => ORDER.indexOf(r.role)));
-    const isOwner = mine.some((r) => r.role === 'owner');
-    if (!mine.some((r) => HR.includes(r.role)) || (!isOwner && myRank <= theirRank)) {
-      return reply({ error: 'Only someone above this person\'s level, at HR level, can do this.' }, 403);
-    }
+    // The rank check runs in the database with the caller's own session, so someone who has left
+    // (or whose roles no longer apply) is refused there; it also writes the reset to the audit trail.
+    const { data: allowed, error: ae } = await ctx.supabase.rpc('start_login_reset', { pid: person_id });
+    if (ae) throw ae;
+    if (allowed !== true) return reply({ error: 'Only someone above this person\'s level, at HR level, can do this.' }, 403);
 
     const password = tempPassword();
     const meta = { temp_password: true, full_name: p.full_name };
@@ -82,7 +80,13 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
           if (list.users.length < 200) break;
         }
         if (!found) throw error;
-        const { error: ue } = await admin.auth.admin.updateUserById(found.id, { password, user_metadata: meta });
+        // An account someone made before HR did could carry their own 2-step code: never take it over.
+        const { data: f, error: fe } = await admin.auth.admin.mfa.listFactors({ userId: found.id });
+        if (fe) throw fe;
+        if ((f?.factors ?? []).length) {
+          return reply({ error: 'An account with this email already exists and has its own 2-step code. Ask the owner to check it before giving a password.' }, 409);
+        }
+        const { error: ue } = await admin.auth.admin.updateUserById(found.id, { email_confirm: true, password, user_metadata: meta });
         if (ue) throw ue;
         userId = found.id;
       } else if (error) throw error;
@@ -90,6 +94,9 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
       const { error: le } = await admin.from('people').update({ user_id: userId }).eq('id', p.id).is('user_id', null);
       if (le) throw le;
     }
+    // Whoever was signed in with the old password is signed out everywhere.
+    const { error: se } = await admin.rpc('end_sessions', { uid: userId });
+    if (se) console.error('could not end old sessions', se);
     console.log('manager sign-in set', { person: p.id, by: caller.person_id });
     return reply({ email: p.email, temp_password: password });
   } catch (e) {

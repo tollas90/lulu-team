@@ -45,19 +45,15 @@ const handler = withSupabase({ auth: 'publishable' }, async (req: Request, ctx: 
     const admin = ctx.supabaseAdmin;   // server-side only; bypasses row level security
 
     // At most 30 tries per connection in 15 minutes, whatever names are typed.
-    const ip = (req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0] ?? '').trim();
+    // The address the platform saw: Cloudflare's header, else the last x-forwarded-for entry (added by the
+    // proxy in front of the function; the first entries come from the client and can be made up).
+    // An empty address is limited as one shared bucket in login_allowed.
+    const ip = (req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',').map((x) => x.trim()).filter(Boolean).pop() ?? '').trim();
     const { data: allowed, error: le0 } = await admin.rpc('login_allowed', { ip });
     if (le0) throw le0;
     if (allowed === false) return reply({ error: 'Too many tries from this connection. Wait 15 minutes, or ask your manager.' }, 429);
 
-    // Bot check, once a Cloudflare Turnstile secret is set for this function (Edge Functions > Secrets: TURNSTILE_SECRET).
-    const tsSecret = Deno.env.get('TURNSTILE_SECRET');
-    if (tsSecret) {
-      const form = new FormData();
-      form.append('secret', tsSecret); form.append('response', String(body.turnstile ?? '')); if (ip) form.append('remoteip', ip);
-      const v = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form }).then((r) => r.json()).catch(() => ({ success: false }));
-      if (!v.success) return reply({ error: 'The robot check did not pass. Reload the page and try again.' }, 400);
-    }
+    // A Cloudflare Turnstile bot check can be added here together with its widget on the staff page (not built yet).
 
     const { data: r, error } = await admin.rpc('pin_login', { rcode: restaurant, uname: name, upin: pin });
     if (error) throw error;
