@@ -351,3 +351,27 @@ details.asks .list { margin-top: 10px; }
 details.warnings ul { margin: 10px 0 0; padding-left: 18px; }
 details.warnings summary .muted { font-weight: 300; margin-left: 6px; }
 details.asks summary .muted { font-weight: 300; margin-left: 6px; }
+
+/* End of day detail */
+#f-close h3 { font-size: 12.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink); margin: 26px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+#f-close h3:first-of-type { border-top: 0; padding-top: 0; margin-top: 8px; }
+.paysum { display: flex; align-items: flex-end; padding-bottom: 12px; font-size: 13px; }
+details.more.note { margin-top: 8px; }
+details.more.note textarea { margin-top: 6px; }
+.kvs { display: grid; gap: 0; margin-top: 8px; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--soft); font-size: 14px; }
+.kv b { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--ink); }
+.kv.tot b { font-weight: 600; }
+.kv.tot { border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.board.hours td.cmp { color: var(--muted); white-space: nowrap; font-size: 13.5px; }
+.board.hours .flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.board.hours .flags .pill { font-size: 10px; padding: 3px 6px; }
+.board.hours tr.changed .tm { border-color: var(--black); background: var(--soft); }
+.kpis.cmpk { margin-bottom: 0; }
+.endgrid > section:first-child { min-width: 0; }
+@media (min-width: 1000px) { .endgrid { grid-template-columns: minmax(340px, 400px) 1fr; } }
+@media (max-width: 640px) { .board.hours td.cmp { white-space: normal; } }
+/* one column: the takings card, then the hours table at full width */
+@media (min-width: 1000px) { .endgrid { grid-template-columns: 1fr; gap: 16px; } }
+.endgrid > section { min-width: 0; }
+#f-close, .card.done { max-width: 640px; }

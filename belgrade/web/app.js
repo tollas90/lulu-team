@@ -1011,11 +1011,12 @@ async function showEnd(params) {
   const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
   let day = params.get('d') || endOfDayDefault();
   if (day > today()) day = today();
-  const [existing, people, hours, shifts] = await Promise.all([
+  const [existing, people, hours, shifts, clocks] = await Promise.all([
     q(sb.from('daily_closes').select('*').eq('restaurant_id', rid).eq('business_date', day)),
     q(sb.from('people').select('id, full_name, department_id, end_date').eq('restaurant_id', rid).order('full_name')),
     q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note').eq('restaurant_id', rid).eq('work_date', day)),
     q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
+    q(sb.from('clock_entries').select('person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', day).order('in_at')).catch(() => []),
   ]);
   const c = existing[0];
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || '';
@@ -1029,44 +1030,109 @@ async function showEnd(params) {
   const editing = !c || params.get('edit') === '1';
   const nav = (d, r = rid, extra = '') => go(`#/end?r=${r}&d=${d}${extra}`);
 
-  const num = (id, label, v, hint = '') => `<div><label for="${id}">${label}</label><input id="${id}" type="text" inputmode="numeric" pattern="[0-9.,\\s]*" autocomplete="off" value="${v ?? ''}" ${hint}></div>`;
+  const num = (id, label, v, hint = '') => `<div><label for="${id}">${label}</label><input id="${id}" type="text" inputmode="numeric" autocomplete="off" value="${v ?? ''}" ${hint}></div>`;
+  const NOTES = [['note_service', 'Guests and service', 'Complaints, praise, VIPs, big tables'], ['note_kitchen', 'Kitchen and stock', 'Ran out of, waste, deliveries'],
+    ['note_staff', 'Team', 'Late, sick, sent home, cover'], ['note_maintenance', 'Maintenance', 'Broken, needs repair'], ['note_incidents', 'Incidents', 'Accidents, security, anything serious'],
+    ['notes', 'Anything else for the GM', '']];
+  const filled = c ? NOTES.filter(([k]) => (c[k] || '').trim()) : [];
+  const pay = c ? Number(c.cash_expected) + Number(c.card_payments || 0) + Number(c.other_payments || 0) : 0;
+  const money = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${rsd(v)}</b></div>`;
   const step1 = !editing ? `<div class="card done">
-      <div class="row"><div class="t" style="flex:1"><b>${rsd(c.net_sales)} RSD · ${c.covers} covers</b>
-        <span class="muted" style="display:block">Closed by ${esc(nameOf(c.closed_by) || 'a manager')}${c.witness_id ? `, counted with ${esc(nameOf(c.witness_id))}` : ''}.</span></div>
+      <div class="row"><div class="t" style="flex:1"><b>${rsd(c.net_sales)} RSD net · ${c.covers} covers</b>
+        <span class="muted" style="display:block">${c.covers ? `${rsd(c.net_sales / c.covers)} RSD a cover. ` : ''}Closed by ${esc(nameOf(c.closed_by) || 'a manager')}${c.witness_id ? `, counted with ${esc(nameOf(c.witness_id))}` : ''}.</span></div>
+        <button class="link" id="edit">Correct</button></div>
+      <div class="row" style="margin:12px 0 4px;gap:6px">
         ${Number(c.cash_diff) ? `<span class="pill declined">Cash ${rsd(c.cash_diff)}</span>` : '<span class="pill approved">Cash OK</span>'}
-        <button class="link" id="edit">Correct</button></div></div>`
+        ${c.card_terminal == null ? '<span class="pill">Card terminal not checked</span>' : Number(c.card_diff) ? `<span class="pill declined">Cards ${rsd(c.card_diff)}</span>` : '<span class="pill approved">Cards OK</span>'}
+        ${filled.length ? `<span class="pill">${filled.length} ${filled.length === 1 ? 'note' : 'notes'}</span>` : ''}</div>
+      <div class="kvs">
+        ${c.gross_sales != null ? money('Gross sales', c.gross_sales) : ''}
+        ${money('Cash', c.cash_expected)}${money('Cards', c.card_payments)}${Number(c.other_payments) ? money('Other payments', c.other_payments) : ''}
+        ${money('Payments total', pay, 'tot')}
+        ${money('Cash tips', c.cash_tips)}${money('Card tips', c.card_tips)}${money('Tips total', Number(c.cash_tips) + Number(c.card_tips), 'tot')}
+        ${Number(c.voids) + Number(c.comps) + Number(c.discounts) + Number(c.refunds) ? money('Voids, comps, discounts, refunds', Number(c.voids) + Number(c.comps) + Number(c.discounts) + Number(c.refunds)) : ''}
+      </div>
+      ${c.diff_reason ? `<p class="muted" style="font-size:13px">Cash: ${esc(c.diff_reason)}</p>` : ''}${c.card_diff_reason ? `<p class="muted" style="font-size:13px">Cards: ${esc(c.card_diff_reason)}</p>` : ''}
+      ${filled.map(([k, t]) => `<div class="daynote"><b>${t}</b> <span class="muted">${esc(c[k])}</span></div>`).join('')}</div>`
     : `<form id="f-close" class="card">
-      <p class="muted" style="margin-top:0">Copy the figures from the POS end-of-day report, then count the cash.</p>
+      <p class="muted" style="margin-top:0">Copy the figures from the POS end-of-day report and the card terminal slip, then count the cash.</p>
+      <h3>Sales</h3>
       <div class="two">${num('c-sales', 'Net sales, RSD', c?.net_sales, 'required')}${num('c-covers', 'Covers', c?.covers, 'required')}</div>
+      <div class="two">${num('c-gross', 'Gross sales (optional)', c?.gross_sales)}<div></div></div>
       <details class="more" ${c && (Number(c.voids) || Number(c.comps) || Number(c.discounts) || Number(c.refunds)) ? 'open' : ''}><summary>Voids, comps, discounts and refunds</summary>
         <div class="two">${num('c-voids', 'Voids', c?.voids ?? 0)}${num('c-comps', 'Comps', c?.comps ?? 0)}</div>
         <div class="two">${num('c-disc', 'Discounts', c?.discounts ?? 0)}${num('c-ref', 'Refunds', c?.refunds ?? 0)}</div></details>
-      <div class="two">${num('c-exp', 'Cash expected (POS)', c?.cash_expected, 'required')}${num('c-cnt', 'Cash counted', c?.cash_counted, 'required')}</div>
+      <h3>Payments (POS report)</h3>
+      <div class="two">${num('c-exp', 'Cash', c?.cash_expected, 'required')}${num('c-card', 'Cards', c?.card_payments ?? '', 'required')}</div>
+      <div class="two">${num('c-oth', 'Other (transfer, vouchers)', c?.other_payments ?? 0)}<div class="paysum"><span class="muted" id="paytot"></span></div></div>
+      <h3>Check the money</h3>
+      <div class="two">${num('c-cnt', 'Cash counted', c?.cash_counted, 'required')}${num('c-term', 'Card terminal total', c?.card_terminal ?? '')}</div>
       <div id="diffbox" class="notice" hidden>
         <strong id="difftxt"></strong>
-        <label for="c-why">Reason for the difference</label><input id="c-why" value="${esc(c?.diff_reason || '')}">
+        <label for="c-why">Reason for the cash difference</label><input id="c-why" value="${esc(c?.diff_reason || '')}">
         <label for="c-wit">Witness (counted with you)</label><select id="c-wit"><option value="">Choose…</option>
           ${people.filter((p) => p.id !== me.person_id && (!p.end_date || p.end_date >= day)).map((p) => `<option value="${p.id}" ${p.id === c?.witness_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>
       </div>
-      <label for="c-notes">Notes for the GM (optional)</label><textarea id="c-notes" rows="2">${esc(c?.notes || '')}</textarea>
+      <div id="cardbox" class="notice" hidden>
+        <strong id="cardtxt"></strong>
+        <label for="c-cwhy">Reason for the card difference</label><input id="c-cwhy" value="${esc(c?.card_diff_reason || '')}" placeholder="e.g. slip voided on the terminal only">
+      </div>
+      <h3>Gratuity</h3>
+      <div class="two">${num('c-ctip', 'Cash tips', c?.cash_tips ?? 0)}${num('c-ktip', 'Card tips', c?.card_tips ?? 0)}</div>
+      <h3>Operational notes</h3>
+      ${NOTES.map(([k, t, ph], i) => `<details class="more note" ${c?.[k] ? 'open' : ''}><summary>${t}</summary><textarea id="n-${k}" rows="2" placeholder="${ph}">${esc(c?.[k] || '')}</textarea></details>`).join('')}
       <p class="error" id="c-msg" role="alert"></p>
-      <div class="row end">${c ? '<button type="button" class="link" id="c-cancel">Cancel</button>' : ''}<button class="primary" type="submit">${c ? 'Save changes' : 'Save takings'}</button></div>
+      <div class="row end" style="margin-top:12px">${c ? '<button type="button" class="link" id="c-cancel">Cancel</button>' : ''}<button class="primary" type="submit">${c ? 'Save changes' : 'Save the close'}</button></div>
     </form>`;
 
+  // Rota against clock-in against the hours to pay, in minutes from midnight of the day.
+  const localOf = (iso) => (iso ? new Date(iso).toLocaleString('sv-SE', { timeZone: 'Europe/Belgrade' }).replace(' ', 'T') : null);
+  const minsOf = (lt) => (lt ? Math.round((parseYmd(lt.slice(0, 10)) - parseYmd(day)) / 6e4) + Number(lt.slice(11, 13)) * 60 + Number(lt.slice(14, 16)) : null);
+  const clockOf = (pid) => {
+    const es = clocks.filter((x) => x.person_id === pid);
+    if (!es.length) return null;
+    const last = es[es.length - 1];
+    return { in: localOf(es[0].in_at), out: last.out_at ? localOf(last.out_at) : null, open: !last.out_at, n: es.length };
+  };
+  const span = (a, b) => (a != null && b != null ? (b - a) / 60 : null);
+  const fmtH = (h) => (h == null ? '–' : `${h > 0 ? '+' : h < 0 ? '−' : ''}${Math.abs(h).toFixed(2)} h`);
+  const flagsOf = (h, sft, ck) => {
+    const f = [];
+    if (!sft) f.push(['Not on rota', 'pending']);
+    if (!ck) f.push([clocks.length ? 'Did not clock in' : 'No clock-in', clocks.length ? 'pending' : '']);
+    if (ck?.open) f.push(['Still clocked in', 'declined']);
+    if (sft && ck) {
+      const late = minsOf(ck.in) - minsOf(sft.start_at), early = minsOf(sft.end_at) - minsOf(ck.out);
+      if (late > 5) f.push([`Late ${late} min`, 'pending']); else if (late < -15) f.push([`In ${-late} min early`, '']);
+      if (ck.out && early > 10) f.push([`Left ${early} min early`, 'pending']); else if (ck.out && early < -15) f.push([`Stayed ${-early} min longer`, 'pending']);
+    }
+    return f.map(([t, cl]) => `<span class="pill ${cl}">${t}</span>`).join(' ');
+  };
+  let sumRota = 0, sumClock = 0;
   const hoursRows = rows.map((h) => {
-    const s = planned.find((x) => x.person_id === h.person_id);
+    const sft = planned.find((x) => x.person_id === h.person_id);
+    const ck = clockOf(h.person_id);
+    const rotaH = sft ? span(minsOf(sft.start_at), minsOf(sft.end_at)) - (sft.break_min || 0) / 60 : null;
+    const clockH = ck?.out ? span(minsOf(ck.in), minsOf(ck.out)) : null;
+    sumRota += rotaH || 0; sumClock += clockH || 0;
     const who = esc(nameOf(h.person_id)), dis = h.no_show ? 'disabled' : '', own = h.person_id === me.person_id;
-    return `<tr data-id="${h.id}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}">
-      <td class="who"><b>${who}</b>${h.source === 'clock' ? ' <span class="pill">Clocked</span>' : ''}
-        <span class="muted rota-t">${s ? `Rota ${hhmm(s.start_at)}–${hhmm(s.end_at)}` : 'Not on rota'}</span>
-        ${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(h.note || '')}</span>` : ''}</td>
+    const vs = rotaH != null && !h.no_show ? hrsOf(h) - rotaH : null;
+    const canUse = ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
+    return `<tr data-id="${h.id}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
+      <td class="who"><b>${who}</b>
+        <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(h.note || '')}</span>` : flagsOf(h, sft, ck)}</span></td>
+      <td data-l="Rota" class="cmp">${sft ? `${hhmm(sft.start_at)}–${hhmm(sft.end_at)}` : '–'}</td>
+      <td data-l="Clocked" class="cmp">${ck ? `${hhmm(ck.in)}–${ck.out ? hhmm(ck.out) : 'now'}` : '–'}${canUse ? '<br><button class="link useclock" type="button">Use clock times</button>' : ''}</td>
       <td data-l="Start">${timeField(`aria-label="${who} start" ${dis}`, hhmm(h.start_at), 'hs')}</td>
       <td data-l="End">${timeField(`aria-label="${who} end" ${dis}`, hhmm(h.end_at), 'he')}</td>
       <td data-l="Unpaid break" class="n"><input type="text" inputmode="numeric" class="hb" value="${h.break_min}" aria-label="${who} unpaid break in minutes" ${dis}></td>
-      <td data-l="Hours" class="n hrs-v">${hrsOf(h).toFixed(2)}</td>
+      <td data-l="To pay" class="n hrs-v"><b>${hrsOf(h).toFixed(2)}</b></td>
+      <td data-l="vs rota" class="n ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
       <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : '<span class="pill pending">To check</span>'}
         <button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button></td></tr>`;
   }).join('');
+  const stillIn = clocks.filter((x) => !x.out_at && !rows.some((h) => h.person_id === x.person_id));
+  const useAll = rows.some((h) => { const ck = clockOf(h.person_id); return ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at)); });
 
   view.className = '';
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
@@ -1083,9 +1149,14 @@ async function showEnd(params) {
     <div class="endgrid">
     <section aria-labelledby="h-s1"><h2 id="h-s1">1 · Takings and cash</h2>${step1}</section>
     <section aria-labelledby="h-s2" id="hours"><h2 id="h-s2">2 · Confirm hours</h2>
-      <p class="muted" style="margin-top:0">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}, ${total.toFixed(1)} hours. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}</p>
+      ${rows.length ? `<div class="kpis mini cmpk"><div class="kpi"><span class="k">Rota</span><span class="v">${sumRota.toFixed(1)} h</span></div>
+        <div class="kpi"><span class="k">Clocked</span><span class="v">${clocks.length ? sumClock.toFixed(1) + ' h' : '–'}</span></div>
+        <div class="kpi"><span class="k">To pay</span><span class="v">${total.toFixed(1)} h</span></div></div>` : ''}
+      <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
+        ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
+      ${stillIn.length ? `<div class="notice">Still clocked in: ${stillIn.map((x) => `${esc(nameOf(x.person_id))} since ${timeBG(x.in_at)}`).join(', ')}. Their hours appear when they clock out.</div>` : ''}
       ${notIn.length ? `<div class="notice row">${notIn.length} ${notIn.length === 1 ? 'person was' : 'people were'} on the rota with no hours yet.<span class="spacer"></span><button id="fill">Fill from the rota</button></div>` : ''}
-      ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Start</th><th>End</th><th class="n">Unpaid break, min</th><th class="n">Hours</th><th></th></tr></thead>
+      ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
       ${addable.length ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
       <p class="error" id="h-msg" role="alert"></p>
@@ -1100,30 +1171,42 @@ async function showEnd(params) {
   if ($('#c-cancel')) $('#c-cancel').onclick = () => nav(day);
   if (params.get('at') === 'hours') requestAnimationFrame(() => $('#hours')?.scrollIntoView());
 
-  // Step 1: takings and cash
+  // Step 1: takings, payments, money checks, tips and notes
   if ($('#f-close')) {
     const val = (id) => Number(String($(id).value || '0').replace(/[\s,]/g, ''));
+    const has = (id) => $(id).value.trim() !== '';
     const upd = () => {
       const d = val('#c-cnt') - val('#c-exp');
-      const show = $('#c-cnt').value !== '' && $('#c-exp').value !== '' && Math.abs(d) >= 0.005;
+      const show = has('#c-cnt') && has('#c-exp') && Math.abs(d) >= 0.005;
       $('#diffbox').hidden = !show;
       $('#difftxt').textContent = show ? `Cash is ${d > 0 ? 'over' : 'short'} by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.` : '';
+      const cd = val('#c-term') - val('#c-card');
+      const cshow = has('#c-term') && has('#c-card') && Math.abs(cd) >= 0.005;
+      $('#cardbox').hidden = !cshow;
+      $('#cardtxt').textContent = cshow ? `The card terminal shows ${rsd(Math.abs(cd))} RSD ${cd > 0 ? 'more' : 'less'} than the POS. Give a reason.` : '';
+      const tot = val('#c-exp') + val('#c-card') + val('#c-oth');
+      $('#paytot').textContent = has('#c-sales') && (has('#c-exp') || has('#c-card')) ? `Payments ${rsd(tot)} RSD${Math.abs(tot - val('#c-sales')) >= 1 ? ` · ${rsd(Math.abs(tot - val('#c-sales')))} ${tot > val('#c-sales') ? 'above' : 'below'} net sales` : ' · matches net sales'}` : '';
     };
-    $('#c-exp').oninput = upd; $('#c-cnt').oninput = upd; upd();
+    ['#c-exp', '#c-cnt', '#c-card', '#c-term', '#c-oth', '#c-sales'].forEach((id) => { $(id).oninput = upd; });
+    upd();
     $('#f-close').onsubmit = async (e) => {
       e.preventDefault();
       const btn = e.submitter; btn.disabled = true; $('#c-msg').textContent = '';
       try {
-        for (const id of ['#c-sales', '#c-covers', '#c-exp', '#c-cnt', '#c-voids', '#c-comps', '#c-disc', '#c-ref']) {
+        for (const id of ['#c-sales', '#c-covers', '#c-gross', '#c-exp', '#c-card', '#c-oth', '#c-cnt', '#c-term', '#c-ctip', '#c-ktip', '#c-voids', '#c-comps', '#c-disc', '#c-ref']) {
           if (!Number.isFinite(val(id)) || val(id) < 0) { $(id).focus(); throw new Error('Use numbers only, e.g. 845000'); }
         }
-        const diff = !$('#diffbox').hidden;
+        const diff = !$('#diffbox').hidden, cdiff = !$('#cardbox').hidden;
         if (diff && (!$('#c-why').value.trim() || !$('#c-wit').value)) throw new Error('A cash difference needs a reason and a witness.');
+        if (cdiff && !$('#c-cwhy').value.trim()) throw new Error('A card difference needs a reason.');
         const row = { restaurant_id: rid, business_date: day, net_sales: val('#c-sales'), covers: Math.round(val('#c-covers')),
+          gross_sales: has('#c-gross') ? val('#c-gross') : null,
           voids: val('#c-voids'), comps: val('#c-comps'), discounts: val('#c-disc'), refunds: val('#c-ref'),
-          cash_expected: val('#c-exp'), cash_counted: val('#c-cnt'),
-          diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff ? $('#c-wit').value : null,
-          notes: $('#c-notes').value.trim() || null };
+          cash_expected: val('#c-exp'), cash_counted: val('#c-cnt'), card_payments: val('#c-card'), other_payments: val('#c-oth'),
+          card_terminal: has('#c-term') ? val('#c-term') : null, card_diff_reason: cdiff ? $('#c-cwhy').value.trim() : null,
+          cash_tips: val('#c-ctip'), card_tips: val('#c-ktip'),
+          diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff ? $('#c-wit').value : null };
+        NOTES.forEach(([k]) => { row[k] = $(`#n-${k}`).value.trim() || null; });
         if (c) await q(sb.from('daily_closes').update(row).eq('id', c.id));
         else await q(sb.from('daily_closes').insert({ ...row, closed_by: me.person_id }));
         sessionStorage.setItem('flash', `${dayLabel(day)} is closed. ${unconfirmed ? 'Now confirm the hours below.' : 'The control centre has the new figures.'}`);
@@ -1131,6 +1214,13 @@ async function showEnd(params) {
       } catch (err) { $('#c-msg').textContent = err.message; btn.disabled = false; }
     };
   }
+
+  const useClock = (tr) => { tr.querySelector('.hs').value = tr.dataset.cin; tr.querySelector('.he').value = tr.dataset.cout; tr.classList.add('changed'); };
+  view.querySelectorAll('button.useclock').forEach((b) => { b.onclick = () => { useClock(b.closest('tr')); b.remove(); }; });
+  if ($('#useall')) $('#useall').onclick = (e) => {
+    view.querySelectorAll('tr[data-cin]').forEach((tr) => { useClock(tr); tr.querySelector('.useclock')?.remove(); });
+    e.target.textContent = 'Clock times filled in. Check, then confirm.'; e.target.disabled = true;
+  };
 
   // Step 2: hours
   view.querySelectorAll('button.ns').forEach((b) => { b.onclick = () => {

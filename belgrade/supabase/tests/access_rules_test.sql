@@ -200,6 +200,14 @@ select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaura
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by)
   select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me()
   from public.restaurants where code = 'BOTTEGA-GAL';
+-- card payments: a terminal total that differs from the POS needs a reason; tips can't be negative
+select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_payments = 150000, card_terminal = 149000 where business_date = '2027-03-01'$$),
+  'a card difference needs a reason');
+update public.daily_closes set card_payments = 150000, card_terminal = 149000, card_diff_reason = 'one slip voided on the terminal only',
+  cash_tips = 3000, card_tips = 7500, note_service = 'Table 4 complaint about wait' where business_date = '2027-03-01';
+select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-01') = -1000, 'card difference is terminal minus POS');
+select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_tips = -5 where business_date = '2027-03-01'$$),
+  'tips cannot be negative');
 select pg_temp.check(pg_temp.refused($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
   select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30'
   from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a manager cannot add hours in a locked week');
