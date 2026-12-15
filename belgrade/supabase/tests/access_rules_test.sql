@@ -11,7 +11,7 @@ insert into auth.users (id, email) values
  ('00000000-0000-0000-0000-00000000000a', 'owner@test'),
  ('00000000-0000-0000-0000-00000000000b', 'manager@test'),
  ('00000000-0000-0000-0000-00000000000c', 'gm@test'),
- ('00000000-0000-0000-0000-00000000000d', 'staff1@test'),
+ ('00000000-0000-0000-0000-00000000000d', 'staff-10000000-0000-0000-0000-00000000000d@pin.lafayette.rs'),
  ('00000000-0000-0000-0000-00000000000e', 'staff2@test'),
  ('00000000-0000-0000-0000-00000000000f', 'othermgr@test'),
  ('00000000-0000-0000-0000-000000000010', 'grouphr@test');
@@ -514,5 +514,27 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);
 select pg_temp.check((select count(*) from public.restaurants) = 0, 'a leaver sees nothing after their last day');
 reset role;
+
+-- ---------------------------------------------------------------- bug hunt fixes (15 Dec 2026)
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select pg_temp.check(pg_temp.refused($$delete from public.people where id = '10000000-0000-0000-0000-00000000000a'$$), 'a GM cannot delete the owner');
+select pg_temp.check(pg_temp.refused($$delete from public.people where id = '10000000-0000-0000-0000-000000000010'$$), 'a GM cannot delete group HR');
+select pg_temp.check(pg_temp.refused($$delete from public.people where id = '10000000-0000-0000-0000-00000000000c'$$), 'nobody deletes their own record');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- the owner
+select pg_temp.check(pg_temp.refused($$delete from public.role_assignments where role = 'owner'$$), 'the last owner cannot be removed');
+select pg_temp.check(pg_temp.refused($$update public.hours set person_id = '10000000-0000-0000-0000-00000000000e'
+                                       where person_id = '10000000-0000-0000-0000-00000000000d'$$)
+                     or not exists (select 1 from public.hours where person_id = '10000000-0000-0000-0000-00000000000d'),
+                     'hours cannot be moved to someone else');
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000e', '4821')$$),
+                     'no PIN on someone who signs in with email');
+reset role;
+select pg_temp.check(not has_function_privilege('anon', 'public.leave_left(uuid, int)', 'execute'), 'signed-out visitors cannot call leave_left');
+select pg_temp.check(not has_function_privilege('anon', 'public.rota_warnings(uuid, date)', 'execute'), 'signed-out visitors cannot call rota_warnings');
+select pg_temp.check(pg_temp.refused($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+                                       select id, '10000000-0000-0000-0000-00000000000d', date '2027-02-01', '2027-02-01 10:00', '2027-02-01 11:00', 90, 'rota'
+                                       from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a break longer than the shift is refused');
 
 \echo ALL TESTS PASSED

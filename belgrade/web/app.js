@@ -977,6 +977,12 @@ function insights(now, prev, t, tp, mine, pending, seesPay) {
   for (const r of now.filter((x) => Number(x.cash_diff))) {
     out.push({ level: 'bad', tag: 'Cash', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${Number(r.cash_diff) > 0 ? '+' : ''}${rsd(r.cash_diff)} RSD. ${esc(r.diff_reason || '')}` });
   }
+  for (const r of now.filter((x) => Number(x.card_diff))) {
+    out.push({ level: 'bad', tag: 'Cards', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: terminal ${Number(r.card_diff) > 0 ? '+' : ''}${rsd(r.card_diff)} RSD against the POS. ${esc(r.card_diff_reason || '')}` });
+  }
+  for (const r of now.filter((x) => (x.incidents || '').trim())) {
+    out.push({ level: 'warn', tag: 'Incident', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${esc(r.incidents)} <a href="#/end?r=${r.restaurant_id}&d=${r.business_date}">Open the day</a>` });
+  }
   if (seesPay) {
     if (t.noRate) out.push({ level: 'bad', tag: 'Pay', text: `${t.noRate} ${t.noRate > 1 ? 'people have' : 'person has'} hours but no pay rate, so labour cost is too low. Add it in People and access.` });
     const high = now.filter((r) => r.labour_pct != null && Number(r.labour_pct) > LABOUR_TARGET);

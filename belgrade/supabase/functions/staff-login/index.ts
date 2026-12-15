@@ -1,5 +1,5 @@
 // Staff sign-in with name + PIN.
-// The database checks the PIN and counts wrong tries (public.pin_login, 5 wrong = 15 minutes locked).
+// The database checks the PIN and counts wrong tries (public.pin_login: 5 wrong = a pause of 15 minutes, doubling each time up to 8 hours).
 // On success this function makes a one-time sign-in token for that person, which the page exchanges
 // for a normal session. No email is sent. The service role key never leaves this function.
 // The page calls it with the project's publishable key, before anyone is signed in, so deploy it with
@@ -9,13 +9,14 @@ import { withSupabase } from 'jsr:@supabase/server@^1';
 
 const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
 // One message for every mismatch, so the page never reveals who works where or who is a manager.
-const NOT_RECOGNISED = 'Name or PIN not recognised. Check your name as your manager wrote it, or ask them to reset your PIN. Managers use the manager sign-in.';
+// A locked account gets the same answer too, so nobody can find out who is staff by locking names.
+const NOT_RECOGNISED = 'Name or PIN not recognised. After 5 wrong tries sign-in pauses for a while. Check your name as your manager wrote it, or ask them to reset your PIN. Managers use the manager sign-in.';
 const MESSAGES: Record<string, string> = {
   wrong: NOT_RECOGNISED,
   ambiguous: NOT_RECOGNISED,
   no_pin: NOT_RECOGNISED,
   use_manager_login: NOT_RECOGNISED,
-  locked: 'Too many wrong tries. Wait 15 minutes, or ask your manager to reset your PIN.',
+  locked: NOT_RECOGNISED,
   no_restaurant: 'Pick your restaurant.',
 };
 
@@ -47,24 +48,28 @@ const handler = withSupabase({ auth: 'publishable' }, async (req: Request, ctx: 
     if (r.status !== 'ok') {
       // the same short pause for every failure makes guessing slower
       await new Promise((ok) => setTimeout(ok, 600));
-      return reply({ error: MESSAGES[r.status] ?? MESSAGES.wrong }, r.status === 'locked' ? 423 : 401);
+      return reply({ error: MESSAGES[r.status] ?? MESSAGES.wrong }, 401);
     }
 
     let email: string | null = r.email;
-    if (!r.user_id) {
+    const firstTime = !r.user_id;
+    if (firstTime) {
       // First PIN sign-in: give the person a sign-in account. Its address is never written to.
+      // Someone who was a manager and is staff again already has this account: reuse it.
       email = `staff-${r.person_id}@pin.lafayette.rs`;
-      const { data: u, error: ue } = await admin.auth.admin.createUser({
+      const { error: ue } = await admin.auth.admin.createUser({
         email, email_confirm: true, user_metadata: { full_name: r.full_name, pin_login: true },
       });
-      if (ue) throw ue;
-      const { error: le } = await admin.from('people').update({ user_id: u.user!.id }).eq('id', r.person_id).is('user_id', null);
-      if (le) throw le;
+      if (ue && !/already|exists/i.test(ue.message ?? '') && (ue as any).code !== 'email_exists') throw ue;
     }
     if (!email) throw new Error('Person has a sign-in without an email');
 
     const { data: link, error: ge } = await admin.auth.admin.generateLink({ type: 'magiclink', email });
     if (ge) throw ge;
+    if (firstTime) {
+      const { error: le } = await admin.from('people').update({ user_id: link.user.id }).eq('id', r.person_id).is('user_id', null);
+      if (le) throw le;
+    }
     return reply({ token_hash: link.properties.hashed_token });
   } catch (e) {
     console.error('staff-login failed', e);
