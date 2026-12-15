@@ -1,10 +1,9 @@
--- One-time: make the live migration history match the repo's 31 files (live schema verified identical 15 Dec 2026).
--- After this, 'supabase db push' applies only files newer than 20261216000031.
+-- One-time: make the live migration history match the repo's repo files (live schema verified identical 15 Dec 2026).
+-- After this, 'supabase db push' applies only files newer than the newest repo file.
 begin;
 create schema if not exists supabase_migrations;
 create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);
 delete from supabase_migrations.schema_migrations;
-insert into supabase_migrations.schema_migrations (version, name) values
   ('20261214000001', 'core'),
   ('20261214000002', 'access_rules'),
   ('20261214000003', 'labour_rules'),
@@ -35,5 +34,6 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261216000028', 'supervisor_level'),
   ('20261216000029', 'group_decisions'),
   ('20261216000030', 'costs_payroll_notifications'),
-  ('20261216000031', 'push_keys');
+  ('20261216000031', 'push_keys'),
+  ('20261216000032', 'back_office_off_rota');
 commit;
