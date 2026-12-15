@@ -1,0 +1,36 @@
+# Runs the database tests and a syntax check of the pages on every push and pull request.
+# The tests build a throwaway database inside the job; they never touch the live project.
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Database tests (all migrations + seed + access rules)
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+        run: bash belgrade/supabase/tests/run_local.sh
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: JavaScript syntax check
+        run: for f in belgrade/web/*.js; do node --check "$f"; done
