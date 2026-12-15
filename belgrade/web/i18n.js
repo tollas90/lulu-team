@@ -6,6 +6,9 @@
 export const lang = () => localStorage.getItem('lang') || 'sr';
 
 const SR = {
+  'Back office: never on a rota': 'Kancelarija: nikad u rasporedu smena',
+  'Back office staff are not on the rota': 'Zaposleni u kancelariji nisu u rasporedu smena',
+  'Only HR can change who is on the rota': 'Samo HR može da menja ko je u rasporedu smena',
 
   // ---- owner decisions (15 Dec): companies, cover, approvals, starters, push
   '{n} shift to cover': '{n} smena za pokrivanje',

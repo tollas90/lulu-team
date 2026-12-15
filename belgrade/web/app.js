@@ -963,7 +963,7 @@ async function rotaSetup(rid, done) {
       q(sb.from('rota_groups').select('id, department_id, name, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')),
       q(sb.from('rota_group_members').select('person_id, group_id').eq('restaurant_id', rid)),
       q(sb.from('positions').select('id, name, rank').eq('restaurant_id', rid)),
-      q(sb.from('people').select('id, full_name, department_id, job_title, end_date').eq('restaurant_id', rid).order('full_name')),
+      q(sb.from('people').select('id, full_name, department_id, job_title, end_date').eq('restaurant_id', rid).eq('off_rota', false).order('full_name')),
     ]);
     const today0 = businessDay();
     const active = people.filter((p) => !p.end_date || p.end_date >= today0);
@@ -1033,7 +1033,7 @@ async function showRota(params) {
 
   const [depts, people, weeks, shifts, warnings, notes, plan, asks, positions, rgroups, rmembers, openShifts] = await Promise.all([
     q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')),
-    q(sb.from('people').select('id, full_name, department_id, end_date, job_title').eq('restaurant_id', rid).order('full_name')),
+    q(sb.from('people').select('id, full_name, department_id, end_date, job_title').eq('restaurant_id', rid).eq('off_rota', false).order('full_name')),
     q(sb.from('rota_weeks').select('id, status, published_at').eq('restaurant_id', rid).eq('week_start', week)),
     q(sb.from('shifts').select('id, person_id, department_id, work_date, kind, start_at, end_at, break_min, job_title').eq('restaurant_id', rid)
       .gte('work_date', week).lte('work_date', end)),
@@ -1838,7 +1838,7 @@ async function showEnd(params) {
   if (day > businessDay()) day = businessDay();
   const [existing, people, hours, shifts, clocks, restRow, gs, wkRow] = await Promise.all([
     q(sb.from('daily_closes').select('*').eq('restaurant_id', rid).eq('business_date', day)),
-    q(sb.from('people').select('id, full_name, department_id, end_date').eq('restaurant_id', rid).order('full_name')),
+    q(sb.from('people').select('id, full_name, department_id, end_date').eq('restaurant_id', rid).eq('off_rota', false).order('full_name')),
     q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note, clock_in, rota_start, early_ok').eq('restaurant_id', rid).eq('work_date', day))
       .catch(() => q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note').eq('restaurant_id', rid).eq('work_date', day))),
     q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
@@ -2675,6 +2675,7 @@ async function showPerson(params) {
       <div class="two"><div><label for="ps">Start date</label><input ${hrOnly} id="ps" type="date" value="${p.start_date || ''}"></div>
         <div><label for="pl">Leave days a year</label><input ${hrOnly} id="pl" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Legal minimum" value="${p.annual_leave_days ?? ''}"></div></div>
       <fieldset class="wdays"><legend>Usual working days</legend>${WEEKDAY_SHORT.map(([n, l]) => `<label class="check"><input type="checkbox" name="wd" value="${n}" ${hrOnly} ${(p.work_days || [1, 2, 3, 4, 5]).includes(n) ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
+      <label class="check"><input type="checkbox" id="poff" ${hrOnly} ${p.off_rota ? 'checked' : ''}> Back office: never on a rota</label>
       <p class="muted" style="font-size:13px;margin:4px 0 0">Leave, sick and paid days count on these days. ${hrOnly ? 'Contract, dates, leave days and working days are changed by HR or the GM.' : ''}</p>
       <label for="px">Last day (when someone leaves)</label><input ${hrOnly} id="px" type="date" value="${p.end_date || ''}">
       ${hrOnly ? '<p class="muted" style="font-size:13px;margin:4px 0 0">HR sets the last day. Tell HR when someone is leaving.</p>' : ''}
@@ -2762,7 +2763,7 @@ async function showPerson(params) {
       ...($('#pemp')?.value ? { employer_id: $('#pemp').value } : {}),
       contract_end: $('#pce').value || null, probation_end: $('#ppe').value || null, date_of_birth: $('#pdob').value || null, start_date: $('#ps').value || null,
       annual_leave_days: $('#pl').value === '' ? null : Number($('#pl').value),
-      work_days: [...view.querySelectorAll('input[name=wd]:checked')].map((x) => Number(x.value)) });
+      work_days: [...view.querySelectorAll('input[name=wd]:checked')].map((x) => Number(x.value)), off_rota: !!$('#poff')?.checked });
     try {
       if (!hrOnly) {
         if (['fixed_term', 'temporary'].includes(ct) && !row.contract_end) throw new Error('A fixed-term or temporary contract needs the date it ends');

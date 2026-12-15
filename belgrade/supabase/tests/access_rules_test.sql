@@ -1296,4 +1296,22 @@ select pg_temp.check((select r.code = 'OTHER' from public.people p join public.r
                                  where ra.person_id = '10000000-0000-0000-0000-00000000000e' and ra.role = 'staff' and r.code = 'OTHER'),
                      'a transfer moves the person and their team access, keeping one record');
 
+-- back office is never on a rota
+select pg_temp.check((select off_rota from public.people where id = '10000000-0000-0000-0000-000000000010')
+                     and (select off_rota from public.people where id = '10000000-0000-0000-0000-00000000000a')
+                     and not (select off_rota from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'group roles are off the rota, staff are on it');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($q$insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at)
+  select id, '10000000-0000-0000-0000-000000000010', '2027-12-08', '2027-12-08 10:00', '2027-12-08 18:00' from public.restaurants where code = 'BOTTEGA-GAL'$q$,
+  'not on the rota'), 'nobody can put back office staff on a shift');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(pg_temp.refused($q$update public.people set off_rota = true where id = '10000000-0000-0000-0000-00000000000d'$q$), 'a manager cannot take someone off the rota');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+update public.people set off_rota = false where id = '10000000-0000-0000-0000-000000000010';
+update public.people set off_rota = true where id = '10000000-0000-0000-0000-00000000000d';
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select off_rota from public.people where id = '10000000-0000-0000-0000-000000000010')
+                     and (select off_rota from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'HR can mark back office staff; group roles stay off the rota');
+update public.people set off_rota = false where id = '10000000-0000-0000-0000-00000000000d';
+
 \echo ALL TESTS PASSED
