@@ -110,11 +110,12 @@ function signedOutPage(path) {
 async function showStaffLogin() {
   view.innerHTML = `<div class="narrow" style="margin-top:4vh">
     <p class="eyebrow">Staff</p><h1>Sign in</h1>
-    <p class="lead">Your full name as your manager wrote it, and your PIN.</p>
+    <p class="lead">Your full name as on your contract, e.g. Ana Petrović, and your PIN.</p>
     <form id="f-pin" autocomplete="off">
       <div id="rwrap"><label for="rest">Restaurant</label><select id="rest" required></select></div>
       <label for="uname">Full name</label><input id="uname" autocomplete="name" autocapitalize="words" required minlength="3">
       <label for="upin">PIN</label><input id="upin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required autocomplete="off">
+      <label class="check" for="mine"><input type="checkbox" id="mine"> <span>This is my phone<span class="muted"> · remember my name and keep me signed in for 12 hours</span></span></label>
       <p class="error" id="msg" role="alert"></p>
       <button class="primary" type="submit" style="width:100%">Sign in</button>
     </form>
@@ -125,8 +126,10 @@ async function showStaffLogin() {
   const saved = localStorage.getItem('restaurant');
   sel.innerHTML = list.map((r) => `<option value="${esc(r.code)}" ${r.code === saved ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
   if (list.length === 1) $('#rwrap').hidden = true;
-  localStorage.removeItem('staff_name');
-  $('#uname').focus();
+  // On a shared tablet nothing is remembered; on someone's own phone the name is filled in.
+  const own = localStorage.getItem('my_phone') === '1';
+  if (own && localStorage.getItem('staff_name')) { $('#uname').value = localStorage.getItem('staff_name'); $('#mine').checked = true; $('#upin').focus(); }
+  else { localStorage.removeItem('staff_name'); $('#uname').focus(); }
   $('#f-pin').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
@@ -139,6 +142,8 @@ async function showStaffLogin() {
       const v = await sb.auth.verifyOtp({ token_hash: data.token_hash, type: 'email' });
       if (v.error) throw v.error;
       localStorage.setItem('restaurant', sel.value);
+      if ($('#mine').checked) { localStorage.setItem('my_phone', '1'); localStorage.setItem('staff_name', body.name); }
+      else { localStorage.removeItem('my_phone'); localStorage.removeItem('staff_name'); }
       me = null; go('#/');
     } catch (err) { $('#msg').textContent = plainError(err); $('#upin').value = ''; btn.disabled = false; }
   };
@@ -512,10 +517,11 @@ async function showToday() {
   const where = me.restaurants.find((r) => r.id === me.restaurant_id)?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  const [mine, todo, st] = await Promise.all([
+  const [mine, todo, st, glance] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : null,
     hasShifts ? q(sb.rpc('clock_status')).catch(() => null) : null,
+    managed.length ? managerGlance(managed).catch((e) => { console.error(e); return ''; }) : '',
   ]);
 
   const todayCard = mine ? `<div class="card todaycard">
@@ -533,6 +539,7 @@ async function showToday() {
       : '<div class="notice">Your profile is not linked to a restaurant yet. Ask HR to add you to one.</div>'}`;
   } else {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, ${esc(me.full_name.split(' ')[0])}</h1>
+      ${glance}
       <h2>To do</h2>${todo.html}
       ${todayCard ? `<h2>My shift</h2>${todayCard}` : ''}
       <div class="goto"><h2>Go to</h2>${tiles(MANAGER_MAIN.slice(1))}</div>`;
@@ -572,6 +579,57 @@ async function myShifts() {
   const total = shifts.filter((s) => isPub(s.work_date)).reduce((a, s) => a + shiftHours(s), 0);
   if (total) upcoming += `<p class="muted" style="font-size:13px">${total.toFixed(1)} h published over these two weeks.</p>`;
   return { todayText, notesFor, upcoming, left };
+}
+
+// Today at a glance: who is on, who is late, the forecast, today's notes and last night's handover.
+const HANDOVER = [['note_incidents', 'Incidents'], ['note_maintenance', 'Maintenance'], ['note_kitchen', 'Kitchen and stock'],
+  ['note_staff', 'Team'], ['note_service', 'Guests and service'], ['notes', 'Other']];
+async function managerGlance(managed) {
+  const t = businessDay(), y = addDays(t, -1), ids = managed.map((r) => r.id), multi = ids.length > 1;
+  const nowMs = Date.now(), hour = Number(nowBG().slice(11, 13));
+  const [shifts, clocks, notes, last, tonight, plans] = await Promise.all([
+    q(sb.from('shifts').select('restaurant_id, person_id, department_id, start_at, end_at').in('restaurant_id', ids).eq('work_date', t).eq('kind', 'work').order('start_at')),
+    q(sb.from('clock_entries').select('restaurant_id, person_id, in_at, out_at').in('restaurant_id', ids).eq('work_date', t)).catch(() => []),
+    q(sb.from('rota_notes').select('restaurant_id, title, detail').in('restaurant_id', ids).eq('day', t).order('created_at')).catch(() => []),
+    q(sb.from('daily_closes').select('restaurant_id, ' + HANDOVER.map(([k]) => k).join(', ')).in('restaurant_id', ids).eq('business_date', y)).catch(() => []),
+    q(sb.from('daily_closes').select('restaurant_id').in('restaurant_id', ids).eq('business_date', t)).catch(() => []),
+    ids.length <= 3 ? Promise.all(ids.map((id) => q(sb.rpc('rota_plan', { rid: id, week: monday(t) })).then((rows) => (rows || []).find((x) => x.day === t)).catch(() => null))) : [],
+  ]);
+  const pids = [...new Set(shifts.map((x) => x.person_id))];
+  const [people, depts] = await Promise.all([
+    pids.length ? q(sb.from('people').select('id, full_name').in('id', pids)) : [],
+    q(sb.from('departments').select('id, name, sort_order').in('restaurant_id', ids).order('sort_order')),
+  ]);
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Someone';
+  const blocks = managed.map((r, i) => {
+    const sh = shifts.filter((x) => x.restaurant_id === r.id);
+    const ck = clocks.filter((x) => x.restaurant_id === r.id);
+    const heads = new Set(sh.map((x) => x.person_id)).size;
+    const byDept = depts.filter((d) => sh.some((x) => x.department_id === d.id))
+      .map((d) => `${esc(d.name)} ${new Set(sh.filter((x) => x.department_id === d.id).map((x) => x.person_id)).size}`);
+    // Late: their first shift started more than 10 minutes ago and they have not clocked in.
+    const late = pids.filter((pid) => { const first = sh.find((x) => x.person_id === pid); return first && tsMs(first.start_at) < nowMs - 10 * 60e3 && tsMs(first.end_at) > nowMs && !ck.some((c) => c.person_id === pid); })
+      .map((pid) => `${esc(nameOf(pid))} (${hhmm(sh.find((x) => x.person_id === pid).start_at)})`);
+    const inNow = ck.filter((c) => !c.out_at).length;
+    const fc = plans[i];
+    const hand = last.find((c) => c.restaurant_id === r.id);
+    const handLines = hand ? HANDOVER.filter(([k]) => (hand[k] || '').trim()).map(([k, label]) => `<div class="daynote"><b>${label}</b> <span class="muted">${esc(hand[k])}</span></div>`) : [];
+    const dayNotes = notes.filter((n) => n.restaurant_id === r.id).map((n) => `<div class="daynote"><b>${esc(n.title)}</b>${n.detail ? ` <span class="muted">${esc(n.detail)}</span>` : ''}</div>`);
+    const closeTonight = (hour >= 22 || hour < 6) && !tonight.some((c) => c.restaurant_id === r.id);
+    if (multi && !heads && !late.length && !handLines.length) return '';
+    return `<div class="card glance">${multi ? `<p class="label" style="margin-top:0">${esc(r.name)}</p>` : ''}
+      <div class="gl-row">
+        <div><span class="k">On today</span><b>${heads}</b><span class="muted">${byDept.join(' · ') || 'Nobody on the rota'}</span></div>
+        <div><span class="k">Clocked in now</span><b>${inNow}</b><span class="muted">${late.length ? '' : 'Nobody late'}</span></div>
+        ${fc && fc.forecast_sales != null ? `<div><span class="k">Forecast</span><b>${rsd(fc.forecast_sales)}</b><span class="muted">RSD · ${rsd(fc.forecast_covers)} covers</span></div>` : ''}
+      </div>
+      ${late.length ? `<div class="notice"><b>Not clocked in yet:</b> ${late.join(', ')}</div>` : ''}
+      ${closeTonight ? `<a class="card item todo bad" href="#/end?r=${r.id}&d=${t}"><div class="t"><b>Close tonight</b><span class="muted">Takings, cash and hours for ${dayLabel(t)}</span></div><span class="chev">›</span></a>` : ''}
+      ${dayNotes.length ? `<p class="label">Today's notes</p>${dayNotes.join('')}` : ''}
+      ${handLines.length ? `<details class="more"${handLines.length <= 2 ? ' open' : ''}><summary>Last night's handover (${handLines.length})</summary>${handLines.join('')}</details>` : ''}
+    </div>`;
+  }).join('');
+  return blocks ? `<h2>Today at a glance</h2>${blocks}` : '';
 }
 
 // What a manager should do next, newest problems first. Each line opens the exact screen.
@@ -631,8 +689,10 @@ async function showRota(params) {
   const mine = managedRestaurants();
   if (!mine.length) { go('#/'); return; }
   const rid = params.get('r') && mine.some((r) => r.id === params.get('r')) ? params.get('r') : mine[0].id;
-  const week = monday(/^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? params.get('w') : addDays(today(), 7));
+  // Opens on this week (who is on today); planning next week is one tap away.
+  const week = monday(/^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? params.get('w') : businessDay());
   const end = addDays(week, 6);
+  const thisWeek = monday(businessDay());
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
 
   const [depts, people, weeks, shifts, warnings, notes, plan, asks] = await Promise.all([
@@ -731,7 +791,8 @@ async function showRota(params) {
     <div class="row weekbar"><h1 style="margin:0">Rota</h1>${restaurantPicker ? `<div style="min-width:200px">${restaurantPicker}</div>` : ''}<span class="spacer"></span>
       <button class="icon" id="prev" aria-label="Previous week">‹</button>
       <strong>${dayLabel(week)} – ${dayLabel(end)}</strong>
-      <button class="icon" id="next" aria-label="Next week">›</button></div>
+      <button class="icon" id="next" aria-label="Next week">›</button>
+      ${week === thisWeek ? '<button class="link" id="plannext">Plan next week ›</button>' : week !== thisWeek ? '<button class="link" id="thisweek">This week</button>' : ''}</div>
     <div class="row" style="margin:16px 0">
       <span class="pill ${status}">${{ none: 'Not started', draft: 'Draft: staff cannot see it', published: 'Published', locked: 'Locked' }[status]}</span>
       <span class="spacer"></span>${actions}</div>
@@ -758,6 +819,8 @@ async function showRota(params) {
   view.querySelectorAll('.daychips button').forEach((b) => { b.onclick = () => go(`#/rota?r=${rid}&w=${week}&d=${b.dataset.d}`); });
   $('#prev').onclick = () => nav(addDays(week, -7));
   $('#next').onclick = () => nav(addDays(week, 7));
+  if ($('#plannext')) $('#plannext').onclick = () => nav(addDays(week, 7));
+  if ($('#thisweek')) $('#thisweek').onclick = () => nav(thisWeek);
   if ($('#pick-r')) $('#pick-r').onchange = (e) => nav(week, e.target.value);
   const act = (id, fn, msg, ask) => { const b = $('#' + id); if (!b) return; b.onclick = async () => {
     // Undoing what staff can already see asks for a second tap first.
@@ -1479,6 +1542,7 @@ async function showPeople(params) {
       }).join('')}</div></section>` : '';
     }).join('')}
     <p class="muted" id="nomatch" hidden></p>
+    <section id="elsewhere" hidden></section>
     ${hr && place ? `<h2>Restaurant settings</h2><details class="card fold"><summary>Clock-in location <span class="muted">${place.clock_anywhere ? 'Test mode: anywhere' : place.latitude != null ? `Set, ${place.clock_radius_m} m` : 'Not set'}</span></summary>
       <p class="muted">Stand inside ${esc(place.name)}, near the middle, and tap the button on your phone. Staff can then clock in within the radius.</p>
       ${place.clock_anywhere ? '<div class="notice">Test mode is on: staff can clock in from anywhere. It is switched off before the pilot.</div>' : ''}
@@ -1497,12 +1561,33 @@ async function showPeople(params) {
   if ($('#p-r')) $('#p-r').onchange = (e) => go(`#/people?r=${e.target.value}`);
   $('#left').onclick = () => go(`#/people?r=${rid}${showLeft ? '' : '&left=1'}`);
   $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
-  $('#find').oninput = (e) => {
+  // Someone in another restaurant you manage: searched too, loaded once on the first search.
+  let others = null;
+  const loadOthers = async () => {
+    if (others || mine.length < 2) return others || [];
+    const ids = mine.filter((r) => r.id !== rid).map((r) => r.id), out = [];
+    for (let from = 0; ; from += 1000) {
+      const page = await q(sb.from('people').select('id, full_name, restaurant_id, end_date').in('restaurant_id', ids).order('full_name').range(from, from + 999));
+      out.push(...page); if (page.length < 1000) break;
+    }
+    others = out.map((p) => ({ ...p, key: fold(p.full_name) }));
+    return others;
+  };
+  const showElsewhere = async (words) => {
+    const box = $('#elsewhere');
+    if (!words.length || mine.length < 2) { box.hidden = true; return 0; }
+    const list = (await loadOthers()).filter((p) => words.every((w) => p.key.includes(w)) && (showLeft ? p.end_date && p.end_date < today() : !p.end_date || p.end_date >= today())).slice(0, 30);
+    box.hidden = !list.length;
+    box.innerHTML = list.length ? `<h2>In your other restaurants</h2><div class="list">${list.map((p) => `<a class="card item" href="#/person?id=${p.id}" style="text-decoration:none"><div class="t"><b>${esc(p.full_name)}</b><span class="muted">${esc(mine.find((r) => r.id === p.restaurant_id)?.name || '')}</span></div><span class="chev">›</span></a>`).join('')}</div>` : '';
+    return list.length;
+  };
+  $('#find').oninput = async (e) => {
     const words = fold(e.target.value).split(' ').filter(Boolean);
     let n = 0;
     view.querySelectorAll('.person').forEach((a) => { a.hidden = !words.every((w) => a.dataset.name.includes(w)); if (!a.hidden) n++; });
     view.querySelectorAll('section.dept').forEach((sec) => { sec.hidden = !sec.querySelector('.person:not([hidden])'); });
     const nm = $('#nomatch');
+    try { n += await showElsewhere(words); } catch (err) { console.error(err); }
     nm.hidden = n > 0;
     nm.innerHTML = n ? '' : `Nobody called "${esc(e.target.value.trim())}"${showLeft ? '.' : ` here. <button class="link" id="nm-left">Search people who left</button>`}`;
     if ($('#nm-left')) $('#nm-left').onclick = () => go(`#/people?r=${rid}&left=1`);
@@ -1795,7 +1880,8 @@ let touched = 0;
 ['pointerdown', 'keydown', 'scroll'].forEach((ev) => window.addEventListener(ev, () => { const n = Date.now(); if (n - touched > 5000) { touched = n; touch(); } }, { passive: true }));
 async function idleExpired() {
   if (!me) return false;
-  const limit = (hasManagerRole() ? 30 : 10) * 60e3;
+  // Staff on their own phone ("This is my phone"): 12 hours. Shared devices: 10 minutes. Managers: 30 minutes.
+  const limit = (hasManagerRole() ? 30 : localStorage.getItem('my_phone') === '1' ? 720 : 10) * 60e3;
   const last = Number(localStorage.getItem('last_active') || 0);
   // A sign-in newer than the last activity starts a fresh clock.
   const { data: { session } } = await sb.auth.getSession();
@@ -1837,3 +1923,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
+// Home screen app: works as an installed app, and opens with a clear message when there is no signal.
+if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
+window.addEventListener('offline', () => { if (!$('#offline')) document.body.insertAdjacentHTML('afterbegin', '<div id="offline" class="offline" role="status">You are offline. Clocking in and saving need a connection.</div>'); });
+window.addEventListener('online', () => { $('#offline')?.remove(); });

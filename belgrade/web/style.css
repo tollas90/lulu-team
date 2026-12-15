@@ -412,3 +412,31 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
   .item.todo .pill { display: inline-block; font-size: 0; padding: 0; width: 10px; height: 10px; border-radius: 50%; border-width: 0; background: var(--warn); }
   .item.todo .pill.declined { background: var(--bad); }
 }
+
+/* ---- decisions, batch 1 ---- */
+/* Header: room for the notch when installed, and 56 px on phones. */
+.top { height: calc(84px + env(safe-area-inset-top)); }
+.offline { position: sticky; top: 0; z-index: 30; background: #8a1c1c; color: #fff; text-align: center; padding: 8px 12px; font-size: 14px; }
+@media (max-width: 640px) {
+  .top { height: calc(56px + env(safe-area-inset-top)); }
+  .logo img { height: 40px; }
+  /* Regular weight reads better on a phone in bad light. */
+  body { font-weight: 400; }
+  .kpi .v, .stat .n { font-weight: 400; }
+}
+/* Rota: the day row stays in view while scrolling a long team; names stay on the left. */
+.grid-wrap:has(> table.rota) { max-height: calc(100vh - 180px); max-height: calc(100dvh - 180px); }
+.rota td:first-child, .rota th:first-child { position: sticky; left: 0; z-index: 1; }
+.rota td:first-child { background: #fff; }
+.rota th:first-child { z-index: 3; }
+.rota th { z-index: 2; }
+.weekbar button.link { min-height: 44px; }
+.rota tfoot td:first-child { background: #fafafa; }
+.glance { margin-bottom: 12px; border-color: var(--black); }
+.gl-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.gl-row > div { display: flex; flex-direction: column; gap: 2px; }
+.gl-row .k { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.gl-row b { font-size: 26px; font-weight: 400; line-height: 1.1; }
+.gl-row .muted { font-size: 13px; }
+.glance .notice { margin: 8px 0; }
+.glance .label { margin: 12px 0 4px; }
