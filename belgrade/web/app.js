@@ -1164,7 +1164,7 @@ async function showRota(params) {
     const a = asks.find((x) => x.person_id === pid && d >= x.start_date && d <= x.end_date);
     if (!a) return '';
     const what = (REQ_LABEL[a.kind] || 'day off').toLowerCase();
-    if (a.status === 'approved' && cellOf(pid, d).some((x) => x.kind === 'work')) return `<span class="ask bad">${esc(trText('Works on an approved {x}').replace('{x}', what))}</span>`;
+    if (a.status === 'approved' && cellOf(pid, d).some((x) => x.kind === 'work')) return `<span class="ask bad">${esc(trText('Works on an approved {x}').replace('{x}', trText(what)))}</span>`;
     return a.status === 'approved' ? `<span class="ask ok">Approved ${what}</span>`
       : a.person_id === me.person_id ? `<span class="ask">Asked: ${what}</span>` : `<button type="button" class="ask" data-req="${a.id}">Asked: ${what} ›</button>`;
   };
@@ -1661,7 +1661,7 @@ async function showCC(params) {
     const cls = d == null || flat ? '' : (d >= 0) === (better === 'up') ? 'good' : 'bad';
     const arrow = flat ? '=' : d >= 0 ? '▲' : '▼';
     return `<div class="kpi"><span class="k">${title}</span><span class="v">${value}</span>
-      <span class="d ${cls}">${d == null ? note || '&nbsp;' : `${arrow} ${Math.abs(d).toFixed(1)}% vs ${vsLabel}`}</span></div>`;
+      <span class="d ${cls}">${d == null ? note || '&nbsp;' : `${arrow} ${Math.abs(d).toFixed(1)}% ${trText('vs ' + vsLabel)}`}</span></div>`;
   };
   // Budget and last year only over closed days: a day not closed yet would count as no sales.
   const closedNow = now.filter((r) => r.closed);
@@ -1720,7 +1720,7 @@ async function showCC(params) {
         <td class="n" data-v="${a.splh || 0}">${rsd(a.splh)}</td><td class="n ${a.missing ? 'bad' : ''}" data-v="${a.missing || 0}">${a.missing || ''}</td><td class="n ${a.cash ? 'bad' : ''}" data-v="${a.cash || 0}">${a.cash ? `${a.cashDays} ${a.cashDays === 1 ? 'day' : 'days'}, ${rsd(a.cash)}` : ''}</td></tr>`).join('')}</tbody>
       ${boardRows.length > 1 ? `<tfoot><tr class="total"><td>Total</td><td class="n">${rsd(t.sales)}</td><td class="n">${(() => { const dd = delta(t.sales, tp.sales); return dd == null ? '–' : (dd > 0 ? '+' : '') + dd.toFixed(1) + '%'; })()}</td><td class="n">${bud ? rsd(bud) : '–'}</td><td class="n">${bud ? pct(100 * budSales / bud, 0) : '–'}</td><td class="n">${ly ? `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%` : '–'}</td>
         <td class="n">${rsd(t.covers)}</td><td class="n">${rsd(t.covers ? t.sales / t.covers : null)}</td>${seesPay ? `<td class="n">${pct(t.labourPct)}</td><td class="n">${LABOUR_TARGET}%</td>` : ''}<td class="n"></td><td class="n">${boardRows.reduce((x, { a }) => x + (a.missing || 0), 0) || ''}</td><td class="n"></td></tr></tfoot>` : ''}</table></div>
-    <p class="muted" style="font-size:13px">Sales without VAT, in RSD, ${esc(st.label.toLowerCase())}. Tap a column heading to sort.</p>
+    <p class="muted" style="font-size:13px">${trText('Sales without VAT, in RSD')}, ${esc(trText(st.label).toLowerCase())}. ${trText('Tap a column heading to sort.')}</p>
     <h2>What needs a look</h2>
     <div class="list" id="insights">${insights(now, prev, t, tp, mine, pending, seesPay).filter((i) => !st.only || ['bad', 'warn'].includes(i.level)).map((i) =>
       `<div class="insight lv-${i.level}"><span class="tag">${i.tag}</span><span>${i.text}</span></div>`).join('') || '<div class="ok">Nothing unusual in this period.</div>'}</div>
@@ -3714,8 +3714,8 @@ async function showHrAccess(params) {
     <div class="grid-wrap"><table class="board accm"><thead><tr><th>Area</th>${ACC_LEVELS.map(([, t]) => `<th class="c">${t}</th>`).join('')}</tr></thead>
     <tbody>${ACC_AREAS.map(([a, t, d]) => `<tr><td>${t}${d ? `<small class="muted" style="display:block">${d}</small>` : ''}</td>${ACC_LEVELS.map(([r, rt]) => {
       const v = lv[r + ':' + a] ?? 0, fixed = !own || a === 'own' || r === 'owner';
-      return `<td class="c">${fixed ? `<span title="${ACC_LV[v]}">${dot(v)}<span class="sr-only">${ACC_LV[v]}</span></span>` : `<button type="button" class="lvbtn" data-r="${r}" data-a="${a}" data-v="${v}" aria-label="${esc(t)}, ${rt}: ${ACC_LV[v]}">${dot(v)}</button>`}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
-    <p class="muted lvkey">${dot(2)} Full ${dot(1)} Limited ${dot(0)} No access${own ? ' · <button type="button" class="link" id="acc-reset">Back to the standard presets</button>' : ''}</p>
+      return `<td class="c">${fixed ? `<span title="${ACC_LV[v]}">${dot(v)}<span class="sr-only">${ACC_LV[v]}</span></span>` : `<button type="button" class="lvbtn" data-r="${r}" data-a="${a}" data-v="${v}" aria-label="${esc(trText(t))}, ${esc(trText(rt))}: ${trText(ACC_LV[v])}">${dot(v)}</button>`}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="muted lvkey">${dot(2)} Full ${dot(1)} Limited ${dot(0)} <span>No access</span>${own ? ' · <button type="button" class="link" id="acc-reset">Back to the standard presets</button>' : ''}</p>
     <p class="error" id="acc-m" role="alert"></p>
     <h2>Extra access</h2>
     <p class="muted" style="margin-top:-8px">For one person at this restaurant, on top of their level. It can end on a date. People with extra access sign in with email and 2-step, like managers.</p>
@@ -3992,7 +3992,7 @@ async function showHrPayroll(params) {
     ${m0 === monthStart(today()) ? '<div class="notice">This month is not over yet: figures will still change.</div>' : ''}
     ${closedHere.length ? `<div class="notice">Payroll closed for ${closedHere.map((r) => esc(r.name)).join(', ')} on ${closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]}. Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.</div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
-    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: ${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, End of day</a>` : `${esc(pick.rn(id))} (ask the GM)`).join(' · ')}.</div>` : ''}
+    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: ${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}.</div>` : ''}
     ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
     <div class="kpis">${[['People', paid.length, ''], ['Hours', n2(sum(rows, 'hours')), `${n2(sum(rows, 'overtime_hours'))} overtime, ${n2(sum(rows, 'night_hours'))} night`],
       ['Gross pay', rsd(gross), 'RSD incl. leave, sick pay and bonuses'], [`Employer contributions ${n2(contrib)}%`, rsd(gross * contrib / 100), 'RSD, estimate'],
@@ -4073,7 +4073,7 @@ async function showHrCompanies(params) {
       ${groupHr ? '<div class="row end"><button type="submit">Save</button></div>' : ''}</form>`).join('')}</div>
     <h2>Restaurants</h2><div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { const st = steps(r); const left = st.filter((x) => !x[0]).length;
       return `<details class="card fold"${left ? ' open' : ''}><summary><b data-raw>${esc(r.name)}</b> <span class="muted">${left ? `${left} setup ${left === 1 ? 'step' : 'steps'} left` : 'Ready'}</span></summary>
-        <ul class="plain setup">${st.map(([ok, t, who]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${t}${ok ? '' : ` <span class="muted">· ${who}</span>`}</li>`).join('')}</ul></details>`; }).join('')}</div>
+        <ul class="plain setup">${st.map(([ok, t, who]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>`}</li>`).join('')}</ul></details>`; }).join('')}</div>
     ${groupHr ? `<details class="card fold" style="margin-top:16px"><summary>Add a company</summary><form id="co-new">
       <div class="two"><div><label for="cn-n">Company name</label><input id="cn-n" required maxlength="120"></div><div><label for="cn-p">PIB</label><input id="cn-p" inputmode="numeric" pattern="[0-9]{9}" maxlength="9"></div></div>
       <div class="row end"><button type="submit">Add</button></div></form></details>` : ''}

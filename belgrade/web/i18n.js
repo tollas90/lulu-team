@@ -1733,6 +1733,33 @@ const SR = {
   'Payroll is already closed for that month. Choose a date in a month that is still open': 'Obračun za taj mesec je već zatvoren. Izaberi datum u mesecu koji je još otvoren',
   '{n} week(s) where your people covered at another restaurant are not locked yet. Ask that restaurant to lock them first': 'Broj nedelja u kojima su tvoji ljudi radili u drugom restoranu, a još nisu zaključane: {n}. Zamoli taj restoran da ih prvo zaključa',
   'Closed for payroll: these are the figures saved when the month was closed.': 'Zatvoreno za obračun: ovo su brojevi sačuvani pri zatvaranju meseca.',
+  // Serbian polish (16 Dec)
+  'vs the week before': 'u odnosu na prethodnu nedelju',
+  'vs same weekdays last year': 'u odnosu na iste dane prošle godine',
+  'vs same day last week': 'u odnosu na isti dan prošle nedelje',
+  'vs the month before': 'u odnosu na prethodni mesec',
+  'vs same days last month': 'u odnosu na iste dane prošlog meseca',
+  'vs the {n} days before': 'u odnosu na prethodnih {n} dana',
+  'Sales without VAT, in RSD': 'Prodaja bez PDV-a, u RSD',
+  '‹ People': '‹ Zaposleni',
+  "The restaurant's company": 'Firma restorana',
+  'A GM with access': 'GM sa pristupom',
+  'group HR, on the person page': 'grupni HR, na stranici osobe',
+  'Team added ({n})': 'Tim dodat ({n})',
+  'HR › People': 'HR › Zaposleni',
+  'the GM, in Settings': 'GM, u Podešavanjima',
+  'Card terminals and float': 'Terminali za kartice i depozit',
+  'Budget for this month': 'Budžet za ovaj mesec',
+  'HR › People › Restaurant settings': 'HR › Zaposleni › Podešavanja restorana',
+  'The restaurant starts with Floor, Bar and Kitchen. Its setup steps then show above: a GM, the team, clock-in location, terminals and float, and a budget. Logo and colours are added by the Lafayette team.': 'Restoran počinje sa salom, šankom i kuhinjom. Koraci podešavanja se zatim vide gore: GM, tim, lokacija za prijavu, terminali i depozit, i budžet. Logo i boje dodaje Lafayette tim.',
+  'Clock-in location, card terminals and the float are set by the GM in': 'Lokaciju za prijavu, terminale za kartice i depozit podešava GM u delu',
+  'at restaurant level.': 'na nivou restorana.',
+  "{n} person has hours that are not confirmed yet ({n} h). They are left out of pay until the restaurant's manager confirms them:": '{n} osoba ima nepotvrđene sate ({n} h). Ne ulaze u obračun dok ih menadžer restorana ne potvrdi:',
+  "{n} people have hours that are not confirmed yet ({n} h). They are left out of pay until the restaurant's manager confirms them:": 'Broj ljudi sa nepotvrđenim satima: {n} ({n} h). Ne ulaze u obračun dok ih menadžer restorana ne potvrdi:',
+  'ask the GM': 'pitaj GM-a',
+  'Gross pay = hours × rate, or the monthly salary, plus night ({n}%), public holiday ({n}%) and overtime premiums, {n}% a year of service, leave and paid leave at the average day, sick pay at {n}% (employer pays the first {n} days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").': 'Bruto zarada = sati × satnica, ili mesečna plata, plus dodaci za noćni rad ({n}%), praznik ({n}%) i prekovremeni rad, {n}% za svaku godinu staža, godišnji odmor i plaćeno odsustvo po prosečnom danu, bolovanje {n}% (poslodavac plaća prvih {n} dana), naknada za praznik za radnike po satu koji nisu radili, i bonusi. Otpremnine su prikazane posebno. Ovo su podaci za obračunsku službu, ne platni listić: neto zaradu i poreze računaju oni. Svakoga plaća njegov poslodavac, uključujući sate rada u drugom restoranu („Drugde“).',
+  '{x}: what the GM sets for the restaurant. Budgets and labour targets are set by the group.': '{x}: šta GM podešava za restoran. Budžete i ciljeve troška rada postavlja grupa.',
+  'View only. To give a shift away, use "Ask someone to take my shift" in Days off, or talk to your manager.': 'Samo pregled. Da ustupiš smenu, koristi „Zamoli nekog da preuzme moju smenu“ u delu Slobodni dani, ili razgovaraj sa menadžerom.',
   // UX review packages (15 Dec)
   'Something went wrong': 'Nešto nije u redu',
   'Your sign-in has ended': 'Prijava je istekla',
@@ -1835,7 +1862,9 @@ const RE_MONTH = /\b(January|February|March|April|May|June|July|August|September
 const RE_SHORT = /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g;
 const RE_NUM = /(?<![\w{])[−-]?\d+(?:[.,:]\d+)*(?![\w}])/g;
 // English number style to Serbian: 1,200.50 -> 1.200,50 and 7.5 -> 7,5. Times (18:58) and dates (15.12.2026) stay.
-function srNum(n) {
+function srNum(n, off, str) {
+  // "14.12." is a day and month, not a decimal: keep it
+  if (str && /^\d{1,2}\.\d{1,2}$/.test(n) && str[off + n.length] === '.') return n;
   if (/^[−-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(n)) return n.replace(/[.,]/g, (c) => (c === ',' ? '.' : ','));
   if (/^[−-]?\d+\.\d{1,2}$/.test(n)) return n.replace('.', ',');
   return n;

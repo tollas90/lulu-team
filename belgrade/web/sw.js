@@ -1,6 +1,6 @@
 // Offline shell: pages and the app's own files come from the network first, from the last copy when there is no signal.
 // Data (Supabase) is never cached: clock-ins, closes and hours always need the server.
-const CACHE = 'team-shell-v13';
+const CACHE = 'team-shell-v14';
 const SHELL = ['/', '/index.html', '/app.js', '/i18n.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
