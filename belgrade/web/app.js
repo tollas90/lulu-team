@@ -429,12 +429,18 @@ async function showSchedule() {
   const published = new Set((await q(sb.from('rota_weeks').select('week_start, status')
     .eq('restaurant_id', me.restaurant_id).gte('week_start', start).lte('week_start', end)))
     .filter((w) => w.status !== 'draft').map((w) => w.week_start));
+  let dayNotes = [];
+  try { dayNotes = await q(sb.from('rota_notes').select('day, kind, title, detail, department_id').eq('restaurant_id', me.restaurant_id)
+    .gte('day', start).lte('day', end).order('created_at')); } catch { /* notes are extra */ }
+  const myDept = (await q(sb.from('people').select('department_id').eq('id', me.person_id)))[0]?.department_id;
+  const notesFor = (d) => dayNotes.filter((n) => n.day === d && (!n.department_id || n.department_id === myDept))
+    .map((n) => `<div class="daynote"><b>${esc(n.title)}</b>${n.detail ? ` <span class="muted">${esc(n.detail)}</span>` : ''}</div>`).join('');
   const byDay = Object.groupBy ? Object.groupBy(shifts, (s) => s.work_date) : shifts.reduce((a, s) => ((a[s.work_date] ||= []).push(s), a), {});
   const week = (from) => Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => {
     const list = byDay[d] || [];
     const txt = list.length ? list.map(shiftText).join(', ')
       : `<span class="muted">${published.has(from) ? 'No shift' : 'Not published yet'}</span>`;
-    return `<div class="card day ${d === today() ? 'today' : ''}"><span>${dayLabel(d)}</span><span>${txt}</span></div>`;
+    return `<div class="card day ${d === today() ? 'today' : ''}"><span>${dayLabel(d)}</span><span>${txt}</span>${notesFor(d)}</div>`;
   }).join('');
   const total = shifts.reduce((a, s) => a + shiftHours(s), 0);
   view.innerHTML = `<p class="eyebrow">My schedule</p><h1>Hello, ${esc(me.full_name.split(' ')[0])}</h1>
@@ -457,19 +463,47 @@ async function showRota(params) {
   const end = addDays(week, 6);
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
 
-  const [depts, people, weeks, shifts, warnings] = await Promise.all([
+  const [depts, people, weeks, shifts, warnings, notes, plan, asks] = await Promise.all([
     q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order')),
     q(sb.from('people').select('id, full_name, department_id, end_date').eq('restaurant_id', rid).order('full_name')),
     q(sb.from('rota_weeks').select('id, status, published_at').eq('restaurant_id', rid).eq('week_start', week)),
     q(sb.from('shifts').select('id, person_id, work_date, kind, start_at, end_at, break_min').eq('restaurant_id', rid)
       .gte('work_date', week).lte('work_date', end)),
     q(sb.rpc('rota_warnings', { rid, week })),
+    q(sb.from('rota_notes').select('id, day, kind, title, detail, department_id').eq('restaurant_id', rid).gte('day', week).lte('day', end).order('created_at')),
+    q(sb.rpc('rota_plan', { rid, week })),
+    q(sb.from('requests').select('person_id, kind, start_date, end_date, status').eq('restaurant_id', rid)
+      .in('kind', ['day_off', 'annual_leave']).in('status', ['approved', 'pending']).lte('start_date', end).gte('end_date', week)),
   ]);
   const wk = weeks[0];
   const status = wk?.status || 'none';
   const readOnly = status === 'locked' || status === 'none';
   const active = people.filter((p) => !p.end_date || p.end_date >= week);
   const cellOf = (pid, d) => shifts.filter((s) => s.person_id === pid && s.work_date === d);
+  const askTag = (pid, d) => {
+    const a = asks.find((x) => x.person_id === pid && d >= x.start_date && d <= x.end_date);
+    if (!a) return '';
+    const what = a.kind === 'annual_leave' ? 'leave' : 'day off';
+    return a.status === 'approved' ? `<span class="ask ok">Approved ${what}</span>` : `<span class="ask">Asked: ${what}</span>`;
+  };
+  const NOTE_KIND = { event: 'Event', vip: 'VIP', delivery: 'Delivery', maintenance: 'Maintenance', training: 'Training', info: 'Info' };
+  const notesRow = `<tr class="notes"><td class="name">Notes for the team</td>${days.map((day) => `<td>${notes.filter((n) => n.day === day).map((n) =>
+      `<button type="button" class="note k-${n.kind}" data-note="${n.id}" title="${esc(n.detail || '')}"><b>${NOTE_KIND[n.kind]}</b> ${esc(n.title)}</button>`).join('')}
+      <button type="button" class="link addnote" data-d="${day}" aria-label="Add a note for ${dayLabel(day)}">+ Note</button></td>`).join('')}<td></td></tr>`;
+  const seesPay = plan.some((x) => x.planned_cost != null);
+  const target = Number(plan[0]?.target_pct ?? LABOUR_TARGET);
+  const deptHeads = (day, section) => new Set(shifts.filter((s) => s.work_date === day && s.kind === 'work'
+      && (depts.find((dp) => dp.id === (s.department_id || people.find((pp) => pp.id === s.person_id)?.department_id))?.section || 'FOH') === section).map((s) => s.person_id)).size;
+  const planRows = plan.length ? `<tfoot>
+    <tr><td class="name">Forecast sales</td>${plan.map((x) => `<td class="n">${x.forecast_sales != null ? rsd(x.forecast_sales) : '–'}</td>`).join('')}<td class="n">${rsd(plan.reduce((a, x) => a + Number(x.forecast_sales || 0), 0))}</td></tr>
+    <tr><td class="name">Forecast covers</td>${plan.map((x) => `<td class="n">${x.forecast_covers != null ? rsd(x.forecast_covers) : '–'}</td>`).join('')}<td></td></tr>
+    <tr><td class="name">People on (FOH / BOH)</td>${days.map((day) => `<td class="n">${deptHeads(day, 'FOH')} / ${deptHeads(day, 'BOH')}</td>`).join('')}<td></td></tr>
+    <tr><td class="name">Planned hours</td>${plan.map((x) => `<td class="n">${Number(x.planned_hours).toFixed(1)}</td>`).join('')}<td class="n">${plan.reduce((a, x) => a + Number(x.planned_hours), 0).toFixed(1)}</td></tr>
+    <tr><td class="name">Sales per planned hour</td>${plan.map((x) => `<td class="n">${x.forecast_sales && Number(x.planned_hours) ? rsd(x.forecast_sales / x.planned_hours) : '–'}</td>`).join('')}<td></td></tr>
+    ${seesPay ? `<tr><td class="name">Planned labour %</td>${plan.map((x) => `<td class="n ${x.planned_pct != null && Number(x.planned_pct) > target ? 'bad' : ''}">${x.planned_pct != null ? pct(Number(x.planned_pct)) : '–'}</td>`).join('')}<td class="n">${(() => {
+      const fs = plan.reduce((a, x) => a + Number(x.forecast_sales || 0), 0), pc = plan.reduce((a, x) => a + Number(x.planned_cost || 0), 0);
+      return fs ? pct(100 * pc / fs) : '–'; })()}</td></tr>` : ''}
+  </tfoot>` : '';
 
   const groups = [];
   for (const section of ['FOH', 'BOH']) {
@@ -484,7 +518,7 @@ async function showRota(params) {
     `<tr class="dept"><td colspan="9">${esc(d.name)}</td></tr>` + (d.people.length ? d.people.map((p) => {
       const hrs = days.reduce((a, day) => a + cellOf(p.id, day).reduce((b, s) => b + shiftHours(s), 0), 0);
       return `<tr class="${d.section}"><td class="name">${esc(p.full_name)}</td>` +
-        days.map((day) => `<td class="cell ${readOnly ? 'ro' : ''}" data-p="${p.id}" data-d="${day}" data-dept="${d.id || ''}">${cellOf(p.id, day).map(shiftText).join('') || '&nbsp;'}</td>`).join('') +
+        days.map((day) => `<td class="cell ${readOnly ? 'ro' : ''}" data-p="${p.id}" data-d="${day}" data-dept="${d.id || ''}">${cellOf(p.id, day).map(shiftText).join('')}${askTag(p.id, day)}${!cellOf(p.id, day).length && !askTag(p.id, day) ? '&nbsp;' : ''}</td>`).join('') +
         `<td class="hrs">${hrs ? hrs.toFixed(1) + ' h' : ''}</td></tr>`;
     }).join('') : `<tr><td colspan="9" class="muted">Nobody in this department yet</td></tr>`)).join('')).join('');
 
@@ -510,7 +544,8 @@ async function showRota(params) {
       `<li>${w.full_name ? esc(w.full_name) + ': ' : ''}${w.work_date && w.full_name ? dayLabel(w.work_date) + ', ' : ''}${esc(w.warning)}</li>`).join('')}</ul></div>` : ''}
     ${status === 'none' ? '<p class="muted">Start the week to plan shifts. Staff see it only after you publish.</p>' : ''}
     <div class="grid-wrap"><table class="rota"><thead><tr><th>Name</th>${days.map((d) => `<th>${dayLabel(d)}</th>`).join('')}<th>Week</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="9" class="muted">No staff yet. Add people to this restaurant first.</td></tr>'}</tbody></table></div>`;
+    <tbody>${notesRow}${rows || '<tr><td colspan="9" class="muted">No staff yet. Add people to this restaurant first.</td></tr>'}</tbody>${planRows}</table></div>
+    ${plan.length ? `<p class="muted" style="font-size:13px">Forecast: average of the same weekday over the last 4 weeks of Close the day.${seesPay ? ` Planned labour includes salaries and employer contributions; target ${target}%.` : ''}</p>` : ''}`;
 
   const nav = (w, r = rid) => go(`#/rota?r=${r}&w=${w}`);
   $('#prev').onclick = () => nav(addDays(week, -7));
@@ -528,10 +563,38 @@ async function showRota(params) {
     const prev = await q(sb.from('shifts').select('person_id, department_id, work_date, kind, start_at, end_at, break_min, note')
       .eq('restaurant_id', rid).gte('work_date', addDays(week, -7)).lte('work_date', addDays(week, -1)));
     const plus7 = (ts) => ts && (addDays(ts.slice(0, 10), 7) + ts.slice(10));
-    const rowsToAdd = prev.filter((s) => !cellOf(s.person_id, addDays(s.work_date, 7)).length)
+    const rowsToAdd = prev.filter((s) => s.kind === 'work' && active.some((p) => p.id === s.person_id && (!p.end_date || p.end_date >= addDays(s.work_date, 7)))
+        && !cellOf(s.person_id, addDays(s.work_date, 7)).length
+        && !asks.some((a) => a.status === 'approved' && a.person_id === s.person_id && addDays(s.work_date, 7) >= a.start_date && addDays(s.work_date, 7) <= a.end_date))
       .map((s) => ({ ...s, restaurant_id: rid, work_date: addDays(s.work_date, 7), start_at: plus7(s.start_at), end_at: plus7(s.end_at) }));
     if (rowsToAdd.length) await q(sb.from('shifts').insert(rowsToAdd));
   });
+
+  const editNote = (day, n) => {
+    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="Note for the team"><h2 style="margin-top:0">${n ? 'Edit note' : 'Add a note'}: ${dayLabel(day)}</h2>
+      <p class="muted" style="font-size:13px">Staff see notes once the week is published, on their schedule.</p>
+      <label for="n-k">Type</label><select id="n-k">${Object.entries(NOTE_KIND).map(([k, t]) => `<option value="${k}" ${(n?.kind || 'info') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <label for="n-t">Title</label><input id="n-t" maxlength="120" required value="${esc(n?.title || '')}" placeholder="e.g. Wedding, 80 guests from 19:00">
+      <label for="n-d">Details (optional)</label><textarea id="n-d" rows="3" maxlength="1000" placeholder="Dress code, set menu, terrace closed…">${esc(n?.detail || '')}</textarea>
+      <label for="n-dep">For</label><select id="n-dep"><option value="">Everyone</option>${depts.map((dp) => `<option value="${dp.id}" ${n?.department_id === dp.id ? 'selected' : ''}>${esc(dp.name)}</option>`).join('')}</select>
+      <p class="error" id="n-m" role="alert"></p>
+      <div class="row end" style="margin-top:12px">${n ? '<button type="button" id="n-del">Delete</button><span class="spacer"></span>' : ''}<button type="button" id="n-c">Cancel</button><button class="primary" type="submit">Save</button></div></form>`;
+    sheet.hidden = false; $('#n-t', sheet).focus();
+    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+    $('#n-c', sheet).onclick = close;
+    if (n) $('#n-del', sheet).onclick = async (e) => { e.target.disabled = true; try { await q(sb.from('rota_notes').delete().eq('id', n.id)); close(); nav(week); } catch (err) { $('#n-m', sheet).textContent = err.message; e.target.disabled = false; } };
+    $('form', sheet).onsubmit = async (e) => {
+      e.preventDefault(); e.submitter.disabled = true;
+      const row = { kind: $('#n-k', sheet).value, title: $('#n-t', sheet).value.trim(), detail: $('#n-d', sheet).value.trim() || null, department_id: $('#n-dep', sheet).value || null };
+      try {
+        if (n) await q(sb.from('rota_notes').update(row).eq('id', n.id));
+        else await q(sb.from('rota_notes').insert({ ...row, restaurant_id: rid, day }));
+        close(); nav(week);
+      } catch (err) { $('#n-m', sheet).textContent = err.message; e.submitter.disabled = false; }
+    };
+  };
+  view.querySelectorAll('button.addnote').forEach((b) => { b.onclick = () => editNote(b.dataset.d, null); });
+  view.querySelectorAll('button.note').forEach((b) => { b.onclick = () => { const n = notes.find((x) => x.id === b.dataset.note); editNote(n.day, n); }; });
 
   if (!readOnly) view.querySelectorAll('td.cell').forEach((td) => {
     td.onclick = () => editCell({ rid, pid: td.dataset.p, day: td.dataset.d, dept: td.dataset.dept || null,

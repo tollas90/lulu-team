@@ -209,3 +209,20 @@ table.board { border-collapse: collapse; width: 100%; font-size: 14px; }
 
 a.button { display: inline-block; border: 1px solid var(--black); padding: 12px 18px; font-size: 12.5px; letter-spacing: .14em; text-transform: uppercase; text-decoration: none; color: var(--black); }
 a.button:hover { background: var(--black); color: #fff; }
+
+/* rota notes, requests and plan */
+.rota tr.notes td { background: #fafafa; font-size: 12.5px; }
+.rota button.note { display: block; width: 100%; text-align: left; text-transform: none; letter-spacing: 0; font-size: 12px; padding: 4px 6px; margin: 0 0 4px; border: 1px solid var(--line); background: #fff; color: var(--ink); white-space: normal; }
+.rota button.note b { font-weight: 600; text-transform: uppercase; font-size: 10px; letter-spacing: .1em; margin-right: 4px; }
+.rota button.note.k-event, .rota button.note.k-vip { border-left: 3px solid var(--black); }
+.rota button.addnote { font-size: 11px; }
+.rota .ask { display: block; font-size: 11px; margin-top: 2px; color: var(--muted); border: 1px dashed var(--line); padding: 1px 4px; }
+.rota .ask.ok { border-style: solid; color: var(--ink); }
+.rota tfoot td { border-top: 1px solid var(--line); font-size: 12.5px; background: #fafafa; }
+.rota tfoot tr:first-child td { border-top: 2px solid var(--black); }
+.rota td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.day { flex-wrap: wrap; }
+.daynote { flex-basis: 100%; font-size: 13px; border-left: 3px solid var(--black); padding: 4px 8px; margin-top: 6px; }
+.rota { table-layout: fixed; }
+.rota th:first-child { width: 170px; }
+.rota th:last-child { width: 70px; }
