@@ -1,5 +1,6 @@
--- TEST DATA for Bottega, Galerija: 50 made-up employees with rotas, hours, requests,
--- pay rates, pay changes, Close the day records and mother board rows.
+-- TEST DATA for Bottega, Galerija: 55 made-up employees (incl. 2 leavers, 2 starters and an under-18 student)
+-- with contracts, checks, rotas and hours from the start of last month, leave and sick requests, pay rates,
+-- pay items, Close the day records with VAT and terminals, budgets, forecast overrides and mother board rows.
 -- Every test person has an email ending in @test.bottega.invalid, so nobody real can sign in as them
 -- and test_data_remove.sql can take it all out again before the pilot.
 -- Safe to run more than once: it removes the previous test data first.
@@ -9,11 +10,20 @@ begin;
 
 -- 1. remove an earlier run ------------------------------------------------------------------------
 delete from public.clock_entries where person_id in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.hours         where person_id in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.shifts        where person_id in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.requests      where person_id in (select id from public.people where email like '%@test.bottega.invalid')
+                                    or swap_person_id in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.person_checks where person_id in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.restaurant_budgets where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
+delete from public.forecast_overrides where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
 delete from public.rota_notes    where created_by in (select id from public.people where email like '%@test.bottega.invalid');
 delete from public.daily_summary where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
-delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.bottega.invalid');
-update public.rota_weeks set published_by = null where published_by in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.bottega.invalid')
+                                    or restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
+update public.rota_weeks set published_by = null, locked_by = null, reopened_by = null where published_by in (select id from public.people where email like '%@test.bottega.invalid');
 delete from public.rota_weeks where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
+delete from public.pay_rates   where person_id in (select id from public.people where email like '%@test.bottega.invalid');
 delete from public.pay_changes where requested_by in (select id from public.people where email like '%@test.bottega.invalid')
                                  or person_id   in (select id from public.people where email like '%@test.bottega.invalid');
 update public.requests set decided_by = null where decided_by in (select id from public.people where email like '%@test.bottega.invalid');
@@ -75,19 +85,27 @@ insert into tp values
  (47,'Branko Milovanović','Stewarding','Steward','staff',500,null,2,false),
  (48,'Vesna Ranković','Stewarding','Steward','staff',500,null,1,false),
  (49,'Slobodan Đurić','Stewarding','Steward','staff',490,null,0.5,true),
- (50,'Ljiljana Vidić','Stewarding','Cleaner','staff',490,null,4,false);
+ (50,'Ljiljana Vidić','Stewarding','Cleaner','staff',490,null,4,false),
+ (51,'Milena Popadić','Floor','Waiter','staff',600,null,1.2,false),
+ (52,'Rade Kostadinović','Kitchen','Commis chef','staff',580,null,0.8,false),
+ (53,'Iva Marinković','Floor','Waiter','staff',600,null,0.014,false),
+ (54,'Teodor Stanić','Kitchen','Commis chef','staff',580,null,-0.02,false),
+ (55,'Nađa Perić','Floor','Runner','staff',480,null,0.25,true);
 
 create temp table tpp on commit drop as
 select tp.*, gen_random_uuid() as id from tp;
 
-insert into public.people (id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, annual_leave_days)
+insert into public.people (id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, annual_leave_days,
+                           job_title, contract_type, date_of_birth)
 select t.id, r.id, d.id, t.full_name,
        lower(translate(split_part(t.full_name, ' ', 1) || '.' || split_part(t.full_name, ' ', 2),
                        'čćđšžČĆĐŠŽ', 'ccdszCCDSZ')) || '@test.bottega.invalid',
        '+381 6' || (t.n % 5) || ' ' || lpad(((t.n * 7919) % 1000000)::text, 6, '0'),
        case when t.casual then 'casual' else 'employee' end,
        (current_date - (t.yrs * 365)::int),
-       case when t.role in ('gm', 'manager') then 22 else null end
+       case when t.role in ('gm', 'manager') then 22 else null end,
+       t.job, case when t.casual then 'temporary' else 'indefinite' end,
+       (current_date - make_interval(years => 20 + (t.n * 37) % 28, days => (t.n * 11) % 360))::date
 from tpp t
 join public.restaurants r on r.code = 'BOTTEGA-GAL'
 join public.departments d on d.restaurant_id = r.id and d.name = t.dept;
@@ -103,37 +121,76 @@ select r.id, t.id, date_trunc('year', current_date)::date - 365,
        case when t.monthly is null then t.hourly end, t.monthly
 from tpp t, public.restaurants r where r.code = 'BOTTEGA-GAL';
 
--- 3. rota: 2 weeks back (locked), this week and next (published), the week after (draft) -----------
+-- 2b. contracts, leavers, the under-18 student, starter and health checks -----------------------------
+-- Leavers: Milena left 20 days ago, Rade left during last month. Iva started 5 days ago, Teodor starts next week.
+update public.people p set end_date = current_date - 20 from tpp t where t.id = p.id and t.n = 51;
+update public.people p set end_date = date_trunc('month', current_date - interval '1 month')::date + 10 from tpp t where t.id = p.id and t.n = 52;
+-- Fixed-term contracts, some ending soon and one already past its end date (alert: becomes permanent by law)
+update public.people p set contract_type = 'fixed_term', contract_end = current_date + x.d
+from tpp t join (values (7, 12), (9, 5), (12, 25), (18, 80), (24, 40), (38, 150), (39, -3), (53, 180), (54, 187)) x(n, d) on x.n = t.n
+where t.id = p.id;
+update public.people p set contract_type = 'fixed_term', contract_end = p.end_date from tpp t where t.id = p.id and t.n in (51, 52);
+update public.people p set contract_type = 'student' from tpp t where t.id = p.id and t.n in (15, 55);
+update public.people p set contract_type = 'part_time' from tpp t where t.id = p.id and t.n in (26, 50);
+-- Under 18: no night work until the 18th birthday (rota warns)
+update public.people p set date_of_birth = (current_date - interval '17 years 3 months')::date,
+                           no_nights_until = (current_date - interval '17 years 3 months' + interval '18 years')::date
+from tpp t where t.id = p.id and t.n = 55;
+-- Probation: 3 months from the start for everyone who started in the last 6 months
+update public.people p set probation_end = p.start_date + 90 from tpp t where t.id = p.id and p.start_date > current_date - 180;
+
+-- Checks: contract, CROSO and safety training at the start; health check every 6 months.
+-- New starter Iva and the student Nađa are missing some; three health checks run out soon, one has run out.
+insert into public.person_checks (person_id, item, done_on, expires_on)
+select t.id, c.item, p.start_date + c.lag, null
+from tpp t join public.people p on p.id = t.id
+cross join (values ('contract_signed', 0), ('croso_registered', 0), ('safety_training', 3)) c(item, lag)
+where p.start_date <= current_date and p.start_date + c.lag <= current_date
+  and not (t.n = 53 and c.item in ('croso_registered', 'safety_training'))
+  and not (t.n = 55 and c.item = 'safety_training');
+insert into public.person_checks (person_id, item, done_on, expires_on)
+select t.id, 'health_check', h.done, (h.done + interval '6 months')::date
+from tpp t join public.people p on p.id = t.id
+cross join lateral (select (current_date - case t.n when 11 then 195 when 29 then 176 when 41 then 166 when 45 then 160
+                                                    else (t.n * 23) % 140 end)::date as done) h
+where p.start_date <= current_date and t.n not in (53, 54);
+insert into public.person_checks (person_id, item, done_on, note)
+select t.id, x.item, p.end_date + x.lag, x.note
+from tpp t join public.people p on p.id = t.id
+join (values (51, 'croso_deregistered', 1, null), (51, 'equipment_returned', 0, 'Apron and locker key'),
+             (52, 'croso_deregistered', 1, null), (52, 'equipment_returned', 0, null),
+             (52, 'final_pay', 15, null), (52, 'unused_leave_paid', 15, '6 days paid out')) x(n, item, lag, note) on x.n = t.n
+where t.id = p.id;
+
+-- 3. rota: from the start of last month (weeks before last week locked), this week and next published,
+--    the week after a draft ------------------------------------------------------------------------
 do $$
 declare
   rid uuid := (select id from public.restaurants where code = 'BOTTEGA-GAL');
   gm  uuid := (select id from tpp where n = 1);
   wk0 date := date_trunc('week', current_date)::date;   -- this Monday
+  m1  date := date_trunc('month', current_date - interval '1 month')::date;   -- first day of last month
+  first_i int := (date_trunc('week', m1)::date - wk0) / 7;
   w date; i int; d date; p record; slot int; s time; e time; k text;
 begin
   perform setseed(0.42);
-  for i in -2..2 loop
+  for i in first_i..2 loop
     w := wk0 + i * 7;
     insert into public.rota_weeks (restaurant_id, week_start, status, published_at, published_by)
-    values (rid, w, case when i < 0 then 'locked' when i < 2 then 'published' else 'draft' end,
+    values (rid, w, case when i < 2 then 'published' else 'draft' end,
             case when i < 2 then (w - 6)::timestamptz + interval '14 hours' end, case when i < 2 then gm end);
-    for p in select t.*, pe.department_id from tpp t join public.people pe on pe.id = t.id loop
+    for p in select t.*, pe.department_id, pe.start_date, pe.end_date from tpp t join public.people pe on pe.id = t.id loop
       for slot in 0..6 loop
         d := w + slot;
+        if d < p.start_date or d > coalesce(p.end_date, d) then continue; end if;
         -- two days off a week, rotating by person; casuals work three or four days
         if (slot = (p.n % 7)) or (slot = ((p.n + 3) % 7)) or (p.casual and slot = ((p.n + 5) % 7)) then
           insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind)
           values (rid, p.id, p.department_id, d, 'off');
           continue;
         end if;
-        -- a little leave and sickness
-        if random() < 0.02 then
-          k := case when random() < 0.6 then 'annual_leave' else 'sick' end;
-          insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind)
-          values (rid, p.id, p.department_id, d, k);
-          continue;
-        end if;
-        if p.dept = 'Kitchen' then
+        if p.n = 55 then s := '11:00'; e := '17:00';             -- under 18: day shifts only
+        elsif p.dept = 'Kitchen' then
           if p.n % 2 = 0 then s := '09:00'; e := '17:30'; else s := '15:00'; e := '23:30'; end if;
         elsif p.dept = 'Stewarding' then
           if p.n % 2 = 0 then s := '11:00'; e := '19:30'; else s := '17:00'; e := '01:30'; end if;
@@ -189,7 +246,7 @@ begin
                                                  else floor(r3 * 10)::int end) as cout
   from public.shifts sh
   cross join lateral (select random() + 0 * extract(day from sh.work_date) as r1, random() as r2, random() as r3, random() as r4) rr
-  where sh.restaurant_id = rid and sh.kind = 'work' and sh.work_date < current_date and sh.work_date >= wk0 - 14;
+  where sh.restaurant_id = rid and sh.kind = 'work' and sh.work_date < current_date and sh.work_date >= wk0 + first_i * 7;
 
   insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, confirmed_at)
   select restaurant_id, person_id, work_date,
@@ -214,27 +271,40 @@ begin
   where sh.restaurant_id = rid and sh.kind = 'work' and sh.work_date = current_date
     and sh.start_at < (now() at time zone 'Europe/Belgrade') and sh.end_at > (now() at time zone 'Europe/Belgrade');
 
-  -- 5. Close the day for the last 14 nights ----------------------------------------------------------
+  -- 5. Close the day from the start of last month ---------------------------------------------------
   -- Yesterday is left open, so the GM's Today list shows "Close yesterday" and "Confirm hours".
-  for i in 2..15 loop
+  -- Sales include VAT (20% and a little 10%); three card terminals; a 20,000 float; some paid-outs;
+  -- card tips paid out in cash on Fridays and Saturdays; voids over 5,000 RSD approved by the GM.
+  for i in 2..(current_date - m1) loop
     d := current_date - i;
     insert into public.daily_closes (restaurant_id, business_date, net_sales, gross_sales, covers, voids, discounts, comps, refunds,
-                                     cash_expected, cash_counted, card_payments, card_terminal, card_diff_reason, other_payments,
+                                     vat_20, vat_10, float_amount, paid_outs, paid_out_reason, tips_paid_cash, z_number,
+                                     void_approver_id, void_reason,
+                                     cash_expected, cash_counted, card_payments, terminals, card_terminal, card_diff_reason, other_payments,
                                      cash_tips, card_tips, diff_reason, witness_id,
                                      note_service, note_kitchen, note_staff, note_maintenance, note_incidents, notes, closed_by, closed_at)
     select rid, d, x.sales, x.sales + round(x.sales * 0.02) + round(x.sales * 0.008), x.covers,
-           round(x.sales * 0.006), round(x.sales * 0.02), round(x.sales * 0.008), case when i = 6 then 4800 else 0 end,
+           round(x.sales * 0.004), round(x.sales * 0.02), round(x.sales * 0.003), case when i = 6 then 4800 else 0 end,
+           round(x.sales * 0.155), round(x.sales * 0.006), 20000,
+           case when i % 5 = 0 then 3500 else 0 end, case when i % 5 = 0 then 'Lemons, limes and ice from the market' end,
+           x.tpc, 'Z-' || lpad((4800 - i)::text, 5, '0'),
+           case when round(x.sales * 0.004) + round(x.sales * 0.003) > 5000 then (select id from tpp where n = 1) end,
+           case when round(x.sales * 0.004) + round(x.sales * 0.003) > 5000 then 'Wrong orders keyed on busy tables; two dishes sent back' end,
            x.cash,
-           x.cash + case when i = 3 then -1200 when i = 9 then 500 else 0 end,
+           x.cash - case when i % 5 = 0 then 3500 else 0 end - x.tpc + 20000 + case when i = 3 then -1200 when i = 9 then 500 else 0 end,
            x.sales - x.cash - x.other,
+           case when i = 12 then null else jsonb_build_array(
+             jsonb_build_object('name', 'Bar',     'amount', round((x.sales - x.cash - x.other) * 0.3)),
+             jsonb_build_object('name', 'Floor',   'amount', round((x.sales - x.cash - x.other) * 0.55)),
+             jsonb_build_object('name', 'Terrace', 'amount', (x.sales - x.cash - x.other) - round((x.sales - x.cash - x.other) * 0.3)
+                                                             - round((x.sales - x.cash - x.other) * 0.55) + case when i = 5 then -2400 else 0 end)) end,
            case when i = 12 then null else x.sales - x.cash - x.other + case when i = 5 then -2400 else 0 end end,
            case when i = 5 then 'One card payment cancelled on the terminal but not on the POS (table 7)' end,
-           x.other,
-           round(x.sales * (0.006 + random() * 0.004) / 10) * 10, round(x.sales * (0.03 + random() * 0.02) / 10) * 10,
+           x.other, x.ctips, x.ktips,
            case when i = 3 then 'Change given wrong on table 14, checked with the waiter'
                 when i = 9 then 'Tip left in the cash drawer' end,
            case when i in (3, 9) then (select id from tpp where n = 4) end,
-           case when extract(isodow from d) in (5, 6) then 'Full house, waiting list from 20:00. Table 12 waited 35 min for mains, dessert comped.'
+           case when extract(isodow from d) in (5, 6) and i <= 15 then 'Full house, waiting list from 20:00. Table 12 waited 35 min for mains, dessert comped.'
                 when i = 4 then 'Birthday table of 14, very happy, left a review.' end,
            case when i = 2 then 'Ran out of sea bass at 21:30 (86). Order more for the weekend.'
                 when i = 8 then 'Fish delivery 40 min late, checked temperatures, all fine.' end,
@@ -245,12 +315,19 @@ begin
            case when i = 7 then 'Guest slipped near the bathroom, no injury, floor sign put out. Incident form filled.' end,
            null,
            case when i % 2 = 0 then (select id from tpp where n = 2) else (select id from tpp where n = 3) end,
-           d + 1 + time '00:45'
+           d + 1 + time '00:45' + case when i = 8 then interval '11 hours' else interval '0' end
     from (select round((case when extract(isodow from d) in (5, 6) then 1150000 when extract(isodow from d) = 7 then 900000
                              else 680000 end) * (0.9 + random() * 0.2)) as sales) s0,
          lateral (select s0.sales, round(s0.sales / (2600 + random() * 500))::int as covers,
-                         round(s0.sales * (0.15 + random() * 0.06)) as cash, round(s0.sales * 0.04) as other) x;
+                         round(s0.sales * (0.15 + random() * 0.06)) as cash, round(s0.sales * 0.04) as other,
+                         round(s0.sales * (0.006 + random() * 0.004) / 10) * 10 as ctips,
+                         round(s0.sales * (0.03 + random() * 0.02) / 10) * 10 as ktips) x0,
+         lateral (select x0.*, case when extract(isodow from d) in (5, 6) then x0.ktips else 0 end as tpc) x;
   end loop;
+
+  -- lock every week that ended before last Monday (as HR would); later weeks stay open for changes
+  update public.rota_weeks set status = 'locked', locked_at = (week_start + 9)::timestamptz + interval '10 hours', locked_by = gm
+  where restaurant_id = rid and week_start + 6 < wk0 - 7;
 
   -- 5b. notes for the team on the rota: this week and next ---------------------------------------------
   insert into public.rota_notes (restaurant_id, day, kind, title, detail, department_id, created_by)
@@ -287,19 +364,78 @@ from public.restaurants r,
              (41, 'day_off',      -3, -3, null,                        'approved', null)) as x(n, kind, s, e, note, status, reason)
 where r.code = 'BOTTEGA-GAL';
 
--- 7. pay changes: two waiting for the GM, one approved -------------------------------------------------
-insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, note, status, requested_by, decided_by, decided_at)
-select r.id, (select id from tpp where n = x.n), x.kind, x.amount, current_date + x.d, x.note, x.status,
-       (select id from tpp where n = 2), case when x.status = 'approved' then (select id from tpp where n = 1) end,
-       case when x.status = 'approved' then now() - interval '1 day' end
+-- 6b. leave, sickness and paid leave already taken (last month and this month), plus a sick note waiting
+--     and a shift swap the colleague has agreed to. The rota shows these days as leave or sick.
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, note, reason, doctor_note, status, decided_by, decided_at)
+select r.id, (select id from tpp where n = x.n), x.kind, x.s, x.e, x.note, x.reason, x.doc, x.status,
+       case when x.status = 'approved' then (select id from tpp where n = 1) end,
+       case when x.status = 'approved' then x.s - 14 end
 from public.restaurants r,
-     (values (36, 'advance', 15000, 3, 'Advance on December pay', 'pending'),
-             (21, 'bonus',   10000, 10, 'Best upselling in November', 'pending'),
-             (30, 'rate_change', 800, 1, 'Promotion: new hourly rate', 'approved')) as x(n, kind, amount, d, note, status)
+     (values ( 6, 'annual_leave', date_trunc('month', current_date - interval '1 month')::date + 3,  date_trunc('month', current_date - interval '1 month')::date + 7,  'Family visit', null, false, 'approved'),
+             (35, 'annual_leave', date_trunc('month', current_date - interval '1 month')::date + 12, date_trunc('month', current_date - interval '1 month')::date + 16, null, null, false, 'approved'),
+             (28, 'annual_leave', current_date - 12, current_date - 10, null, null, false, 'approved'),
+             (33, 'sick',         date_trunc('month', current_date - interval '1 month')::date + 15, date_trunc('month', current_date - interval '1 month')::date + 18, 'Flu', null, true, 'approved'),
+             (46, 'sick',         current_date - 6, current_date - 5, null, null, true, 'approved'),
+             (20, 'paid_leave',   date_trunc('month', current_date - interval '1 month')::date + 20, date_trunc('month', current_date - interval '1 month')::date + 21, null, 'Own wedding', false, 'approved'),
+             (43, 'unpaid_leave', current_date - 9, current_date - 9, 'Personal matter', null, false, 'approved'),
+             (10, 'sick',         current_date - 1, current_date + 1, 'Called in sick, note to follow', null, false, 'pending')) as x(n, kind, s, e, note, reason, doc, status)
 where r.code = 'BOTTEGA-GAL';
 
--- 8. mother board rows for the last 14 days -------------------------------------------------------------
-select app.build_daily_summary(current_date - g) from generate_series(1, 14) g;
+update public.shifts sh set kind = case q.kind when 'annual_leave' then 'annual_leave' when 'sick' then 'sick' else 'off' end,
+                           start_at = null, end_at = null, break_min = 0
+from public.requests q
+where q.person_id = sh.person_id and q.status = 'approved' and q.kind in ('annual_leave', 'sick', 'paid_leave', 'unpaid_leave')
+  and sh.work_date between q.start_date and q.end_date and q.person_id in (select id from tpp);
+delete from public.clock_entries ce using public.shifts sh
+where sh.person_id = ce.person_id and sh.work_date = ce.work_date and sh.kind <> 'work' and ce.person_id in (select id from tpp);
+delete from public.hours h using public.shifts sh
+where sh.person_id = h.person_id and sh.work_date = h.work_date and sh.kind <> 'work' and h.person_id in (select id from tpp);
+
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, note, status, swap_person_id, swap_agreed_at)
+select r.id, (select id from tpp where n = 7), 'swap', sh.work_date, sh.work_date, 'Can Uroš take my Saturday? I have a family lunch',
+       'pending', (select id from tpp where n = 18), now() - interval '3 hours'
+from public.restaurants r
+join public.shifts sh on sh.person_id = (select id from tpp where n = 7) and sh.kind = 'work'
+ and sh.work_date between date_trunc('week', current_date)::date + 7 and date_trunc('week', current_date)::date + 13
+where r.code = 'BOTTEGA-GAL'
+  and not exists (select 1 from public.shifts s2 where s2.person_id = (select id from tpp where n = 18) and s2.work_date = sh.work_date and s2.kind = 'work')
+order by sh.work_date desc limit 1;
+
+-- 7. pay items: some waiting for the GM, some approved last month (they show in last month's payroll) ---
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, note, status, requested_by, decided_by, decided_at,
+                                consent, monthly_installment, decision_ref)
+select r.id, (select id from tpp where n = x.n), x.kind, x.amount, x.eff, x.note, x.status,
+       (select id from tpp where n = 2), case when x.status = 'approved' then (select id from tpp where n = 1) end,
+       case when x.status = 'approved' then x.eff - 2 end, x.consent, x.inst, x.ref
+from public.restaurants r,
+     (values (36, 'advance',     15000, current_date + 3, 'Advance on this month''s pay, paid back over 3 months', 'pending', true, 5000, null),
+             (21, 'bonus',       10000, current_date + 10, 'Best upselling this month', 'pending', false, null, null),
+             (30, 'rate_change', 800,   current_date + 1, 'Promotion: new hourly rate', 'pending', false, null, null),
+             ( 4, 'bonus',       12000, date_trunc('month', current_date - interval '1 month')::date + 25, 'Best guest reviews last month', 'approved', false, null, null),
+             (44, 'loan',        60000, date_trunc('month', current_date - interval '1 month')::date, 'Loan for a flat deposit', 'approved', true, 10000, null),
+             ( 8, 'deduction',   3000,  date_trunc('month', current_date - interval '1 month')::date + 20, 'Disciplinary deduction: repeated late arrival', 'approved', false, null, 'Rešenje 14/2026 od 18.11.2026.'),
+             (52, 'settlement',  21000, date_trunc('month', current_date - interval '1 month')::date + 10, 'Unused leave paid out on leaving', 'approved', false, null, null)
+     ) as x(n, kind, amount, eff, note, status, consent, inst, ref)
+where r.code = 'BOTTEGA-GAL';
+
+-- 7b. budgets for last month, this month and next; forecast overrides for the holidays; card terminal names
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget, labour_target_pct)
+select r.id, x.m, x.b, x.t from public.restaurants r,
+  (values (date_trunc('month', current_date - interval '1 month')::date, 21500000, 28.0),
+          (date_trunc('month', current_date)::date, 23500000, 28.0),
+          (date_trunc('month', current_date + interval '1 month')::date, 20000000, 29.0)) x(m, b, t)
+where r.code = 'BOTTEGA-GAL';
+insert into public.forecast_overrides (restaurant_id, day, sales, covers, note)
+select r.id, x.d, x.s, x.c, x.note from public.restaurants r,
+  (values (make_date(extract(year from current_date)::int, 12, 24), 1400000, 380, 'Christmas Eve, fully booked'),
+          (make_date(extract(year from current_date)::int, 12, 25), 1000000, 300, 'Christmas Day'),
+          (make_date(extract(year from current_date)::int, 12, 31), 2200000, 420, 'New Year''s Eve gala, set menu')) x(d, s, c, note)
+where r.code = 'BOTTEGA-GAL' and x.d >= current_date;
+update public.restaurants set card_terminals = array['Bar', 'Floor', 'Terrace'] where code = 'BOTTEGA-GAL';
+
+-- 8. mother board rows from the start of last month -------------------------------------------------------------
+select app.build_daily_summary(current_date - g)
+from generate_series(1, current_date - date_trunc('month', current_date - interval '1 month')::date) g;
 
 commit;
 
@@ -311,4 +447,6 @@ select (select count(*) from public.people where email like '%@test.bottega.inva
        (select count(*) from public.daily_closes) as closes,
        (select count(*) from public.clock_entries ce join public.people p on p.id = ce.person_id where p.email like '%@test.bottega.invalid') as clock_entries,
        (select count(*) from public.rota_notes where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL')) as rota_notes,
-       (select count(*) from public.daily_summary) as summary_rows;
+       (select count(*) from public.daily_summary) as summary_rows,
+       (select count(*) from public.person_checks c join public.people p on p.id = c.person_id where p.email like '%@test.bottega.invalid') as checks,
+       (select count(*) from public.rota_weeks where status = 'locked' and restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL')) as locked_weeks;
