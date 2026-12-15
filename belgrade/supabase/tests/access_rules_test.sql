@@ -137,7 +137,16 @@ reset role;
 
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-update public.rota_weeks set status = 'locked';
+do $$ begin
+  update public.rota_weeks set status = 'locked';
+  raise exception 'FAILED: a week that has not ended was locked';
+exception when sqlstate '23514' then raise notice 'ok: a week that has not ended cannot be locked';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+update public.rota_weeks set status = 'locked';   -- as if the week had ended
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 update public.shifts set end_at = '2027-03-01 17:00';
 select pg_temp.check((select end_at from public.shifts) = '2027-03-01 23:00', 'a locked week cannot be changed');
 reset role;
@@ -227,12 +236,12 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (res
   select id, '2027-03-01', 250000, 80, 4000, 3000, 40000, 40000, app.me(), 'Z-1' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'who approved'),
   'voids and comps over the limit need an approver and a reason');
 -- float and paid-outs: 40,000 POS cash - 2,000 paid out - 1,000 card tips paid in cash = 37,000 expected; counted 42,000 with a 5,000 float
-select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, tips_paid_cash, closed_by, z_number)
-  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 1000, app.me(), 'Z-2' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'money_ok'),
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, tips_paid_cash, card_tips, closed_by, z_number)
+  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 1000, 1000, app.me(), 'Z-2' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'money_ok'),
   'paid-outs need a reason');
-insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, paid_out_reason, tips_paid_cash, closed_by, z_number,
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, paid_out_reason, tips_paid_cash, card_tips, closed_by, z_number,
                                  vat_20, vat_10, terminals, card_payments)
-  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 'ice from the shop', 1000, app.me(), 'Z-2', 30000, 5000,
+  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 'ice from the shop', 1000, 1000, app.me(), 'Z-2', 30000, 5000,
          '[{"name": "Bar", "amount": 60000}, {"name": "Floor", "amount": 40000}]', 100000
   from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check((select cash_diff from public.daily_closes where business_date = '2027-03-02') = 0, 'float, paid-outs and tips paid in cash balance the till');
@@ -257,13 +266,20 @@ update public.daily_closes set card_payments = 150000, card_terminal = 149000, c
 select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-01') = -1000, 'card difference is terminal minus POS');
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_tips = -5 where business_date = '2027-03-01'$$),
   'tips cannot be negative');
-update public.rota_weeks set status = 'locked' where reopen_reason is not null;
+select current_user as t_role, current_setting('request.jwt.claim.sub') as t_sub \gset
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.rota_weeks set status = 'locked' where reopen_reason is not null;   -- as if the week had ended
+set role :t_role; select set_config('request.jwt.claim.sub', :'t_sub', false);
 select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set notes = 'later change' where business_date = '2027-03-01'$$, 'is locked'),
   'a close in a locked week cannot be changed');
 select pg_temp.check(pg_temp.refused($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
   select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30'
   from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a manager cannot add hours in a locked week');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30'
+  from public.restaurants where code = 'BOTTEGA-GAL'$$, 'is locked'), 'not even HR changes hours in a locked week before reopening it');
+update public.rota_weeks set status = 'published', reopen_reason = 'hours for 1 March were missed' where status = 'locked';
 insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, confirmed_at)
   select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30', 30,
          '10000000-0000-0000-0000-00000000000a', now()
@@ -367,13 +383,17 @@ select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000
 reset role;
 
 set role service_role;
-select pg_temp.check((public.pin_login('BOTTEGA-GAL', '  staff   ONE ', '482193') ->> 'status') = 'ok', 'name + PIN signs in, name in any case');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', '  staff   ONE ', '482193') ->> 'status') = 'choose_pin', 'a PIN set by a manager asks for a new one, name in any case');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '482193', '482193') ->> 'status') = 'bad_new_pin', 'the new PIN must differ');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '482193', '730518') ->> 'status') = 'ok', 'choosing a new PIN signs in');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '482193') ->> 'status') = 'wrong', 'the PIN the manager knew no longer works');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '730518') ->> 'status') = 'ok', 'own PIN signs in');
 select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff Two', '482193') ->> 'status') = 'no_pin', 'someone without a PIN cannot sign in');
 select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Manager', '482193') ->> 'status') = 'use_manager_login', 'managers cannot sign in with a PIN');
 select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') ->> 'status') = 'wrong', 'wrong PIN refused');
 select public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') from generate_series(1, 3);
 select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') ->> 'status') = 'locked', 'fifth wrong PIN locks the person out');
-select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '482193') ->> 'status') = 'locked', 'even the right PIN waits while locked');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '730518') ->> 'status') = 'locked', 'even the right PIN waits while locked');
 reset role;
 set role anon;
 select pg_temp.check((select count(*) from public.login_restaurants()) = 2, 'sign-in page lists restaurant names');
@@ -553,6 +573,10 @@ select pg_temp.check((select status from public.pay_changes where id = '30000000
                      'a decided pay change stays decided');
 
 -- locked weeks stay locked for managers
+select current_user as t_role, current_setting('request.jwt.claim.sub') as t_sub \gset
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.rota_weeks set status = 'locked' where reopen_reason is not null;   -- locked again after the fix
+set role :t_role; select set_config('request.jwt.claim.sub', :'t_sub', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check(pg_temp.refused($$update public.rota_weeks set status = 'draft' where status = 'locked'$$)
                      or (select count(*) from public.rota_weeks where status = 'locked') > 0, 'a manager cannot unlock a week');
@@ -567,7 +591,7 @@ reset role;
 update public.staff_pins set locked_until = now() - interval '1 minute' where person_id = '10000000-0000-0000-0000-00000000000d';
 set role service_role;
 select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '0000') ->> 'status') = 'wrong', 'after a lock runs out, one wrong PIN does not lock again');
-select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '482193') ->> 'status') = 'ok', 'and the right PIN works');
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '730518') ->> 'status') = 'ok', 'and the right PIN works');
 reset role;
 
 -- leavers lose access after their last day
@@ -735,6 +759,14 @@ select '20000000-0000-0000-0000-000000000017', restaurant_id, id, 'swap', '2027-
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select public.agree_swap('20000000-0000-0000-0000-000000000017');
 select pg_temp.check((select swap_agreed_at is not null from public.requests where id = '20000000-0000-0000-0000-000000000017'), 'the colleague agrees to the swap');
+-- a colleague can say no to a swap; nobody else can
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, swap_person_id)
+select '20000000-0000-0000-0000-000000000018', restaurant_id, id, 'swap', '2027-05-13', '2027-05-13', '10000000-0000-0000-0000-00000000000c' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(pg_temp.refused($$select public.decline_swap('20000000-0000-0000-0000-000000000018', null)$$), 'the asker cannot decline on the colleague''s behalf');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select public.decline_swap('20000000-0000-0000-0000-000000000018', null);
+select pg_temp.check((select status = 'declined' and decline_reason is not null from public.requests where id = '20000000-0000-0000-0000-000000000018'), 'the colleague declines the swap');
 -- seniority adds 0.4% a year
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
@@ -754,8 +786,21 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (rest
   select restaurant_id, id, 'deduction', 3000, '2027-06-01', app.me() from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'written decision'), 'a deduction needs its written decision');
 select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by)
   select restaurant_id, id, 'advance', 3000, '2027-06-01', app.me() from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'signed consent'), 'an advance needs signed consent');
-select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
-  select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'a third of pay'), 'a loan paid back over a third of pay a month is refused');
+-- a manager's request is not checked against pay (that would show the pay); HR's approval is
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
+  select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM approves
+select pg_temp.check(pg_temp.refused_with($$update public.pay_changes set status = 'approved', decided_by = app.me() where kind = 'loan'$$, 'a third of pay'),
+                     'approving a loan paid back over a third of pay a month is refused');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, decision_ref, monthly_installment)
+  select restaurant_id, id, 'deduction', 90000, '2027-06-01', app.me(), 'R-1/2027', 10000 from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, '20%'),
+                     'a disciplinary deduction runs at most 3 months (Art. 179a)');
+select pg_temp.check(pg_temp.refused($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
+  select restaurant_id, id, 'advance', -5000, '2027-06-01', app.me(), true from public.people where id = '10000000-0000-0000-0000-00000000000d'$$),
+                     'a pay item amount must be above zero');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+delete from public.pay_changes where kind = 'loan';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
   select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true, 20000 from public.people where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check((select count(*) from public.pay_changes where kind = 'loan') = 1, 'a loan spread over months within a third of pay is saved');
@@ -809,9 +854,13 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaur
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
 select restaurant_id, id, 'sick', '2027-11-02', '2027-11-02', 'approved' from public.people where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check(true, 'sickness can be recorded over a day off or annual leave');
-select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
-  select restaurant_id, id, 'advance', 100000000, '2027-06-01', app.me(), true, 100000000 from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'over the limit of a third of pay. Spread'),
-  'a manager over the deduction cap gets no pay figures');
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
+  select restaurant_id, id, 'advance', 100000000, '2027-06-01', app.me(), true, 100000000 from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(exists (select 1 from public.pay_changes where amount = 100000000 and status = 'pending'),
+  'a manager''s request over the cap waits for HR (trying amounts shows no pay)');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
+select restaurant_id, id, 'paid_leave', '2027-10-18', '2027-10-20', 'approved', 'Death in the family' from public.people where id = '10000000-0000-0000-0000-00000000000e';
+select pg_temp.check(true, 'leave for a death in the family is outside the 5 days (Art. 77)');
 select pg_temp.check(pg_temp.refused_with($$update public.people set annual_leave_days = 60 where id = app.me()$$, 'contact details'),
   'a manager cannot raise their own leave days');
 select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, closed_by, z_number, voids, void_approver_id, void_reason)

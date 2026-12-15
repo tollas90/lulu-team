@@ -1,5 +1,5 @@
 // Staff sign-in with name + PIN.
-// The database checks the PIN and counts wrong tries (public.pin_login: 5 wrong = a pause of 15 minutes, doubling each time up to 8 hours).
+// The database checks the PIN and counts wrong tries (public.pin_login: 5 wrong = a pause of 15 minutes, at most 30 minutes).
 // On success this function makes a one-time sign-in token for that person, which the page exchanges
 // for a normal session. No email is sent. The service role key never leaves this function.
 // The page calls it with the project's publishable key, before anyone is signed in, so deploy it with
@@ -38,9 +38,13 @@ const handler = withSupabase({ auth: 'publishable' }, async (req: Request, ctx: 
   try {
     const body = await req.json();
     const { restaurant, name, pin } = body;
+    const newPin = body.new_pin ?? null;
     if (typeof restaurant !== 'string' || typeof name !== 'string' || typeof pin !== 'string'
         || name.trim().length < 3 || name.length > 120 || !/^\d{4,6}$/.test(pin)) {
       return reply({ error: 'Enter your full name and your 4 to 6 digit PIN.' }, 400);
+    }
+    if (newPin !== null && (typeof newPin !== 'string' || !/^\d{6}$/.test(newPin))) {
+      return reply({ error: 'Your new PIN must be 6 digits.', status: 'bad_new_pin' }, 400);
     }
     const admin = ctx.supabaseAdmin;   // server-side only; bypasses row level security
 
@@ -55,8 +59,13 @@ const handler = withSupabase({ auth: 'publishable' }, async (req: Request, ctx: 
 
     // A Cloudflare Turnstile bot check can be added here together with its widget on the staff page (not built yet).
 
-    const { data: r, error } = await admin.rpc('pin_login', { rcode: restaurant, uname: name, upin: pin });
+    const { data: r, error } = await admin.rpc('pin_login', { rcode: restaurant, uname: name, upin: pin, new_pin: newPin });
     if (error) throw error;
+    // A PIN set by a manager works once: the person must choose their own before signing in.
+    if (r.status === 'choose_pin') return reply({ status: 'choose_pin' });
+    if (r.status === 'bad_new_pin') {
+      return reply({ status: 'bad_new_pin', error: 'Choose 6 digits that are not easy to guess (not 123456, 111111 or your old PIN).' }, 400);
+    }
     if (r.status !== 'ok') {
       // the same short pause for every failure makes guessing slower
       await new Promise((ok) => setTimeout(ok, 600));
@@ -82,6 +91,8 @@ const handler = withSupabase({ auth: 'publishable' }, async (req: Request, ctx: 
       const { error: le } = await admin.from('people').update({ user_id: link.user.id }).eq('id', r.person_id).is('user_id', null);
       if (le) throw le;
     }
+    // A good sign-in gives back one try, so a team sharing one connection is not locked out by successes.
+    await admin.rpc('login_succeeded', { ip });
     return reply({ token_hash: link.properties.hashed_token });
   } catch (e) {
     console.error('staff-login failed', e);
