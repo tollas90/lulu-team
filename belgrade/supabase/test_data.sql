@@ -297,8 +297,9 @@ begin
              jsonb_build_object('name', 'Bar',     'amount', round((x.sales - x.cash - x.other) * 0.3)),
              jsonb_build_object('name', 'Floor',   'amount', round((x.sales - x.cash - x.other) * 0.55)),
              jsonb_build_object('name', 'Terrace', 'amount', (x.sales - x.cash - x.other) - round((x.sales - x.cash - x.other) * 0.3)
-                                                             - round((x.sales - x.cash - x.other) * 0.55) + case when i = 5 then -2400 else 0 end)) end,
-           case when i = 12 then null else x.sales - x.cash - x.other + case when i = 5 then -2400 else 0 end end,
+                                                             - round((x.sales - x.cash - x.other) * 0.55) + x.ktips + case when i = 5 then -2400 else 0 end)) end,
+           -- card tips go through the terminals too (terminal total = card payments + card tips)
+           case when i = 12 then null else x.sales - x.cash - x.other + x.ktips + case when i = 5 then -2400 else 0 end end,
            case when i = 5 then 'One card payment cancelled on the terminal but not on the POS (table 7)' end,
            x.other, x.ctips, x.ktips,
            case when i = 3 then 'Change given wrong on table 14, checked with the waiter'

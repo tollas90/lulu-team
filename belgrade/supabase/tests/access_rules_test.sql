@@ -242,10 +242,11 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (res
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, paid_out_reason, tips_paid_cash, card_tips, closed_by, z_number,
                                  vat_20, vat_10, terminals, card_payments)
   select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 'ice from the shop', 1000, 1000, app.me(), 'Z-2', 30000, 5000,
-         '[{"name": "Bar", "amount": 60000}, {"name": "Floor", "amount": 40000}]', 100000
+         '[{"name": "Bar", "amount": 60000}, {"name": "Floor", "amount": 41000}]', 100000
   from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check((select cash_diff from public.daily_closes where business_date = '2027-03-02') = 0, 'float, paid-outs and tips paid in cash balance the till');
-select pg_temp.check((select card_terminal from public.daily_closes where business_date = '2027-03-02') = 100000, 'the card terminal total is the sum of the terminals');
+select pg_temp.check((select card_terminal from public.daily_closes where business_date = '2027-03-02') = 101000, 'the card terminal total is the sum of the terminals');
+select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-02') = 0, 'card tips go through the terminal, so terminal = card payments + card tips');
 select pg_temp.check((select sales_ex_vat from public.daily_closes where business_date = '2027-03-02') = 215000, 'sales without VAT take off both VAT amounts');
 select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set vat_20 = 300000 where business_date = '2027-03-02'$$, 'money_ok'),
   'VAT cannot be more than sales');
@@ -263,7 +264,7 @@ select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_payme
   'a card difference needs a reason');
 update public.daily_closes set card_payments = 150000, card_terminal = 149000, card_diff_reason = 'one slip voided on the terminal only',
   cash_tips = 3000, card_tips = 7500, note_service = 'Table 4 complaint about wait' where business_date = '2027-03-01';
-select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-01') = -1000, 'card difference is terminal minus POS');
+select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-01') = -8500, 'card difference is terminal minus POS card payments minus card tips');
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_tips = -5 where business_date = '2027-03-01'$$),
   'tips cannot be negative');
 select current_user as t_role, current_setting('request.jwt.claim.sub') as t_sub \gset
@@ -368,7 +369,11 @@ select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000
 select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '12a4')$$), 'PIN must be digits');
 select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '4821')$$), 'a new PIN has 6 digits');
 select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '121212')$$), 'easy PIN 121212 refused');
+select pg_temp.check(pg_temp.refused_with($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '482193')$$, 'Only HR'),
+                     'a plain manager cannot reset the PIN of someone who already signs in');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select public.set_pin('10000000-0000-0000-0000-00000000000d', '482193');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check((select has_pin from public.pin_status((select id from public.restaurants where code = 'BOTTEGA-GAL'))
                       where person_id = '10000000-0000-0000-0000-00000000000d'), 'PIN status shows the PIN is set');
 select pg_temp.check(pg_temp.refused($$select * from public.staff_pins$$), 'nobody reads PIN hashes through the API');
@@ -381,6 +386,7 @@ set role authenticated;
 select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '5930')$$),
                      'a manager of another restaurant cannot set the PIN');
 reset role;
+select pg_temp.check((select action from public.audit_log where table_name = 'staff_pins' and action like '%PIN' order by id desc limit 1) = 'RESET PIN', 'a reset is logged as a reset');
 
 set role service_role;
 select pg_temp.check((public.pin_login('BOTTEGA-GAL', '  staff   ONE ', '482193') ->> 'status') = 'choose_pin', 'a PIN set by a manager asks for a new one, name in any case');
@@ -413,7 +419,7 @@ reset role;
 
 -- ---------------------------------------------------------------- labour cost details
 select set_config('request.jwt.claim.sub', '', false);   -- fixture rows, as the system
--- salaried GM: 174,000 a month accrues 174000 x 12 / 365 = 5720.55 a day, worked or not
+-- salaried GM: 174,000 a month accrues 174000 / 31 = 5612.90 a day in March, worked or not
 insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
 select id, '10000000-0000-0000-0000-00000000000c', '2026-01-01', 174000 from public.restaurants where code = 'BOTTEGA-GAL';
 -- unconfirmed hours and a no-show cost nothing
@@ -427,10 +433,10 @@ update public.hours set no_show = false, note = null where person_id = '10000000
 select pg_temp.check((select unconfirmed_hours from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01', '2027-03-01')) = 8,
                      'unconfirmed hours are shown separately');
 select pg_temp.check((select cost from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01', '2027-03-01'))
-                     = round((4800 + 390 + 174000 * 12 / 365.0) * 1.1515, 2),
-                     'labour cost adds the salaried GM per day and leaves out unconfirmed hours');
+                     = round((4800 + 390 + 174000 / 31.0) * 1.1515, 2),
+                     'labour cost adds the salaried GM per day (monthly / days in month) and leaves out unconfirmed hours');
 select pg_temp.check((select cost from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-02', '2027-03-02'))
-                     = round(174000 * 12 / 365.0 * 1.1515, 2), 'a salaried person costs the same on a day with no hours');
+                     = round(174000 / 31.0 * 1.1515, 2), 'a salaried person costs the same on a day with no hours');
 -- the rules switch no longer removes premiums
 update public.group_settings set rules_on = false;
 select pg_temp.check((select night_hours from public.hours_detail where person_id = '10000000-0000-0000-0000-00000000000d') = 2.5,
@@ -869,10 +875,11 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (res
 select pg_temp.check(not public.start_login_reset('10000000-0000-0000-0000-00000000000c'), 'a manager cannot reset the GM''s sign-in');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
 select pg_temp.check(public.start_login_reset('10000000-0000-0000-0000-00000000000b'), 'the GM can reset a manager''s sign-in');
-select pg_temp.check((select count(*) from public.labour_by_department('2027-01-01', '2027-12-31')) >= 0, 'labour by department runs');
+select pg_temp.check((select count(*) from public.labour_by_department('2027-01-01', '2027-06-30')) >= 0, 'labour by department runs');
+select pg_temp.check(pg_temp.refused_with($$select * from public.labour_by_department('2027-01-01', '2027-12-31')$$, '6 months'), 'departments are limited to 6 months at a time');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
 select pg_temp.check((select count(*) from public.team_rota((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-05-10')) >= 0, 'staff can read the team rota');
-select pg_temp.check((select count(*) from public.labour_by_department('2027-01-01', '2027-12-31')) = 0, 'staff see no labour figures');
+select pg_temp.check((select count(*) from public.labour_by_department('2027-01-01', '2027-06-30')) = 0, 'staff see no labour figures');
 -- anonymising a leaver removes the sign-in
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
@@ -897,6 +904,68 @@ select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
 update public.people set work_days = '{2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check((select work_days = '{2,3,4,5,6}' from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'HR can save usual working days');
+reset role;
+
+-- ---------------------------------------------------------------- bug hunt 4 rules
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+-- Art. 70: a full week of leave counts as 5 days, also for a six-day week
+update public.people set work_days = '{1,2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-00000000000d', '2027-06-07', '2027-06-13', 2027) = 5, 'a week of leave is 5 days for a six-day week');
+select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-00000000000d', '2027-06-07', '2027-06-20', 2027) = 10, 'two weeks of leave are 10 days');
+update public.people set work_days = '{2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-00000000000d', '2027-06-07', '2027-06-13', 2027) = 5, 'a week of leave is 5 days for Tuesday to Saturday');
+-- carry-over: none before 2028 unless HR enters an opening balance; HR can't set their own
+select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2027) = 0, 'no automatic carry-over into 2027');
+select app.leave_base('10000000-0000-0000-0000-00000000000d', 2027) as base27 \gset
+insert into public.leave_balances (person_id, year, carry_days, set_by) values ('10000000-0000-0000-0000-00000000000d', 2027, 4, app.me());
+select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2027) = 4, 'HR can enter an opening carry-over');
+select pg_temp.check(pg_temp.refused($$insert into public.leave_balances (person_id, year, carry_days, set_by) values (app.me(), 2027, 30, app.me())$$),
+  'HR cannot set their own carry-over');
+-- can_grant: nobody but an owner raises their own access
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- Group HR
+select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-000000000010', 'owner', null), 'Group HR cannot make themselves owner');
+select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-000000000010', 'gm', (select id from public.restaurants where code = 'BOTTEGA-GAL')), 'Group HR cannot give themselves GM');
+-- team rota: a Sunday date shows the week it belongs to, not the next one
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
+select pg_temp.check((select count(*) from public.team_rota((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-05-16'))
+                   = (select count(*) from public.team_rota((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-05-10')),
+  'a Sunday date gives the same week as its Monday');
+-- paid-outs over the limit need a second person who works there
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, paid_outs, paid_out_reason, closed_by, z_number)
+  select id, '2027-04-20', 100000, 10, 20000, 12000, 8000, 'plumber', app.me(), 'Z-9' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'second person'),
+  'paid-outs over 5,000 need a second name');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, paid_outs, paid_out_reason, paid_out_approver_id, closed_by, z_number)
+  select id, '2027-04-20', 100000, 10, 20000, 12000, 8000, 'plumber', '10000000-0000-0000-0000-00000000000b', app.me(), 'Z-9' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select cash_diff from public.daily_closes where business_date = '2027-04-20') = 0, 'an approved paid-out balances the till');
+-- VAT can't be more than its share of the sales
+select pg_temp.check(pg_temp.refused($$update public.daily_closes set vat_20 = 90000 where business_date = '2027-04-20'$$), 'VAT over its share of sales is refused');
+-- an empty float means the usual float
+select public.set_standard_float((select id from public.restaurants where code = 'BOTTEGA-GAL'), 5000);
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number)
+  select id, '2027-04-21', 50000, 10, 10000, 15000, null, app.me(), 'Z-10' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select float_amount from public.daily_closes where business_date = '2027-04-21') = 5000, 'an empty float is the usual float');
+-- approving leave inside a locked week waits until HR reopens it
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+insert into public.rota_weeks (restaurant_id, week_start, status) select id, '2027-09-06', 'locked' from public.restaurants where code = 'BOTTEGA-GAL'
+  on conflict (restaurant_id, week_start) do update set status = 'locked';
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date)
+select '30000000-0000-0000-0000-0000000000a1', restaurant_id, id, 'unpaid_leave', '2027-09-08', '2027-09-08' from public.people where id = '10000000-0000-0000-0000-00000000000e';
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select pg_temp.check(pg_temp.refused_with($$update public.requests set status = 'approved' where id = '30000000-0000-0000-0000-0000000000a1'$$, 'locked'),
+  'leave in a locked week cannot be approved until the week is reopened');
+-- a PIN set by someone else expires after 7 days
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+update public.staff_pins set must_change = true, set_at = now() - interval '8 days', failed = 0, locked_until = null
+ where person_id = '10000000-0000-0000-0000-00000000000d';
+set role service_role;
+select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '730518') ->> 'status') = 'expired', 'a PIN someone else set stops working after 7 days');
 reset role;
 
 \echo ALL TESTS PASSED

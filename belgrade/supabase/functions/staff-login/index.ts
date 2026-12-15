@@ -17,6 +17,7 @@ const MESSAGES: Record<string, string> = {
   no_pin: NOT_RECOGNISED,
   use_manager_login: NOT_RECOGNISED,
   locked: NOT_RECOGNISED,
+  expired: 'This PIN has expired: PINs given by someone else work for 7 days. Ask HR for a new one.',
   no_restaurant: 'Pick your restaurant.',
 };
 

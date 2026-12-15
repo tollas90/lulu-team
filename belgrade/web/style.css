@@ -550,3 +550,10 @@ details.todofold[open] > summary { margin-bottom: 12px; }
 h1.withphoto { display: flex; align-items: center; gap: 14px; }
 .mephoto { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 420px) { .mephoto { grid-template-columns: minmax(0, 1fr); } }
+.error.fail-top { background: #fdf3f1; border: 1px solid currentColor; padding: 10px 14px; margin: 0 0 16px; }
+/* usual working days as a row of chips; fields only HR changes look read-only */
+fieldset.wdays { border: 0; padding: 0; margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+fieldset.wdays legend { padding: 0; margin-bottom: 6px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+fieldset.wdays label.check { margin: 0; border: 1px solid var(--line, #d8d8d8); padding: 6px 10px; min-height: 40px; display: inline-flex; align-items: center; gap: 6px; }
+fieldset.wdays label.check:has(input:checked) { border-color: var(--black); }
+input:disabled, select:disabled, textarea:disabled { background: #f3f3f1; color: #777; cursor: not-allowed; }
