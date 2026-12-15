@@ -1411,4 +1411,58 @@ select pg_temp.check(app.salary_day_factor('10000000-0000-0000-0000-00000000000d
 select pg_temp.check(pg_temp.refused($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, at_work)
   select id, '10000000-0000-0000-0000-00000000000d', 'day_off', '2027-05-01', '2027-05-01', 'pending', true from public.restaurants where code = 'BOTTEGA-GAL'$$),
   'only a sickness can be an injury at work');
+-- legal limits and part-time hours
+insert into public.rota_weeks (restaurant_id, week_start, status) select id, '2027-06-07', 'draft' from public.restaurants where code = 'BOTTEGA-GAL'
+  on conflict (restaurant_id, week_start) do update set status = 'draft';
+update public.people set date_of_birth = '2010-01-01' where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-06-08', '2027-06-08 18:00', '2027-06-08 23:00', 0 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Under 18'),
+  'an under-18 cannot be put on a shift after 22:00');
+select pg_temp.check(pg_temp.refused_with($$insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-06-09', '2027-06-09 08:00', '2027-06-09 18:00', 0 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'no more than 8 h'),
+  'an under-18 cannot be put on more than 8 hours a day');
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-06-10', '2027-06-10 10:00', '2027-06-10 16:00', 0 from public.restaurants where code = 'BOTTEGA-GAL';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+do $$ begin update public.people set week_hours = 20 where id = '10000000-0000-0000-0000-00000000000d'; exception when others then null; end $$;
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select week_hours is null from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'a manager cannot set contracted hours');
+select pg_temp.check(exists (select 1 from public.shifts where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2027-06-10'), 'a day shift for an under-18 is fine');
+-- a night shift made before the rule (no user, as an import would) stops the week being published
+update public.people set date_of_birth = null, no_nights_until = '2027-12-31' where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-06-11', '2027-06-11 17:00', '2027-06-11 23:30', 0 from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$update public.rota_weeks set status = 'published' where week_start = '2027-06-07'$$, 'Protected period'),
+  'a week with night work in a protected period cannot be published');
+select pg_temp.check(pg_temp.refused_with($$update public.shifts set end_at = '2027-06-10 23:00' where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2027-06-10'$$, 'Protected period'),
+  'a shift cannot be moved into the night in a protected period');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+delete from public.shifts where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2027-06-07' and '2027-06-13';
+update public.people set no_nights_until = null, week_hours = 20 where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select r.id, '10000000-0000-0000-0000-00000000000d', d, d + time '09:00', d + time '17:00', 0
+  from public.restaurants r, generate_series(date '2027-06-07', date '2027-06-09', interval '1 day') d where r.code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-06-07')
+                             where person_id = '10000000-0000-0000-0000-00000000000d' and warning like '24.0 h this week; the contract is 20.0 h'),
+  'the rota warns when a part-timer is planned above the contract');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by)
+  select r.id, '10000000-0000-0000-0000-00000000000d', d, d + time '09:00', d + time '17:00', 0, '10000000-0000-0000-0000-00000000000b'
+  from public.restaurants r, generate_series(date '2027-06-07', date '2027-06-09', interval '1 day') d where r.code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-06-11', '2027-06-11 08:00', '2027-06-11 16:00', 0, '10000000-0000-0000-0000-00000000000b'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-06-10', '2027-06-10 06:00', '2027-06-10 20:00', 0, '10000000-0000-0000-0000-00000000000b'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select above_contract_hours = 20 and overtime_hours = 6 and long_days = 1 and long_weeks = 0
+                      from app.payroll_month_live((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-06-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d'),
+  'payroll shows hours above the contract (20 to 40 h), overtime above 40 h and days over 12 h');
+delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2027-06-07' and '2027-06-13';
+delete from public.shifts where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2027-06-07' and '2027-06-13';
+update public.people set week_hours = null where id = '10000000-0000-0000-0000-00000000000d';
 \echo ALL TESTS PASSED
