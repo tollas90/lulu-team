@@ -1,0 +1,48 @@
+# One deploy path: tests, then database changes, then pages. Database first, so pages never go live
+# ahead of the functions they call. Manual for now (Actions > Deploy > Run workflow); once it has run
+# cleanly a few times it can run on every push and Cloudflare's own auto-deploy can be switched off.
+# Secrets: SUPABASE_DB_URL (shared with the backup), CLOUDFLARE_API_TOKEN (Pages: Edit), CLOUDFLARE_ACCOUNT_ID.
+name: Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show which database changes would be applied"
+        type: boolean
+        default: true
+concurrency: { group: deploy, cancel-in-progress: false }
+jobs:
+  tests:
+    uses: ./.github/workflows/db-tests.yml
+  database:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+      - name: Which migrations are new
+        env: { DB: "${{ secrets.SUPABASE_DB_URL }}" }
+        run: supabase migration list --db-url "$DB" --workdir belgrade
+      - name: Apply new migrations (each in its own transaction)
+        env: { DB: "${{ secrets.SUPABASE_DB_URL }}" }
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            supabase db push --db-url "$DB" --workdir belgrade --dry-run
+          else
+            supabase db push --db-url "$DB" --workdir belgrade --yes
+          fi
+  pages:
+    needs: database
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy pages to Cloudflare
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy belgrade/web --project-name belgrade-backoffice --branch claude/project-thread-koa3ot --commit-dirty=true

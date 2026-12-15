@@ -1,0 +1,3 @@
+# Minimal Supabase CLI config so `supabase db push --workdir belgrade` can find the migrations.
+# The live project is ojdgaybgykunyxogmqoj; staging is qovoxduuphcqrgzwddlb.
+project_id = "lafayette-backoffice"

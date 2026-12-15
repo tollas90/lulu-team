@@ -5,6 +5,7 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
 jobs:
   database:
     runs-on: ubuntu-latest
@@ -34,3 +35,27 @@ jobs:
         with: { node-version: 22 }
       - name: JavaScript syntax check
         run: for f in belgrade/web/*.js; do node --check "$f"; done
+  migration-tool:
+    # Checks that the Supabase CLI accepts our migrations folder, the same way the deploy job will use it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+      - name: Apply all migrations with the CLI to a throwaway database
+        env:
+          DB: postgresql://postgres@localhost:5432/postgres
+        run: |
+          psql "$DB" -v ON_ERROR_STOP=1 -q -f belgrade/supabase/local/supabase_stub.sql
+          supabase db push --db-url "$DB" --workdir belgrade --yes
+          supabase migration list --db-url "$DB" --workdir belgrade
