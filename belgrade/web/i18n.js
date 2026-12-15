@@ -6,6 +6,27 @@
 export const lang = () => localStorage.getItem('lang') || 'sr';
 
 const SR = {
+  'Departments and groups': 'Odeljenja i grupe',
+  'The rota lists departments in this order. Inside a department, people without a group come first, then each group. Inside each, the highest position comes first.': 'Raspored prikazuje odeljenja ovim redom. U odeljenju prvo idu ljudi bez grupe, pa svaka grupa. U svakoj grupi najviša pozicija ide prva.',
+  'Rename': 'Preimenuj',
+  'Add group': 'Dodaj grupu',
+  'New group, e.g. Pastry': 'Nova grupa, npr. Poslastičarnica',
+  'Who is in which group': 'Ko je u kojoj grupi',
+  'No group': 'Bez grupe',
+  'New department, e.g. Events': 'Novo odeljenje, npr. Događaji',
+  'Add department': 'Dodaj odeljenje',
+  'Positions, highest first': 'Pozicije, od najviše',
+  'No positions yet. Add a position on a person in HR.': 'Još nema pozicija. Dodaj poziciju zaposlenom u HR-u.',
+  'Department renamed.': 'Odeljenje je preimenovano.',
+  'Department removed.': 'Odeljenje je uklonjeno.',
+  'Group removed. Its people are back in the department without a group.': 'Grupa je uklonjena. Njeni ljudi su ponovo u odeljenju bez grupe.',
+  'Group added.': 'Grupa je dodata.',
+  'Department added.': 'Odeljenje je dodato.',
+  'Move up': 'Pomeri gore',
+  'Move down': 'Pomeri dole',
+  'Move everyone out of this department first: it still has people or shifts': 'Prvo premesti sve iz ovog odeljenja: u njemu još ima ljudi ili smena',
+  'person': 'osoba',
+  'people': 'osoba',
   // ---- sign-in
   'How would you like to sign in?': 'Kako želiš da se prijaviš?',
   'Are you on the team, or a manager?': 'Da li si član tima ili menadžer?',

@@ -1095,4 +1095,34 @@ reset role;
 select set_config('request.jwt.claim.sub', '', false);
 delete from public.access_extras;
 
+-- rota structure: positions in order, groups inside departments
+select pg_temp.check(app.position_rank_default('Head chef') < app.position_rank_default('Sous chef') and app.position_rank_default('Sous chef') < app.position_rank_default('Commis chef')
+  and app.position_rank_default('Restaurant manager') < app.position_rank_default('Head waiter') and app.position_rank_default('Waiter') < app.position_rank_default('Runner'), 'positions start from the highest to the lowest');
+update public.people set job_title = 'Junior sommelier' where id = '10000000-0000-0000-0000-00000000000e';
+select pg_temp.check(exists (select 1 from public.positions where name = 'Junior sommelier'), 'a new position gets its own place in the order');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+insert into public.rota_groups (id, restaurant_id, department_id, name, sort_order)
+select '50000000-0000-0000-0000-000000000001', restaurant_id, id, 'Cocktail team', 1 from public.departments where id = '40000000-0000-0000-0000-000000000001';
+insert into public.rota_group_members (person_id, group_id, restaurant_id)
+select '10000000-0000-0000-0000-00000000000e', '50000000-0000-0000-0000-000000000001', restaurant_id from public.departments where id = '40000000-0000-0000-0000-000000000001';
+select pg_temp.check((select count(*) from public.rota_group_members where group_id = '50000000-0000-0000-0000-000000000001') = 1, 'a GM adds a group and puts someone in it');
+insert into public.departments (restaurant_id, name, section, sort_order) select id, 'Events', 'FOH', 5 from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(exists (select 1 from public.departments where name = 'Events'), 'a GM adds a department');
+update public.positions set rank = 1 where name = 'Junior sommelier';
+select pg_temp.check((select rank from public.positions where name = 'Junior sommelier') = 1, 'a GM changes the position order');
+select pg_temp.check(pg_temp.refused($$delete from public.departments where id = '40000000-0000-0000-0000-000000000001'$$)
+  or exists (select 1 from public.departments where id = '40000000-0000-0000-0000-000000000001'), 'a department with people cannot be removed');
+select pg_temp.check(pg_temp.refused($$insert into public.rota_group_members (person_id, group_id, restaurant_id)
+  select p.id, '50000000-0000-0000-0000-000000000001', p.restaurant_id from public.people p join public.restaurants r on r.id = p.restaurant_id where r.code = 'MIYA-GAL' limit 1$$)
+  or not exists (select 1 from public.rota_group_members m join public.restaurants r on r.id = m.restaurant_id where r.code = 'MIYA-GAL'), 'nobody from another restaurant goes into a group');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check((select count(*) from public.rota_groups) >= 1, 'staff can see the groups');
+select pg_temp.check(pg_temp.refused($$insert into public.rota_groups (restaurant_id, department_id, name) select restaurant_id, id, 'Mine' from public.departments where id = '40000000-0000-0000-0000-000000000001'$$)
+  or not exists (select 1 from public.rota_groups where name = 'Mine'), 'staff cannot add groups');
+select pg_temp.check(pg_temp.refused($$update public.positions set rank = 2 where name = 'Waiter'$$)
+  or not exists (select 1 from public.positions where name = 'Waiter' and rank = 2), 'staff cannot change the position order');
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
 \echo ALL TESTS PASSED

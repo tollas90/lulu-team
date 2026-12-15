@@ -876,6 +876,87 @@ function shiftText(s, title) {
 }
 
 // ------------------------------------------------------------------ rota (managers)
+// Highest position first: the restaurant's own order, else a sensible guess from the title.
+function defaultRank(t) {
+  const x = (t || '').toLowerCase().trim();
+  if (!x) return 99;
+  const rules = [[/(general|restaurant|operations) manager|executive chef|direktor/, 10], [/^head chef|chef de cuisine/, 12], [/assistant manager|deputy manager/, 20],
+    [/sous chef/, 22], [/manager/, 25], [/supervisor/, 30], [/^head /, 40], [/sommelier|chef de partie/, 50], [/(fish|grill|pastry|breakfast|sauce|cold|hot) chef/, 55],
+    [/bartender|waiter|waitress/, 60], [/host/, 65], [/barista|commis/, 70], [/runner|bar back|prep|steward|dishwash/, 80], [/cleaner|porter/, 90]];
+  return (rules.find(([re]) => re.test(x)) || [0, 75])[1];
+}
+function rotaRanker(positions) {
+  const m = new Map((positions || []).map((p) => [p.name.trim().toLowerCase(), p.rank]));
+  return (t) => m.get((t || '').trim().toLowerCase()) ?? defaultRank(t);
+}
+// Departments, their groups, who is in which group and the order of positions: one sheet on the rota.
+async function rotaSetup(rid, done) {
+  let changed = false;
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; if (changed) done(); };
+  const draw = async (msg = '', err = false) => {
+    const [depts, groups, members, positions, people] = await Promise.all([
+      q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')),
+      q(sb.from('rota_groups').select('id, department_id, name, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')),
+      q(sb.from('rota_group_members').select('person_id, group_id').eq('restaurant_id', rid)),
+      q(sb.from('positions').select('id, name, rank').eq('restaurant_id', rid)),
+      q(sb.from('people').select('id, full_name, department_id, job_title, end_date').eq('restaurant_id', rid).order('full_name')),
+    ]);
+    const today0 = businessDay();
+    const active = people.filter((p) => !p.end_date || p.end_date >= today0);
+    const pos = [...positions].sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+    const gOf = new Map(members.map((m) => [m.person_id, m.group_id]));
+    const rankOf = rotaRanker(positions);
+    const arrows = (kind, id, i, n) => `<span class="ord"><button type="button" class="icon sm" data-mv="${kind}" data-id="${id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button type="button" class="icon sm" data-mv="${kind}" data-id="${id}" data-dir="1" ${i === n - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></span>`;
+    sheet.innerHTML = `<div class="card wide setup" role="dialog" aria-modal="true" aria-label="Departments and groups"><h2 style="margin-top:0">Departments and groups</h2>
+      <p class="muted">The rota lists departments in this order. Inside a department, people without a group come first, then each group. Inside each, the highest position comes first.</p>
+      ${msg ? `<div class="${err ? 'error' : 'ok'}" role="status">${esc(msg)}</div>` : ''}
+      ${['FOH', 'BOH'].map((sec) => { const sd = depts.filter((d) => d.section === sec); return sd.length ? `<p class="label" style="margin-top:16px">${sec === 'FOH' ? 'Front of house' : 'Back of house'}</p>` + sd.map((d, i) => {
+        const gs = groups.filter((g) => g.department_id === d.id);
+        const ps = active.filter((p) => p.department_id === d.id).sort((a, b) => rankOf(a.job_title) - rankOf(b.job_title) || a.full_name.localeCompare(b.full_name));
+        return `<section class="sdept"><div class="row"><b class="dn">${esc(d.name)}</b><span class="muted" data-raw>${ps.length}</span><span class="spacer"></span>
+          <button type="button" class="link" data-ren="${d.id}">Rename</button>${ps.length ? '' : `<button type="button" class="link" data-deldept="${d.id}">Remove</button>`}${arrows('d', d.id, i, sd.length)}</div>
+          <div class="sgroups">${gs.map((g, j) => `<span class="sg"><span>${esc(g.name)}</span>${arrows('g', g.id, j, gs.length)}<button type="button" class="icon sm" data-delg="${g.id}" aria-label="Remove group ${esc(g.name)}">×</button></span>`).join('')}
+            <form class="addg" data-dept="${d.id}"><input name="g" maxlength="40" placeholder="New group, e.g. Pastry" aria-label="New group in ${esc(d.name)}"><button type="submit">Add group</button></form></div>
+          ${gs.length && ps.length ? `<details><summary>Who is in which group</summary><div class="who">${ps.map((p) => `<label class="whorow"><span>${esc(p.full_name)}<small class="muted"> ${esc(p.job_title || '')}</small></span>
+            <select data-pg="${p.id}"><option value="">No group</option>${gs.map((g) => `<option value="${g.id}" ${gOf.get(p.id) === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>`).join('')}</div></details>` : ''}
+        </section>`; }).join('') : ''; }).join('')}
+      <form id="addd" class="row" style="margin-top:14px"><input name="n" maxlength="40" placeholder="New department, e.g. Events" aria-label="New department" required>
+        <select name="s" aria-label="Front or back of house"><option value="FOH">Front of house</option><option value="BOH">Back of house</option></select><button type="submit">Add department</button></form>
+      <h3>Positions, highest first</h3>
+      <div class="poslist">${pos.map((p, i) => `<div class="posrow"><span>${esc(p.name)}</span>${arrows('p', p.id, i, pos.length)}</div>`).join('') || '<p class="muted">No positions yet. Add a position on a person in HR.</p>'}</div>
+      <div class="row end" style="margin-top:12px"><button type="button" id="sh-c">Done</button></div></div>`;
+    sheet.hidden = false;
+    $('#sh-c', sheet).onclick = close; sheet.onclick = (e) => { if (e.target === sheet) close(); };
+    const run = async (fn, ok) => { try { await fn(); changed = true; await draw(ok); } catch (e) { await draw(plainError(e), true); } };
+    // move up/down: renumber the whole list so the order is always clean
+    sheet.querySelectorAll('[data-mv]').forEach((b) => { b.onclick = () => run(async () => {
+      const kind = b.dataset.mv, dir = Number(b.dataset.dir);
+      const list = kind === 'd' ? depts.filter((d) => d.section === depts.find((x) => x.id === b.dataset.id).section) : kind === 'p' ? pos : groups.filter((g) => g.department_id === groups.find((x) => x.id === b.dataset.id).department_id);
+      const i = list.findIndex((x) => x.id === b.dataset.id), o = [...list];
+      [o[i], o[i + dir]] = [o[i + dir], o[i]];
+      const table = kind === 'd' ? 'departments' : kind === 'p' ? 'positions' : 'rota_groups', col = kind === 'p' ? 'rank' : 'sort_order';
+      await Promise.all(o.map((x, k) => q(sb.from(table).update({ [col]: (k + 1) * 10 }).eq('id', x.id))));
+    }, ''); });
+    sheet.querySelectorAll('[data-ren]').forEach((b) => { b.onclick = () => {
+      const d = depts.find((x) => x.id === b.dataset.ren);
+      b.closest('.row').querySelector('.dn').outerHTML = `<form class="ren row"><input value="${esc(d.name)}" maxlength="40" aria-label="Department name" required><button type="submit">Save</button></form>`;
+      const f = b.closest('.row').querySelector('form.ren'); f.querySelector('input').focus();
+      f.onsubmit = (e) => { e.preventDefault(); run(() => q(sb.from('departments').update({ name: f.querySelector('input').value.trim() }).eq('id', d.id)), 'Department renamed.'); };
+    }; });
+    sheet.querySelectorAll('[data-deldept]').forEach((b) => { b.onclick = () => run(() => q(sb.from('departments').delete().eq('id', b.dataset.deldept)), 'Department removed.'); });
+    sheet.querySelectorAll('[data-delg]').forEach((b) => { b.onclick = () => run(() => q(sb.from('rota_groups').delete().eq('id', b.dataset.delg)), 'Group removed. Its people are back in the department without a group.'); });
+    sheet.querySelectorAll('form.addg').forEach((f) => { f.onsubmit = (e) => { e.preventDefault(); const n = f.g.value.trim(); if (!n) return;
+      const gs = groups.filter((g) => g.department_id === f.dataset.dept);
+      run(() => q(sb.from('rota_groups').insert({ restaurant_id: rid, department_id: f.dataset.dept, name: n, sort_order: (gs.length + 1) * 10 })), 'Group added.'); }; });
+    $('#addd', sheet).onsubmit = (e) => { e.preventDefault(); const f = e.target;
+      run(() => q(sb.from('departments').insert({ restaurant_id: rid, name: f.n.value.trim(), section: f.s.value, sort_order: (depts.length + 1) * 10 })), 'Department added.'); };
+    sheet.querySelectorAll('[data-pg]').forEach((s) => { s.onchange = () => run(() => s.value
+      ? q(sb.from('rota_group_members').upsert({ person_id: s.dataset.pg, group_id: s.value, restaurant_id: rid }))
+      : q(sb.from('rota_group_members').delete().eq('person_id', s.dataset.pg)), 'Saved.'); });
+  };
+  try { await draw(); } catch (e) { fail(e); }
+}
+
 async function showRota(params) {
   const mine = managedRestaurants();
   if (!mine.length) { go('#/'); return; }
@@ -886,8 +967,8 @@ async function showRota(params) {
   const thisWeek = monday(businessDay());
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
 
-  const [depts, people, weeks, shifts, warnings, notes, plan, asks] = await Promise.all([
-    q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order')),
+  const [depts, people, weeks, shifts, warnings, notes, plan, asks, positions, rgroups, rmembers] = await Promise.all([
+    q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')),
     q(sb.from('people').select('id, full_name, department_id, end_date, job_title').eq('restaurant_id', rid).order('full_name')),
     q(sb.from('rota_weeks').select('id, status, published_at').eq('restaurant_id', rid).eq('week_start', week)),
     q(sb.from('shifts').select('id, person_id, department_id, work_date, kind, start_at, end_at, break_min, job_title').eq('restaurant_id', rid)
@@ -897,6 +978,10 @@ async function showRota(params) {
     q(sb.rpc('rota_plan', { rid, week })),
     q(sb.from('requests').select('id, person_id, kind, start_date, end_date, status, note').eq('restaurant_id', rid)
       .in('kind', ['day_off', 'annual_leave', 'sick', 'paid_leave', 'unpaid_leave', 'maternity']).in('status', ['approved', 'pending']).lte('start_date', end).gte('end_date', week)),
+    // rota order: department, then group, then highest position first (empty until the tables exist)
+    q(sb.from('positions').select('id, name, rank').eq('restaurant_id', rid)).catch(() => []),
+    q(sb.from('rota_groups').select('id, department_id, name, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')).catch(() => []),
+    q(sb.from('rota_group_members').select('person_id, group_id').eq('restaurant_id', rid)).catch(() => []),
   ]);
   const wk = weeks[0];
   const status = wk?.status || 'none';
@@ -937,32 +1022,43 @@ async function showRota(params) {
       return fs ? pct(100 * pc / fs) : '–'; })()}</td></tr>` : ''}
   </tfoot>` : '';
 
+  // Inside a department: people without a group first (usually the head of the department), then each group;
+  // inside each, the highest position first, then by name.
+  const rankOf = rotaRanker(positions);
+  const groupOf = new Map(rmembers.map((m) => [m.person_id, m.group_id]));
+  const byRank = (a, b) => rankOf(a.job_title) - rankOf(b.job_title) || a.full_name.localeCompare(b.full_name);
+  const withSubs = (d, ps) => {
+    const gs = rgroups.filter((g) => g.department_id === d.id);
+    const subs = [{ id: null, name: '', people: ps.filter((p) => !gs.some((g) => g.id === groupOf.get(p.id))).sort(byRank) }]
+      .concat(gs.map((g) => ({ id: g.id, name: g.name, people: ps.filter((p) => groupOf.get(p.id) === g.id).sort(byRank) })));
+    return { ...d, subs, people: subs.flatMap((x) => x.people) };
+  };
   const groups = [];
   for (const section of ['FOH', 'BOH']) {
     const ds = depts.filter((d) => d.section === section);
     if (!ds.length) continue;
-    groups.push({ section: section === 'FOH' ? 'Front of house' : 'Back of house', depts: ds.map((d) => ({ ...d, people: active.filter((p) => p.department_id === d.id) })) });
+    groups.push({ section: section === 'FOH' ? 'Front of house' : 'Back of house', depts: ds.map((d) => withSubs(d, active.filter((p) => p.department_id === d.id))) });
   }
   const loose = active.filter((p) => !depts.some((d) => d.id === p.department_id));
-  if (loose.length) groups.push({ section: 'Other', depts: [{ id: null, name: 'No department', section: 'FOH', people: loose }] });
+  if (loose.length) groups.push({ section: 'Other', depts: [withSubs({ id: null, name: 'No department', section: 'FOH' }, loose)] });
 
   const rows = groups.map((g) => `<tr class="section"><td colspan="9">${g.section}</td></tr>` + g.depts.map((d) =>
-    `<tr class="dept"><td colspan="9">${esc(d.name)}</td></tr>` + (d.people.length ? d.people.map((p) => {
+    `<tr class="dept"><td colspan="9">${esc(d.name)}</td></tr>` + (d.people.length ? d.subs.filter((sg) => sg.people.length).map((sg) => (sg.name ? `<tr class="grp"><td colspan="9">${esc(sg.name)}</td></tr>` : '') + sg.people.map((p) => {
       const hrs = days.reduce((a, day) => a + cellOf(p.id, day).reduce((b, s) => b + shiftHours(s), 0), 0);
       return `<tr class="${d.section}"><td class="name">${esc(p.full_name)}${p.job_title ? `<span class="pos">${esc(p.job_title)}</span>` : ''}</td>` +
         days.map((day) => `<td class="cell ${readOnly ? 'ro' : ''}" data-p="${p.id}" data-d="${day}" data-dept="${d.id || ''}">${cellOf(p.id, day).map((x) => shiftText(x, p.job_title || '')).join('')}${askTag(p.id, day)}${!cellOf(p.id, day).length && !askTag(p.id, day) ? '&nbsp;' : ''}</td>`).join('') +
         `<td class="hrs">${hrs ? hrs.toFixed(1) + ' h' : ''}</td></tr>`;
-    }).join('') : `<tr><td colspan="9" class="muted">Nobody in this department yet</td></tr>`)).join('')).join('');
+    }).join('')).join('') : `<tr><td colspan="9" class="muted">Nobody in this department yet</td></tr>`)).join('')).join('');
 
   // Phones get one day at a time instead of the wide grid.
   const phone = window.matchMedia('(max-width: 640px)').matches;
   const pick = days.includes(params.get('d')) ? params.get('d') : days.includes(today()) ? today() : week;
   const dayView = () => {
     const x = plan.find((p) => p.day === pick);
-    const list = groups.map((g) => g.depts.map((d) => d.people.length ? `<p class="label">${esc(d.name)}</p><div class="list">${d.people.map((p) => {
+    const list = groups.map((g) => g.depts.map((d) => d.people.length ? `<p class="label">${esc(d.name)}</p>` + d.subs.filter((sg) => sg.people.length).map((sg) => `${sg.name ? `<p class="sublabel">${esc(sg.name)}</p>` : ''}<div class="list">${sg.people.map((p) => {
       const inner = cellOf(p.id, pick).map((x) => shiftText(x, p.job_title || '')).join('') + askTag(p.id, pick);
-      return `<div class="card item cell ${readOnly ? 'ro' : ''}" data-p="${p.id}" data-d="${pick}" data-dept="${d.id || ''}" ${readOnly ? '' : `role="button" tabindex="0" aria-label="${esc(p.full_name)}, ${dayLabel(pick)}: edit"`}><div class="t"><b>${esc(p.full_name)}</b></div><div>${inner || '<span class="muted">–</span>'}</div></div>`;
-    }).join('')}</div>` : '').join('')).join('');
+      return `<div class="card item cell ${readOnly ? 'ro' : ''}" data-p="${p.id}" data-d="${pick}" data-dept="${d.id || ''}" ${readOnly ? '' : `role="button" tabindex="0" aria-label="${esc(p.full_name)}, ${dayLabel(pick)}: edit"`}><div class="t"><b>${esc(p.full_name)}</b>${p.job_title ? `<span class="muted">${esc(p.job_title)}</span>` : ''}</div><div>${inner || '<span class="muted">–</span>'}</div></div>`;
+    }).join('')}</div>`).join('') : '').join('')).join('');
     return `<div class="daychips" role="group" aria-label="Day">${days.map((d) => `<button type="button" aria-pressed="${d === pick}" class="${d === pick ? 'on' : ''}" data-d="${d}">${DAYS[(parseYmd(d).getDay() + 6) % 7]}<small>${parseYmd(d).getDate()}</small></button>`).join('')}</div>
       <div class="phonenotes">${notes.filter((n) => n.day === pick).map((n) => `<button type="button" class="note k-${n.kind}" data-note="${n.id}"><b>${NOTE_KIND[n.kind]}</b> ${esc(n.title)}</button>`).join('')}
         <button type="button" class="link addnote" data-d="${pick}">+ Note for the team</button></div>
@@ -971,6 +1067,7 @@ async function showRota(params) {
         ${seesPay ? `<div class="kpi"><span class="k">Labour</span><span class="v ${lvl(x.planned_pct, target)}">${x.planned_pct != null ? pct(Number(x.planned_pct)) : '–'}</span></div>` : ''}</div>` : ''}
       ${list || '<p class="muted">No staff yet.</p>'}`;
   };
+  const canSetUp = me?.acc ? canAt(rid, 'rota_edit', 2) : isManagerOf(rid);
   const restaurantPicker = mine.length > 1
     ? `<select id="pick-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : '';
   const actions = {
@@ -991,6 +1088,7 @@ async function showRota(params) {
       <span class="pill ${status}">${{ none: 'Not started', draft: 'Draft: staff cannot see it', published: 'Published', locked: 'Locked' }[status]}</span>
       ${warnings.length ? `<button type="button" class="chipbtn warn" id="show-warn">${warnings.length} labour rule ${warnings.length === 1 ? 'warning' : 'warnings'}</button>` : ''}
       ${pendingAsks.length ? `<button type="button" class="chipbtn" id="show-asks">${pendingAsks.length} ${pendingAsks.length === 1 ? 'request' : 'requests'} waiting</button>` : ''}
+      ${canSetUp ? '<button type="button" class="chipbtn" id="setup">Departments and groups</button>' : ''}
       <span class="spacer"></span>${actions}</div>
     ${status === 'none' ? '<p class="muted">Start the week to plan shifts. Staff see it only after you publish.</p>' : ''}
     ${phone ? dayView() : `<div class="grid-wrap"><table class="rota"><thead><tr><th>Name</th>${days.map((d) => `<th>${dayLabel(d)}</th>`).join('')}<th>Week</th></tr></thead>
@@ -1008,6 +1106,7 @@ async function showRota(params) {
     $('#sh-c', sheet).onclick = close; sheet.onclick = (e) => { if (e.target === sheet) close(); };
     if (after) after();
   };
+  if ($('#setup')) $('#setup').onclick = () => rotaSetup(rid, () => nav(week));
   if ($('#show-warn')) $('#show-warn').onclick = () => openSheet('Labour rule warnings', `<ul class="warnlist">${warnings.map((w) =>
     `<li>${w.full_name ? `<span data-raw>${esc(w.full_name)}</span>: ` : ''}${w.work_date && w.full_name ? `<span>${dayLabel(w.work_date)}</span>, ` : ''}<span>${esc(w.warning)}</span></li>`).join('')}</ul>`);
   if ($('#show-asks')) $('#show-asks').onclick = () => openSheet('Requests waiting this week',
