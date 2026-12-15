@@ -164,7 +164,7 @@ function showManagerLogin(note = '') {
       <button class="primary" type="submit" style="width:100%">Sign in</button>
     </form>
     ${passkeysOn() ? '<button id="pk" style="width:100%;margin-top:10px">Sign in with a passkey</button>' : ''}
-    <p style="margin-top:24px"><button class="link" id="firsttime">First time, or forgot your password?</button></p>
+    <p class="muted" style="margin-top:24px;font-size:14px">First time, or forgot your password? Ask HR or your GM for a temporary password.</p>
     <p><a href="#/">‹ Back</a></p></div>`;
   const em = $('#em');
   (em.value ? $('#pw') : em).focus();
@@ -180,14 +180,6 @@ function showManagerLogin(note = '') {
     const { error } = await sb.auth.signInWithPasskey();
     if (error) { $('#msg').textContent = 'No passkey sign-in: ' + error.message; return; }
     me = null; go('#/');
-  };
-  $('#firsttime').onclick = async () => {
-    const email = em.value.trim();
-    if (!email || !em.checkValidity()) { $('#msg').textContent = 'Enter your email first.'; em.focus(); return; }
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) { $('#msg').textContent = /database error|not on the staff list/i.test(error.message) ? 'This email is not on the staff list. Ask HR to add it, then try again.' : error.message; return; }
-    localStorage.setItem('mgr_email', email);
-    showManagerLogin(`We emailed a link to <b>${esc(email)}</b>. Open it on this device to set your password.`);
   };
 }
 
@@ -230,7 +222,7 @@ function showSetPassword(after) {
     if (missing.length) { $('#msg').textContent = 'The password needs ' + missing.join(', ') + '.'; return; }
     if (pw !== $('#p2').value) { $('#msg').textContent = 'The two passwords are not the same.'; return; }
     const btn = e.target.querySelector('button'); btn.disabled = true;
-    const { error } = await sb.auth.updateUser({ password: pw });
+    const { error } = await sb.auth.updateUser({ password: pw, data: { temp_password: false } });
     if (error) { $('#msg').textContent = error.message; btn.disabled = false; return; }
     sessionStorage.setItem('pw_set', '1');
     after();
@@ -2036,7 +2028,8 @@ async function showPerson(params) {
     </form>
     ${isNew ? '' : `
     <details class="card fold" ${!above.length && (!pin?.has_pin || pin?.locked) ? 'open' : ''}><summary>Sign-in <span class="muted">${above.length ? 'Email and 2-step' : pin?.locked ? 'PIN locked' : pin?.has_pin ? 'PIN set' : 'No PIN yet'}</span></summary>${above.length ? `<p>Signs in as a manager with <b>${esc(p.email || 'no email yet')}</b>, a strong password and a 2-step code. ${p.email ? '' : '<span class="error">Add an email above first.</span>'}</p>
-      <p class="muted" style="font-size:13px">First time: on the manager sign-in page they enter this email and choose "First time, or forgot your password?".</p>`
+      ${hr ? `<div class="row"><button type="button" id="mk-login">Make a temporary password</button></div>
+      <p class="muted" style="font-size:13px">For a new manager, or one who forgot their password. Give it to them in person: they choose their own password and set up the 2-step code when they first sign in.</p>` : '<p class="muted" style="font-size:13px">HR or the GM gives managers a temporary password.</p>'}`
       : `<p>${pin?.locked ? '<span class="pill declined">Locked after 5 wrong PINs</span> Setting a new PIN unlocks it.' : pin?.has_pin ? `PIN set ${new Date(pin.set_at).toLocaleDateString('en-GB')}.` : 'No PIN yet: this person cannot sign in.'}</p>
       <form id="f-pin" class="row"><input id="newpin" aria-label="New PIN, 6 digits" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits" style="max-width:180px" required>
         <button type="button" id="gen">Make one up</button><button class="primary" type="submit">${pin?.has_pin ? 'Reset PIN' : 'Set PIN'}</button></form>
@@ -2140,6 +2133,16 @@ async function showPerson(params) {
     view.querySelectorAll('[data-pok]').forEach((b) => { b.onclick = () => decidePay(b.dataset.pok, 'approved', b); });
     view.querySelectorAll('[data-prej]').forEach((b) => { b.onclick = () => decidePay(b.dataset.prej, 'rejected', b); });
   }
+  if ($('#mk-login')) $('#mk-login').onclick = async (e) => {
+    const b = e.target, m = $('#pinmsg'); b.disabled = true; m.className = 'error'; m.textContent = '';
+    try {
+      const { data, error } = await sb.functions.invoke('create-manager-login', { body: { person_id: p.id } });
+      if (error || data?.error) throw new Error(data?.error || (await error.context?.json?.().catch(() => null))?.error || 'This did not work. Try again in a minute.');
+      m.className = 'ok';
+      m.innerHTML = `Temporary password for <b>${esc(data.email)}</b>: <code class="pinv" style="font-size:18px;letter-spacing:.05em">${esc(data.temp_password)}</code><br>Give it to ${esc(p.full_name.split(' ')[0])} in person now; it will not be shown again. They sign in on the manager page and choose their own.`;
+    } catch (err) { m.textContent = plainError(err); }
+    b.disabled = false;
+  };
   if ($('#gen')) $('#gen').onclick = () => {
     let v; do { v = String(Math.floor(100000 + Math.random() * 900000)); } while (/^(\d)\1+$/.test(v) || /^(\d\d)\1\1$/.test(v) || /^(\d\d\d)\1$/.test(v) || '0123456789012'.includes(v) || '9876543210987'.includes(v));
     $('#newpin').value = v;
@@ -2439,6 +2442,12 @@ async function renderOnce() {
     if (!me) await loadMe();
     if (!me) { showNotOnList(session.user.email); return; }
     if (await idleExpired()) { await signOut(); return; }
+    if (hasManagerRole() && session.user?.user_metadata?.temp_password && !sessionStorage.getItem('pw_set')) {
+      // Signed in with a temporary password from HR: choose your own first.
+      setChrome(true); $('#burger').hidden = true;
+      showSetPassword(() => { me = null; render(); });
+      return;
+    }
     if (hasManagerRole() && !me.strong) {
       // Managers finish the strong sign-in before anything else.
       setChrome(true); $('#burger').hidden = true;

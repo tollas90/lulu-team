@@ -1,0 +1,109 @@
+// HR gives a manager their sign-in: no email is sent (the group has no mail server for the app).
+// The caller must be signed in with the strong manager sign-in and rank above the person (an owner can do anyone but themself).
+// The function makes the account, or sets a new temporary password on an existing one, and returns the
+// temporary password once. On first sign-in the app makes the person choose their own password and set up the 2-step code.
+// The secret key stays inside this function. Deploy with "Verify JWT" OFF: withSupabase checks the user's session instead.
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import { withSupabase } from 'jsr:@supabase/server@^1';
+
+const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
+const ORDER = ['staff', 'manager', 'gm', 'area_manager', 'group_hr', 'owner'];
+const HR = ['gm', 'group_hr', 'owner'];
+
+function cors(req: Request) {
+  const origin = req.headers.get('origin') ?? '';
+  const ok = ALLOWED.includes(origin) || /^https:\/\/[a-z0-9]+\.belgrade-backoffice\.pages\.dev$/.test(origin);
+  return {
+    'Access-Control-Allow-Origin': ok ? origin : ALLOWED[0],
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  };
+}
+
+// 16 characters with upper, lower, a number and a symbol; no look-alikes (0/O, 1/l/I).
+function tempPassword() {
+  const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!#%+=?@'];
+  const all = sets.join('');
+  const rnd = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+  const chars = sets.map((s) => s[rnd(s.length)]);
+  while (chars.length < 16) chars.push(all[rnd(all.length)]);
+  for (let i = chars.length - 1; i > 0; i--) { const j = rnd(i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
+  return chars.join('');
+}
+
+const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) => {
+  const headers = { ...cors(req), 'Content-Type': 'application/json' };
+  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
+  if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
+  try {
+    const { person_id } = await req.json();
+    if (typeof person_id !== 'string' || !/^[0-9a-f-]{36}$/.test(person_id)) return reply({ error: 'Which person?' }, 400);
+
+    // Who is asking, as the database sees them (their own session, row level security applies).
+    const { data: caller, error: we } = await ctx.supabase.rpc('whoami');
+    if (we) throw we;
+    if (!caller?.person_id || !caller.strong) return reply({ error: 'Sign in with your manager sign-in and 2-step code first.' }, 403);
+    if (caller.person_id === person_id) return reply({ error: 'You cannot give yourself a new password here. Use Sign-in and security.' }, 403);
+
+    const admin = ctx.supabaseAdmin;
+    const { data: p, error: pe } = await admin.from('people').select('id, full_name, email, restaurant_id, user_id, end_date').eq('id', person_id).maybeSingle();
+    if (pe) throw pe;
+    if (!p) return reply({ error: 'Person not found.' }, 404);
+    if (p.end_date && p.end_date < new Date().toISOString().slice(0, 10)) return reply({ error: 'This person has left.' }, 400);
+    if (!p.email) return reply({ error: 'Add their email first.' }, 400);
+    const { data: roles, error: re } = await admin.from('role_assignments').select('role, restaurant_id').eq('person_id', person_id);
+    if (re) throw re;
+    const theirRank = Math.max(0, ...roles.map((r: any) => ORDER.indexOf(r.role)));
+    if (theirRank === 0) return reply({ error: 'Staff sign in with their name and a PIN. Give them manager access first.' }, 400);
+
+    const mine = (caller.roles as any[]).filter((r) => r.restaurant_id === null || r.restaurant_id === p.restaurant_id);
+    const myRank = Math.max(-1, ...mine.map((r) => ORDER.indexOf(r.role)));
+    const isOwner = mine.some((r) => r.role === 'owner');
+    if (!mine.some((r) => HR.includes(r.role)) || (!isOwner && myRank <= theirRank)) {
+      return reply({ error: 'Only someone above this person\'s level, at HR level, can do this.' }, 403);
+    }
+
+    const password = tempPassword();
+    const meta = { temp_password: true, full_name: p.full_name };
+    let userId: string | null = p.user_id;
+    if (userId) {
+      const { error } = await admin.auth.admin.updateUserById(userId, { email: p.email, email_confirm: true, password, user_metadata: meta });
+      if (error) throw error;
+    } else {
+      const { data, error } = await admin.auth.admin.createUser({ email: p.email, email_confirm: true, password, user_metadata: meta });
+      if (error && ((error as any).code === 'email_exists' || /already/i.test(error.message ?? ''))) {
+        // An account with this email exists but is not linked yet: find it and set the password.
+        let found: any = null;
+        for (let page = 1; page <= 20 && !found; page++) {
+          const { data: list, error: lerr } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+          if (lerr) throw lerr;
+          found = list.users.find((u: any) => (u.email ?? '').toLowerCase() === p.email.toLowerCase());
+          if (list.users.length < 200) break;
+        }
+        if (!found) throw error;
+        const { error: ue } = await admin.auth.admin.updateUserById(found.id, { password, user_metadata: meta });
+        if (ue) throw ue;
+        userId = found.id;
+      } else if (error) throw error;
+      else userId = data.user.id;
+      const { error: le } = await admin.from('people').update({ user_id: userId }).eq('id', p.id).is('user_id', null);
+      if (le) throw le;
+    }
+    console.log('manager sign-in set', { person: p.id, by: caller.person_id });
+    return reply({ email: p.email, temp_password: password });
+  } catch (e) {
+    console.error('create-manager-login failed', e);
+    return reply({ error: 'This did not work. Try again in a minute.' }, 500);
+  }
+});
+
+export default {
+  async fetch(req: Request) {
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: cors(req) });
+    const res = await handler(req);
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(cors(req))) out.headers.set(k, v);
+    return out;
+  },
+};

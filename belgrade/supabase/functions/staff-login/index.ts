@@ -36,12 +36,28 @@ const handler = withSupabase({ auth: 'publishable' }, async (req: Request, ctx: 
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
   if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
   try {
-    const { restaurant, name, pin } = await req.json();
+    const body = await req.json();
+    const { restaurant, name, pin } = body;
     if (typeof restaurant !== 'string' || typeof name !== 'string' || typeof pin !== 'string'
         || name.trim().length < 3 || name.length > 120 || !/^\d{4,6}$/.test(pin)) {
       return reply({ error: 'Enter your full name and your 4 to 6 digit PIN.' }, 400);
     }
     const admin = ctx.supabaseAdmin;   // server-side only; bypasses row level security
+
+    // At most 30 tries per connection in 15 minutes, whatever names are typed.
+    const ip = (req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0] ?? '').trim();
+    const { data: allowed, error: le0 } = await admin.rpc('login_allowed', { ip });
+    if (le0) throw le0;
+    if (allowed === false) return reply({ error: 'Too many tries from this connection. Wait 15 minutes, or ask your manager.' }, 429);
+
+    // Bot check, once a Cloudflare Turnstile secret is set for this function (Edge Functions > Secrets: TURNSTILE_SECRET).
+    const tsSecret = Deno.env.get('TURNSTILE_SECRET');
+    if (tsSecret) {
+      const form = new FormData();
+      form.append('secret', tsSecret); form.append('response', String(body.turnstile ?? '')); if (ip) form.append('remoteip', ip);
+      const v = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form }).then((r) => r.json()).catch(() => ({ success: false }));
+      if (!v.success) return reply({ error: 'The robot check did not pass. Reload the page and try again.' }, 400);
+    }
 
     const { data: r, error } = await admin.rpc('pin_login', { rcode: restaurant, uname: name, upin: pin });
     if (error) throw error;
