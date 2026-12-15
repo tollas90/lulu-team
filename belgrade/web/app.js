@@ -31,11 +31,17 @@ const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
 const monday = (s) => { const d = parseYmd(s); const k = (d.getDay() + 6) % 7; d.setDate(d.getDate() - k); return ymd(d); };
-const today = () => ymd(new Date());
+// Belgrade time, whatever time zone the phone or laptop is set to: "YYYY-MM-DD HH:MM:SS".
+const nowBG = () => new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Belgrade' });
+const today = () => nowBG().slice(0, 10);
+// The trading day runs 06:00 to 06:00, so a night shift still belongs to the day it started.
+const businessDay = () => (Number(nowBG().slice(11, 13)) < 6 ? addDays(today(), -1) : today());
+// Rota and hours times are restaurant wall-clock times: measure them as written, so clock-change nights count like the payroll does.
+const tsMs = (ts) => Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(ts) ? ts : ts + 'Z');
 const hhmm = (ts) => (ts ? ts.slice(11, 16) : '');
 const dayLabel = (s) => parseYmd(s).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const shiftHours = (s) => s.kind !== 'work' ? 0
-  : ((new Date(s.end_at) - new Date(s.start_at)) / 60000 - (s.break_min || 0)) / 60;
+  : ((tsMs(s.end_at) - tsMs(s.start_at)) / 60000 - (s.break_min || 0)) / 60;
 const isManagerOf = (rid) => !!me?.strong && me.roles.some((r) => MANAGER_ROLES.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
 const managedRestaurants = () => (me?.restaurants || []).filter((r) => isManagerOf(r.id));
 
@@ -374,7 +380,7 @@ const timeOf = (el, what = 'time') => {
 document.addEventListener('focusout', (e) => {
   if (!e.target.matches?.('input.tm')) return;
   const v = normTime(e.target.value);
-  if (v) e.target.value = v;
+  if (v) { e.target.dataset.h24 = /^\s*24/.test(e.target.value) ? '1' : ''; e.target.value = v; }
   e.target.classList.toggle('bad-input', v === null);
 });
 
@@ -425,6 +431,7 @@ function bindClock(st) {
         already_in: `You are already clocked in since ${r.in_at ? timeBG(r.in_at) : 'earlier'}.`,
         not_in: 'You are not clocked in.',
       }[r.status];
+      if (r.status === 'already_in' || r.status === 'not_in') { sessionStorage.setItem('flash', msg); render(); return; }
       if (msg) throw new Error(msg);
       sessionStorage.setItem('flash', r.status === 'in' ? `Clocked in at ${timeBG(r.at)}. Have a good shift.` : `Clocked out at ${timeBG(r.at)}: ${r.hours} hours. Your manager will confirm them.`);
       render();
@@ -434,7 +441,8 @@ function bindClock(st) {
 
 // ------------------------------------------------------------------ requests: one way to decide, used on Today, Rota and Requests
 async function decideRequest(id, patch) {
-  await q(sb.from('requests').update({ ...patch, decided_by: me.person_id, decided_at: new Date().toISOString() }).eq('id', id));
+  const done = await q(sb.from('requests').update({ ...patch, decided_by: me.person_id, decided_at: new Date().toISOString() }).eq('id', id).eq('status', 'pending').select('id'));
+  if (!done.length) throw new Error('This request was already decided or cancelled. Refresh to see it.');
 }
 function askDecline(done) {
   sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="Decline request"><h2 style="margin-top:0">Decline request</h2>
@@ -447,8 +455,8 @@ function askDecline(done) {
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
   $('form', sheet).onsubmit = async (e) => {
     e.preventDefault(); const why = $('#why', sheet).value.trim(); if (!why) return;
-    e.submitter.disabled = true;
-    try { await done(why); close(); } catch (err) { $('#why-m', sheet).textContent = err.message; e.submitter.disabled = false; }
+    const sb2 = $('button[type=submit]', sheet); sb2.disabled = true;
+    try { await done(why); close(); } catch (err) { $('#why-m', sheet).textContent = err.message; sb2.disabled = false; }
   };
 }
 // Approve / Decline buttons inside `root`, wired to the database; `after` runs once a decision is saved.
@@ -469,7 +477,7 @@ const requestCard = (r, name, extra = '') => `<div class="card item req">
 // ------------------------------------------------------------------ Today: the home page for everyone
 async function showToday() {
   view.className = 'narrowpage';
-  const t = today();
+  const t = businessDay();
   const managed = managedRestaurants();
   const hasShifts = !!me.restaurant_id;
   const where = me.restaurants.find((r) => r.id === me.restaurant_id)?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
@@ -491,8 +499,9 @@ async function showToday() {
   if (!managed.length) {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, ${esc(me.full_name.split(' ')[0])}</h1>
       ${todayCard}
-      <h2>Coming up</h2>${mine.upcoming}
-      <a class="card item linkcard" href="#/leave"><div class="t"><b>Days off and leave</b><span class="muted">${mine.left ?? '–'} annual leave days left this year</span></div><span class="chev">›</span></a>`;
+      ${mine ? `<h2>Coming up</h2>${mine.upcoming}
+      <a class="card item linkcard" href="#/leave"><div class="t"><b>Days off and leave</b><span class="muted">${mine.left ?? '–'} annual leave days left this year</span></div><span class="chev">›</span></a>`
+      : '<div class="notice">Your profile is not linked to a restaurant yet. Ask HR to add you to one.</div>'}`;
   } else {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, ${esc(me.full_name.split(' ')[0])}</h1>
       <h2>To do</h2>${todo.html}
@@ -505,13 +514,13 @@ async function showToday() {
 
 // The person's own two weeks, as text for Today.
 async function myShifts() {
-  const t = today(), start = monday(t), end = addDays(start, 13);
+  const t = businessDay(), start = monday(t), end = addDays(t, 13);
   const [shifts, weeks, dayNotes, dept, left] = await Promise.all([
     q(sb.from('shifts').select('work_date, kind, start_at, end_at, break_min, note').eq('person_id', me.person_id).gte('work_date', start).lte('work_date', end).order('work_date')),
     q(sb.from('rota_weeks').select('week_start, status').eq('restaurant_id', me.restaurant_id).gte('week_start', start).lte('week_start', end)),
     q(sb.from('rota_notes').select('day, kind, title, detail, department_id').eq('restaurant_id', me.restaurant_id).gte('day', start).lte('day', end).order('created_at')).catch(() => []),
     q(sb.from('people').select('department_id').eq('id', me.person_id)).then((r) => r[0]?.department_id).catch(() => null),
-    q(sb.rpc('leave_left', { pid: me.person_id, yr: new Date().getFullYear() })).catch(() => null),
+    q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(t.slice(0, 4)) })).catch(() => null),
   ]);
   const published = new Set(weeks.filter((w) => w.status !== 'draft').map((w) => w.week_start));
   const notesFor = (d) => dayNotes.filter((n) => n.day === d && (!n.department_id || n.department_id === dept))
@@ -538,13 +547,13 @@ async function myShifts() {
 
 // What a manager should do next, newest problems first. Each line opens the exact screen.
 async function managerTodo(managed) {
-  const ids = managed.map((r) => r.id), y = addDays(today(), -1), nextWeek = addDays(monday(today()), 7);
+  const bd = businessDay(), ids = managed.map((r) => r.id), y = addDays(bd, -1), nextWeek = addDays(monday(bd), 7);
   const multi = ids.length > 1;
   const rn = (id) => (multi ? `${esc(managed.find((r) => r.id === id)?.name || '')}: ` : '');
   const [closes, open, weeks, reqs] = await Promise.all([
     q(sb.from('daily_closes').select('restaurant_id').in('restaurant_id', ids).eq('business_date', y)),
     q(sb.from('hours').select('restaurant_id, work_date, person_id').in('restaurant_id', ids).is('confirmed_by', null)
-      .gte('work_date', addDays(today(), -14)).lt('work_date', today()).neq('person_id', me.person_id)),
+      .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id)),
     q(sb.from('rota_weeks').select('restaurant_id, status').in('restaurant_id', ids).eq('week_start', nextWeek)),
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note').in('restaurant_id', ids)
       .eq('status', 'pending').neq('person_id', me.person_id).order('start_date')),
@@ -567,7 +576,7 @@ async function managerTodo(managed) {
   }
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || 'Someone';
   const shown = reqs.slice(0, 5);
-  const reqHtml = shown.length ? `<details class="asks reqs"><summary><b>${reqs.length} ${reqs.length === 1 ? 'request' : 'requests'} for days off and leave waiting</b> <span class="muted">${esc([...new Set(reqs.map((r) => nameOf(r.person_id)))].slice(0, 3).join(', '))}${reqs.length > 3 ? '…' : ''}</span></summary><div class="list">${shown.map((r) => requestCard(r, (multi ? rn(r.restaurant_id) : '') + nameOf(r.person_id),
+  const reqHtml = shown.length ? `<details class="asks reqs"><summary><b>${reqs.length} ${reqs.length === 1 ? 'request' : 'requests'} for days off and leave waiting</b> <span class="muted">${esc([...new Set(reqs.map((r) => nameOf(r.person_id)))].slice(0, 3).join(', '))}${reqs.length > 3 ? '…' : ''}</span></summary><div class="list">${shown.map((r) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
     `<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `)).join('')}</div>
     <p style="margin:8px 0 0"><a href="#/requests">${reqs.length > shown.length ? `All ${reqs.length} requests` : 'All requests and past decisions'}</a></p></details>` : '';
   const html = lines.length || reqHtml ? `<div class="list">${lines.join('')}</div>${reqHtml ? `<div style="margin-top:12px">${reqHtml}</div>` : ''}`
@@ -633,7 +642,8 @@ async function showRota(params) {
     <tr><td class="name">Planned hours</td>${plan.map((x) => `<td class="n">${Number(x.planned_hours).toFixed(1)}</td>`).join('')}<td class="n">${plan.reduce((a, x) => a + Number(x.planned_hours), 0).toFixed(1)}</td></tr>
     <tr><td class="name">Sales per planned hour</td>${plan.map((x) => `<td class="n">${x.forecast_sales && Number(x.planned_hours) ? rsd(x.forecast_sales / x.planned_hours) : '–'}</td>`).join('')}<td></td></tr>
     ${seesPay ? `<tr><td class="name">Planned labour %</td>${plan.map((x) => `<td class="n ${lvl(x.planned_pct, target)}">${x.planned_pct != null ? pct(Number(x.planned_pct)) : '–'}</td>`).join('')}<td class="n">${(() => {
-      const fs = plan.reduce((a, x) => a + Number(x.forecast_sales || 0), 0), pc = plan.reduce((a, x) => a + Number(x.planned_cost || 0), 0);
+      const withF = plan.filter((x) => Number(x.forecast_sales) > 0);
+      const fs = withF.reduce((a, x) => a + Number(x.forecast_sales), 0), pc = withF.reduce((a, x) => a + Number(x.planned_cost || 0), 0);
       return fs ? pct(100 * pc / fs) : '–'; })()}</td></tr>` : ''}
   </tfoot>` : '';
 
@@ -799,9 +809,14 @@ function editCell({ rid, pid, day, dept, name, existing, after }) {
     if (kind === 'work') {
       const s = timeOf($('#s', sheet)), e = timeOf($('#e', sheet));
       if (!s || !e) throw new Error('Enter a start and an end time');
+      if ($('#s', sheet).dataset.h24 === '1' || /^\s*24/.test($('#s', sheet).value)) throw new Error('A shift cannot start at 24:00. Use 00:00 on the next day.');
+      if (s === e) throw new Error('Start and end are the same time');
       row.start_at = `${day}T${s}:00`;
       row.end_at = `${e <= s ? addDays(day, 1) : day}T${e}:00`;
-      row.break_min = Math.max(0, parseInt($('#b', sheet).value || '0', 10));
+      const bRaw = $('#b', sheet).value.trim(), brk = bRaw === '' ? 0 : Number(bRaw);
+      if (!Number.isInteger(brk) || brk < 0) throw new Error('The break is in whole minutes, e.g. 30');
+      if ((tsMs(row.end_at) - tsMs(row.start_at)) / 6e4 <= brk) throw new Error('The break is longer than the shift');
+      row.break_min = brk;
     }
     if (existing) await q(sb.from('shifts').update(row).eq('id', existing.id));
     else await q(sb.from('shifts').insert(row));
@@ -809,6 +824,24 @@ function editCell({ rid, pid, day, dept, name, existing, after }) {
 }
 
 // ------------------------------------------------------------------ numbers
+function parseMoney(raw) {
+  let t = String(raw ?? '').trim().replace(/[\s\u00a0']/g, '');
+  if (!t) return 0;
+  if (!/^-?[\d.,]+$/.test(t)) return NaN;
+  const lastDot = t.lastIndexOf('.'), lastComma = t.lastIndexOf(',');
+  if (lastDot >= 0 && lastComma >= 0) {             // both: the last one is the decimal mark
+    const dec = lastDot > lastComma ? '.' : ',';
+    t = t.split(dec === '.' ? ',' : '.').join('');
+    if (t.split(dec).length > 2) return NaN;
+    t = t.replace(dec, '.');
+  } else if (lastDot >= 0 || lastComma >= 0) {      // one kind: groups of three are thousands, otherwise a decimal mark
+    const m = lastDot >= 0 ? '.' : ',';
+    if (new RegExp(`^-?\\d{1,3}(\\${m}\\d{3})+$`).test(t)) t = t.split(m).join('');
+    else if (t.split(m).length === 2) t = t.replace(m, '.');
+    else return NaN;
+  }
+  return Number(t);
+}
 const rsd = (n) => n == null ? '–' : Math.round(n).toLocaleString('en-GB');
 const pct = (n, d = 1) => n == null || !isFinite(n) ? '–' : n.toFixed(d) + '%';
 const delta = (now, before) => before ? ((now - before) / before) * 100 : null;
@@ -1001,15 +1034,14 @@ function dayTable(days, seesPay) {
 }
 
 // ------------------------------------------------------------------ End of day: takings and cash, then hours, for one day
-const businessDay = () => (new Date().getHours() < 6 ? addDays(today(), -1) : today());
 // Late at night the GM closes today; during the day they usually finish yesterday.
-const endOfDayDefault = () => { const h = new Date().getHours(); return h >= 6 && h < 17 ? addDays(today(), -1) : businessDay(); };
+const endOfDayDefault = () => { const h = Number(nowBG().slice(11, 13)); return h >= 6 && h < 17 ? addDays(today(), -1) : businessDay(); };
 
 async function showEnd(params) {
   const mine = managedRestaurants();
   if (!mine.length) { go('#/'); return; }
   const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
-  let day = params.get('d') || endOfDayDefault();
+  let day = /^\d{4}-\d\d-\d\d$/.test(params.get('d') || '') ? params.get('d') : endOfDayDefault();
   if (day > today()) day = today();
   const [existing, people, hours, shifts, clocks] = await Promise.all([
     q(sb.from('daily_closes').select('*').eq('restaurant_id', rid).eq('business_date', day)),
@@ -1020,7 +1052,10 @@ async function showEnd(params) {
   ]);
   const c = existing[0];
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || '';
-  const hrsOf = (h) => (h.no_show ? 0 : ((new Date(h.end_at) - new Date(h.start_at)) / 6e4 - h.break_min) / 60);
+  const hrsOf = (h) => (h.no_show ? 0 : ((tsMs(h.end_at) - tsMs(h.start_at)) / 6e4 - h.break_min) / 60);
+  // A typed start before 06:00 is after midnight (the trading day runs 06:00 to 06:00), unless it is the time already saved.
+  const startDay = (s, orig) => (orig && hhmm(orig) === s ? orig.slice(0, 10) : s < '06:00' ? addDays(day, 1) : day);
+  const stamps = (s, en, orig) => { const sd = startDay(s, orig); return [`${sd}T${s}:00`, `${en <= s ? addDays(sd, 1) : sd}T${en}:00`]; };
   const rows = hours.slice().sort((a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id)));
   const planned = shifts.filter((s) => s.kind === 'work');
   const notIn = planned.filter((s) => !hours.some((h) => h.person_id === s.person_id));
@@ -1071,7 +1106,7 @@ async function showEnd(params) {
         <strong id="difftxt"></strong>
         <label for="c-why">Reason for the cash difference</label><input id="c-why" value="${esc(c?.diff_reason || '')}">
         <label for="c-wit">Witness (counted with you)</label><select id="c-wit"><option value="">Choose…</option>
-          ${people.filter((p) => p.id !== me.person_id && (!p.end_date || p.end_date >= day)).map((p) => `<option value="${p.id}" ${p.id === c?.witness_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>
+          ${people.filter((p) => p.id !== me.person_id && p.id !== c?.closed_by && (!p.end_date || p.end_date >= day)).map((p) => `<option value="${p.id}" ${p.id === c?.witness_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>
       </div>
       <div id="cardbox" class="notice" hidden>
         <strong id="cardtxt"></strong>
@@ -1087,7 +1122,7 @@ async function showEnd(params) {
 
   // Rota against clock-in against the hours to pay, in minutes from midnight of the day.
   const localOf = (iso) => (iso ? new Date(iso).toLocaleString('sv-SE', { timeZone: 'Europe/Belgrade' }).replace(' ', 'T') : null);
-  const minsOf = (lt) => (lt ? Math.round((parseYmd(lt.slice(0, 10)) - parseYmd(day)) / 6e4) + Number(lt.slice(11, 13)) * 60 + Number(lt.slice(14, 16)) : null);
+  const minsOf = (lt) => (lt ? Math.round((parseYmd(lt.slice(0, 10)) - parseYmd(day)) / 864e5) * 1440 + Number(lt.slice(11, 13)) * 60 + Number(lt.slice(14, 16)) : null);
   const clockOf = (pid) => {
     const es = clocks.filter((x) => x.person_id === pid);
     if (!es.length) return null;
@@ -1118,7 +1153,7 @@ async function showEnd(params) {
     const who = esc(nameOf(h.person_id)), dis = h.no_show ? 'disabled' : '', own = h.person_id === me.person_id;
     const vs = rotaH != null && !h.no_show ? hrsOf(h) - rotaH : null;
     const canUse = ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
-    return `<tr data-id="${h.id}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
+    return `<tr data-id="${h.id}" data-rota="${rotaH ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
       <td class="who"><b>${who}</b>
         <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(h.note || '')}</span>` : flagsOf(h, sft, ck)}</span></td>
       <td data-l="Rota" class="cmp">${sft ? `${hhmm(sft.start_at)}–${hhmm(sft.end_at)}` : '–'}</td>
@@ -1127,7 +1162,7 @@ async function showEnd(params) {
       <td data-l="End">${timeField(`aria-label="${who} end" ${dis}`, hhmm(h.end_at), 'he')}</td>
       <td data-l="Unpaid break" class="n"><input type="text" inputmode="numeric" class="hb" value="${h.break_min}" aria-label="${who} unpaid break in minutes" ${dis}></td>
       <td data-l="To pay" class="n hrs-v"><b>${hrsOf(h).toFixed(2)}</b></td>
-      <td data-l="vs rota" class="n ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
+      <td data-l="vs rota" class="n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
       <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : '<span class="pill pending">To check</span>'}
         <button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button></td></tr>`;
   }).join('');
@@ -1151,7 +1186,7 @@ async function showEnd(params) {
     <section aria-labelledby="h-s2" id="hours"><h2 id="h-s2">2 · Confirm hours</h2>
       ${rows.length ? `<div class="kpis mini cmpk"><div class="kpi"><span class="k">Rota</span><span class="v">${sumRota.toFixed(1)} h</span></div>
         <div class="kpi"><span class="k">Clocked</span><span class="v">${clocks.length ? sumClock.toFixed(1) + ' h' : '–'}</span></div>
-        <div class="kpi"><span class="k">To pay</span><span class="v">${total.toFixed(1)} h</span></div></div>` : ''}
+        <div class="kpi"><span class="k">To pay</span><span class="v" id="paytot-h">${total.toFixed(1)} h</span></div></div>` : ''}
       <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
       ${stillIn.length ? `<div class="notice">Still clocked in: ${stillIn.map((x) => `${esc(nameOf(x.person_id))} since ${timeBG(x.in_at)}`).join(', ')}. Their hours appear when they clock out.</div>` : ''}
@@ -1173,7 +1208,7 @@ async function showEnd(params) {
 
   // Step 1: takings, payments, money checks, tips and notes
   if ($('#f-close')) {
-    const val = (id) => Number(String($(id).value || '0').replace(/[\s,]/g, ''));
+    const val = (id) => parseMoney($(id).value);
     const has = (id) => $(id).value.trim() !== '';
     const upd = () => {
       const d = val('#c-cnt') - val('#c-exp');
@@ -1194,7 +1229,7 @@ async function showEnd(params) {
       const btn = e.submitter; btn.disabled = true; $('#c-msg').textContent = '';
       try {
         for (const id of ['#c-sales', '#c-covers', '#c-gross', '#c-exp', '#c-card', '#c-oth', '#c-cnt', '#c-term', '#c-ctip', '#c-ktip', '#c-voids', '#c-comps', '#c-disc', '#c-ref']) {
-          if (!Number.isFinite(val(id)) || val(id) < 0) { $(id).focus(); throw new Error('Use numbers only, e.g. 845000'); }
+          if (!Number.isFinite(val(id)) || val(id) < 0) { $(id).focus(); throw new Error(`"${$(id).value}" is not an amount. Write it like 845000 or 845.000 or 1.234,50`); }
         }
         const diff = !$('#diffbox').hidden, cdiff = !$('#cardbox').hidden;
         if (diff && (!$('#c-why').value.trim() || !$('#c-wit').value)) throw new Error('A cash difference needs a reason and a witness.');
@@ -1207,15 +1242,38 @@ async function showEnd(params) {
           cash_tips: val('#c-ctip'), card_tips: val('#c-ktip'),
           diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff ? $('#c-wit').value : null };
         NOTES.forEach(([k]) => { row[k] = $(`#n-${k}`).value.trim() || null; });
-        if (c) await q(sb.from('daily_closes').update(row).eq('id', c.id));
-        else await q(sb.from('daily_closes').insert({ ...row, closed_by: me.person_id }));
+        try {
+          if (c) await q(sb.from('daily_closes').update(row).eq('id', c.id));
+          else await q(sb.from('daily_closes').insert({ ...row, closed_by: me.person_id }));
+        } catch (dbErr) {
+          const m = String(dbErr.message || '');
+          if (/duplicate key/.test(m)) throw new Error('Another manager has just closed this day. Refresh the page to see their figures.');
+          if (/witness/.test(m)) throw new Error('The witness must be someone other than the manager who closed the day.');
+          throw dbErr;
+        }
         sessionStorage.setItem('flash', `${dayLabel(day)} is closed. ${unconfirmed ? 'Now confirm the hours below.' : 'The control centre has the new figures.'}`);
         nav(day, rid, unconfirmed ? '&at=hours' : '');
       } catch (err) { $('#c-msg').textContent = err.message; btn.disabled = false; }
     };
   }
 
-  const useClock = (tr) => { tr.querySelector('.hs').value = tr.dataset.cin; tr.querySelector('.he').value = tr.dataset.cout; tr.classList.add('changed'); };
+  // Keep "To pay", "vs rota" and the total in step with what the manager types.
+  const rowHours = (tr) => {
+    if (tr.dataset.noshow) return 0;
+    const s = normTime(tr.querySelector('.hs').value), en = normTime(tr.querySelector('.he').value), brk = parseInt(tr.querySelector('.hb').value, 10) || 0;
+    if (!s || !en) return null;
+    const orig = rows.find((h) => h.id === tr.dataset.id), [a, b] = stamps(s, en, orig?.start_at);
+    return ((tsMs(b) - tsMs(a)) / 6e4 - brk) / 60;
+  };
+  const refresh = (tr) => {
+    const hv = rowHours(tr), rota = tr.dataset.rota === '' ? null : Number(tr.dataset.rota);
+    tr.querySelector('.hrs-v b').textContent = hv == null ? '–' : hv.toFixed(2);
+    const vc = tr.querySelector('.vs-v'), vs = hv != null && rota != null && !tr.dataset.noshow ? hv - rota : null;
+    vc.textContent = fmtH(vs); vc.className = `n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}`;
+    if ($('#paytot-h')) $('#paytot-h').textContent = `${[...view.querySelectorAll('tr[data-id]')].reduce((a, r) => a + (rowHours(r) || 0), 0).toFixed(1)} h`;
+  };
+  view.querySelectorAll('tr[data-id]').forEach((tr) => tr.querySelectorAll('.hs, .he, .hb').forEach((el) => { el.addEventListener('input', () => refresh(tr)); el.addEventListener('change', () => refresh(tr)); }));
+  const useClock = (tr) => { tr.querySelector('.hs').value = tr.dataset.cin; tr.querySelector('.he').value = tr.dataset.cout; tr.classList.add('changed'); refresh(tr); };
   view.querySelectorAll('button.useclock').forEach((b) => { b.onclick = () => { useClock(b.closest('tr')); b.remove(); }; });
   if ($('#useall')) $('#useall').onclick = (e) => {
     view.querySelectorAll('tr[data-cin]').forEach((tr) => { useClock(tr); tr.querySelector('.useclock')?.remove(); });
@@ -1256,8 +1314,9 @@ async function showEnd(params) {
       try {
         const s = timeOf($('#a-s', sheet)), en = timeOf($('#a-e', sheet));
         if (!s || !en) throw new Error('Enter a start and an end time');
-        await q(sb.from('hours').insert({ restaurant_id: rid, person_id: $('#a-p', sheet).value, work_date: day, start_at: `${day}T${s}:00`,
-          end_at: `${en <= s ? addDays(day, 1) : day}T${en}:00`, break_min: 0, source: 'changed' }));
+        if (s === en) throw new Error('Start and end are the same time');
+        const [start_at, end_at] = stamps(s, en, null);
+        await q(sb.from('hours').insert({ restaurant_id: rid, person_id: $('#a-p', sheet).value, work_date: day, start_at, end_at, break_min: 0, source: 'changed' }));
         close(); nav(day, rid, '&at=hours');
       } catch (err) { $('#a-m', sheet).textContent = err.message; e.submitter.disabled = false; }
     };
@@ -1265,25 +1324,39 @@ async function showEnd(params) {
   if ($('#fill')) $('#fill').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('hours_from_rota', { rid, d: day })); nav(day, rid, '&at=hours'); } catch (err) { fail(err); } };
   if ($('#confirm')) $('#confirm').onclick = async (e) => {
     e.target.disabled = true; $('#h-msg').textContent = '';
+    // Check every row first, so nothing is saved when one of them is wrong.
+    const todo = [];
     try {
       for (const tr of view.querySelectorAll('tr[data-id]')) {
         if (tr.dataset.own) continue;
-        if (tr.dataset.noshow) {
-          await q(sb.from('hours').update({ confirmed_by: me.person_id, confirmed_at: new Date().toISOString() }).eq('id', tr.dataset.id));
-          continue;
-        }
+        const orig = rows.find((h) => h.id === tr.dataset.id), who = tr.querySelector('.who b').textContent;
+        if (tr.dataset.noshow) { if (!orig.confirmed_by) todo.push([who, orig.id, {}]); continue; }
         const s = timeOf(tr.querySelector('.hs')), en = timeOf(tr.querySelector('.he'));
-        if (!s || !en) throw new Error(`Enter a start and end for ${tr.querySelector('.who b').textContent}`);
-        const brk = Math.max(0, parseInt(tr.querySelector('.hb').value, 10) || 0);
-        const orig = rows.find((h) => h.id === tr.dataset.id);
-        const start_at = `${day}T${s}:00`, end_at = `${en <= s ? addDays(day, 1) : day}T${en}:00`;
-        const changed = hhmm(orig.start_at) !== s || hhmm(orig.end_at) !== en || orig.break_min !== brk;
-        await q(sb.from('hours').update({ start_at, end_at, break_min: brk,
-          source: changed ? 'changed' : orig.source, confirmed_by: me.person_id, confirmed_at: new Date().toISOString() }).eq('id', orig.id));
+        if (!s || !en) throw new Error(`Enter a start and end for ${who}`);
+        if (s === en) throw new Error(`${who}: start and end are the same time`);
+        const brkRaw = tr.querySelector('.hb').value.trim(), brk = brkRaw === '' ? 0 : Number(brkRaw);
+        if (!Number.isInteger(brk) || brk < 0) throw new Error(`${who}: the break is in whole minutes, e.g. 30`);
+        const [start_at, end_at] = stamps(s, en, orig.start_at);
+        if ((tsMs(end_at) - tsMs(start_at)) / 6e4 <= brk) throw new Error(`${who}: the break is longer than the shift`);
+        const changed = start_at !== orig.start_at.slice(0, 19) || end_at !== orig.end_at.slice(0, 19) || orig.break_min !== brk;
+        if (orig.confirmed_by && !changed) continue;
+        todo.push([who, orig.id, { start_at, end_at, break_min: brk, source: changed ? 'changed' : orig.source }]);
+      }
+    } catch (err) { $('#h-msg').textContent = err.message; e.target.disabled = false; return; }
+    let saved = 0;
+    try {
+      for (const [who, id, patch] of todo) {
+        const r = await q(sb.from('hours').update({ ...patch, confirmed_by: me.person_id, confirmed_at: new Date().toISOString() }).eq('id', id).select('id'));
+        if (!r.length) throw new Error(`${who}'s hours could not be saved: the week may be locked. Ask HR.`);
+        saved++;
       }
       sessionStorage.setItem('flash', `Hours for ${dayLabel(day)} confirmed.${rows.some((h) => h.person_id === me.person_id) ? ' Your own hours wait for another manager.' : ''}`);
       nav(day);
-    } catch (err) { $('#h-msg').textContent = err.message; e.target.disabled = false; }
+    } catch (err) {
+      if (!saved) { $('#h-msg').textContent = err.message; e.target.disabled = false; return; }
+      sessionStorage.setItem('flash', `${saved} of ${todo.length} confirmed, then it stopped: ${err.message}`);
+      nav(day, rid, '&at=hours');
+    }
   };
 }
 
@@ -1326,7 +1399,7 @@ async function showPeople(params) {
         return `<a class="card item person" href="#/person?id=${p.id}" data-name="${esc(p.full_name.toLowerCase())}" style="text-decoration:none">
           <div class="t"><b>${esc(p.full_name)}</b><span class="muted">${p.employment_type === 'casual' ? 'Casual' : 'Employee'}${p.start_date ? ' since ' + parseYmd(p.start_date).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : ''}</span></div>
           ${rl.map((r) => `<span class="pill">${r}</span>`).join('')}
-          ${rl.length ? '' : pi?.locked ? '<span class="pill declined">PIN locked</span>' : pi?.has_pin ? '' : '<span class="pill pending">No PIN</span>'}<span class="chev">›</span></a>`;
+          ${rl.length ? '' : pi?.locked ? '<span class="pill declined">PIN locked</span>' : pi?.has_pin || !hr ? '' : '<span class="pill pending">No PIN</span>'}<span class="chev">›</span></a>`;
       }).join('')}</div>` : '';
     }).join('')}
     ${hr && place ? `<h2>Restaurant settings</h2><details class="card fold"><summary>Clock-in location <span class="muted">${place.clock_anywhere ? 'Test mode: anywhere' : place.latitude != null ? `Set, ${place.clock_radius_m} m` : 'Not set'}</span></summary>
@@ -1339,7 +1412,7 @@ async function showPeople(params) {
     try {
       const pos = await getPosition();
       await q(sb.rpc('set_restaurant_location', { rid, lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy,
-        radius: Math.min(500, Math.max(20, parseInt($('#c-rad').value || '50', 10))) }));
+        radius: Math.min(500, Math.max(20, parseInt($('#c-rad').value, 10) || 50)) }));
       sessionStorage.setItem('flash', `Location saved (accurate to about ${Math.round(pos.coords.accuracy)} m).`);
       render();
     } catch (err) { $('#c-smsg').textContent = err.message; b.disabled = false; b.textContent = 'Save location from this phone'; }
@@ -1370,11 +1443,13 @@ async function showPerson(params) {
   ]);
   const pin = pins.find((x) => x.person_id === p.id);
   const above = roles.filter((r) => r.role !== 'staff');
-  const rate = rates[0];
-  const grantable = isOwner() ? ['manager', 'gm', 'area_manager', 'group_hr', 'owner'] : ['manager', 'gm'];
+  const rate = rates.find((r) => r.effective_from <= today()) || rates[rates.length - 1];
+  const nextRate = rates.find((r) => r.effective_from > today());
   const ORDER = ['staff', 'manager', 'gm', 'area_manager', 'group_hr', 'owner'];
+  const myRank = Math.max(-1, ...me.roles.filter((r) => r.restaurant_id === null || r.restaurant_id === rid).map((r) => ORDER.indexOf(r.role)));
+  const grantable = isOwner() ? ORDER.slice(1) : ['manager', 'gm', 'area_manager'].filter((r) => ORDER.indexOf(r) < myRank);
   const topRole = above.map((r) => r.role).sort((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0] || 'staff';
-  const locked = topRole !== 'staff' && !grantable.includes(topRole);
+  const locked = (topRole !== 'staff' && !grantable.includes(topRole)) || (!isOwner() && p.id === me.person_id);
   view.className = 'narrowpage';
   view.innerHTML = `<p class="eyebrow"><a href="#/people?r=${rid}">People</a></p>
     <h1>${isNew ? 'Add a person' : esc(p.full_name)}</h1>
@@ -1400,11 +1475,11 @@ async function showPerson(params) {
       <p class="muted" style="font-size:13px">Tell the person their PIN face to face. It is stored scrambled, so nobody can look it up later.</p>`}
       <p class="error" id="pinmsg"></p></details>
     ${hr ? `<details class="card fold"><summary>Access <span class="muted">${ROLE_LABEL[topRole] || 'Staff'}</span></summary>
-      ${locked ? `<p>${ROLE_LABEL[topRole]}: only the owner can change this.</p>` : `<p class="muted" style="margin-top:0">One level. Each level includes everything below it.</p>
+      ${locked ? `<p>${ROLE_LABEL[topRole] || 'Staff'}: ${p.id === me.person_id ? 'someone above you changes your own access.' : 'only someone above this level can change it.'}</p>` : `<p class="muted" style="margin-top:0">One level. Each level includes everything below it.</p>
       ${['staff', ...grantable].map((r) => `<label class="check"><input type="radio" name="lvl" value="${r}" ${r === topRole ? 'checked' : ''}> ${ROLE_LABEL[r]} <span class="muted">${LEVEL_NOTE[r]}</span></label>`).join('')}`}
       <p class="error" id="rmsg"></p></details>
     <details class="card fold"><summary>Pay <span class="muted">${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month' : rsd(rate.hourly_rate) + ' RSD an hour'}` : 'No rate yet'}</span></summary>
-      <p>${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month gross, ' : ''}${rsd(rate.hourly_rate)} RSD an hour, from ${dayLabel(rate.effective_from)}.` : 'No pay rate yet.'}</p>
+      <p>${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month gross, ' : ''}${rsd(rate.hourly_rate)} RSD an hour, from ${dayLabel(rate.effective_from)}.` : 'No pay rate yet.'}${nextRate ? ` <span class="muted">Changes on ${dayLabel(nextRate.effective_from)}.</span>` : ''}</p>
       <form id="f-rate"><div class="two"><div><label for="rh">New hourly rate, RSD</label><input id="rh" type="number" min="0" step="1" required></div>
         <div><label for="rf">From</label><input id="rf" type="date" value="${today()}" required></div></div>
         <div class="row end" style="margin-top:12px"><button type="submit">Save rate</button></div></form>
@@ -1421,17 +1496,18 @@ async function showPerson(params) {
         const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id'));
         if (hr) await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));
         go(`#/person?id=${made.id}`);
-      } else { await q(sb.from('people').update(row).eq('id', p.id)); go(`#/person?id=${p.id}`); render(); }
+      } else { await q(sb.from('people').update(row).eq('id', p.id)); render(); }
     } catch (err) { $('#msg').textContent = err.message; btn.disabled = false; }
   };
   if ($('#gen')) $('#gen').onclick = () => {
-    let v; do { v = String(Math.floor(1000 + Math.random() * 9000)); } while (/^(\d)\1+$/.test(v) || '0123456789'.includes(v) || '9876543210'.includes(v));
+    let v; do { v = String(Math.floor(1000 + Math.random() * 9000)); } while (/^(\d)\1+$/.test(v) || '0123456789012'.includes(v) || '9876543210987'.includes(v));
     $('#newpin').value = v;
   };
   if ($('#f-pin')) $('#f-pin').onsubmit = async (e) => {
     e.preventDefault();
-    try { await q(sb.rpc('set_pin', { pid: p.id, pin: $('#newpin').value.trim() })); $('#pinmsg').outerHTML = `<div class="ok">PIN saved: <b>${esc($('#newpin').value)}</b>. Tell ${esc(p.full_name.split(' ')[0])} now; it will not be shown again.</div>`; $('#newpin').value = ''; }
-    catch (err) { $('#pinmsg').textContent = err.message; }
+    const v = $('#newpin').value.trim(), m = $('#pinmsg');
+    try { await q(sb.rpc('set_pin', { pid: p.id, pin: v })); m.className = 'ok'; m.innerHTML = `PIN saved: <b>${esc(v)}</b>. Tell ${esc(p.full_name.split(' ')[0])} now; it will not be shown again.`; $('#newpin').value = ''; }
+    catch (err) { m.className = 'error'; m.textContent = err.message; }
   };
   view.querySelectorAll('input[name=lvl]').forEach((rb) => { rb.onchange = async () => {
     const role = rb.value;
@@ -1443,20 +1519,24 @@ async function showPerson(params) {
     }
     view.querySelectorAll('input[name=lvl]').forEach((x) => { x.disabled = true; });
     try {
-      // Take away the old level first, then give the new one.
-      for (const r of above) {
+      // Give the new level first, so a refusal never leaves the person with less than before; then take away the old one here.
+      const at = ['group_hr', 'owner'].includes(role) ? null : rid;
+      if (role !== 'staff' && !above.some((r) => r.role === role && r.restaurant_id === at)) {
+        await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: at }));
+      }
+      for (const r of above.filter((x) => !(x.role === role && x.restaurant_id === at) && (x.restaurant_id === rid || x.restaurant_id === null))) {
         let del = sb.from('role_assignments').delete().eq('person_id', p.id).eq('role', r.role);
         del = r.restaurant_id === null ? del.is('restaurant_id', null) : del.eq('restaurant_id', r.restaurant_id);
-        await q(del);
+        const gone = await q(del.select('id'));
+        if (!gone.length) throw new Error(`${ROLE_LABEL[r.role]} could not be taken away: only someone above that level can.`);
       }
-      if (role !== 'staff') await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: ['area_manager', 'group_hr', 'owner'].includes(role) ? null : rid }));
       sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} is now ${ROLE_LABEL[role]}.`);
       render();
-    } catch (err) { $('#rmsg').textContent = err.message; render(); }
+    } catch (err) { sessionStorage.setItem('flash', err.message); render(); }
   }; });
   if ($('#f-rate')) $('#f-rate').onsubmit = async (e) => {
     e.preventDefault();
-    try { await q(sb.from('pay_rates').upsert({ restaurant_id: rid, person_id: p.id, effective_from: $('#rf').value, hourly_rate: Number($('#rh').value) }, { onConflict: 'person_id,effective_from' })); render(); }
+    try { await q(sb.from('pay_rates').upsert({ restaurant_id: rid, person_id: p.id, effective_from: $('#rf').value, hourly_rate: Number($('#rh').value), monthly_gross: rate?.monthly_gross ?? null }, { onConflict: 'person_id,effective_from' })); render(); }
     catch (err) { $('#paymsg').textContent = err.message; }
   };
 }
@@ -1493,7 +1573,7 @@ async function showLeave() {
     <h2>My requests</h2>
     <div class="list">${mine.length ? mine.map((r) => `<div class="card item">
       <div class="t"><b>${REQ_LABEL[r.kind]} · ${range(r)}</b>
-        <span class="muted">${r.note ? esc(r.note) : ''}${r.status === 'declined' ? `Reason: ${esc(r.decline_reason)}` : ''}</span></div>
+        <span class="muted">${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       <span class="pill ${r.status}">${r.status}</span>
       ${r.status === 'pending' ? `<button class="link" data-cancel="${r.id}">Cancel</button>` : ''}</div>`).join('')
       : '<p class="muted">No requests yet.</p>'}</div>`;
@@ -1541,7 +1621,7 @@ async function showRequests(params) {
     <div class="list">${reqs.length ? reqs.map((r) => `<div class="card item">
       <div class="t"><b>${esc(nameOf(r.person_id))}${rname(r.restaurant_id)}</b>
         <span>${REQ_LABEL[r.kind]} · ${range(r)}</span>
-        <span class="muted">${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.note ? esc(r.note) : ''}${r.status === 'declined' ? `Reason: ${esc(r.decline_reason)}` : ''}</span></div>
+        <span class="muted">${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button><button class="primary" data-ok="${r.id}">Approve</button>`
         : `<span class="pill ${r.status}">${r.status}</span>`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
@@ -1549,20 +1629,12 @@ async function showRequests(params) {
   $('#toggle').onclick = () => go(showAll ? '#/requests' : '#/requests?all=1');
   const decide = async (id, patch, b) => {
     b.disabled = true;
-    try { await q(sb.from('requests').update({ ...patch, decided_by: me.person_id, decided_at: new Date().toISOString() }).eq('id', id)); render(); }
+    try { await decideRequest(id, patch); render(); }
     catch (err) { fail(err); b.disabled = false; }
   };
   view.querySelectorAll('[data-ok]').forEach((b) => { b.onclick = () => decide(b.dataset.ok, { status: 'approved' }, b); });
   view.querySelectorAll('[data-dec]').forEach((b) => { b.onclick = () => {
-    sheet.innerHTML = `<form class="card" role="dialog" aria-label="Decline request"><h2 style="margin-top:0">Decline request</h2>
-      <label for="why">Reason the person will see</label><input id="why" required maxlength="200">
-      <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">Back</button><button class="primary" type="submit">Decline</button></div></form>`;
-    sheet.hidden = false; $('#why', sheet).focus();
-    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
-    $('#no', sheet).onclick = close;
-    sheet.onclick = (e) => { if (e.target === sheet) close(); };
-    $('form', sheet).onsubmit = async (e) => { e.preventDefault(); const why = $('#why', sheet).value.trim(); if (!why) return; close();
-      await decide(b.dataset.dec, { status: 'declined', decline_reason: why }, b); };
+    askDecline(async (why) => { await decideRequest(b.dataset.dec, { status: 'declined', decline_reason: why }); render(); });
   }; });
 }
 

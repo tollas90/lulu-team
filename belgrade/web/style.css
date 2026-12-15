@@ -375,3 +375,6 @@ details.more.note textarea { margin-top: 6px; }
 @media (min-width: 1000px) { .endgrid { grid-template-columns: 1fr; gap: 16px; } }
 .endgrid > section { min-width: 0; }
 #f-close, .card.done { max-width: 640px; }
+
+/* long notes and links wrap on phones */
+.daynote, .kvs, .kv, .todaycard .muted, .req .muted { overflow-wrap: anywhere; }
