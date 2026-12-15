@@ -95,6 +95,7 @@ function signedOutPage(path) {
   view.className = 'narrowpage';
   if (path === '/login/staff') return showStaffLogin();
   if (path === '/login/manager') return showManagerLogin();
+  if (path === '/privacy') return showPrivacy(false);
   view.innerHTML = `<div class="narrow" style="margin-top:4vh">
     <p class="eyebrow">Team</p>
     <h1>How would you like to sign in?</h1>
@@ -104,7 +105,7 @@ function signedOutPage(path) {
         <span class="t"><b>Staff</b><span>Your shifts, clock in, days off</span><span class="badge">Name + PIN</span></span></a>
       <a class="tile" href="#/login/manager"><span class="ic">${ICON.grid}</span>
         <span class="t"><b>Manager</b><span>Rota, end of day, people and reports</span><span class="badge">Email + password + 2-step</span></span></a>
-    </div></div>`;
+    </div><p class="muted" style="font-size:13px;margin-top:24px"><a href="#/privacy">How we use your data</a></p></div>`;
 }
 
 async function showStaffLogin() {
@@ -355,7 +356,7 @@ const STAFF_MAIN = [
 const isManagerUser = () => managedRestaurants().length > 0;
 const mainPages = () => (isManagerUser() ? MANAGER_MAIN : STAFF_MAIN);
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/person': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/letter': '/leave', '/person': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -373,6 +374,7 @@ function renderNav(path) {
     <div class="group">${esc(me.full_name)}</div>
     ${mgr && me.restaurant_id ? `<a href="#/leave" class="${here === '/leave' ? 'on' : ''}">My days off and leave</a>` : ''}
     ${me.strong ? `<a href="#/security" class="${here === '/security' ? 'on' : ''}">Sign-in and security</a>` : ''}
+    <a href="#/privacy" class="${here === '/privacy' ? 'on' : ''}">Your data</a>
     <button class="dl" id="d-signout">Sign out</button></nav>`;
   const d = $('#drawer');
   d.onclick = (e) => { if (e.target === d || e.target.closest('a') || e.target.closest('.close')) closeDrawer(); };
@@ -506,7 +508,7 @@ function bindDecisions(root, after) {
 }
 const requestCard = (r, name, extra = '') => `<div class="card item req">
   <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}</div>
-  <div class="row"><button data-dec="${r.id}">Decline</button><button class="primary" data-ok="${r.id}">Approve</button></div></div>`;
+  <div class="row"><button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}</div></div>`;
 
 // ------------------------------------------------------------------ Today: the home page for everyone
 async function showToday() {
@@ -637,13 +639,14 @@ async function managerTodo(managed) {
   const bd = businessDay(), ids = managed.map((r) => r.id), y = addDays(bd, -1), nextWeek = addDays(monday(bd), 7);
   const multi = ids.length > 1;
   const rn = (id) => (multi ? `${esc(managed.find((r) => r.id === id)?.name || '')}: ` : '');
-  const [closes, open, weeks, reqs] = await Promise.all([
+  const [closes, open, weeks, reqs, alerts] = await Promise.all([
     q(sb.from('daily_closes').select('restaurant_id, business_date').in('restaurant_id', ids).gte('business_date', addDays(bd, -8)).lte('business_date', y)),
     q(sb.from('hours').select('restaurant_id, work_date, person_id').in('restaurant_id', ids).is('confirmed_by', null)
       .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id)),
     q(sb.from('rota_weeks').select('restaurant_id, status').in('restaurant_id', ids).eq('week_start', nextWeek)),
-    q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note').in('restaurant_id', ids)
+    q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, swap_agreed_at').in('restaurant_id', ids)
       .eq('status', 'pending').neq('person_id', me.person_id).order('start_date')),
+    q(sb.rpc('hr_alerts')).catch(() => []),
   ]);
   const names = reqs.length ? await q(sb.from('people').select('id, full_name').in('id', [...new Set(reqs.map((r) => r.person_id))])) : [];
   const lines = [];
@@ -668,6 +671,12 @@ async function managerTodo(managed) {
     const w = weeks.find((x) => x.restaurant_id === id);
     if (!w || w.status === 'draft') line(`#/rota?r=${id}&w=${nextWeek}`, `${rn(id)}Publish next week's rota`, `Week of ${dayLabel(nextWeek)}: ${w ? 'draft, staff cannot see it' : 'not started'}`, w ? 'Draft' : 'Not started');
   }
+  const hrLines = (alerts || []).filter((a) => ids.includes(a.restaurant_id));
+  hrLines.slice(0, 6).forEach((a) => {
+    const when = a.due == null ? 'Missing' : a.days < 0 ? `${-a.days} ${a.days === -1 ? 'day' : 'days'} ago` : a.days === 0 ? 'Today' : `In ${a.days} ${a.days === 1 ? 'day' : 'days'}`;
+    line(`#/person?id=${a.person_id}`, `${rn(a.restaurant_id)}${esc(a.what)}: ${esc(a.full_name)}`, a.due ? dayLabel(a.due) : 'Add it on their starter list', when, a.due == null || a.days <= 7 ? 'bad' : '');
+  });
+  if (hrLines.length > 6) line('#/people', `${hrLines.length - 6} more people things to check`, 'Contracts, probation and health certificates', '');
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || 'Someone';
   const shown = reqs.slice(0, 5);
   const reqHtml = shown.length ? `<details class="asks reqs"><summary><b>${reqs.length} ${reqs.length === 1 ? 'request' : 'requests'} for days off and leave waiting</b> <span class="muted">${esc([...new Set(reqs.map((r) => nameOf(r.person_id)))].slice(0, 3).join(', '))}${reqs.length > 3 ? '…' : ''}</span></summary><div class="list">${shown.map((r) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
@@ -1853,6 +1862,16 @@ async function showPeople(params) {
   };
 }
 
+const CONTRACT_LABEL = { indefinite: 'Permanent', fixed_term: 'Fixed term', part_time: 'Part time', temporary: 'Temporary or seasonal',
+  student: 'Student (cooperative)', supplementary: 'Second job' };
+const PAY_KIND = { advance: 'Advance', loan: 'Loan', deduction: 'Disciplinary deduction', bonus: 'Bonus', fine: 'Fine', settlement: 'Settlement', rate_change: 'Rate change' };
+const CHECKS = {
+  start: [['contract_signed', 'Contract signed', 'Before the first shift'], ['croso_registered', 'Registered with CROSO', 'At the latest the day before the first shift'],
+    ['safety_training', 'Safety at work training', ''], ['health_check', 'Health certificate (sanitarna knjižica)', 'Food staff, renewed every 6 months']],
+  leave: [['croso_deregistered', 'Deregistered with CROSO', 'Within 3 days of the last day'], ['final_pay', 'Final pay done', 'Within 30 days'],
+    ['unused_leave_paid', 'Unused leave paid out', ''], ['equipment_returned', 'Uniform, keys and equipment back', '']],
+};
+
 async function showPerson(params) {
   const isNew = params.get('new') === '1';
   // Only a restaurant this manager runs: a value typed into the link is never put on the page.
@@ -1866,13 +1885,20 @@ async function showPerson(params) {
   const rid = p.restaurant_id;
   if (!rid || !isManagerOf(rid)) { go('#/'); return; }
   const hr = isHrOf(rid);
-  const [depts, roles, pins, rates] = await Promise.all([
+  const [depts, roles, pins, rates, checks, items] = await Promise.all([
     q(sb.from('departments').select('id, name').eq('restaurant_id', rid).order('sort_order')),
     !isNew && hr ? q(sb.from('role_assignments').select('id, role, restaurant_id').eq('person_id', p.id)) : Promise.resolve([]),
     !isNew ? q(sb.rpc('pin_status', { rid })) : Promise.resolve([]),
     !isNew && hr ? q(sb.from('pay_rates').select('*').eq('person_id', p.id).order('effective_from', { ascending: false })) : Promise.resolve([]),
+    !isNew ? q(sb.from('person_checks').select('item, done_on, expires_on, note').eq('person_id', p.id)).catch(() => []) : Promise.resolve([]),
+    !isNew && hr ? q(sb.from('pay_changes').select('id, kind, amount, effective_date, note, status, requested_by, decision_ref, consent, monthly_installment, created_at')
+      .eq('person_id', p.id).neq('kind', 'rate_change').order('effective_date', { ascending: false }).limit(20)).catch(() => []) : Promise.resolve([]),
   ]);
   const pin = pins.find((x) => x.person_id === p.id);
+  const leaving = !!p.end_date;
+  const listItems = leaving ? CHECKS.start.concat(CHECKS.leave) : CHECKS.start;
+  const chk = (k) => checks.find((c) => c.item === k);
+  const doneCount = listItems.filter(([k]) => chk(k)?.done_on).length;
   const above = roles.filter((r) => r.role !== 'staff');
   const rate = rates.find((r) => r.effective_from <= today()) || rates[rates.length - 1];
   const nextRate = rates.find((r) => r.effective_from > today());
@@ -1888,7 +1914,12 @@ async function showPerson(params) {
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
       <p class="muted" style="font-size:13px;margin:4px 0 0">Staff type this name to sign in, so write it as they will.</p>
       <div class="two"><div><label for="pd">Department</label><select id="pd"><option value="">None</option>${depts.map((d) => `<option value="${d.id}" ${d.id === p.department_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
-        <div><label for="pt">Contract</label><select id="pt"><option value="employee">Employee</option><option value="casual" ${p.employment_type === 'casual' ? 'selected' : ''}>Casual</option></select></div></div>
+        <div><label for="pt">Contract</label><select id="pt">${Object.entries(CONTRACT_LABEL).map(([k, v]) => `<option value="${k}" ${k === (p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')) ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+      <div class="two"><div><label for="pce">Contract ends</label><input id="pce" type="date" value="${p.contract_end || ''}"></div>
+        <div><label for="ppe">Probation ends</label><input id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
+      <div class="two"><div><label for="pdob">Date of birth</label><input id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
+        <div><label for="pnn">No nights or overtime until</label><input id="pnn" type="date" value="${p.no_nights_until || ''}"></div></div>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">Date of birth flags under-18s on the rota. "No nights or overtime" is for pregnancy or a doctor's advice: the rota warns until that day.</p>
       <div class="two"><div><label for="pe">Email</label><input id="pe" type="email" value="${esc(p.email || '')}"></div>
         <div><label for="pp">Phone</label><input id="pp" type="tel" value="${esc(p.phone || '')}"></div></div>
       <div class="two"><div><label for="ps">Start date</label><input id="ps" type="date" value="${p.start_date || ''}"></div>
@@ -1914,12 +1945,38 @@ async function showPerson(params) {
       <form id="f-rate"><div class="two"><div><label for="rh">New hourly rate, RSD</label><input id="rh" type="number" inputmode="numeric" min="1" step="1" required></div>
         <div><label for="rf">From</label><input id="rf" type="date" value="${today()}" required></div></div>
         <div class="row end" style="margin-top:12px"><button type="submit">Save rate</button></div></form>
-      <p class="error" id="paymsg"></p></details>` : '<p class="muted">Access and pay are set by the GM or HR.</p>'}`}`;
+      <p class="error" id="paymsg"></p></details>
+    <details class="card fold"><summary>Advances and deductions <span class="muted">${items.filter((i) => i.status === 'pending').length ? items.filter((i) => i.status === 'pending').length + ' waiting' : items.length ? items.length + ' recorded' : 'None'}</span></summary>
+      ${items.length ? `<div class="list">${items.map((i) => `<div class="card item"><div class="t"><b>${PAY_KIND[i.kind] || esc(i.kind)} · ${rsd(i.amount)} RSD</b>
+        <span class="muted">From ${dayLabel(i.effective_date)}${i.monthly_installment ? `, ${rsd(i.monthly_installment)} RSD a month` : ''}${i.decision_ref ? `. Decision ${esc(i.decision_ref)}` : ''}${i.consent ? '. Signed consent' : ''}${i.note ? `. ${esc(i.note)}` : ''}</span></div>
+        ${i.status === 'pending' && i.requested_by !== me.person_id ? `<button data-prej="${i.id}">Reject</button><button class="primary" data-pok="${i.id}">Approve</button>`
+          : `<span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${i.status === 'pending' ? 'Waiting for a second person' : i.status === 'approved' ? 'Approved' : 'Rejected'}</span>`}</div>`).join('')}</div>` : ''}
+      <form id="f-item" style="margin-top:12px"><div class="two"><div><label for="ik">Type</label><select id="ik">${['advance', 'loan', 'deduction', 'bonus'].map((k) => `<option value="${k}">${PAY_KIND[k]}</option>`).join('')}</select></div>
+        <div><label for="ia">Amount, RSD</label><input id="ia" type="number" inputmode="numeric" min="1" step="1" required></div></div>
+        <div class="two"><div><label for="idt">From</label><input id="idt" type="date" value="${today()}" required></div>
+        <div id="im-b"><label for="im">Paid back a month, RSD</label><input id="im" type="number" inputmode="numeric" min="1" step="1" placeholder="All at once"></div></div>
+        <div id="ir-b" hidden><label for="ir">Number and date of the written decision (rešenje)</label><input id="ir" maxlength="80" placeholder="e.g. 14/2026 of 10 Dec 2026"></div>
+        <label class="check" id="ic-b" for="ic"><input type="checkbox" id="ic"> <span>The person signed their consent to pay it back from pay</span></label>
+        <label for="in">Note</label><input id="in" maxlength="200">
+        <p class="muted" style="font-size:13px">Another HR person or the GM approves it. Paying back is capped at a third of monthly pay. Fines are not allowed: use a disciplinary deduction with the written decision.</p>
+        <p class="error" id="imsg" role="alert"></p>
+        <div class="row end"><button type="submit">Ask for approval</button></div></form></details>` : '<p class="muted">Access and pay are set by the GM or HR.</p>'}
+    <details class="card fold"><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
+      <form id="f-chk"><div class="list checks">${listItems.map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
+        <div class="t"><b>${label}</b>${help ? `<span class="muted">${help}</span>` : ''}</div>
+        <input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px" aria-label="${label}: done on">
+        ${k === 'health_check' ? `<input id="ce-${k}" class="ce" type="date" value="${c?.expires_on || ''}" style="max-width:160px" aria-label="Health certificate expires" title="Expires">` : ''}</div>`; }).join('')}</div>
+        <p class="muted" style="font-size:13px">Put the date each one was done. The health certificate expiry is set 6 months ahead unless you change it; Today warns 30 days before.</p>
+        <p class="error" id="kmsg" role="alert"></p>
+        <div class="row end"><button type="submit">Save list</button></div></form></details>`}`;
 
   $('#f-p').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
-    const row = { full_name: $('#pn').value.trim().replace(/\s+/g, ' '), department_id: $('#pd').value || null, employment_type: $('#pt').value,
+    const ct = $('#pt').value;
+    const row = { full_name: $('#pn').value.trim().replace(/\s+/g, ' '), department_id: $('#pd').value || null,
+      contract_type: ct, employment_type: ['temporary', 'student', 'supplementary'].includes(ct) ? 'casual' : 'employee',
+      contract_end: $('#pce').value || null, probation_end: $('#ppe').value || null, date_of_birth: $('#pdob').value || null, no_nights_until: $('#pnn').value || null,
       email: $('#pe').value.trim() || null, phone: $('#pp').value.trim() || null, start_date: $('#ps').value || null,
       annual_leave_days: $('#pl').value === '' ? null : Number($('#pl').value), end_date: $('#px').value || null };
     try {
@@ -1931,6 +1988,52 @@ async function showPerson(params) {
       } else { await q(sb.from('people').update(row).eq('id', p.id)); sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render(); }
     } catch (err) { $('#msg').textContent = plainError(err); btn.disabled = false; }
   };
+  if ($('#f-chk')) {
+    view.querySelectorAll('#f-chk .cd').forEach((inp) => { inp.onchange = () => {
+      const e = $('#ce-health_check');
+      if (inp.id === 'cd-health_check' && inp.value && e && !e.value) { const d = parseYmd(inp.value); d.setMonth(d.getMonth() + 6); e.value = ymd(d); }
+    }; });
+    $('#f-chk').onsubmit = async (e) => {
+      e.preventDefault(); const btn = e.submitter || e.target.querySelector('button'); btn.disabled = true;
+      try {
+        const rows = [], clear = [];
+        view.querySelectorAll('#f-chk .chk').forEach((el) => {
+          const k = el.dataset.k, done = $('.cd', el).value || null, exp = $('.ce', el)?.value || null;
+          if (done || exp) rows.push({ person_id: p.id, item: k, done_on: done, expires_on: exp });
+          else if (chk(k)) clear.push(k);
+        });
+        if (rows.length) await q(sb.from('person_checks').upsert(rows, { onConflict: 'person_id,item' }));
+        if (clear.length) await q(sb.from('person_checks').delete().eq('person_id', p.id).in('item', clear));
+        sessionStorage.setItem('flash', 'List saved.'); render();
+      } catch (err) { $('#kmsg').textContent = plainError(err); btn.disabled = false; }
+    };
+  }
+  if ($('#f-item')) {
+    const kindBox = () => { const k = $('#ik').value; $('#ir-b').hidden = k !== 'deduction'; $('#ic-b').hidden = !['advance', 'loan'].includes(k); $('#im-b').hidden = k === 'bonus'; };
+    $('#ik').onchange = kindBox; kindBox();
+    $('#f-item').onsubmit = async (e) => {
+      e.preventDefault(); const btn = e.submitter || e.target.querySelector('button[type=submit]'); btn.disabled = true; $('#imsg').textContent = '';
+      const k = $('#ik').value;
+      try {
+        if (k === 'deduction' && !$('#ir').value.trim()) throw new Error('A disciplinary deduction needs the number and date of the written decision');
+        if (['advance', 'loan'].includes(k) && !$('#ic').checked) throw new Error('Paying back from pay needs the person\'s signed consent');
+        await q(sb.from('pay_changes').insert({ restaurant_id: rid, person_id: p.id, kind: k, amount: Number($('#ia').value), effective_date: $('#idt').value,
+          monthly_installment: k !== 'bonus' && $('#im').value ? Number($('#im').value) : null, decision_ref: k === 'deduction' ? $('#ir').value.trim() : null,
+          consent: ['advance', 'loan'].includes(k) && $('#ic').checked, note: $('#in').value.trim() || null, requested_by: me.person_id, status: 'pending' }));
+        sessionStorage.setItem('flash', `${PAY_KIND[k]} sent for approval. Someone else in HR or the GM approves it.`); render();
+      } catch (err) { $('#imsg').textContent = plainError(err); btn.disabled = false; }
+    };
+    const decidePay = async (id, status, b) => {
+      b.disabled = true;
+      try {
+        const done = await q(sb.from('pay_changes').update({ status, decided_by: me.person_id }).eq('id', id).eq('status', 'pending').select('id'));
+        if (!done.length) throw new Error('This was already decided. Refresh to see it.');
+        sessionStorage.setItem('flash', status === 'approved' ? 'Approved for payroll.' : 'Rejected.'); render();
+      } catch (err) { fail(err); b.disabled = false; }
+    };
+    view.querySelectorAll('[data-pok]').forEach((b) => { b.onclick = () => decidePay(b.dataset.pok, 'approved', b); });
+    view.querySelectorAll('[data-prej]').forEach((b) => { b.onclick = () => decidePay(b.dataset.prej, 'rejected', b); });
+  }
   if ($('#gen')) $('#gen').onclick = () => {
     let v; do { v = String(Math.floor(100000 + Math.random() * 900000)); } while (/^(\d)\1+$/.test(v) || /^(\d\d)\1\1$/.test(v) || /^(\d\d\d)\1$/.test(v) || '0123456789012'.includes(v) || '9876543210987'.includes(v));
     $('#newpin').value = v;
@@ -1982,15 +2085,22 @@ const range = (r) => r.start_date === r.end_date ? dayLabel(r.start_date) : `${d
 async function showLeave() {
   view.className = 'narrowpage';
   const yr = new Date().getFullYear();
-  const [left, mine] = await Promise.all([
-    q(sb.rpc('leave_left', { pid: me.person_id, yr })),
-    q(sb.from('requests').select('id, kind, start_date, end_date, note, reason, status, decline_reason, created_at')
-      .eq('person_id', me.person_id).order('start_date', { ascending: false }).limit(30)),
-  ]);
   const t = today();
+  const [left, mine, askedOfMe, myShiftsAhead, mates] = await Promise.all([
+    q(sb.rpc('leave_left', { pid: me.person_id, yr })),
+    q(sb.from('requests').select('id, kind, start_date, end_date, note, reason, status, decline_reason, swap_person_id, swap_agreed_at, created_at')
+      .eq('person_id', me.person_id).order('start_date', { ascending: false }).limit(30)),
+    q(sb.from('requests').select('id, person_id, start_date, end_date, note, swap_agreed_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').order('start_date')).catch(() => []),
+    me.restaurant_id ? q(sb.from('shifts').select('work_date, start_at, end_at').eq('person_id', me.person_id).eq('kind', 'work').gt('work_date', t).lte('work_date', addDays(t, 27)).order('work_date')).catch(() => []) : [],
+    me.restaurant_id ? q(sb.from('colleagues').select('id, full_name, department_id').eq('restaurant_id', me.restaurant_id).neq('id', me.person_id).order('full_name')).catch(() => []) : [],
+  ]);
+  const mateName = (id) => mates.find((m) => m.id === id)?.full_name || 'a colleague';
   view.innerHTML = `<p class="eyebrow">${esc(me.restaurants.find((r) => r.id === me.restaurant_id)?.name || '')}</p><h1>Days off and leave</h1>
     <p class="lead">Your manager sees your request the next time they open the app, and the answer shows here.</p>
     <div class="card stat"><span class="n">${left ?? '–'}</span><span>annual leave days left in ${yr}</span></div>
+    ${askedOfMe.length ? `<h2>Swaps asked of you</h2><div class="list">${askedOfMe.map((r) => `<div class="card item"><div class="t"><b>${esc(mateName(r.person_id))} asks you to take their shift</b>
+      <span>${range(r)}</span>${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}</div>
+      ${r.swap_agreed_at ? '<span class="pill pending">You agreed. Waiting for the manager</span>' : `<button class="primary" data-agree="${r.id}">I agree</button>`}</div>`).join('')}</div>` : ''}
     <h2>New request</h2>
     <form id="f-req" class="card">
       <div class="kinds" id="rk">
@@ -1999,11 +2109,14 @@ async function showLeave() {
         <button type="button" data-k="sick">Sick</button>
         <button type="button" data-k="paid_leave">Paid leave</button>
         <button type="button" data-k="unpaid_leave">Unpaid leave</button>
+        ${myShiftsAhead.length && mates.length ? '<button type="button" data-k="swap">Swap a shift</button>' : ''}
       </div>
       <p class="muted" id="rk-help" style="font-size:13px"></p>
       <div id="pl-box" hidden><label for="pl-r">Reason</label><select id="pl-r"><option value="">Choose…</option>
         ${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option>${x}</option>`).join('')}</select></div>
-      <div class="two"><div><label for="rs">From</label><input id="rs" type="date" min="${t}" value="${addDays(t, 7)}" required></div>
+      <div id="sw-box" hidden><div class="two"><div><label for="sw-d">Your shift</label><select id="sw-d">${myShiftsAhead.map((x) => `<option value="${x.work_date}">${dayLabel(x.work_date)}, ${hhmm(x.start_at)}–${hhmm(x.end_at)}</option>`).join('')}</select></div>
+        <div><label for="sw-p">Who takes it</label><select id="sw-p"><option value="">Choose…</option>${mates.map((m) => `<option value="${m.id}">${esc(m.full_name)}</option>`).join('')}</select></div></div></div>
+      <div class="two" id="dates-box"><div><label for="rs">From</label><input id="rs" type="date" min="${t}" value="${addDays(t, 7)}" required></div>
       <div><label for="re">To</label><input id="re" type="date" min="${t}" value="${addDays(t, 7)}" required></div></div>
       <label for="rn">Note for your manager (optional)</label><input id="rn" maxlength="200">
       <p class="error" id="rmsg"></p>
@@ -2011,8 +2124,9 @@ async function showLeave() {
     </form>
     <h2>My requests</h2>
     <div class="list">${mine.length ? mine.map((r) => `<div class="card item">
-      <div class="t"><b>${REQ_LABEL[r.kind]} · ${range(r)}</b>
-        <span class="muted">${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+      <div class="t"><b>${REQ_LABEL[r.kind]}${r.kind === 'swap' ? ` with ${esc(mateName(r.swap_person_id))}` : ''} · ${range(r)}</b>
+        <span class="muted">${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? 'Your colleague agreed. Waiting for the manager. ' : 'Waiting for your colleague to agree. ') : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+      ${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">Decision</a>` : ''}
       <span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>
       ${r.status === 'pending' ? `<button class="link" data-cancel="${r.id}">Cancel</button>` : ''}</div>`).join('')
       : '<p class="muted">No requests yet.</p>'}</div>`;
@@ -2020,11 +2134,14 @@ async function showLeave() {
   let kind = 'day_off';
   const HELP = { day_off: '', annual_leave: `Ask at least 15 days ahead. You have ${left ?? '–'} days left this year.`,
     sick: 'Call your manager as well. Bring the doctor\'s note (doznaka) when you are back.', paid_leave: 'Up to 5 working days, for example for your wedding, the birth of your child or a death in the family.',
-    unpaid_leave: 'Unpaid leave needs your manager\'s agreement.' };
+    unpaid_leave: 'Unpaid leave needs your manager\'s agreement.',
+    swap: 'Your colleague agrees first, then your manager approves and the rota changes by itself.' };
   view.querySelectorAll('#rk button').forEach((b) => { b.onclick = () => {
     kind = b.dataset.k; view.querySelectorAll('#rk button').forEach((x) => x.classList.toggle('on', x === b));
     $('#rk-help').textContent = HELP[kind] || '';
     $('#pl-box').hidden = kind !== 'paid_leave';
+    $('#sw-box').hidden = kind !== 'swap'; $('#dates-box').hidden = kind === 'swap';
+    $('#rs').required = kind !== 'swap'; $('#re').required = kind !== 'swap';
     const min = kind === 'sick' ? addDays(t, -7) : t;
     $('#rs').min = min; $('#re').min = min;
     if (kind === 'sick' && $('#rs').value > t) { $('#rs').value = t; $('#re').value = t; }
@@ -2034,6 +2151,14 @@ async function showLeave() {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
     try {
+      if (kind === 'swap') {
+        if (!$('#sw-p').value) throw new Error('Choose who takes your shift');
+        const d = $('#sw-d').value;
+        await q(sb.from('requests').insert({ restaurant_id: me.restaurant_id, person_id: me.person_id, kind: 'swap', start_date: d, end_date: d,
+          swap_person_id: $('#sw-p').value, note: $('#rn').value.trim() || null }));
+        sessionStorage.setItem('flash', `Swap asked. ${$('#sw-p').selectedOptions[0].textContent.split(' ')[0]} agrees first, then your manager.`);
+        render(); return;
+      }
       if ($('#re').value < $('#rs').value) throw new Error('The end date is before the start date');
       if (kind === 'paid_leave' && !$('#pl-r').value) throw new Error('Choose the reason for paid leave');
       await q(sb.from('requests').insert({ restaurant_id: me.restaurant_id, person_id: me.person_id, kind,
@@ -2043,6 +2168,10 @@ async function showLeave() {
       render();
     } catch (err) { $('#rmsg').textContent = plainError(err); btn.disabled = false; }
   };
+  view.querySelectorAll('[data-agree]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { await q(sb.rpc('agree_swap', { req: b.dataset.agree })); sessionStorage.setItem('flash', 'Thanks. Your manager approves it next, then it shows on your shifts.'); render(); } catch (err) { fail(err); b.disabled = false; }
+  }; });
   view.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { await q(sb.rpc('cancel_request', { req: b.dataset.cancel })); sessionStorage.setItem('flash', 'Request cancelled.'); render(); } catch (err) { fail(err); b.disabled = false; }
@@ -2055,13 +2184,16 @@ async function showRequests(params) {
   if (!mine.length) { go('#/'); return; }
   view.className = 'narrowpage';
   const showAll = params.get('all') === '1';
-  let query = sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, doctor_note, status, decline_reason, swap_agreed_at, created_at')
+  let query = sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, doctor_note, status, decline_reason, swap_agreed_at, swap_person_id, created_at')
     .in('restaurant_id', mine.map((r) => r.id)).neq('person_id', me.person_id);
   query = showAll ? query.order('created_at', { ascending: false }).limit(50) : query.eq('status', 'pending').order('start_date');
   const reqs = await q(query);
   const pids = [...new Set(reqs.map((r) => r.person_id))];
-  const people = pids.length ? await q(sb.from('people').select('id, full_name').in('id', pids)) : [];
+  const allIds = [...new Set(pids.concat(reqs.map((r) => r.swap_person_id).filter(Boolean)))];
+  const people = allIds.length ? await q(sb.from('people').select('id, full_name').in('id', allIds)) : [];
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Someone';
+  const notice = (r) => { const n = Math.round((parseYmd(r.start_date) - parseYmd(today())) / 864e5);
+    return r.kind === 'annual_leave' && r.status === 'pending' && n < LEAVE_NOTICE ? `<b class="warn">Starts in ${n} ${n === 1 ? 'day' : 'days'}: the law asks for the decision ${LEAVE_NOTICE} days before.</b> ` : ''; };
   const left = {};
   await Promise.all(pids.map(async (pid) => { left[pid] = await q(sb.rpc('leave_left', { pid })); }));
   const rname = (id) => mine.length > 1 ? ` · ${esc(mine.find((r) => r.id === id)?.name || '')}` : '';
@@ -2071,10 +2203,10 @@ async function showRequests(params) {
     <p class="lead" style="margin-top:8px">${showAll ? 'The last 50 requests.' : 'Days off and leave waiting for you.'}</p>
     <div class="list">${reqs.length ? reqs.map((r) => `<div class="card item">
       <div class="t"><b>${esc(nameOf(r.person_id))}${rname(r.restaurant_id)}</b>
-        <span>${REQ_LABEL[r.kind]} · ${range(r)}</span>
-        <span class="muted">${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
-      ${r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button><button class="primary" data-ok="${r.id}">Approve</button>`
-        : `${r.kind === 'sick' && r.status === 'approved' ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
+        <span>${REQ_LABEL[r.kind]}${r.kind === 'swap' ? ` with ${esc(nameOf(r.swap_person_id))}` : ''} · ${range(r)}</span>
+        <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+      ${r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
+        : `${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">Leave decision</a>` : ''}${r.kind === 'sick' && r.status === 'approved' ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
 
   $('#toggle').onclick = () => go(showAll ? '#/requests' : '#/requests?all=1');
@@ -2125,6 +2257,64 @@ async function showRequests(params) {
 }
 
 
+// ------------------------------------------------------------------ leave decision letter (rešenje), printable
+const LEAVE_NOTICE = 15;
+const srDate = (s) => { const d = parseYmd(s); return `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}.`; };
+async function showLetter(params) {
+  view.className = 'narrowpage';
+  const [r] = await q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, decided_by, decided_at').eq('id', params.get('id') || ''));
+  if (!r || r.kind !== 'annual_leave' || r.status !== 'approved') { view.innerHTML = '<h1>Leave decision</h1><p class="muted">This decision is not available. Only approved annual leave has one.</p>'; return; }
+  const [who, hol] = await Promise.all([
+    q(sb.from('colleagues').select('id, full_name').in('id', [r.person_id, r.decided_by].filter(Boolean))).catch(() => []),
+    q(sb.from('public_holidays').select('day').gte('day', r.start_date).lte('day', r.end_date)).catch(() => []),
+  ]);
+  const name = (id) => who.find((x) => x.id === id)?.full_name || (id === me.person_id ? me.full_name : '');
+  const place = me.restaurants.find((x) => x.id === r.restaurant_id)?.name || '';
+  const off = new Set(hol.map((h) => h.day));
+  let days = 0; for (let d = r.start_date; d <= r.end_date; d = addDays(d, 1)) { const w = parseYmd(d).getDay(); if (w !== 0 && w !== 6 && !off.has(d)) days++; }
+  let back = addDays(r.end_date, 1); while ([0, 6].includes(parseYmd(back).getDay()) || off.has(back)) back = addDays(back, 1);
+  view.innerHTML = `<p class="eyebrow noprint"><a href="${r.person_id === me.person_id ? '#/leave' : '#/requests?all=1'}">Back</a></p>
+    <div class="row noprint"><span class="spacer"></span><button class="primary" id="print">Print or save as PDF</button></div>
+    <article class="letter">
+      <p>${esc(place)}<br>Broj: ${esc(r.id.slice(0, 8).toUpperCase())}<br>Datum: ${srDate((r.decided_at || new Date().toISOString()).slice(0, 10))}</p>
+      <p>Na osnovu člana 75. Zakona o radu („Sl. glasnik RS", br. 24/2005 … 113/2017), poslodavac donosi</p>
+      <h2 style="text-align:center">REŠENJE<br>o korišćenju godišnjeg odmora</h2>
+      <p>Zaposlenom/oj <b>${esc(name(r.person_id))}</b> odobrava se korišćenje godišnjeg odmora za ${r.start_date.slice(0, 4)}. godinu u trajanju od <b>${days}</b> radnih dana,
+        u periodu od <b>${srDate(r.start_date)}</b> do <b>${srDate(r.end_date)}</b></p>
+      <p>Zaposleni/a je dužan/na da se vrati na rad dana <b>${srDate(back)}</b></p>
+      <h3>Obrazloženje</h3>
+      <p>Zaposleni/a je podneo/la zahtev za korišćenje godišnjeg odmora. Poslodavac je, uzimajući u obzir potrebe posla, odobrio korišćenje u navedenom periodu.</p>
+      <p><b>Pouka o pravnom leku:</b> protiv ovog rešenja zaposleni/a može pokrenuti spor pred nadležnim sudom u roku od 60 dana od dana dostavljanja.</p>
+      <div class="sign"><div>Rešenje primio/la:<br><br>______________________<br>${esc(name(r.person_id))}</div>
+        <div>Za poslodavca:<br><br>______________________<br>${esc(name(r.decided_by) || '')}</div></div>
+    </article>
+    <p class="muted noprint" style="font-size:13px">Working days leave out weekends and public holidays. Check the count if this person works weekends. HR should have the wording checked by the group's lawyer once.</p>`;
+  $('#print').onclick = () => window.print();
+}
+
+// ------------------------------------------------------------------ privacy notice and my data
+const PRIVACY_TEXT = `<p>Your employer keeps what it needs to run your work and pay you: your name, contact details, contract, pay rates, rota, the hours you worked, clock-in times with only the distance from the restaurant (never where you are), leave and absences, and the starter and leaver checks.</p>
+  <p><b>Who sees it.</b> You see your own record. Your managers see the people in their restaurant; only the GM and HR see pay. Colleagues see only your name and department.</p>
+  <p><b>Why.</b> To meet the employment contract and the law (Zakon o radu, Zakon o zaštiti podataka o ličnosti), including payroll and records the law requires us to keep.</p>
+  <p><b>How long.</b> While you work here and for as long as the law requires after you leave. After that your name and details are removed and only the anonymous hours and money stay for the accounts. Every change is logged for 12 months.</p>
+  <p><b>Your rights.</b> You can see and download your data, ask for a correction, and complain to the Commissioner for Information of Public Importance and Personal Data Protection (Poverenik). Ask HR for anything else.</p>`;
+async function showPrivacy(signedIn = true) {
+  view.className = 'narrowpage';
+  view.innerHTML = `<p class="eyebrow">${signedIn ? '' : '<a href="#/">Sign in</a>'}</p><h1>Your data</h1>${PRIVACY_TEXT}
+    ${signedIn ? `<div class="row" style="margin-top:16px"><button class="primary" id="mydata">Download my data</button></div><p class="error" id="md-m" role="alert"></p>` : ''}`;
+  if (!signedIn) return;
+  $('#mydata').onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const data = await q(sb.rpc('my_data'));
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `my-data-${today()}.json` });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+      e.target.disabled = false;
+    } catch (err) { $('#md-m').textContent = plainError(err); e.target.disabled = false; }
+  };
+}
+
 // ------------------------------------------------------------------ router
 let rendering = null, renderAgain = false;
 function render() {
@@ -2155,7 +2345,7 @@ async function renderOnce() {
     // Old addresses (bookmarks, links in messages) still land in the right place.
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     const pages = { '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
-      '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity };
+      '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/privacy': () => showPrivacy(true) };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     await ((path === '/security' && !isMgr) ? showToday : (pages[path] || showToday))(params);
     const flash = sessionStorage.getItem('flash');

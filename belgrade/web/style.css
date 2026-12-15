@@ -453,3 +453,16 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .fc-set { text-decoration: underline dotted; }
 .adopt .bar { height: 6px; background: var(--soft); margin-top: 6px; }
 .adopt .bar i { display: block; height: 100%; background: var(--black); }
+
+/* Leave decision letter: prints on plain A4, nothing else of the app */
+.letter { background: #fff; border: 1px solid var(--line, #ddd); padding: 40px 44px; margin-top: 16px; font-size: 15px; line-height: 1.6; }
+.letter h2 { letter-spacing: .08em; margin: 28px 0 20px; }
+.letter h3 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; margin: 24px 0 8px; }
+.letter .sign { display: flex; justify-content: space-between; gap: 24px; margin-top: 48px; }
+.list.checks .item.chk { flex-wrap: wrap; }
+@media print {
+  header, #tabs, #drawer, .noprint, #flash { display: none !important; }
+  body { background: #fff; }
+  main, #view { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .letter { border: 0; padding: 0; margin: 0; }
+}
