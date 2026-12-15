@@ -370,6 +370,7 @@ function renderNav(path) {
   $('#drawer').innerHTML = `<nav aria-label="Menu"><button class="close" aria-label="Close menu">×</button>
     ${main.map(([h, t]) => `<a href="#${h}" class="${here === h ? 'on' : ''}">${t}</a>`).join('')}
     <div class="group" data-raw>${esc(me.full_name)}</div>
+    <a href="#/me" class="${here === '/me' ? 'on' : ''}">My details</a>
     ${mgr && me.restaurant_id ? `<a href="#/leave" class="${here === '/leave' ? 'on' : ''}">My days off and leave</a>` : ''}
     ${me.strong ? `<a href="#/security" class="${here === '/security' ? 'on' : ''}">Sign-in and security</a>` : ''}
     <a href="#/privacy" class="${here === '/privacy' ? 'on' : ''}">Your data</a>
@@ -538,7 +539,8 @@ async function showToday() {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
       ${todayCard}
       ${mine ? `<h2>Coming up</h2>${mine.upcoming}
-      <a class="card item linkcard" href="#/leave"><div class="t"><b>Days off and leave</b><span class="muted">${mine.left ?? '–'} annual leave days left this year</span></div><span class="chev">›</span></a>`
+      <a class="card item linkcard" href="#/leave"><div class="t"><b>Days off and leave</b><span class="muted">${mine.left ?? '–'} annual leave days left this year</span></div><span class="chev">›</span></a>
+      <a class="card item linkcard" href="#/me"><div class="t"><b>My details</b><span class="muted">Photo, phone number and email</span></div><span class="chev">›</span></a>`
       : '<div class="notice">Your profile is not linked to a restaurant yet. Ask HR to add you to one.</div>'}`;
   } else {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
@@ -2143,9 +2145,10 @@ async function showPerson(params) {
   const grantable = isOwner() ? ORDER.slice(1) : ['manager', 'gm', 'area_manager'].filter((r) => ORDER.indexOf(r) < myRank);
   const topRole = above.map((r) => r.role).sort((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0] || 'staff';
   const locked = (topRole !== 'staff' && !grantable.includes(topRole)) || (!isOwner() && p.id === me.person_id);
+  const photo = !isNew && p.photo_path ? await photoUrl(p.photo_path) : null;
   view.className = 'narrowpage';
   view.innerHTML = `<p class="eyebrow"><a href="#/people?r=${esc(rid)}">People</a></p>
-    <h1>${isNew ? 'Add a person' : esc(p.full_name)}</h1>
+    <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}${isNew ? 'Add a person' : esc(p.full_name)}</h1>
     <form id="f-p" class="card">
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
       <p class="muted" style="font-size:13px;margin:4px 0 0">Staff type this name to sign in, so write it as they will.</p>
@@ -2576,6 +2579,72 @@ async function showLetter(params) {
     </article>
     <p class="muted noprint" style="font-size:13px">Working days leave out weekends and public holidays. Check the count if this person works weekends. HR should have the wording checked by the group's lawyer once.</p>`;
   $('#print').onclick = () => window.print();
+}
+
+// ------------------------------------------------------------------ my details: photo, phone, email
+// A small square photo (made 400 px on the phone), kept privately: you, your managers and HR see it.
+async function photoUrl(path) {
+  const { data } = await sb.storage.from('profile-photos').createSignedUrl(path, 3600);
+  return data?.signedUrl || null;
+}
+async function squarePhoto(file, size = 400) {
+  const bmp = await createImageBitmap(file);
+  const side = Math.min(bmp.width, bmp.height);
+  const cv = document.createElement('canvas');
+  cv.width = size; cv.height = size;
+  cv.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+  return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('The photo could not be read'))), 'image/jpeg', 0.82));
+}
+async function showMe() {
+  view.className = 'narrowpage';
+  const rows = await q(sb.from('people').select('id, full_name, phone, email, photo_path, job_title').eq('id', me.person_id));
+  const p = rows[0];
+  if (!p) { view.innerHTML = '<div class="notice">Your profile is not linked yet. Ask HR.</div>'; return; }
+  const signsInWithEmail = isManagerUser();
+  const photo = p.photo_path ? await photoUrl(p.photo_path) : null;
+  view.innerHTML = `<p class="eyebrow">${esc(p.job_title || '')}</p><h1>My details</h1>
+    <div class="card mephoto">
+      <div class="ph">${photo ? `<img class="avatar big" src="${esc(photo)}" alt="Your photo">` : `<span class="avatar big empty" aria-hidden="true">${esc(p.full_name.split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span>`}</div>
+      <div><b>Profile photo</b><p class="muted" style="margin:4px 0 10px">A clear photo of your face helps the team and managers know who is who. Only you, your managers and HR see it.</p>
+      <label class="button" for="me-file">${photo ? 'Change photo' : 'Add a photo'}</label><input type="file" id="me-file" accept="image/*" hidden>
+      ${photo ? ' <button type="button" class="link" id="me-rm">Remove</button>' : ''}</div>
+    </div>
+    <form id="f-me" class="card">
+      <label for="me-ph">Phone number</label><input id="me-ph" type="tel" inputmode="tel" autocomplete="tel" value="${esc(p.phone || '')}" placeholder="+381 64 123 4567">
+      <label for="me-em">Email</label><input id="me-em" type="email" autocomplete="email" value="${esc(p.email && !/\.invalid$/.test(p.email) ? p.email : '')}" ${signsInWithEmail ? 'readonly' : ''}>
+      ${signsInWithEmail ? '<p class="muted" style="font-size:13px">You sign in with this email, so HR changes it for you.</p>' : '<p class="muted" style="font-size:13px">For messages from your manager and HR. You still sign in with your name and PIN.</p>'}
+      <button class="primary" type="submit">Save</button><p id="me-msg" role="status"></p>
+    </form>`;
+  const msg = (t) => { $('#me-msg').textContent = t; };
+  $('#f-me').onsubmit = async (e) => {
+    e.preventDefault();
+    const b = e.submitter || $('#f-me button'); b.disabled = true;
+    try {
+      await q(sb.rpc('update_my_details', { p_phone: $('#me-ph').value, p_email: signsInWithEmail ? (p.email || '') : $('#me-em').value }));
+      sessionStorage.setItem('flash', 'Your details are saved.'); render();
+    } catch (err) { msg(plainError(err)); b.disabled = false; }
+  };
+  $('#me-file').onchange = async () => {
+    const f = $('#me-file').files[0]; if (!f) return;
+    msg('Saving the photo…');
+    try {
+      if (f.size > 25e6) throw new Error('That photo is too large. Choose another one.');
+      const blob = await squarePhoto(f);
+      const path = `${p.id}/${Date.now()}.jpg`;
+      const { error } = await sb.storage.from('profile-photos').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
+      if (error) throw new Error(`The photo could not be saved: ${error.message}`);
+      const old = await q(sb.rpc('set_my_photo', { p_path: path }));
+      if (old && old !== path) await sb.storage.from('profile-photos').remove([old]);
+      sessionStorage.setItem('flash', 'Your photo is saved.'); render();
+    } catch (err) { msg(plainError(err)); }
+  };
+  if ($('#me-rm')) $('#me-rm').onclick = async () => {
+    try {
+      const old = await q(sb.rpc('set_my_photo', { p_path: null }));
+      if (old) await sb.storage.from('profile-photos').remove([old]);
+      sessionStorage.setItem('flash', 'Your photo is removed.'); render();
+    } catch (err) { msg(plainError(err)); }
+  };
 }
 
 // ------------------------------------------------------------------ privacy notice and my data
@@ -3439,7 +3508,7 @@ async function renderOnce() {
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     const pages = { '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/export': showHrExport, '/privacy': () => showPrivacy(true) };
+      '/hr/checks': showHrChecks, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/export': showHrExport, '/privacy': () => showPrivacy(true), '/me': showMe };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     await ((path === '/security' && !isMgr) ? showToday : (pages[path] || showToday))(params);
     const flash = sessionStorage.getItem('flash');
