@@ -202,15 +202,53 @@ reset role;
 -- ---------------------------------------------------------------- Close the day
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, closed_by)
-  select id, '2027-03-01', 250000, 80, 40000, 39500, app.me() from public.restaurants where code = 'BOTTEGA-GAL'$$),
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, closed_by, z_number)
+  select id, '2027-03-01', 250000, 80, 40000, 40000, app.me(), 'Z-1' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'is locked'),
+  'no close can be added in a locked week');
+select pg_temp.check(pg_temp.refused_with($$update public.rota_weeks set status = 'published', reopen_reason = 'late close' where status = 'locked'$$, 'HR can reopen'),
+  'a manager cannot reopen a locked week');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM (HR level)
+select pg_temp.check(pg_temp.refused_with($$update public.rota_weeks set status = 'published' where status = 'locked'$$, 'reason'),
+  'reopening a week needs a reason');
+update public.rota_weeks set status = 'published', reopen_reason = 'test: closes for the week' where status = 'locked';
+select pg_temp.check((select reopened_by from public.rota_weeks where reopen_reason is not null) = '10000000-0000-0000-0000-00000000000c',
+  'who reopened the week is recorded');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, closed_by)
+  select id, '2027-03-01', 250000, 80, 40000, 40000, app.me() from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Z report'),
+  'a close needs the Z report number');
+select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, closed_by, z_number)
+  select id, '2027-03-01', 250000, 80, 40000, 39500, app.me(), 'Z-1' from public.restaurants where code = 'BOTTEGA-GAL'$$),
   'a cash difference needs a reason and a witness');
-select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, diff_reason, witness_id, closed_by)
-  select id, '2027-03-01', 250000, 80, 40000, 39500, 'short change', app.me(), app.me() from public.restaurants where code = 'BOTTEGA-GAL'$$),
+select pg_temp.check(pg_temp.refused($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, diff_reason, witness_id, closed_by, z_number)
+  select id, '2027-03-01', 250000, 80, 40000, 39500, 'short change', app.me(), app.me(), 'Z-1' from public.restaurants where code = 'BOTTEGA-GAL'$$),
   'the witness cannot be the person closing');
-insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by)
-  select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me()
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, closed_by, z_number)
+  select id, '2027-03-01', 250000, 80, 4000, 3000, 40000, 40000, app.me(), 'Z-1' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'who approved'),
+  'voids and comps over the limit need an approver and a reason');
+-- float and paid-outs: 40,000 POS cash - 2,000 paid out - 1,000 card tips paid in cash = 37,000 expected; counted 42,000 with a 5,000 float
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, tips_paid_cash, closed_by, z_number)
+  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 1000, app.me(), 'Z-2' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'money_ok'),
+  'paid-outs need a reason');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, paid_out_reason, tips_paid_cash, closed_by, z_number,
+                                 vat_20, vat_10, terminals, card_payments)
+  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 'ice from the shop', 1000, app.me(), 'Z-2', 30000, 5000,
+         '[{"name": "Bar", "amount": 60000}, {"name": "Floor", "amount": 40000}]', 100000
   from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select cash_diff from public.daily_closes where business_date = '2027-03-02') = 0, 'float, paid-outs and tips paid in cash balance the till');
+select pg_temp.check((select card_terminal from public.daily_closes where business_date = '2027-03-02') = 100000, 'the card terminal total is the sum of the terminals');
+select pg_temp.check((select sales_ex_vat from public.daily_closes where business_date = '2027-03-02') = 215000, 'sales without VAT take off both VAT amounts');
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set vat_20 = 300000 where business_date = '2027-03-02'$$, 'money_ok'),
+  'VAT cannot be more than sales');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by, z_number)
+  select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me(), 'Z-1'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+update public.daily_closes set notes = 'checked' where business_date = '2027-03-01';
+select pg_temp.check((select edited_by from public.daily_closes where business_date = '2027-03-01') = '10000000-0000-0000-0000-00000000000b',
+  'who changed a close is recorded');
+reset role;
+delete from public.daily_closes where business_date = '2027-03-02';
+set role authenticated;
 -- card payments: a terminal total that differs from the POS needs a reason; tips can't be negative
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_payments = 150000, card_terminal = 149000 where business_date = '2027-03-01'$$),
   'a card difference needs a reason');
@@ -219,6 +257,9 @@ update public.daily_closes set card_payments = 150000, card_terminal = 149000, c
 select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-01') = -1000, 'card difference is terminal minus POS');
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_tips = -5 where business_date = '2027-03-01'$$),
   'tips cannot be negative');
+update public.rota_weeks set status = 'locked' where reopen_reason is not null;
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set notes = 'later change' where business_date = '2027-03-01'$$, 'is locked'),
+  'a close in a locked week cannot be changed');
 select pg_temp.check(pg_temp.refused($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
   select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30'
   from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a manager cannot add hours in a locked week');
@@ -351,6 +392,7 @@ select pg_temp.check((select count(*) from public.report('2027-03-01', '2027-03-
 reset role;
 
 -- ---------------------------------------------------------------- labour cost details
+select set_config('request.jwt.claim.sub', '', false);   -- fixture rows, as the system
 -- salaried GM: 174,000 a month accrues 174000 x 12 / 365 = 5720.55 a day, worked or not
 insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
 select id, '10000000-0000-0000-0000-00000000000c', '2026-01-01', 174000 from public.restaurants where code = 'BOTTEGA-GAL';
@@ -604,7 +646,7 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant
                                             from public.people where id = '10000000-0000-0000-0000-000000000099'$$, 'hours_on_their_day'),
                      'hours dated far from their day are refused');
 select pg_temp.check(pg_temp.refused_with($$insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate)
-                                            select restaurant_id, id, date '2027-01-01', -500 from public.people where id = '10000000-0000-0000-0000-000000000099'$$, 'amounts_ok'),
+                                            select restaurant_id, id, date '2027-06-01', -500 from public.people where id = '10000000-0000-0000-0000-000000000099'$$, 'amounts_ok'),
                      'a negative pay rate is refused');
 select pg_temp.check(pg_temp.refused_with($$update public.people set end_date = '2020-01-01', start_date = '2026-01-01'
                                             where id = '10000000-0000-0000-0000-000000000099'$$, 'dates_ok'),
@@ -627,12 +669,70 @@ select set_config('request.jwt.claims', '{"aal": "aal1"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(not exists (select 1 from public.shifts where person_id <> app.me()), 'staff see only their own shifts, not colleagues'' sick days');
 reset role;
--- salaried pay is costed once after a move to another restaurant
+-- salaried pay is costed once after a move to another restaurant (fixture rows, as the system)
+select set_config('request.jwt.claim.sub', '', false);
 insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
 select r.id, '10000000-0000-0000-0000-00000000000c', '2026-06-01', 182500 from public.restaurants r where r.code = 'BOTTEGA-GAL';
 insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
 select r.id, '10000000-0000-0000-0000-00000000000c', '2026-12-01', 182500 from public.restaurants r where r.code = 'OTHER';
 select pg_temp.check((select count(*) from app.labour(array(select id from public.restaurants), '2026-12-05', '2026-12-05') where cost > 0) = 1,
                      'a salaried person who moved is costed in one restaurant only');
+
+-- ---------------------------------------------------------------- batch 2: money (migration 16)
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate)
+                                            select restaurant_id, id, date '2027-03-05', 650 from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'locked with its week'),
+                     'a pay rate dated inside a locked week is refused');
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate)
+select restaurant_id, id, date '2027-03-08', 650 from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select set_by from public.pay_rates where effective_from = '2027-03-08' and person_id = '10000000-0000-0000-0000-00000000000d')
+                     = '10000000-0000-0000-0000-00000000000c', 'a pay rate after the locked week is saved, with who set it');
+-- budgets and forecasts: GM yes, manager no
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget, labour_target_pct)
+select id, '2027-03-01', 6200000, 30 from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select budget_sales from public.report('2027-03-01', '2027-03-01') where restaurant = (select name from public.restaurants where code = 'BOTTEGA-GAL')) = 200000,
+                     'the day''s budget is the month budget over its days');
+select pg_temp.check((select labour_target from public.report('2027-03-01', '2027-03-01') where restaurant = (select name from public.restaurants where code = 'BOTTEGA-GAL')) = 30,
+                     'the restaurant''s own labour target is used');
+insert into public.forecast_overrides (restaurant_id, day, sales, note)
+select id, '2027-03-03', 999999, 'Mall event' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select forecast_sales from public.rota_plan((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01') where day = '2027-03-03') = 999999,
+                     'a typed forecast replaces the average');
+select pg_temp.check((select count(*) from public.payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01')) > 0,
+                     'the GM gets the payroll month');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- a manager
+select pg_temp.check(pg_temp.refused($$insert into public.restaurant_budgets (restaurant_id, month, sales_budget)
+                                       select id, '2027-04-01', 1 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a manager cannot set a budget');
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01')$$, 'Only the GM or HR'),
+                     'a manager cannot export payroll');
+select pg_temp.check((select count(*) from public.adoption('2027-03-01', '2027-03-07')) = 1, 'adoption figures for the manager''s restaurant');
+-- absences: a manager records sickness; paid leave needs a reason; deciding cannot change the dates
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+select restaurant_id, id, 'sick', '2027-04-12', '2027-04-13', 'approved' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select decided_by from public.requests where kind = 'sick') = '10000000-0000-0000-0000-00000000000b', 'a recorded sickness carries who recorded it');
+update public.requests set doctor_note = true where kind = 'sick';
+select pg_temp.check((select doctor_note from public.requests where kind = 'sick'), 'the doctor''s note can be ticked');
+reset role;
+select pg_temp.check((select cost from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-12', '2027-04-12')) > 0,
+                     'sick days are costed');
+set role authenticated;
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
+                                            select restaurant_id, id, 'paid_leave', '2027-05-03', '2027-05-04' from public.people where id = '10000000-0000-0000-0000-00000000000e'$$, 'reason'),
+                     'paid leave needs a reason');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one asks for leave
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date)
+select '20000000-0000-0000-0000-000000000016', restaurant_id, id, 'day_off', '2027-05-10', '2027-05-10' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$update public.requests set status = 'approved', end_date = '2027-05-20' where id = '20000000-0000-0000-0000-000000000016'$$, 'Only the decision'),
+                     'deciding a request cannot change its days');
+-- seniority adds 0.4% a year
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+create temp table c0 as select cost from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-12', '2027-04-12');
+update public.people set start_date = '2022-01-01' where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select round(l.cost / c0.cost, 3) from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-12', '2027-04-12') l, c0) = 1.020,
+                     'five full years add 2% (seniority)');
 
 \echo ALL TESTS PASSED
