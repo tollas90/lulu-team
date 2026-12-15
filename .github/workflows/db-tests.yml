@@ -54,7 +54,7 @@ jobs:
         with: { node-version: 22 }
       - name: Apply all migrations with the CLI to a throwaway database
         env:
-          DB: postgresql://postgres@localhost:5432/postgres
+          DB: postgresql://postgres@localhost:5432/postgres?sslmode=disable
         run: |
           psql "$DB" -v ON_ERROR_STOP=1 -q -f belgrade/supabase/local/supabase_stub.sql
           npx -y supabase@2 db push --db-url "$DB" --workdir belgrade --yes
