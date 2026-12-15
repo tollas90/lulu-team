@@ -1,7 +1,7 @@
 // Sends waiting notices to the phones people have turned notifications on for (web push).
 // Called every minute by the database (pg_cron + pg_net) while notices wait; the call carries a random token that
 // only the database knows, checked with public.push_token_ok. Deploy with "Verify JWT" OFF.
-// Secrets: VAPID_KEYS (JSON with publicKey and privateKey as JWK). SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+// No secrets to set: VAPID keys are made on the first run and kept in the database. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
 // are given to every function by Supabase. Nothing here is sent to the browser except the notice itself.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -12,11 +12,20 @@ const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE
 });
 
 let server: webpush.ApplicationServer | null = null;
+// Keys: made here on the first run and kept in the database (service role only); the private key never leaves the server.
 async function appServer() {
-  if (!server) {
-    const keys = await webpush.importVapidKeys(JSON.parse(Deno.env.get('VAPID_KEYS') ?? '{}'), { extractable: false });
-    server = await webpush.ApplicationServer.new({ contactInformation: 'https://belgrade-backoffice.pages.dev', vapidKeys: keys });
+  if (server) return server;
+  let jwk = (await admin.rpc('push_vapid')).data as (webpush.ExportedVapidKeys & { publicRaw?: string }) | null;
+  if (!jwk) {
+    const made = await webpush.generateVapidKeys({ extractable: true });
+    const exported = await webpush.exportVapidKeys(made);
+    const publicRaw = await webpush.exportApplicationServerKey(made);
+    await admin.rpc('set_push_vapid', { k: { ...exported, publicRaw } });
+    jwk = (await admin.rpc('push_vapid')).data;   // whichever keys were saved first
+    if (!jwk) throw new Error('VAPID keys could not be saved');
   }
+  const keys = await webpush.importVapidKeys({ publicKey: jwk.publicKey, privateKey: jwk.privateKey }, { extractable: false });
+  server = await webpush.ApplicationServer.new({ contactInformation: 'https://belgrade-backoffice.pages.dev', vapidKeys: keys });
   return server;
 }
 
@@ -25,6 +34,7 @@ Deno.serve(async (req: Request) => {
   const token = req.headers.get('x-push-token') ?? '';
   const { data: ok, error: te } = await admin.rpc('push_token_ok', { t: token });
   if (te || ok !== true) return new Response('Forbidden', { status: 403 });
+  const as = await appServer();
 
   const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
   const { data: notes, error: ne } = await admin.from('notifications')
@@ -38,7 +48,6 @@ Deno.serve(async (req: Request) => {
     .select('id, person_id, endpoint, p256dh, auth, lang').in('person_id', people);
   if (se) { console.error('read subscriptions', se); return new Response('Error', { status: 500 }); }
 
-  const as = await appServer();
   let sent = 0;
   for (const n of notes) {
     const mine = (subs ?? []).filter((s) => s.person_id === n.person_id);

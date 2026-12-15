@@ -3,7 +3,7 @@
 // Managers: email + strong password + 2-step; Close the day, hours, rota, requests, people and access, control centre.
 // Everything a person can see or change is decided by the database's access rules;
 // these pages only show what the database returns.
-import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { startI18n, tr as trText } from './i18n.js';
 startI18n();
 
@@ -3277,7 +3277,9 @@ async function pushCard() {
     e.target.disabled = true;
     try {
       if (await Notification.requestPermission() !== 'granted') { pushCard(); return; }
-      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlBytes(VAPID_PUBLIC) });
+      const key = await q(sb.rpc('push_public_key'));
+      if (!key) throw new Error('Notifications are being set up. Try again in a few minutes.');
+      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlBytes(key) });
       const j = s.toJSON();
       await q(sb.rpc('save_push_subscription', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: localStorage.getItem('lang') || 'sr' }));
       pushCard();

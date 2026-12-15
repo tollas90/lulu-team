@@ -43,6 +43,7 @@ const SR = {
   'On iPhone: tap Share, then Add to Home Screen, open the app from there and turn notifications on here.': 'Na iPhone-u: dodirni Deli, pa Dodaj na početni ekran, otvori aplikaciju odatle i ovde uključi obaveštenja.',
   'Notifications are blocked for this site. Allow them in the phone settings, then come back here.': 'Obaveštenja su blokirana za ovaj sajt. Dozvoli ih u podešavanjima telefona, pa se vrati ovde.',
   'Turn on': 'Uključi',
+  'Notifications are being set up. Try again in a few minutes.': 'Obaveštenja se podešavaju. Pokušaj ponovo za nekoliko minuta.',
   'Turn off': 'Isključi',
   'On': 'Uključeno',
   'Companies': 'Firme',
