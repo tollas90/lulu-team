@@ -440,3 +440,16 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .gl-row .muted { font-size: 13px; }
 .glance .notice { margin: 8px 0; }
 .glance .label { margin: 12px 0 4px; }
+
+/* End of day: live summary beside the form on wide screens, under it on phones */
+.closewrap { display: grid; gap: 16px; }
+.closewrap #f-close { max-width: none; }
+@media (min-width: 1000px) {
+  .closewrap { grid-template-columns: minmax(0, 640px) minmax(240px, 320px); align-items: start; }
+  .closewrap .live { position: sticky; top: 100px; }
+}
+.live .kv.warn b, .kv.warn b { color: #9a3412; }
+.live .kv { padding: 6px 0; }
+.fc-set { text-decoration: underline dotted; }
+.adopt .bar { height: 6px; background: var(--soft); margin-top: 6px; }
+.adopt .bar i { display: block; height: 100%; background: var(--black); }
