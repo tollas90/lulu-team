@@ -2,6 +2,8 @@
 -- their shifts, hours, requests and pay, plus Bottega's test rota weeks, Close the day records
 -- and mother board rows). Run in the Supabase SQL Editor before the real pilot starts.
 begin;
+delete from public.clock_entries where person_id in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.rota_notes    where created_by in (select id from public.people where email like '%@test.bottega.invalid');
 delete from public.daily_summary where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
 delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.bottega.invalid');
 update public.rota_weeks set published_by = null where published_by in (select id from public.people where email like '%@test.bottega.invalid');

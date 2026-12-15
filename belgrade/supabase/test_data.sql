@@ -8,6 +8,8 @@
 begin;
 
 -- 1. remove an earlier run ------------------------------------------------------------------------
+delete from public.clock_entries where person_id in (select id from public.people where email like '%@test.bottega.invalid');
+delete from public.rota_notes    where created_by in (select id from public.people where email like '%@test.bottega.invalid');
 delete from public.daily_summary where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
 delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.bottega.invalid');
 update public.rota_weeks set published_by = null where published_by in (select id from public.people where email like '%@test.bottega.invalid');
@@ -132,14 +134,14 @@ begin
           continue;
         end if;
         if p.dept = 'Kitchen' then
-          if (p.n + slot) % 2 = 0 then s := '09:00'; e := '17:30'; else s := '15:00'; e := '23:30'; end if;
+          if p.n % 2 = 0 then s := '09:00'; e := '17:30'; else s := '15:00'; e := '23:30'; end if;
         elsif p.dept = 'Stewarding' then
-          if (p.n + slot) % 2 = 0 then s := '11:00'; e := '19:30'; else s := '17:00'; e := '01:30'; end if;
+          if p.n % 2 = 0 then s := '11:00'; e := '19:30'; else s := '17:00'; e := '01:30'; end if;
         elsif p.dept = 'Bar' then
-          if (p.n + slot) % 2 = 0 then s := '10:00'; e := '18:30'; else s := '16:30'; e := '01:00'; end if;
+          if p.n % 2 = 0 then s := '10:00'; e := '18:30'; else s := '16:30'; e := '01:00'; end if;
         else
           if p.role in ('gm', 'manager') then s := '11:00'; e := '20:00';
-          elsif (p.n + slot) % 2 = 0 then s := '10:30'; e := '18:30'; else s := '16:00'; e := '00:30'; end if;
+          elsif p.n % 2 = 0 then s := '10:30'; e := '18:30'; else s := '16:00'; e := '00:30'; end if;
         end if;
         insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
         values (rid, p.id, p.department_id, d, 'work', d + s,
@@ -158,35 +160,109 @@ begin
     from public.people where id = (select id from tpp where n = 44);
   end if;
 
-  -- 4. hours actually worked: the rota up to yesterday, a few changed, all confirmed by the GM ---------
-  insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, confirmed_at)
-  select sh.restaurant_id, sh.person_id, sh.work_date, sh.start_at,
-         sh.end_at + case when x.late then interval '30 minutes' else interval '0' end,
-         sh.break_min, case when x.late then 'changed' else 'rota' end,
-         case when sh.person_id = gm then (select id from tpp where n = 2) else gm end,
-         sh.work_date + 1 + time '10:00'
+  -- a close-then-open next week (under 12 h rest) and one person rostered all 7 days, so the rota warnings show
+  delete from public.shifts where person_id = (select id from tpp where n = 40) and work_date in (wk0 + 8, wk0 + 9);
+  insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
+  select rid, id, department_id, wk0 + 8, 'work', (wk0 + 8) + time '16:30', (wk0 + 9) + time '01:00', 0 from public.people where id = (select id from tpp where n = 40)
+  union all
+  select rid, id, department_id, wk0 + 9, 'work', (wk0 + 9) + time '10:00', (wk0 + 9) + time '18:30', 0 from public.people where id = (select id from tpp where n = 40);
+  delete from public.shifts where person_id = (select id from tpp where n = 27) and work_date between wk0 + 7 and wk0 + 13 and kind <> 'work';
+  insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
+  select rid, pe.id, pe.department_id, g::date, 'work', g::date + time '10:30', g::date + time '16:30', 0
+  from public.people pe, generate_series(wk0 + 7, wk0 + 13, interval '1 day') g
+  where pe.id = (select id from tpp where n = 27)
+    and not exists (select 1 from public.shifts x where x.person_id = pe.id and x.work_date = g::date);
+
+  -- 4. clock-ins and hours actually worked, up to yesterday ---------------------------------------------
+  -- Most people clock within a few minutes of the rota; some are late, some stay longer, a few forget.
+  -- Hours come from the clock (source 'clock') or, when someone forgot, from the rota.
+  -- Everything up to 2 days ago is confirmed by the GM; yesterday is left for the GM to check.
+  create temp table tclock (restaurant_id uuid, person_id uuid, work_date date, start_at timestamp, end_at timestamp,
+                            break_min int, cin timestamp, cout timestamp) on commit drop;
+  insert into tclock
+  select sh.restaurant_id, sh.person_id, sh.work_date, sh.start_at, sh.end_at, sh.break_min,
+         case when r1 < 0.06 then null                                   -- forgot to clock
+              else sh.start_at + make_interval(mins => case when r2 < 0.12 then 8 + floor(r3 * 25)::int   -- late
+                                                            else -floor(r3 * 12)::int end) end as cin,
+         sh.end_at + make_interval(mins => case when r4 < 0.15 then 20 + floor(r3 * 50)::int            -- stayed on
+                                                 when r4 < 0.20 then -(10 + floor(r3 * 30)::int)          -- left early
+                                                 else floor(r3 * 10)::int end) as cout
   from public.shifts sh
-  cross join lateral (select (random() + 0 * extract(day from sh.work_date)) < 0.15 as late) x
+  cross join lateral (select random() + 0 * extract(day from sh.work_date) as r1, random() as r2, random() as r3, random() as r4) rr
   where sh.restaurant_id = rid and sh.kind = 'work' and sh.work_date < current_date and sh.work_date >= wk0 - 14;
 
+  insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, confirmed_at)
+  select restaurant_id, person_id, work_date,
+         coalesce(date_trunc('minute', cin), start_at), case when cin is null then end_at else date_trunc('minute', cout) end,
+         break_min, case when cin is null then 'rota' else 'clock' end,
+         case when work_date >= current_date - 1 then null when person_id = gm then (select id from tpp where n = 2) else gm end,
+         case when work_date >= current_date - 1 then null else work_date + 1 + time '10:00' end
+  from tclock;
+
+  insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m, in_accuracy_m, out_at, out_distance_m, out_accuracy_m, hours_id)
+  select t.restaurant_id, t.person_id, t.work_date,
+         t.cin at time zone 'Europe/Belgrade', 5 + floor(random() * 30)::int, 8 + floor(random() * 15)::int,
+         t.cout at time zone 'Europe/Belgrade', 5 + floor(random() * 30)::int, 8 + floor(random() * 15)::int, h.id
+  from tclock t join public.hours h on h.person_id = t.person_id and h.work_date = t.work_date
+  where t.cin is not null;
+
+  -- today: people whose shift has started are clocked in now
+  insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m, in_accuracy_m)
+  select sh.restaurant_id, sh.person_id, sh.work_date,
+         (sh.start_at + make_interval(mins => floor(random() * 9)::int - 4)) at time zone 'Europe/Belgrade', 5 + floor(random() * 30)::int, 10
+  from public.shifts sh
+  where sh.restaurant_id = rid and sh.kind = 'work' and sh.work_date = current_date
+    and sh.start_at < (now() at time zone 'Europe/Belgrade') and sh.end_at > (now() at time zone 'Europe/Belgrade');
+
   -- 5. Close the day for the last 14 nights ----------------------------------------------------------
-  for i in 1..14 loop
+  -- Yesterday is left open, so the GM's Today list shows "Close yesterday" and "Confirm hours".
+  for i in 2..15 loop
     d := current_date - i;
-    insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, discounts, comps, refunds,
-                                     cash_expected, cash_counted, diff_reason, witness_id, notes, closed_by, closed_at)
-    select rid, d, x.sales, x.covers, round(x.sales * 0.006), round(x.sales * 0.02), round(x.sales * 0.008), 0,
-           round(x.sales * 0.18),
-           round(x.sales * 0.18) + case when i = 3 then -1200 when i = 9 then 500 else 0 end,
+    insert into public.daily_closes (restaurant_id, business_date, net_sales, gross_sales, covers, voids, discounts, comps, refunds,
+                                     cash_expected, cash_counted, card_payments, card_terminal, card_diff_reason, other_payments,
+                                     cash_tips, card_tips, diff_reason, witness_id,
+                                     note_service, note_kitchen, note_staff, note_maintenance, note_incidents, notes, closed_by, closed_at)
+    select rid, d, x.sales, x.sales + round(x.sales * 0.02) + round(x.sales * 0.008), x.covers,
+           round(x.sales * 0.006), round(x.sales * 0.02), round(x.sales * 0.008), case when i = 6 then 4800 else 0 end,
+           x.cash,
+           x.cash + case when i = 3 then -1200 when i = 9 then 500 else 0 end,
+           x.sales - x.cash - x.other,
+           case when i = 12 then null else x.sales - x.cash - x.other + case when i = 5 then -2400 else 0 end end,
+           case when i = 5 then 'One card payment cancelled on the terminal but not on the POS (table 7)' end,
+           x.other,
+           round(x.sales * (0.006 + random() * 0.004) / 10) * 10, round(x.sales * (0.03 + random() * 0.02) / 10) * 10,
            case when i = 3 then 'Change given wrong on table 14, checked with the waiter'
                 when i = 9 then 'Tip left in the cash drawer' end,
            case when i in (3, 9) then (select id from tpp where n = 4) end,
-           case when extract(isodow from d) in (5, 6) then 'Full house, waiting list from 20:00' end,
+           case when extract(isodow from d) in (5, 6) then 'Full house, waiting list from 20:00. Table 12 waited 35 min for mains, dessert comped.'
+                when i = 4 then 'Birthday table of 14, very happy, left a review.' end,
+           case when i = 2 then 'Ran out of sea bass at 21:30 (86). Order more for the weekend.'
+                when i = 8 then 'Fish delivery 40 min late, checked temperatures, all fine.' end,
+           case when i = 2 then 'One runner sent home sick at 19:00, covered by the bar back.'
+                when i = 10 then 'Two waiters late (bus strike).' end,
+           case when i in (2, 3, 4) then 'Dishwasher leaking at the back. Technician booked.'
+                when i = 11 then 'Terrace heater 3 not lighting.' end,
+           case when i = 7 then 'Guest slipped near the bathroom, no injury, floor sign put out. Incident form filled.' end,
+           null,
            case when i % 2 = 0 then (select id from tpp where n = 2) else (select id from tpp where n = 3) end,
            d + 1 + time '00:45'
     from (select round((case when extract(isodow from d) in (5, 6) then 1150000 when extract(isodow from d) = 7 then 900000
                              else 680000 end) * (0.9 + random() * 0.2)) as sales) s0,
-         lateral (select s0.sales, round(s0.sales / (2600 + random() * 500))::int as covers) x;
+         lateral (select s0.sales, round(s0.sales / (2600 + random() * 500))::int as covers,
+                         round(s0.sales * (0.15 + random() * 0.06)) as cash, round(s0.sales * 0.04) as other) x;
   end loop;
+
+  -- 5b. notes for the team on the rota: this week and next ---------------------------------------------
+  insert into public.rota_notes (restaurant_id, day, kind, title, detail, department_id, created_by)
+  select rid, wk0 + x.d, x.kind, x.title, x.detail, (select id from public.departments where restaurant_id = rid and name = x.dept), gm
+  from (values ( 1, 'delivery',    'Wine delivery 10:00',              'Bar team to check and sign',               'Bar'),
+               ( 3, 'training',    'New winter menu tasting 15:00',    'All floor staff, 30 min before shift',     null),
+               ( 4, 'vip',         'VIP table 12 at 20:30',            'Owner''s guests, champagne on arrival',    null),
+               ( 5, 'event',       'Private party, 40 guests from 19:00', 'Set menu, terrace closed',              null),
+               ( 8, 'maintenance', 'Dishwasher service 08:00-10:00',   'Kitchen: use the bar glass washer',        'Kitchen'),
+               (10, 'event',       'Company dinner, 60 guests',        'Dress code black, two sittings 18:30 / 21:00', null),
+               (11, 'info',        'Mall open until 01:00',            'Late close for the Christmas market',      null),
+               (12, 'vip',         'Food critic booked, 2 guests 20:00', null,                                     null)) as x(d, kind, title, detail, dept);
 end $$;
 
 -- 6. requests: some waiting, some decided ------------------------------------------------------------
@@ -233,4 +309,6 @@ select (select count(*) from public.people where email like '%@test.bottega.inva
        (select count(*) from public.hours h join public.people p on p.id = h.person_id where p.email like '%@test.bottega.invalid') as hours_rows,
        (select count(*) from public.requests where status = 'pending') as pending_requests,
        (select count(*) from public.daily_closes) as closes,
+       (select count(*) from public.clock_entries ce join public.people p on p.id = ce.person_id where p.email like '%@test.bottega.invalid') as clock_entries,
+       (select count(*) from public.rota_notes where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL')) as rota_notes,
        (select count(*) from public.daily_summary) as summary_rows;
