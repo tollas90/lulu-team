@@ -307,7 +307,7 @@ const ICON = {
 const STAFF_PAGES = [
   ['/schedule', 'My schedule', 'This week and next, once your manager publishes', 'cal', true],
   ['/leave', 'Days off and leave', 'Ask for a day off or annual leave, see what is left', 'leave', true],
-  ['/clock', 'Clock in', 'Start and end your shift on your phone', 'clock', false],
+  ['/clock', 'Clock in', 'Start and end your shift on your phone, at the restaurant', 'clock', true],
   ['/documents', 'Documents', 'Contract, payslips and certificates', 'doc', false],
 ];
 const TONIGHT_PAGES = [
@@ -356,6 +356,69 @@ function tiles(list, counts = {}) {
   }).join('')}</div>`;
 }
 
+
+// ------------------------------------------------------------------ clock in and out
+const timeBG = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Belgrade' });
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) { reject(new Error('This phone cannot share its location. Ask your manager.')); return; }
+    navigator.geolocation.getCurrentPosition(resolve, (err) => {
+      reject(new Error(err.code === 1
+        ? 'Location is blocked. Allow location for this site in your phone settings (Safari: aA › Website Settings › Location; Chrome: the lock icon › Permissions), then try again.'
+        : 'Your phone could not find its location. Step near a window or the entrance and try again.'));
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+
+async function showClock(params) {
+  const st = await q(sb.rpc('clock_status'));
+  const places = st.restaurants || [];
+  if (!places.length) { go('#/'); return; }
+  const open = st.open;
+  const rid = open?.restaurant_id || (places.some((r) => r.id === params.get('r')) ? params.get('r')
+    : (places.find((r) => r.id === me.restaurant_id) || places[0]).id);
+  const place = places.find((r) => r.id === rid) || places[0];
+  const canSet = isHrOf(rid);
+  view.className = 'narrowpage';
+  view.innerHTML = `<div class="narrow"><p class="eyebrow">My work</p><h1>${open ? 'You are clocked in' : 'Clock in'}</h1>
+    <p class="lead">${open ? `Since ${timeBG(open.in_at)} at ${esc(open.restaurant)}.` : `You need to be within ${place.radius} m of ${esc(place.name)}. Your phone shares its location once, only to check that.`}</p>
+    ${!open && places.length > 1 ? `<label for="c-r">Restaurant</label><select id="c-r">${places.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : ''}
+    ${place.located ? `<button class="primary block" id="c-go" style="width:100%;padding:22px;font-size:15px;margin-top:16px">${open ? 'Clock out' : 'Clock in'}</button>`
+      : `<div class="notice">The restaurant's location is not set yet. ${canSet ? 'Set it below while you are inside.' : 'Ask your GM to set it.'}</div>`}
+    <p class="error" id="c-msg" role="alert"></p><div id="c-ok" role="status"></div>
+    ${st.today.length ? `<h2>Today</h2><div class="list">${st.today.map((t) => `<div class="item"><span class="t">${timeBG(t.in_at)} – ${t.out_at ? timeBG(t.out_at) : 'now'}</span></div>`).join('')}</div>` : ''}
+    <p class="muted" style="font-size:13px;margin-top:24px">The time comes from our server, not your phone. Only your distance from the restaurant is kept, never where you are. Your manager checks and confirms your hours.</p>
+    ${canSet ? `<h2>Restaurant location (GM)</h2><p class="muted" style="font-size:13px">Stand inside ${esc(place.name)}, near the middle, and tap the button. Staff can then clock in within the radius.</p>
+      <label for="c-rad">Radius, metres</label><input id="c-rad" type="number" min="20" max="500" step="5" value="${place.radius}">
+      <button id="c-set" style="margin-top:12px">Save location from this phone</button><p class="error" id="c-smsg" role="alert"></p>` : ''}</div>`;
+  if ($('#c-r')) $('#c-r').onchange = (e) => go(`#/clock?r=${e.target.value}`);
+  if ($('#c-go')) $('#c-go').onclick = async (e) => {
+    const b = e.target; b.disabled = true; $('#c-msg').textContent = ''; b.textContent = 'Checking your location…';
+    try {
+      const pos = await getPosition();
+      const r = await q(sb.rpc('clock', { rid, act: open ? 'out' : 'in', lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy }));
+      const msg = {
+        too_far: `You are about ${r.distance_m} m away. Clocking works within ${r.radius_m} m of the restaurant.`,
+        weak_signal: `Your location is too rough right now (about ${r.accuracy_m} m). Step near a window or the entrance and try again.`,
+        already_in: `You are already clocked in since ${r.in_at ? timeBG(r.in_at) : 'earlier'}.`,
+        not_in: 'You are not clocked in.',
+      }[r.status];
+      if (msg) throw new Error(msg);
+      sessionStorage.setItem('flash', r.status === 'in' ? `Clocked in at ${timeBG(r.at)}. Have a good shift.` : `Clocked out at ${timeBG(r.at)}: ${r.hours} hours. Your manager will confirm them.`);
+      render();
+    } catch (err) { $('#c-msg').textContent = err.message; b.disabled = false; b.textContent = open ? 'Clock out' : 'Clock in'; }
+  };
+  if ($('#c-set')) $('#c-set').onclick = async (e) => {
+    const b = e.target; b.disabled = true; $('#c-smsg').textContent = '';
+    try {
+      const pos = await getPosition();
+      await q(sb.rpc('set_restaurant_location', { rid, lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy,
+        radius: Math.min(500, Math.max(20, parseInt($('#c-rad').value || '50', 10))) }));
+      sessionStorage.setItem('flash', `Location saved (accurate to about ${Math.round(pos.coords.accuracy)} m).`);
+      render();
+    } catch (err) { $('#c-smsg').textContent = err.message; b.disabled = false; }
+  };
+}
 
 // ------------------------------------------------------------------ my schedule
 async function showSchedule() {
@@ -842,7 +905,7 @@ async function showHours(params) {
     <tbody>${rows.map((h) => {
       const s = planned.find((x) => x.person_id === h.person_id);
       const who = esc(nameOf(h.person_id)), dis = h.no_show ? 'disabled' : '';
-      return `<tr data-id="${h.id}" data-noshow="${h.no_show ? 1 : ''}"><td>${who}${h.no_show ? `<br><span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(h.note || '')}</span>` : ''}</td>
+      return `<tr data-id="${h.id}" data-noshow="${h.no_show ? 1 : ''}"><td>${who}${h.source === 'clock' ? ' <span class="pill">Clocked</span>' : ''}${h.no_show ? `<br><span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(h.note || '')}</span>` : ''}</td>
         <td class="muted">${s ? `${hhmm(s.start_at)}–${hhmm(s.end_at)}` : 'Not on rota'}</td>
         <td><input type="time" class="hs" value="${hhmm(h.start_at)}" aria-label="${who} start" ${dis}></td>
         <td><input type="time" class="he" value="${hhmm(h.end_at)}" aria-label="${who} end" ${dis}></td>
@@ -1192,7 +1255,7 @@ async function renderOnce() {
     }
     renderNav(path);
     view.className = '';
-    const pages = { '/rota': showRota, '/schedule': showSchedule, '/leave': showLeave, '/requests': showRequests,
+    const pages = { '/rota': showRota, '/schedule': showSchedule, '/clock': showClock, '/leave': showLeave, '/requests': showRequests,
       '/cc': showCC, '/close': showClose, '/hours': showHours, '/people': showPeople, '/person': showPerson, '/security': showSecurity };
     await (pages[path] || showHub)(params);
     const flash = sessionStorage.getItem('flash');

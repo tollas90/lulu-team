@@ -355,6 +355,38 @@ select pg_temp.check((select overtime_hours from public.hours_weekly where perso
 select pg_temp.check((select missing_rates from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-13', '2027-03-13')) = 1,
                      'people with hours but no pay rate are flagged');
 
+-- ---------------------------------------------------------------- clock in and out (50 m)
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- Staff One
+select pg_temp.check(pg_temp.refused($$select public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'in', 44.8, 20.45, 10)$$),
+                     'no clock-in before the restaurant location is set');
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_location((select id from public.restaurants where code = 'BOTTEGA-GAL'), 44.807, 20.448, 10)$$),
+                     'staff cannot set the restaurant location');
+select pg_temp.check(pg_temp.refused($$insert into public.clock_entries (restaurant_id, person_id, work_date, in_distance_m)
+  select id, '10000000-0000-0000-0000-00000000000d', current_date, 0 from public.restaurants where code = 'BOTTEGA-GAL'$$),
+                     'nobody writes clock entries directly');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select public.set_restaurant_location((select id from public.restaurants where code = 'BOTTEGA-GAL'), 44.807000, 20.448000, 12);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+-- 0.001 deg latitude is about 111 m
+select pg_temp.check((public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'in', 44.808, 20.448, 10) ->> 'status') = 'too_far',
+                     'clock-in refused 111 m away');
+select pg_temp.check((public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'in', 44.8072, 20.448, 400) ->> 'status') = 'weak_signal',
+                     'clock-in refused when the GPS fix is too rough');
+select pg_temp.check((public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'in', 44.8073, 20.448, 15) ->> 'status') = 'in',
+                     'clock-in accepted 33 m away');
+select pg_temp.check((public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'in', 44.8073, 20.448, 15) ->> 'status') = 'already_in',
+                     'no double clock-in');
+select pg_temp.check((public.clock_status() -> 'open') is not null, 'status shows the open clock-in');
+reset role;
+update public.clock_entries set in_at = now() - interval '8 hours' where out_at is null;
+set role authenticated;
+select pg_temp.check((public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'out', 44.807, 20.4481, 8) ->> 'status') = 'out',
+                     'clock-out accepted');
+reset role;
+select pg_temp.check((select count(*) from public.hours h join public.clock_entries c on c.hours_id = h.id
+                      where h.source = 'clock' and h.confirmed_by is null and abs(extract(epoch from (h.end_at - h.start_at)) / 3600 - 8) < 0.05) = 1, 'clock-out writes an unconfirmed hours row');
+
 -- ---------------------------------------------------------------- board review fixes
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
