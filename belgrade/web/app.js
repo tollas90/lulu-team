@@ -36,8 +36,14 @@ const nowBG = () => new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Belgr
 const today = () => nowBG().slice(0, 10);
 // The trading day runs 06:00 to 06:00, so a night shift still belongs to the day it started.
 const businessDay = () => (Number(nowBG().slice(11, 13)) < 6 ? addDays(today(), -1) : today());
-// Rota and hours times are restaurant wall-clock times: measure them as written, so clock-change nights count like the payroll does.
-const tsMs = (ts) => Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(ts) ? ts : ts + 'Z');
+// Rota and hours times are Belgrade wall-clock times. Turn them into real moments, so a night over a clock change
+// counts its real length (9 h in October, 7 h in March), the same way the database pays it.
+const bgOffset = (ms) => Date.parse(new Date(ms).toLocaleString('sv-SE', { timeZone: 'Europe/Belgrade' }).replace(' ', 'T') + 'Z') - ms;
+const tsMs = (ts) => {
+  if (/(Z|[+-]\d\d:?\d\d)$/.test(ts)) return Date.parse(ts);
+  const wall = Date.parse(ts.slice(0, 19) + 'Z');
+  return wall - bgOffset(wall - bgOffset(wall));
+};
 const hhmm = (ts) => (ts ? ts.slice(11, 16) : '');
 const dayLabel = (s) => parseYmd(s).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const shiftHours = (s) => s.kind !== 'work' ? 0
@@ -154,7 +160,7 @@ function showManagerLogin(note = '') {
     const email = em.value.trim();
     if (!email || !em.checkValidity()) { $('#msg').textContent = 'Enter your email first.'; em.focus(); return; }
     const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) { $('#msg').textContent = error.message; return; }
+    if (error) { $('#msg').textContent = /database error|not on the staff list/i.test(error.message) ? 'This email is not on the staff list. Ask HR to add it, then try again.' : error.message; return; }
     localStorage.setItem('mgr_email', email);
     showManagerLogin(`We emailed a link to <b>${esc(email)}</b>. Open it on this device to set your password.`);
   };
@@ -603,7 +609,7 @@ async function showRota(params) {
     q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order')),
     q(sb.from('people').select('id, full_name, department_id, end_date').eq('restaurant_id', rid).order('full_name')),
     q(sb.from('rota_weeks').select('id, status, published_at').eq('restaurant_id', rid).eq('week_start', week)),
-    q(sb.from('shifts').select('id, person_id, work_date, kind, start_at, end_at, break_min').eq('restaurant_id', rid)
+    q(sb.from('shifts').select('id, person_id, department_id, work_date, kind, start_at, end_at, break_min').eq('restaurant_id', rid)
       .gte('work_date', week).lte('work_date', end)),
     q(sb.rpc('rota_warnings', { rid, week })),
     q(sb.from('rota_notes').select('id, day, kind, title, detail, department_id').eq('restaurant_id', rid).gte('day', week).lte('day', end).order('created_at')),
@@ -687,7 +693,7 @@ async function showRota(params) {
     none: `<button class="primary" id="start">Start this week</button>`,
     draft: `<button id="copy">Copy last week</button><button class="primary" id="publish">Publish</button>`,
     published: `<button id="unpublish">Back to draft</button><button id="lock">Lock week</button>`,
-    locked: '',
+    locked: isHrOf(rid) ? '<button id="unlock">Unlock week</button>' : '',
   }[status];
 
   view.innerHTML = `
@@ -731,6 +737,7 @@ async function showRota(params) {
   });
   act('unpublish', () => q(sb.from('rota_weeks').update({ status: 'draft' }).eq('id', wk.id)));
   act('lock', () => q(sb.from('rota_weeks').update({ status: 'locked' }).eq('id', wk.id)));
+  act('unlock', () => q(sb.from('rota_weeks').update({ status: 'published' }).eq('id', wk.id)));
   act('copy', async () => {
     const prev = await q(sb.from('shifts').select('person_id, department_id, work_date, kind, start_at, end_at, break_min, note')
       .eq('restaurant_id', rid).gte('work_date', addDays(week, -7)).lte('work_date', addDays(week, -1)));
@@ -769,12 +776,24 @@ async function showRota(params) {
   view.querySelectorAll('button.note').forEach((b) => { b.onclick = () => { const n = notes.find((x) => x.id === b.dataset.note); editNote(n.day, n); }; });
 
   if (!readOnly) view.querySelectorAll('.cell[data-p]').forEach((td) => {
-    td.onclick = () => editCell({ rid, pid: td.dataset.p, day: td.dataset.d, dept: td.dataset.dept || null,
-      name: active.find((p) => p.id === td.dataset.p).full_name, existing: cellOf(td.dataset.p, td.dataset.d)[0], after: () => nav(week) });
+    td.onclick = (e) => {
+      if (e.target.closest('button')) return;
+      const base = { rid, pid: td.dataset.p, day: td.dataset.d, dept: td.dataset.dept || null,
+        name: active.find((p) => p.id === td.dataset.p).full_name, after: () => nav(week) };
+      const list = cellOf(td.dataset.p, td.dataset.d);
+      if (list.length < 2) { editCell({ ...base, existing: list[0], canAdd: list[0]?.kind === 'work' }); return; }
+      sheet.innerHTML = `<div class="card" role="dialog" aria-label="Pick a shift"><div class="row"><strong>${esc(base.name)}</strong><span class="spacer"></span><span class="muted">${dayLabel(base.day)}</span></div>
+        <div class="list" style="margin-top:12px">${list.map((s, i) => `<button class="card item" data-i="${i}" style="text-align:left">${shiftText(s)}</button>`).join('')}</div>
+        <div class="row end" style="margin-top:12px"><button class="link" id="cancel">Cancel</button><button id="another">+ Add another shift</button></div></div>`;
+      sheet.hidden = false;
+      $('#cancel', sheet).onclick = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+      $('#another', sheet).onclick = () => editCell({ ...base, existing: null });
+      sheet.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => editCell({ ...base, existing: list[Number(b.dataset.i)] }); });
+    };
   });
 }
 
-function editCell({ rid, pid, day, dept, name, existing, after }) {
+function editCell({ rid, pid, day, dept, name, existing, after, canAdd = false }) {
   let kind = existing?.kind || 'work';
   sheet.innerHTML = `<div class="card" role="dialog" aria-label="Edit shift">
     <div class="row"><strong>${esc(name)}</strong><span class="spacer"></span><span class="muted">${dayLabel(day)}</span></div>
@@ -786,7 +805,7 @@ function editCell({ rid, pid, day, dept, name, existing, after }) {
       <p class="muted" style="font-size:13px">An end time earlier than the start runs past midnight.</p>
     </div>
     <p class="error" id="emsg"></p>
-    <div class="row end">${existing ? '<button id="clear">Clear</button>' : ''}<span class="spacer"></span>
+    <div class="row end">${existing ? '<button id="clear">Clear</button>' : ''}${canAdd ? '<button class="link" id="second">+ Second shift</button>' : ''}<span class="spacer"></span>
       <button class="link" id="cancel">Cancel</button><button class="primary" id="save">Save</button></div></div>`;
   sheet.hidden = false;
   const times = $('#times', sheet);
@@ -804,6 +823,7 @@ function editCell({ rid, pid, day, dept, name, existing, after }) {
     catch (e) { $('#emsg', sheet).textContent = e.message; sheet.querySelectorAll('button').forEach((b) => { b.disabled = false; }); busy = false; }
   };
   if (existing) $('#clear', sheet).onclick = () => run(() => q(sb.from('shifts').delete().eq('id', existing.id)));
+  if (canAdd) $('#second', sheet).onclick = () => editCell({ rid, pid, day, dept, name, existing: null, after });
   $('#save', sheet).onclick = () => run(async () => {
     const row = { restaurant_id: rid, person_id: pid, department_id: dept, work_date: day, kind, start_at: null, end_at: null, break_min: 0 };
     if (kind === 'work') {
@@ -1135,7 +1155,6 @@ async function showEnd(params) {
     const last = es[es.length - 1];
     return { in: localOf(es[0].in_at), out: last.out_at ? localOf(last.out_at) : null, open: !last.out_at, n: es.length };
   };
-  const span = (a, b) => (a != null && b != null ? (b - a) / 60 : null);
   const fmtH = (h) => (h == null ? '–' : `${h > 0 ? '+' : h < 0 ? '−' : ''}${Math.abs(h).toFixed(2)} h`);
   const flagsOf = (h, sft, ck) => {
     const f = [];
@@ -1153,9 +1172,10 @@ async function showEnd(params) {
   const hoursRows = rows.map((h) => {
     const sft = planned.find((x) => x.person_id === h.person_id);
     const ck = clockOf(h.person_id);
-    const rotaH = sft ? span(minsOf(sft.start_at), minsOf(sft.end_at)) - (sft.break_min || 0) / 60 : null;
-    const clockH = ck?.out ? span(minsOf(ck.in), minsOf(ck.out)) : null;
-    sumRota += rotaH || 0; sumClock += clockH || 0;
+    const rotaGross = sft ? (tsMs(sft.end_at) - tsMs(sft.start_at)) / 36e5 : null;
+    const rotaH = sft ? rotaGross - (sft.break_min || 0) / 60 : null;
+    const clockH = ck?.out ? (tsMs(ck.out) - tsMs(ck.in)) / 36e5 : null;
+    sumRota += rotaGross || 0; sumClock += clockH || 0;
     const who = esc(nameOf(h.person_id)), dis = h.no_show ? 'disabled' : '', own = h.person_id === me.person_id;
     const vs = rotaH != null && !h.no_show ? hrsOf(h) - rotaH : null;
     const canUse = ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
@@ -1190,8 +1210,8 @@ async function showEnd(params) {
     <div class="endgrid">
     <section aria-labelledby="h-s1"><h2 id="h-s1">1 · Takings and cash</h2>${step1}</section>
     <section aria-labelledby="h-s2" id="hours"><h2 id="h-s2">2 · Confirm hours</h2>
-      ${rows.length ? `<div class="kpis mini cmpk"><div class="kpi"><span class="k">Rota</span><span class="v">${sumRota.toFixed(1)} h</span></div>
-        <div class="kpi"><span class="k">Clocked</span><span class="v">${clocks.length ? sumClock.toFixed(1) + ' h' : '–'}</span></div>
+      ${rows.length ? `<div class="kpis mini cmpk"><div class="kpi"><span class="k">Rota, before breaks</span><span class="v">${sumRota.toFixed(1)} h</span></div>
+        <div class="kpi"><span class="k">Clocked, before breaks</span><span class="v">${clocks.length ? sumClock.toFixed(1) + ' h' : '–'}</span></div>
         <div class="kpi"><span class="k">To pay</span><span class="v" id="paytot-h">${total.toFixed(1)} h</span></div></div>` : ''}
       <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
@@ -1476,7 +1496,7 @@ async function showPerson(params) {
     <details class="card fold" ${!above.length && (!pin?.has_pin || pin?.locked) ? 'open' : ''}><summary>Sign-in <span class="muted">${above.length ? 'Email and 2-step' : pin?.locked ? 'PIN locked' : pin?.has_pin ? 'PIN set' : 'No PIN yet'}</span></summary>${above.length ? `<p>Signs in as a manager with <b>${esc(p.email || 'no email yet')}</b>, a strong password and a 2-step code. ${p.email ? '' : '<span class="error">Add an email above first.</span>'}</p>
       <p class="muted" style="font-size:13px">First time: on the manager sign-in page they enter this email and choose "First time, or forgot your password?".</p>`
       : `<p>${pin?.locked ? '<span class="pill declined">Locked after 5 wrong PINs</span> Setting a new PIN unlocks it.' : pin?.has_pin ? `PIN set ${new Date(pin.set_at).toLocaleDateString('en-GB')}.` : 'No PIN yet: this person cannot sign in.'}</p>
-      <form id="f-pin" class="row"><input id="newpin" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" placeholder="4 to 6 digits" style="max-width:180px" required>
+      <form id="f-pin" class="row"><input id="newpin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits" style="max-width:180px" required>
         <button type="button" id="gen">Make one up</button><button class="primary" type="submit">${pin?.has_pin ? 'Reset PIN' : 'Set PIN'}</button></form>
       <p class="muted" style="font-size:13px">Tell the person their PIN face to face. It is stored scrambled, so nobody can look it up later.</p>`}
       <p class="error" id="pinmsg"></p></details>
@@ -1506,7 +1526,7 @@ async function showPerson(params) {
     } catch (err) { $('#msg').textContent = err.message; btn.disabled = false; }
   };
   if ($('#gen')) $('#gen').onclick = () => {
-    let v; do { v = String(Math.floor(1000 + Math.random() * 9000)); } while (/^(\d)\1+$/.test(v) || '0123456789012'.includes(v) || '9876543210987'.includes(v));
+    let v; do { v = String(Math.floor(100000 + Math.random() * 900000)); } while (/^(\d)\1+$/.test(v) || /^(\d\d)\1\1$/.test(v) || /^(\d\d\d)\1$/.test(v) || '0123456789012'.includes(v) || '9876543210987'.includes(v));
     $('#newpin').value = v;
   };
   if ($('#f-pin')) $('#f-pin').onsubmit = async (e) => {
@@ -1675,7 +1695,8 @@ async function renderOnce() {
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     const pages = { '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity };
-    await (pages[path] || showToday)(params);
+    const isMgr = me.roles.some((r) => r.role !== 'staff');
+    await ((path === '/security' && !isMgr) ? showToday : (pages[path] || showToday))(params);
     const flash = sessionStorage.getItem('flash');
     if (flash) { sessionStorage.removeItem('flash'); view.insertAdjacentHTML('afterbegin', `<div class="ok" role="status">${esc(flash)}</div>`); }
     window.scrollTo(0, 0);
