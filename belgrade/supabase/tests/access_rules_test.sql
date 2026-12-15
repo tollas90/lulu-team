@@ -59,6 +59,15 @@ begin
 exception when others then
   return true;
 end $$;
+-- The same, but only counts as refused when the error says what we expect (so a test cannot pass for another reason).
+create or replace function pg_temp.refused_with(stmt text, expect text) returns boolean language plpgsql as $$
+begin
+  execute stmt;
+  return false;
+exception when others then
+  if sqlerrm !~* expect then raise notice 'refused for another reason: %', sqlerrm; return false; end if;
+  return true;
+end $$;
 
 \set QUIET off
 set client_min_messages = notice;
@@ -295,8 +304,9 @@ select pg_temp.check(app.is_manager((select id from public.restaurants where cod
 select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select pg_temp.check(app.is_manager((select id from public.restaurants where code = 'BOTTEGA-GAL')),
                      'manager with the second step has manager rights');
-select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '1234')$$), 'easy PIN 1234 refused');
-select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '7777')$$), 'easy PIN 7777 refused');
+select pg_temp.check(pg_temp.refused_with($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '123456')$$, 'too easy'), 'easy PIN 123456 refused as too easy');
+select pg_temp.check(pg_temp.refused_with($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '777777')$$, 'too easy'), 'easy PIN 777777 refused as too easy');
+select pg_temp.check(pg_temp.refused_with($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '1234')$$, '6 digits'), 'a 4-digit new PIN is refused');
 select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000c', '482193')$$), 'no PIN for a manager');
 select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '12a4')$$), 'PIN must be digits');
 select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000d', '4821')$$), 'a new PIN has 6 digits');
@@ -551,14 +561,78 @@ select pg_temp.check(pg_temp.refused($$insert into public.hours (restaurant_id, 
 set role authenticated;
 select set_config('request.jwt.claims', '{"aal": "aal1"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
-select pg_temp.check(pg_temp.refused($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
-                                       select restaurant_id, id, 'annual_leave', date '2027-06-01', date '2027-08-31' from public.people where id = app.me()$$),
-                     'annual leave over the days left is refused');
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
+                                       select restaurant_id, id, 'annual_leave', date '2027-10-01', date '2027-12-31' from public.people where id = app.me()$$, 'are left'),
+                     'annual leave over the days left is refused because of the days left');
 select pg_temp.check(not pg_temp.refused($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
                                        select restaurant_id, id, 'annual_leave', date '2027-09-06', date '2027-09-10' from public.people where id = app.me()$$),
                      'a week of annual leave is fine');
 reset role;
 select pg_temp.check(app.real_minutes('2026-10-24 22:00', '2026-10-25 06:00') = 540, 'the October clock-change night is 9 real hours');
 select pg_temp.check(app.real_minutes('2027-03-27 22:00', '2027-03-28 06:00') = 420, 'the March clock-change night is 7 real hours');
+
+
+-- ---------------------------------------------------------------- 360 review fixes (15 Dec 2026)
+-- names: đ as dj, Cyrillic, either word order
+select pg_temp.check(app.norm_name('Marko Djordjevic') = app.norm_name('Марко Ђорђевић'), 'Cyrillic name matches its Latin spelling');
+select pg_temp.check(app.norm_name('Đorđević Marko') = app.norm_name('marko djordjevic'), 'surname first and đ as dj match');
+select pg_temp.check(app.norm_name('Staff  One') = app.norm_name('one staff'), 'extra spaces and word order do not matter');
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.people (restaurant_id, full_name)
+                                            select restaurant_id, 'One Staff' from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'already has the name'),
+                     'a second current person with the same name is refused');
+-- history cannot be deleted
+reset role;
+insert into public.people (id, restaurant_id, full_name, email)
+select '10000000-0000-0000-0000-000000000099', restaurant_id, 'Temp Worker', null from public.people where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+select restaurant_id, '10000000-0000-0000-0000-000000000099', date '2027-02-10', '2027-02-10 10:00', '2027-02-10 18:00', 0, 'rota'
+from public.people where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated;
+select pg_temp.check(pg_temp.refused_with($$delete from public.people where id = '10000000-0000-0000-0000-000000000099'$$, 'set a last day'),
+                     'a person with worked hours cannot be deleted');
+reset role;
+-- overlapping hours and impossible values
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+                                            select restaurant_id, id, date '2027-02-10', '2027-02-10 17:00', '2027-02-10 22:00', 0, 'rota'
+                                            from public.people where id = '10000000-0000-0000-0000-000000000099'$$, 'overlap'),
+                     'hours that overlap the same person''s hours are refused');
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+                                            select restaurant_id, id, date '2027-02-11', '2025-03-01 10:00', '2025-03-01 12:00', 0, 'rota'
+                                            from public.people where id = '10000000-0000-0000-0000-000000000099'$$, 'hours_on_their_day'),
+                     'hours dated far from their day are refused');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate)
+                                            select restaurant_id, id, date '2027-01-01', -500 from public.people where id = '10000000-0000-0000-0000-000000000099'$$, 'amounts_ok'),
+                     'a negative pay rate is refused');
+select pg_temp.check(pg_temp.refused_with($$update public.people set end_date = '2020-01-01', start_date = '2026-01-01'
+                                            where id = '10000000-0000-0000-0000-000000000099'$$, 'dates_ok'),
+                     'a last day before the first day is refused');
+-- part-year leave: started 1 Nov 2026 -> 2 months of 20 days = 4 (rounded up)
+update public.people set start_date = '2026-11-01' where id = '10000000-0000-0000-0000-000000000099';
+select pg_temp.check(public.leave_left('10000000-0000-0000-0000-000000000099', 2026) = 4, 'a November starter gets 2/12 of the year''s leave');
+update public.people set start_date = '2025-01-01', end_date = '2027-03-31' where id = '10000000-0000-0000-0000-000000000099';
+select pg_temp.check(public.leave_left('10000000-0000-0000-0000-000000000099', 2027) = 5, 'a leaver on 31 March gets 3/12 of the year''s leave');
+-- a manager past their last day has no manager access
+update public.people set end_date = current_date - 1 where id = '10000000-0000-0000-0000-00000000000b';
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(not app.is_manager((select id from public.restaurants where code = 'BOTTEGA-GAL')), 'a manager who has left has no manager access');
+reset role;
+update public.people set end_date = null where id = '10000000-0000-0000-0000-00000000000b';
+-- staff see only their own shifts
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal1"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(not exists (select 1 from public.shifts where person_id <> app.me()), 'staff see only their own shifts, not colleagues'' sick days');
+reset role;
+-- salaried pay is costed once after a move to another restaurant
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
+select r.id, '10000000-0000-0000-0000-00000000000c', '2026-06-01', 182500 from public.restaurants r where r.code = 'BOTTEGA-GAL';
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
+select r.id, '10000000-0000-0000-0000-00000000000c', '2026-12-01', 182500 from public.restaurants r where r.code = 'OTHER';
+select pg_temp.check((select count(*) from app.labour(array(select id from public.restaurants), '2026-12-05', '2026-12-05') where cost > 0) = 1,
+                     'a salaried person who moved is costed in one restaurant only');
 
 \echo ALL TESTS PASSED
