@@ -1761,7 +1761,7 @@ async function showPeople(params) {
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
     <div class="row"><h1 style="margin:0">People</h1>
       ${mine.length > 1 ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
-      <span class="spacer"></span><button class="primary" id="add">Add a person</button></div>
+      <span class="spacer"></span>${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button></div>
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
     <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code. Only problems are flagged.</p>
@@ -1829,6 +1829,8 @@ async function showPeople(params) {
   if ($('#p-r')) $('#p-r').onchange = (e) => go(`#/people?r=${e.target.value}`);
   $('#left').onclick = () => go(`#/people?r=${rid}${showLeft ? '' : '&left=1'}`);
   $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
+  if ($('#imp')) $('#imp').onclick = () => importPeople(rid, depts, people);
+  if ($('#slips')) $('#slips').onclick = () => pinSlips(rid, list.filter((p) => !rolesOf(p.id).length && !pin(p.id)?.has_pin));
   // Someone in another restaurant you manage: searched too, loaded once on the first search.
   let others = null;
   const loadOthers = async () => {
@@ -1859,6 +1861,110 @@ async function showPeople(params) {
     nm.hidden = n > 0;
     nm.innerHTML = n ? '' : `Nobody called "${esc(e.target.value.trim())}"${showLeft ? '.' : ` here. <button class="link" id="nm-left">Search people who left</button>`}`;
     if ($('#nm-left')) $('#nm-left').onclick = () => go(`#/people?r=${rid}&left=1`);
+  };
+}
+
+// ------------------------------------------------------------------ people: import from a spreadsheet, and PIN slips
+const newPin = () => { let v; do { v = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000)); }
+  while (/^(\d)\1+$/.test(v) || /^(\d\d)\1\1$/.test(v) || /^(\d\d\d)\1$/.test(v) || '0123456789012'.includes(v) || '9876543210987'.includes(v)); return v; };
+function parseCsv(text) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+  if (!lines.length) return [];
+  const sep = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : lines[0].includes('\t') ? '\t' : ',';
+  const cells = (l) => { const out = []; let cur = '', qt = false;
+    for (let i = 0; i < l.length; i++) { const c = l[i];
+      if (qt) { if (c === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') qt = false; else cur += c; }
+      else if (c === '"') qt = true; else if (c === sep) { out.push(cur.trim()); cur = ''; } else cur += c; }
+    out.push(cur.trim()); return out; };
+  return lines.map(cells);
+}
+const CONTRACT_WORDS = { permanent: 'indefinite', indefinite: 'indefinite', neodredjeno: 'indefinite', 'fixed term': 'fixed_term', odredjeno: 'fixed_term', 'part time': 'part_time',
+  temporary: 'temporary', seasonal: 'temporary', casual: 'temporary', povremeni: 'temporary', student: 'student', 'second job': 'supplementary', dopunski: 'supplementary' };
+function readDate(v) {
+  if (!v) return null;
+  let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = v.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})\.?$/); if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return undefined;
+}
+function importPeople(rid, depts, existing) {
+  sheet.innerHTML = `<form class="card wide" role="dialog" aria-modal="true" aria-label="Import people"><h2 style="margin-top:0">Import from a spreadsheet</h2>
+    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, hourly rate</b>. Only the name is needed. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
+    <input type="file" id="im-f" accept=".csv,text/csv,text/plain">
+    <div id="im-prev"></div><p class="error" id="im-m" role="alert"></p>
+    <div class="row end" style="margin-top:12px"><button type="button" id="im-c">Close</button><button class="primary" type="submit" id="im-go" disabled>Import</button></div></form>`;
+  sheet.hidden = false; $('#im-f', sheet).focus();
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+  $('#im-c', sheet).onclick = close;
+  let rows = [];
+  const have = new Set(existing.map((p) => fold(p.full_name)));
+  $('#im-f', sheet).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const grid = parseCsv(await file.text());
+    const body = grid.length && /name|ime/i.test(grid[0][0] || '') ? grid.slice(1) : grid;
+    const seen = new Set();
+    rows = body.slice(0, 500).map(([name, dept, start, contract, email, rate]) => {
+      const r = { full_name: (name || '').replace(/\s+/g, ' ').trim(), problems: [] };
+      if (!r.full_name) r.problems.push('No name');
+      else if (have.has(fold(r.full_name)) || seen.has(fold(r.full_name))) r.problems.push('Already on the list');
+      seen.add(fold(r.full_name));
+      const d = dept ? depts.find((x) => fold(x.name) === fold(dept)) : null;
+      if (dept && !d) r.problems.push(`No department "${dept}"`);
+      r.department_id = d?.id || null;
+      r.start_date = readDate(start); if (r.start_date === undefined) { r.problems.push(`Date "${start}"?`); r.start_date = null; }
+      r.contract_type = contract ? CONTRACT_WORDS[fold(contract)] : 'indefinite'; if (!r.contract_type) { r.problems.push(`Contract "${contract}"?`); r.contract_type = 'indefinite'; }
+      r.email = (email || '').trim() || null; if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) r.problems.push('Email?');
+      r.rate = rate ? Number(String(rate).replace(/[^\d,.]/g, '').replace(',', '.')) : null; if (rate && !(r.rate > 0)) r.problems.push('Rate?');
+      return r;
+    });
+    const ok = rows.filter((r) => !r.problems.length);
+    $('#im-prev', sheet).innerHTML = `<p><b>${ok.length}</b> ready to import${rows.length - ok.length ? `, <b class="warn">${rows.length - ok.length}</b> with problems (left out)` : ''}.</p>
+      <div class="grid-wrap" style="max-height:320px;overflow:auto"><table class="board"><thead><tr><th>Name</th><th>Department</th><th>Start</th><th>Contract</th><th class="n">Rate</th><th></th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${esc(r.full_name)}</td><td>${esc(depts.find((x) => x.id === r.department_id)?.name || '')}</td><td>${r.start_date ? dayLabel(r.start_date) : ''}</td>
+        <td>${CONTRACT_LABEL[r.contract_type]}</td><td class="n">${r.rate ? rsd(r.rate) : ''}</td><td class="${r.problems.length ? 'warn' : ''}">${esc(r.problems.join(', ')) || 'OK'}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#im-go', sheet).disabled = !ok.length;
+  };
+  $('form', sheet).onsubmit = async (e) => {
+    e.preventDefault(); const go1 = $('#im-go', sheet); go1.disabled = true;
+    const ok = rows.filter((r) => !r.problems.length); let done = 0;
+    try {
+      for (const r of ok) {
+        const [made] = await q(sb.from('people').insert({ restaurant_id: rid, full_name: r.full_name, department_id: r.department_id, start_date: r.start_date, email: r.email,
+          contract_type: r.contract_type, employment_type: ['temporary', 'student', 'supplementary'].includes(r.contract_type) ? 'casual' : 'employee' }).select('id'));
+        await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));
+        if (r.rate) await q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: r.start_date || today(), hourly_rate: r.rate }));
+        done++; go1.textContent = `Importing ${done} of ${ok.length}…`;
+      }
+      close(); sessionStorage.setItem('flash', `${done} people imported. Next: Print PIN slips so they can sign in.`); render();
+    } catch (err) { $('#im-m', sheet).textContent = `${done} imported, then stopped at ${ok[done]?.full_name}: ${plainError(err)}`; go1.textContent = 'Import'; }
+  };
+}
+async function pinSlips(rid, people) {
+  const place = me.restaurants.find((r) => r.id === rid)?.name || '';
+  sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="PIN slips"><h2 style="margin-top:0">Print PIN slips</h2>
+    ${people.length ? `<p>New PINs for the <b>${people.length}</b> staff who have none yet. Each slip shows the name and PIN once: print it, cut it, and hand each slip over in person.</p>
+    <div class="list" style="max-height:220px;overflow:auto">${people.map((p) => `<label class="check"><input type="checkbox" value="${p.id}" checked> ${esc(p.full_name)}</label>`).join('')}</div>`
+    : '<p>Everyone already has a PIN. To give someone a new one, open their page and use Reset PIN.</p>'}
+    <p class="error" id="ps-m" role="alert"></p>
+    <div class="row end" style="margin-top:12px"><button type="button" id="ps-c">Close</button>${people.length ? '<button class="primary" type="submit">Make PINs and print</button>' : ''}</div></form>`;
+  sheet.hidden = false;
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+  $('#ps-c', sheet).onclick = close;
+  $('form', sheet).onsubmit = async (e) => {
+    e.preventDefault(); e.submitter.disabled = true;
+    const ids = [...sheet.querySelectorAll('input[type=checkbox]:checked')].map((x) => x.value);
+    const slips = [];
+    try {
+      for (const id of ids) { const v = newPin(); await q(sb.rpc('set_pin', { pid: id, pin: v })); slips.push([people.find((p) => p.id === id).full_name, v]); e.submitter.textContent = `PIN ${slips.length} of ${ids.length}…`; }
+    } catch (err) { $('#ps-m', sheet).textContent = `${slips.length} PINs made, then: ${plainError(err)}`; }
+    if (!slips.length) { e.submitter.disabled = false; return; }
+    close();
+    const addr = location.origin + location.pathname;
+    view.className = 'narrowpage';
+    view.innerHTML = `<div class="row noprint"><p class="muted" style="margin:0">These PINs are shown only now. Print them before leaving this page.</p><span class="spacer"></span><button id="ps-back">Done</button><button class="primary" id="ps-print">Print</button></div>
+      <div class="slips">${slips.map(([n, v]) => `<div class="slip"><b>${esc(n)}</b><span>${esc(place)}</span><span class="pinv">${v}</span>
+        <span class="muted">Sign in at ${esc(addr.replace(/^https?:\/\//, ''))}: choose Staff, type your name and this PIN. Keep it to yourself.</span></div>`).join('')}</div>`;
+    $('#ps-print').onclick = () => window.print();
+    $('#ps-back').onclick = () => { view.innerHTML = ''; render(); };
   };
 }
 
