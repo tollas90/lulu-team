@@ -20,18 +20,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: supabase/setup-cli@v1
-        with: { version: latest }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
       - name: Which migrations are new
         env: { DB: "${{ secrets.SUPABASE_DB_URL }}" }
-        run: supabase migration list --db-url "$DB" --workdir belgrade
+        run: npx -y supabase@2 migration list --db-url "$DB" --workdir belgrade
       - name: Apply new migrations (each in its own transaction)
         env: { DB: "${{ secrets.SUPABASE_DB_URL }}" }
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            supabase db push --db-url "$DB" --workdir belgrade --dry-run
+            npx -y supabase@2 db push --db-url "$DB" --workdir belgrade --dry-run
           else
-            supabase db push --db-url "$DB" --workdir belgrade --yes
+            npx -y supabase@2 db push --db-url "$DB" --workdir belgrade --yes
           fi
   pages:
     needs: database

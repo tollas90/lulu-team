@@ -50,12 +50,12 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - uses: supabase/setup-cli@v1
-        with: { version: latest }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
       - name: Apply all migrations with the CLI to a throwaway database
         env:
           DB: postgresql://postgres@localhost:5432/postgres
         run: |
           psql "$DB" -v ON_ERROR_STOP=1 -q -f belgrade/supabase/local/supabase_stub.sql
-          supabase db push --db-url "$DB" --workdir belgrade --yes
-          supabase migration list --db-url "$DB" --workdir belgrade
+          npx -y supabase@2 db push --db-url "$DB" --workdir belgrade --yes
+          npx -y supabase@2 migration list --db-url "$DB" --workdir belgrade
