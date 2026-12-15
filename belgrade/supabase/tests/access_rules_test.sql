@@ -1082,6 +1082,15 @@ select pg_temp.check(not pg_temp.refused($$insert into public.shifts (restaurant
   select id, '10000000-0000-0000-0000-00000000000e', '40000000-0000-0000-0000-000000000001', '2027-10-11', 'work', '2027-10-11 10:00', '2027-10-11 18:00', 0 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'rota Limited can plan their own department');
 select pg_temp.check(pg_temp.refused($$insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
   select id, '10000000-0000-0000-0000-00000000000e', '40000000-0000-0000-0000-000000000002', '2027-10-12', 'work', '2027-10-12 10:00', '2027-10-12 18:00', 0 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'rota Limited cannot plan another department');
+select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000e', '730519')$$), 'rota Limited does not give PIN powers');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check((select count(*) from public.restaurant_budgets where month = '2027-10-01') = 1, 'group HR still sees and sets budgets');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.grant_extra_access('10000000-0000-0000-0000-00000000000f', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'pay', 1::smallint)$$, 'does not work at'), 'extra access only for people of that restaurant');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select public.grant_extra_access('10000000-0000-0000-0000-00000000000b', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'payroll', 1::smallint);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.remove_extra_access((select id from public.access_extras where person_id = '10000000-0000-0000-0000-00000000000b' and area = 'payroll'))$$, 'more senior'), 'a GM cannot undo what the owner gave');
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 delete from public.access_extras;

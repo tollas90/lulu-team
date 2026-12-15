@@ -8,7 +8,8 @@
 -- The standard presets copy the rules that applied before presets existed, so nobody's access changes on day one.
 -- Limited (1) means: rota view = published weeks; rota = own department; hours, End of day = view; sales = report
 -- totals; labour = hours (no money); pay = see rates; HR records = basic details; payroll = view; control centre =
--- restaurant report; group = summary rows; access = give levels below your own.
+-- restaurant report; group = summary rows; access = give levels up to your own at your restaurant.
+-- Sales also covers the takings in End of day: without it (or payroll) End of day shows no money.
 
 create table if not exists public.access_presets (
   role       text not null check (role in ('staff', 'supervisor', 'manager', 'gm', 'area_manager', 'group_hr', 'ceo', 'owner')),
@@ -85,7 +86,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
       where p.user_id = auth.uid()
         and (p.end_date is null or p.end_date >= (now() at time zone 'Europe/Belgrade')::date)
         and (ra.restaurant_id is null or ra.restaurant_id = rid)
-        and (ra.role = 'staff' or app.strong_session())),
+        -- PIN sign-ins (no second step) only ever get the Team basics, whatever the Team preset says
+        and ((ra.role = 'staff' and p_area in ('own', 'rota_view')) or app.strong_session())),
     (select max(x.level)
        from public.access_extras x
        join public.people p on p.id = x.person_id
@@ -170,6 +172,11 @@ begin
     raise exception 'The end date is in the past.' using errcode = '22023'; end if;
   if not exists (select 1 from public.people where id = p_person and (end_date is null or end_date >= current_date)) then
     raise exception 'This person no longer works here.' using errcode = '22023'; end if;
+  if not app.works_at(p_person, p_rid) then
+    raise exception 'This person does not work at this restaurant.' using errcode = '22023'; end if;
+  if exists (select 1 from public.access_extras x where x.person_id = p_person and x.restaurant_id = p_rid and x.area = p_area
+             and app.person_rank(x.granted_by) > app.my_rank(p_rid)) and not app.is_owner() then
+    raise exception 'Someone more senior gave this access; ask them to change it.' using errcode = '42501'; end if;
   insert into public.access_extras (person_id, restaurant_id, area, level, until, note, granted_by)
   values (p_person, p_rid, p_area, p_level, p_until, nullif(trim(p_note), ''), app.me())
   on conflict (person_id, restaurant_id, area)
@@ -186,6 +193,8 @@ begin
   if not found then return; end if;
   if x.person_id = app.me() then raise exception 'You can''t change your own access.' using errcode = '42501'; end if;
   if not (app.can(x.restaurant_id, 'access', 1) or app.is_ceo()) then raise exception 'Only HR, the CEO or an Owner can remove extra access.' using errcode = '42501'; end if;
+  if app.person_rank(x.granted_by) > app.my_rank(x.restaurant_id) and not app.is_owner() then
+    raise exception 'Someone more senior gave this access; ask them to change it.' using errcode = '42501'; end if;
   delete from public.access_extras where id = p_id;
 end $$;
 

@@ -3145,7 +3145,7 @@ async function showHrAccess(params) {
   const dot = (v) => `<i class="lvdot l${v}" aria-hidden="true"></i>`;
   view.innerHTML = `${hrHead('Access', '/hr/access', pick)}${hrFilters('/hr/access', pick, {}, { periods: false })}
     <h2>Access presets</h2>
-    <p class="muted" style="margin-top:-8px">${own ? 'Tap a cell to change it. A change applies to everyone on that level, in every restaurant.' : 'Only an Owner changes the presets. For one person, add extra access below.'}</p>
+    <p class="muted" style="margin-top:-8px">${own ? 'Tap a cell to change it. A change applies to everyone on that level, in every restaurant. Sales also covers the takings in End of day.' : 'Only an Owner changes the presets. For one person, add extra access below.'}</p>
     <div class="grid-wrap"><table class="board accm"><thead><tr><th>Area</th>${ACC_LEVELS.map(([, t]) => `<th class="c">${t}</th>`).join('')}</tr></thead>
     <tbody>${ACC_AREAS.map(([a, t, d]) => `<tr><td>${t}${d ? `<small class="muted" style="display:block">${d}</small>` : ''}</td>${ACC_LEVELS.map(([r, rt]) => {
       const v = lv[r + ':' + a] ?? 0, fixed = !own || a === 'own' || r === 'owner';

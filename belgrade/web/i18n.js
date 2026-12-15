@@ -1246,7 +1246,7 @@ const SR = {
   'No access': 'Bez pristupa',
   'Limited': 'Ograničeno',
   'Full': 'Pun',
-  'Tap a cell to change it. A change applies to everyone on that level, in every restaurant.': 'Dodirnite polje da ga promenite. Promena važi za sve na tom nivou, u svim restoranima.',
+  'Tap a cell to change it. A change applies to everyone on that level, in every restaurant. Sales also covers the takings in End of day.': 'Dodirnite polje da ga promenite. Promena važi za sve na tom nivou, u svim restoranima. Promet obuhvata i pazar iz zatvaranja dana.',
   'Only an Owner changes the presets. For one person, add extra access below.': 'Nivoe pristupa menja samo vlasnik. Za jednu osobu dodajte dodatni pristup ispod.',
   'Back to the standard presets': 'Vrati standardne nivoe',
   'No extra access at this restaurant.': 'U ovom restoranu niko nema dodatni pristup.',

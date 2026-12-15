@@ -14,7 +14,7 @@ alter policy own_or_manager_read on public.clock_entries using (((person_id = ap
 
 alter policy manager_insert on public.daily_closes with check ((app.can(restaurant_id, 'end_of_day', 2) AND (closed_by = app.me())));
 
-alter policy manager_read on public.daily_closes using ((app.can(restaurant_id, 'end_of_day', 1) OR app.can(restaurant_id, 'end_of_day', 1)));
+alter policy manager_read on public.daily_closes using (((app.can(restaurant_id, 'end_of_day', 1) and (app.can(restaurant_id, 'sales', 1) or app.can(restaurant_id, 'payroll', 2))) OR (app.can(restaurant_id, 'end_of_day', 1) and (app.can(restaurant_id, 'sales', 1) or app.can(restaurant_id, 'payroll', 2)))));
 
 alter policy manager_update on public.daily_closes using (app.can(restaurant_id, 'end_of_day', 2)) with check (app.can(restaurant_id, 'end_of_day', 2));
 
@@ -38,7 +38,7 @@ alter policy hr_write_balances on public.leave_balances using ((EXISTS ( SELECT 
 
 alter policy read_balances on public.leave_balances using (((person_id = app.me()) OR (EXISTS ( SELECT 1
    FROM people p
-  WHERE ((p.id = leave_balances.person_id) AND (app.can(p.restaurant_id, 'rota_edit', 1) OR app.can(p.restaurant_id, 'hr_records', 1)))))));
+  WHERE ((p.id = leave_balances.person_id) AND (app.can(p.restaurant_id, 'rota_edit', 2) OR app.can(p.restaurant_id, 'hr_records', 1)))))));
 
 alter policy hr_decide on public.pay_changes using ((app.can(restaurant_id, 'payroll', 2) AND (requested_by <> app.me()) AND (person_id <> app.me()) AND (status = 'pending'::text))) with check ((app.can(restaurant_id, 'payroll', 2) AND app.works_at(person_id, restaurant_id) AND (requested_by <> app.me()) AND (person_id <> app.me()) AND (decided_by = app.me())));
 
@@ -46,7 +46,9 @@ alter policy manager_request on public.pay_changes with check (((app.can(restaur
 
 alter policy own_or_hr_read on public.pay_changes using (((requested_by = app.me()) OR app.can(restaurant_id, 'payroll', 1)));
 
-drop policy hr_all on public.pay_rates;
+drop policy if exists hr_all on public.pay_rates;
+drop policy if exists pay_read on public.pay_rates;
+drop policy if exists pay_write on public.pay_rates;
 
 create policy pay_read on public.pay_rates for select to authenticated using (app.can(restaurant_id, 'pay', 1));
 
@@ -58,7 +60,7 @@ alter policy manager_update on public.people using ((app.can(restaurant_id, 'hr_
 
 alter policy manager_write on public.people with check ((app.can(restaurant_id, 'hr_records', 1) OR app.can(restaurant_id, 'hr_records', 1)));
 
-alter policy own_or_manager_read on public.people using (((user_id = auth.uid()) OR (app.can(restaurant_id, 'rota_edit', 1) or app.can(restaurant_id, 'hours', 1)) OR app.can(restaurant_id, 'hr_records', 1)));
+alter policy own_or_manager_read on public.people using (((user_id = auth.uid()) OR (app.can(restaurant_id, 'rota_edit', 2) or app.can(restaurant_id, 'hours', 1)) OR app.can(restaurant_id, 'hr_records', 1)));
 
 alter policy read_checks on public.person_checks using (((person_id = app.me()) OR (EXISTS ( SELECT 1
    FROM people p
@@ -76,15 +78,15 @@ alter policy manager_note on public.requests using ((app.can(restaurant_id, 'rot
 
 alter policy manager_record on public.requests with check ((app.can(restaurant_id, 'rota_edit', 2) AND (person_id <> app.me()) AND app.works_at(person_id, restaurant_id) AND (kind = ANY (ARRAY['sick'::text, 'paid_leave'::text, 'unpaid_leave'::text, 'maternity'::text])) AND (swap_agreed_at IS NULL) AND ((decided_by IS NULL) OR (decided_by = app.me())) AND (status = ANY (ARRAY['pending'::text, 'approved'::text]))));
 
-alter policy own_or_manager_read on public.requests using (((person_id = app.me()) OR (swap_person_id = app.me()) OR app.can(restaurant_id, 'rota_edit', 1) OR app.can(restaurant_id, 'hr_records', 1)));
+alter policy own_or_manager_read on public.requests using (((person_id = app.me()) OR (swap_person_id = app.me()) OR app.can(restaurant_id, 'rota_edit', 2) OR app.can(restaurant_id, 'hr_records', 1)));
 
-alter policy leaders_write on public.restaurant_budgets using (app.can(restaurant_id, 'sales', 2)) with check (app.can(restaurant_id, 'sales', 2));
+alter policy leaders_write on public.restaurant_budgets using ((app.can(restaurant_id, 'sales', 2) or app.can(restaurant_id, 'payroll', 2))) with check ((app.can(restaurant_id, 'sales', 2) or app.can(restaurant_id, 'payroll', 2)));
 
-alter policy managers_read on public.restaurant_budgets using (app.can(restaurant_id, 'sales', 1));
+alter policy managers_read on public.restaurant_budgets using ((app.can(restaurant_id, 'sales', 1) or app.can(restaurant_id, 'payroll', 2)));
 
 alter policy own_or_hr_read on public.role_assignments using (((person_id = app.me()) OR (app.can(restaurant_id, 'access', 1) or app.can(restaurant_id, 'hr_records', 2)) OR app.is_owner()));
 
-alter policy manager_write on public.rota_notes using (app.can(restaurant_id, 'rota_edit', 1)) with check (app.can(restaurant_id, 'rota_edit', 1));
+alter policy manager_write on public.rota_notes using (app.can(restaurant_id, 'rota_edit', 2)) with check (app.can(restaurant_id, 'rota_edit', 2));
 
 alter policy members_read on public.rota_notes using ((app.can(restaurant_id, 'rota_view', 2) OR (app.is_member(restaurant_id) AND (EXISTS ( SELECT 1
    FROM rota_weeks w
@@ -114,7 +116,7 @@ declare o numeric; p record; c_prev numeric; base numeric; used_h1 numeric; full
 begin
   select * into p from public.people where id = pid;
   if p is null then return 0; end if;
-  if auth.uid() is not null and pid is distinct from app.me() and not (app.can(p.restaurant_id, 'rota_edit', 1) or app.can(p.restaurant_id, 'hr_records', 1)) then
+  if auth.uid() is not null and pid is distinct from app.me() and not (app.can(p.restaurant_id, 'rota_edit', 2) or app.can(p.restaurant_id, 'hr_records', 1)) then
     return 0;
   end if;
   select carry_days into o from public.leave_balances where person_id = pid and year = yr;
@@ -376,7 +378,7 @@ AS $function$
 begin
   if d_to < d_from or d_to - d_from > 120 then raise exception 'Choose up to 120 days' using errcode = '22023'; end if;
   return query
-  with r as (select id, name from public.restaurants where active and app.can(id, 'control_centre', 1)),
+  with r as (select id, name from public.restaurants where active and (app.can(id, 'control_centre', 1) and app.can(id, 'sales', 1))),
   ppl as (select p.id, p.restaurant_id, p.user_id from public.people p
           where p.restaurant_id in (select id from r) and (p.end_date is null or p.end_date >= d_to)
             and (p.start_date is null or p.start_date <= d_to))
@@ -429,7 +431,7 @@ CREATE OR REPLACE FUNCTION public.hr_alerts()
 AS $function$
   with t as (select (now() at time zone 'Europe/Belgrade')::date as d),
   p as (select p.* from public.people p, t
-        where (app.can(p.restaurant_id, 'rota_edit', 1) or app.can(p.restaurant_id, 'hr_records', 1)) and (p.end_date is null or p.end_date >= t.d - 30))
+        where (app.can(p.restaurant_id, 'rota_edit', 2) or app.can(p.restaurant_id, 'hr_records', 1)) and (p.end_date is null or p.end_date >= t.d - 30))
   select p.id, p.full_name, p.restaurant_id, x.what, x.due, (x.due - t.d)::int
   from p cross join t
   cross join lateral (values
@@ -681,7 +683,7 @@ CREATE OR REPLACE FUNCTION public.pin_status(rid uuid)
 AS $function$
   select p.id, sp.person_id is not null, coalesce(sp.locked_until > now(), false), sp.set_at
   from public.people p left join public.staff_pins sp on sp.person_id = p.id
-  where p.restaurant_id = rid and (app.can(rid, 'rota_edit', 1) or app.can(rid, 'hr_records', 1))
+  where p.restaurant_id = rid and (app.can(rid, 'rota_edit', 2) or app.can(rid, 'hr_records', 1))
 $function$;
 
 CREATE OR REPLACE FUNCTION public.report(d_from date, d_to date)
@@ -697,7 +699,7 @@ begin
   return query
   with r as (
     select id, name, app.can(id, 'labour', 2) as pay
-    from public.restaurants where active and (app.can(id, 'sales', 1) or app.can(id, 'control_centre', 1))
+    from public.restaurants where active and app.can(id, 'sales', 1)
   ),
   cut as (select case when d_to - d_from > 62 then least(d_to + 1, greatest(d_from, (now() at time zone 'Europe/Belgrade')::date - 35))
                       else d_from end as d),
@@ -754,7 +756,7 @@ declare q record; p record; days int := 0; n int; yr int; back date; py jsonb :=
 begin
   select * into q from public.requests where id = req;
   if q is null then return null; end if;
-  if not (q.person_id = app.me() or app.can(q.restaurant_id, 'rota_edit', 1) or app.can(q.restaurant_id, 'hr_records', 1)) then return null; end if;
+  if not (q.person_id = app.me() or app.can(q.restaurant_id, 'rota_edit', 2) or app.can(q.restaurant_id, 'hr_records', 1)) then return null; end if;
   select * into p from public.people where id = q.person_id;
   for yr in select generate_series(extract(year from q.start_date)::int, extract(year from q.end_date)::int) loop
     n := case when q.kind = 'annual_leave' then app.annual_leave_days(q.person_id, q.start_date, q.end_date, yr)
@@ -776,7 +778,7 @@ CREATE OR REPLACE FUNCTION public.rota_plan(rid uuid, week date)
  SET search_path TO 'public', 'pg_temp'
  SET jit TO 'off'
 AS $function$
-  with ok as (select app.can(rid, 'rota_edit', 1) as m, app.can(rid, 'labour', 2) as pay, app.rules(rid) as j,
+  with ok as (select app.can(rid, 'rota_edit', 1) as m, app.can(rid, 'pay', 2) as pay, app.rules(rid) as j,
                      (select timezone from public.restaurants where id = rid) as tz,
                      (select country from public.restaurants where id = rid) as country),
   g as (select employer_contrib_pct as contrib, labour_target_pct as target from public.group_settings limit 1),
@@ -942,7 +944,7 @@ declare rid uuid; uid uuid;
 begin
   select restaurant_id, user_id into rid, uid from public.people where id = pid;
   if rid is null then raise exception 'No such person'; end if;
-  if not (app.can(rid, 'rota_edit', 1) or app.can(rid, 'hr_records', 1)) then raise exception 'Only a manager can set a PIN'; end if;
+  if not (app.can(rid, 'rota_edit', 2) or app.can(rid, 'hr_records', 1)) then raise exception 'Only a manager can set a PIN'; end if;
   if exists (select 1 from public.role_assignments where person_id = pid and role <> 'staff') then
     raise exception 'Managers sign in with email, password and a second step, not a PIN';
   end if;
@@ -978,5 +980,5 @@ begin
     and app.can(app.try_uuid((storage.foldername(name))[1]), 'end_of_day', 2) and (storage.filename(name) ~ '^\d{4}-\d\d-\d\d')
     and (not app.week_locked(app.try_uuid((storage.foldername(name))[1]), (left(storage.filename(name), 10))::date)))$p$;
   execute $p$alter policy z_reports_read on storage.objects using ((bucket_id = 'z-reports') and (app.try_uuid((storage.foldername(name))[1]) is not null)
-    and app.can(app.try_uuid((storage.foldername(name))[1]), 'end_of_day', 1))$p$;
+    and app.can(app.try_uuid((storage.foldername(name))[1]), 'end_of_day', 1) and app.can(app.try_uuid((storage.foldername(name))[1]), 'sales', 1))$p$;
 end $$;
