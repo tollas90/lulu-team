@@ -348,3 +348,5 @@ details.asks .list { margin-top: 10px; }
 .item.todo { flex-wrap: nowrap; }
 .item.todo .t { min-width: 0; }
 @media (max-width: 640px) { .goto { display: none; } .item.todo .pill { display: none; } }
+details.warnings ul { margin: 10px 0 0; padding-left: 18px; }
+details.warnings summary .muted { font-weight: 300; margin-left: 6px; }

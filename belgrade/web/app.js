@@ -689,8 +689,8 @@ async function showRota(params) {
     <div class="row" style="margin:16px 0">
       <span class="pill ${status}">${{ none: 'Not started', draft: 'Draft: staff cannot see it', published: 'Published', locked: 'Locked' }[status]}</span>
       <span class="spacer"></span>${actions}</div>
-    ${warnings.length ? `<div class="notice"><strong>Labour rule warnings</strong><ul>${warnings.map((w) =>
-      `<li>${w.full_name ? esc(w.full_name) + ': ' : ''}${w.work_date && w.full_name ? dayLabel(w.work_date) + ', ' : ''}${esc(w.warning)}</li>`).join('')}</ul></div>` : ''}
+    ${warnings.length ? `<details class="asks warnings"><summary><b>${warnings.length} labour rule ${warnings.length === 1 ? 'warning' : 'warnings'}</b> <span class="muted">${esc([...new Set(warnings.map((w) => w.full_name).filter(Boolean))].slice(0, 3).join(', '))}</span></summary><ul>${warnings.map((w) =>
+      `<li>${w.full_name ? esc(w.full_name) + ': ' : ''}${w.work_date && w.full_name ? dayLabel(w.work_date) + ', ' : ''}${esc(w.warning)}</li>`).join('')}</ul></details>` : ''}
     ${pendingAsks.length ? `<details class="asks" open><summary><b>${pendingAsks.length} ${pendingAsks.length === 1 ? 'request' : 'requests'} waiting this week</b></summary>
       <div class="list">${pendingAsks.map((a) => requestCard(a, nameOfP(a.person_id))).join('')}</div></details>` : ''}
     ${status === 'none' ? '<p class="muted">Start the week to plan shifts. Staff see it only after you publish.</p>' : ''}
