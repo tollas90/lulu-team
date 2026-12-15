@@ -4,3 +4,5 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(self)
   X-Robots-Tag: noindex
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://bottegagalerija.rs; connect-src 'self' https://ojdgaybgykunyxogmqoj.supabase.co wss://ojdgaybgykunyxogmqoj.supabase.co; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'

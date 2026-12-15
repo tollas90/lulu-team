@@ -265,7 +265,7 @@ a.item:hover { border-color: var(--black); }
   .tabs a.on { color: #fff; }
   .tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   body.has-tabs footer.foot { padding-bottom: 90px; }
-  body.has-tabs .stickybar { bottom: calc(58px + env(safe-area-inset-bottom)); }
+  body.has-tabs .stickybar { bottom: calc(60px + env(safe-area-inset-bottom)); }
 }
 
 /* End of day */
@@ -378,3 +378,37 @@ details.more.note textarea { margin-top: 6px; }
 
 /* long notes and links wrap on phones */
 .daynote, .kvs, .kv, .todaycard .muted, .req .muted { overflow-wrap: anywhere; }
+
+/* ---- 360 review fixes ---- */
+/* Inputs readable against white (3:1), and a clear focus ring everywhere. */
+input, select, textarea { border-color: #8a8a8a; }
+:focus-visible { outline: 2px solid var(--black); outline-offset: 2px; }
+button.primary:focus-visible, .drawer :focus-visible, .tabs :focus-visible { outline-color: #fff; outline-offset: -4px; }
+.daypick:focus-within { outline: 2px solid var(--black); outline-offset: 2px; }
+h1:focus { outline: 0; }
+/* Draft looks the same on every screen. */
+.pill.draft, .pill.none { color: var(--warn); border-color: var(--warn); }
+/* Pop-up sheets scroll on short screens and with the keyboard up. */
+.sheet .card { max-height: 100vh; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+/* Fingers, not mouse pointers: 44 px targets. */
+button.link { min-height: 44px; padding: 10px 2px; }
+details.fold > summary { min-height: 44px; align-items: center; }
+details.more > summary, details.asks > summary { padding-block: 12px; }
+/* Paired fields stay in line when one label wraps. */
+.two { align-items: end; }
+/* Week totals fit. */
+.rota th:last-child { width: 96px; }
+.rota td:last-child { white-space: nowrap; }
+.error.fail { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+@media (max-width: 640px) {
+  .seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .seg button { border-right: 0; border-bottom: 1px solid var(--black); }
+  .seg button:nth-child(odd) { border-right: 1px solid var(--black); }
+  .seg button:nth-last-child(-n+2):nth-child(odd), .seg button:last-child { border-bottom: 0; }
+  .kpis:not(.mini) { grid-template-columns: 1fr 1fr; }
+  .kpis:not(.mini) .kpi { padding: 14px; }
+  .kpis:not(.mini) .kpi .v { font-size: 22px; }
+  /* Keep a status dot on the to-do list instead of hiding it. */
+  .item.todo .pill { display: inline-block; font-size: 0; padding: 0; width: 10px; height: 10px; border-radius: 50%; border-width: 0; background: var(--warn); }
+  .item.todo .pill.declined { background: var(--bad); }
+}
