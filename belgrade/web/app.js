@@ -4,6 +4,8 @@
 // Everything a person can see or change is decided by the database's access rules;
 // these pages only show what the database returns.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { startI18n } from './i18n.js';
+startI18n();
 
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
 let lib = null;
@@ -293,7 +295,7 @@ async function showSecurity() {
     <div class="list">
       <div class="card item"><div class="t"><b>Password</b><span class="muted">At least 12 characters with upper and lower case, a number and a symbol.</span></div>
         <button id="chpw">Change</button></div>
-      <div class="card item"><div class="t"><b>2-step code</b><span class="muted">${totp.length ? 'On: ' + totp.map((f) => esc(f.friendly_name || 'authenticator app')).join(', ') : 'Off'}</span></div>
+      <div class="card item"><div class="t"><b>2-step code</b><span class="muted">${totp.length ? 'On: ' + totp.map((f) => esc(f.friendly_name || 'authenticator app')).join(', ') : 'Not set up'}</span></div>
         <span class="pill ${totp.length ? 'approved' : 'pending'}">${totp.length ? 'On' : 'Off'}</span></div>
       ${passkeysOn() ? `<div class="card item"><div class="t"><b>Passkey</b><span class="muted">Sign in with Face ID, Touch ID or Windows Hello instead of password and code.</span></div>
         <button id="addpk">Add a passkey</button></div>` : ''}
@@ -337,7 +339,7 @@ const ICON = {
 const MANAGER_MAIN = [
   ['/', 'Today', 'Today', 'check', 'What needs doing, and your own shift'],
   ['/rota', 'Rota', 'Rota', 'grid', 'Plan the week, notes for the team, days off'],
-  ['/end', 'End of day', 'End of day', 'moon', 'Takings, cash and confirming hours'],
+  ['/end', 'End of day', 'Day close', 'moon', 'Takings, cash and confirming hours'],
   ['/cc', 'Control centre', 'Control', 'chart', 'Revenue, labour and alerts'],
   ['/people', 'People', 'People', 'people', 'Staff records, access, pay and restaurant settings'],
 ];
@@ -2057,7 +2059,7 @@ async function showPerson(params) {
         <div id="ir-b" hidden><label for="ir">Number and date of the written decision (rešenje)</label><input id="ir" maxlength="80" placeholder="e.g. 14/2026 of 10 Dec 2026"></div>
         <label class="check" id="ic-b" for="ic"><input type="checkbox" id="ic"> <span>The person signed their consent to pay it back from pay</span></label>
         <label for="in">Note</label><input id="in" maxlength="200">
-        <p class="muted" style="font-size:13px">Another HR person or the GM approves it. Paying back is capped at a third of monthly pay. Fines are not allowed: use a disciplinary deduction with the written decision.</p>
+        <p class="muted" style="font-size:13px">Another HR person or the GM approves it. Paying back is capped at a third of monthly pay. Fines are not allowed: use a disciplinary deduction with the written decision (at most 20% of base pay, for up to 3 months).</p>
         <p class="error" id="imsg" role="alert"></p>
         <div class="row end"><button type="submit">Ask for approval</button></div></form></details>` : '<p class="muted">Access and pay are set by the GM or HR.</p>'}
     <details class="card fold"><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
@@ -2242,7 +2244,7 @@ async function showLeave() {
 
   let kind = 'day_off';
   const HELP = { day_off: '', annual_leave: `Ask at least 15 days ahead. You have ${left ?? '–'} days left this year.`,
-    sick: 'Call your manager as well. Bring the doctor\'s note (doznaka) when you are back.', paid_leave: 'Up to 5 working days, for example for your wedding, the birth of your child or a death in the family.',
+    sick: 'Call your manager as well. Bring the doctor\'s note (doznaka) within 3 days.', paid_leave: 'Up to 5 working days, for example for your wedding, the birth of your child or a death in the family.',
     unpaid_leave: 'Unpaid leave needs your manager\'s agreement.',
     swap: 'Your colleague agrees first, then your manager approves and the rota changes by itself.' };
   view.querySelectorAll('#rk button').forEach((b) => { b.onclick = () => {

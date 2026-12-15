@@ -472,3 +472,8 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .slip .pinv { font-size: 28px; letter-spacing: .3em; font-weight: 500; margin: 6px 0; }
 .slip .muted { font-size: 12px; }
 @media print { .slips { grid-template-columns: 1fr 1fr; } }
+/* EN / SR switch in the header */
+.lang { display: flex; border: 1px solid rgba(255,255,255,.5); }
+.lang button { background: transparent; color: #fff; border: 0; padding: 6px 9px; font-size: 11px; letter-spacing: .12em; min-height: 0; cursor: pointer; opacity: .65; }
+.lang button.on { background: #fff; color: #0b0b0b; opacity: 1; }
+@media print { .lang { display: none; } }
