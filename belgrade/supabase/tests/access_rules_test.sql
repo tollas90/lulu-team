@@ -889,4 +889,14 @@ select pg_temp.check((select user_id is null and email is null and full_name lik
 select pg_temp.check(not exists (select 1 from auth.users where id = '00000000-0000-0000-0000-000000000099'), 'anonymising removes the sign-in account');
 select pg_temp.check(not exists (select 1 from public.audit_log where row_id = '10000000-0000-0000-0000-000000000098' and coalesce(old_row, new_row)::text like '%Old Leaver%'), 'the audit trail no longer has the old name');
 
+-- hotfix after bug hunt 4: these two failed live after migration 20
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
+select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2027) is not null, 'staff can see their leave balance');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+update public.people set work_days = '{2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select work_days = '{2,3,4,5,6}' from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'HR can save usual working days');
+reset role;
+
 \echo ALL TESTS PASSED
