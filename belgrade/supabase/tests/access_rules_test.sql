@@ -602,6 +602,7 @@ select pg_temp.check((public.pin_login('BOTTEGA-GAL', 'Staff One', '730518') ->>
 reset role;
 
 -- leavers lose access after their last day
+select set_config('request.jwt.claim.sub', '', false);
 update public.people set end_date = current_date - 1 where id = '10000000-0000-0000-0000-00000000000e';
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);
@@ -688,6 +689,7 @@ select pg_temp.check(public.leave_left('10000000-0000-0000-0000-000000000099', 2
 update public.people set start_date = '2025-01-01', end_date = '2027-03-31' where id = '10000000-0000-0000-0000-000000000099';
 select pg_temp.check(public.leave_left('10000000-0000-0000-0000-000000000099', 2027) = 5, 'a leaver on 31 March gets 3/12 of the year''s leave');
 -- a manager past their last day has no manager access
+select set_config('request.jwt.claim.sub', '', false);
 update public.people set end_date = current_date - 1 where id = '10000000-0000-0000-0000-00000000000b';
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
@@ -1122,6 +1124,21 @@ select pg_temp.check(pg_temp.refused($$insert into public.rota_groups (restauran
   or not exists (select 1 from public.rota_groups where name = 'Mine'), 'staff cannot add groups');
 select pg_temp.check(pg_temp.refused($$update public.positions set rank = 2 where name = 'Waiter'$$)
   or not exists (select 1 from public.positions where name = 'Waiter' and rank = 2), 'staff cannot change the position order');
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+
+-- ecosystem review fixes
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at)
+  select id, '10000000-0000-0000-0000-00000000000e'::uuid, date '2027-04-09', timestamp '2027-04-09 07:00', timestamp '2027-04-09 11:00' from public.restaurants where code = 'BOTTEGA-GAL'
+  union all
+  select id, '10000000-0000-0000-0000-00000000000e'::uuid, date '2027-04-09', timestamp '2027-04-09 17:00', timestamp '2027-04-09 23:00' from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(not exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-05')
+                     where person_id = '10000000-0000-0000-0000-00000000000e' and work_date = '2027-04-09' and warning like 'only %rest%'), 'a split shift (breakfast and dinner) is not a daily rest breach');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(pg_temp.refused($$update public.people set end_date = current_date where id = '10000000-0000-0000-0000-00000000000e'$$)
+  or exists (select 1 from public.people where id = '10000000-0000-0000-0000-00000000000e' and end_date is null), 'a manager cannot set someone''s last day');
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 

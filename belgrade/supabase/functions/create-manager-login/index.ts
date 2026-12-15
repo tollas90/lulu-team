@@ -7,7 +7,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { withSupabase } from 'jsr:@supabase/server@^1';
 
 const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
-const ORDER = ['staff', 'manager', 'gm', 'area_manager', 'group_hr', 'owner'];
+const ORDER = ['staff', 'manager', 'gm', 'area_manager', 'group_hr', 'ceo', 'owner'];
 
 function cors(req: Request) {
   const origin = req.headers.get('origin') ?? '';

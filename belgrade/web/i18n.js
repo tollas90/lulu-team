@@ -6,6 +6,8 @@
 export const lang = () => localStorage.getItem('lang') || 'sr';
 
 const SR = {
+  'Now in {x}': 'Sada si u: {x}',
+  "That page isn't part of your access. You're signed in as {x}.": 'Ta stranica nije deo tvog pristupa. Prijavljen/a si kao {x}.',
   'Departments and groups': 'Odeljenja i grupe',
   'The rota lists departments in this order. Inside a department, people without a group come first, then each group. Inside each, the highest position comes first.': 'Raspored prikazuje odeljenja ovim redom. U odeljenju prvo idu ljudi bez grupe, pa svaka grupa. U svakoj grupi najviša pozicija ide prva.',
   'Rename': 'Preimenuj',
@@ -84,7 +86,7 @@ const SR = {
   'The two passwords are not the same.': 'Lozinke se ne poklapaju.',
   'At least {n} characters with upper and lower case, a number and a symbol.': 'Najmanje {n} znakova, velika i mala slova, broj i simbol.',
   'Enter your code': 'Unesi kod',
-  'Open your authenticator app and type the {n}-digit code for Bottega team.': 'Otvori aplikaciju za autentifikaciju i upiši šestocifreni kod za Bottega team.',
+  'Open your authenticator app and type the {n}-digit code for Lafayette Team (set up before December 2026: Bottega team).': 'Otvori aplikaciju za autentifikaciju i upiši šestocifreni kod za Lafayette Team (ako je podešeno pre decembra 2026: Bottega team).',
   'Code': 'Kod',
   'Code from the app': 'Kod iz aplikacije',
   'Continue': 'Nastavi',
@@ -706,6 +708,8 @@ const SR = {
   'rota, end of day, requests here': 'raspored, zatvaranje dana, molbe ovde',
   'plus pay, access and settings here': 'plus zarade, pristup i podešavanja ovde',
   'manager in every restaurant': 'menadžer u svim restoranima',
+  'manager of the restaurants they are given': 'menadžer restorana koji su mu dodeljeni',
+  'group reporting and HR in every restaurant': 'izveštaji grupe i HR u svim restoranima',
   'HR in every restaurant': 'HR u svim restoranima',
   'Area manager': 'Regionalni menadžer',
   'GM': 'GM',

@@ -8,6 +8,15 @@
 
 begin;
 
+-- 0. safety: never run once the restaurant has real End of day records (closed by someone who is not a test person)
+do $$ begin
+  if exists (select 1 from public.daily_closes c join public.restaurants r on r.id = c.restaurant_id
+             left join public.people p on p.id = c.closed_by
+             where r.code = 'MIYA-GAL' and (p.email is null or p.email not like '%@test.miya.invalid')) then
+    raise exception 'This restaurant has real End of day records, so test data is not loaded here. Use the staging project.';
+  end if;
+end $$;
+
 -- 1. remove an earlier run ------------------------------------------------------------------------
 delete from public.clock_entries where person_id in (select id from public.people where email like '%@test.miya.invalid');
 delete from public.hours         where person_id in (select id from public.people where email like '%@test.miya.invalid');
@@ -19,8 +28,7 @@ delete from public.restaurant_budgets where restaurant_id = (select id from publ
 delete from public.forecast_overrides where restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL');
 delete from public.rota_notes    where created_by in (select id from public.people where email like '%@test.miya.invalid');
 delete from public.daily_summary where restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL');
-delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.miya.invalid')
-                                    or restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL');
+delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.miya.invalid');
 update public.rota_weeks set published_by = null, locked_by = null, reopened_by = null where published_by in (select id from public.people where email like '%@test.miya.invalid');
 delete from public.rota_weeks where restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL');
 delete from public.pay_rates   where person_id in (select id from public.people where email like '%@test.miya.invalid');

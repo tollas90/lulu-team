@@ -23,8 +23,7 @@ delete from public.clock_entries where person_id in (select id from public.peopl
 delete from public.rota_notes    where created_by in (select id from public.people where email like '%@test.miya.invalid');
 delete from public.daily_summary where restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL');
 delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.miya.invalid');
-delete from public.restaurant_budgets where restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL');
-delete from public.forecast_overrides where restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL');
+-- budgets and forecasts are kept: set the real ones on the Forecast screen
 update public.rota_weeks set published_by = null where published_by in (select id from public.people where email like '%@test.miya.invalid');
 delete from public.rota_weeks where restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL')
   and not exists (select 1 from public.shifts s join public.people p on p.id = s.person_id
