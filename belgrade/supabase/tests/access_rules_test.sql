@@ -1331,4 +1331,24 @@ select pg_temp.check(exists (select 1 from public.hours h join public.clock_entr
 -- notifications open the page they are about
 select pg_temp.check(position('#/team?w=' in pg_get_functiondef('app.notify_rota'::regproc)) > 0, 'rota published opens that week''s team rota');
 
+-- report speed: each hours row keeps its paid, night and holiday hours, kept right when holidays change
+select pg_temp.check(not exists (select 1 from public.hours where calc_hours is null), 'every hours row has its stored figures');
+select pg_temp.check(not exists (select 1 from public.hours h, app.hours_figures(h.start_at, h.end_at, h.break_min, h.no_show, h.restaurant_id) f
+                                 where (f.hours, f.night, f.holiday) is distinct from (h.calc_hours, h.calc_night, h.calc_holiday)),
+                     'stored figures match a fresh count');
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min)
+select '20000000-0000-0000-0000-0000000000d1', id, '10000000-0000-0000-0000-00000000000e', '2026-11-12', '2026-11-12 20:00', '2026-11-13 02:00', 30
+from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select (calc_hours, calc_night, calc_holiday) = (5.5, 4.0, 0.0) from public.hours where id = '20000000-0000-0000-0000-0000000000d1'),
+                     'a 20:00-02:00 shift with a 30 minute break is 5.5 paid hours, 4 at night');
+insert into public.public_holidays (country, day, name) values ('RS', '2026-11-12', 'Test holiday');
+select pg_temp.check((select calc_holiday = 4.0 from public.hours where id = '20000000-0000-0000-0000-0000000000d1'), 'adding a public holiday updates the stored holiday hours');
+delete from public.public_holidays where country = 'RS' and day = '2026-11-12' and name = 'Test holiday';
+select pg_temp.check((select calc_holiday = 0.0 from public.hours where id = '20000000-0000-0000-0000-0000000000d1'), 'removing it puts them back');
+update public.hours set end_at = '2026-11-13 01:00' where id = '20000000-0000-0000-0000-0000000000d1';
+select pg_temp.check((select (calc_hours, calc_night) = (4.5, 3.0) from public.hours where id = '20000000-0000-0000-0000-0000000000d1'), 'changing the times updates the figures');
+select pg_temp.check((select (hours, night_hours) = (4.5, 3.0) from public.hours_detail where id = '20000000-0000-0000-0000-0000000000d1'), 'hours_detail reads the stored figures');
+delete from public.hours where id = '20000000-0000-0000-0000-0000000000d1';
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'report' and pronargs = 3), 'report can be asked for one restaurant');
+
 \echo ALL TESTS PASSED

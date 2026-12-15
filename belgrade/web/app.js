@@ -4569,7 +4569,7 @@ async function showReport() {
   if (!r) { return noAccess(); }
   const day = businessDay(), yday = addDays(day, -1), from = addDays(day, -7);
   const [rep, open, shifts, pending] = await Promise.all([
-    q(sb.rpc('report', { d_from: from, d_to: yday })).then((x) => x.filter((y) => y.restaurant_id === r.id)),
+    q(sb.rpc('report', { d_from: from, d_to: yday, only_rid: r.id })).then((x) => x.filter((y) => y.restaurant_id === r.id)),
     q(sb.from('hours').select('id', { count: 'exact', head: false }).eq('restaurant_id', r.id).eq('work_date', yday).is('confirmed_at', null)).catch(() => []),
     q(sb.from('shifts').select('person_id, start_at').eq('restaurant_id', r.id).eq('work_date', day).eq('kind', 'work').order('start_at')).catch(() => []),
     q(sb.from('requests').select('id').eq('restaurant_id', r.id).eq('status', 'pending')).catch(() => []),

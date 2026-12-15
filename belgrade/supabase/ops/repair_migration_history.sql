@@ -37,5 +37,6 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261216000030', 'costs_payroll_notifications'),
   ('20261216000031', 'push_keys'),
   ('20261216000032', 'back_office_off_rota'),
-  ('20261216000033', 'ux_never_stuck');
+  ('20261216000033', 'ux_never_stuck'),
+  ('20261216000034', 'report_speed');
 commit;
