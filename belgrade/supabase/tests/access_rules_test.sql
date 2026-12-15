@@ -185,8 +185,8 @@ select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check((select count(*) from public.pay_rates) = 0, 'manager sees no pay rates');
-insert into public.pay_changes (id, restaurant_id, person_id, kind, amount, effective_date, requested_by)
-  select '30000000-0000-0000-0000-000000000001', id, '10000000-0000-0000-0000-00000000000d', 'advance', 10000, '2027-03-15', app.me()
+insert into public.pay_changes (id, restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
+  select '30000000-0000-0000-0000-000000000001', id, '10000000-0000-0000-0000-00000000000d', 'advance', 10000, '2027-03-15', app.me(), true
   from public.restaurants where code = 'BOTTEGA-GAL';
 update public.pay_changes set status = 'approved', decided_by = app.me();
 select pg_temp.check((select status from public.pay_changes) = 'pending', 'manager cannot approve a pay change');
@@ -741,5 +741,50 @@ create temp table c0 as select cost from app.labour(array(select id from public.
 update public.people set start_date = '2022-01-01' where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check((select round(l.cost / c0.cost, 3) from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-12', '2027-04-12') l, c0) = 1.020,
                      'five full years add 2% (seniority)');
+
+
+-- ---------------------------------------------------------------- batch 3: people and law (migration 17)
+set role authenticated;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- a manager
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by)
+  select restaurant_id, id, 'fine', 3000, '2027-06-01', app.me() from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'disciplinary deduction'), 'fines are no longer recorded as fines');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by)
+  select restaurant_id, id, 'deduction', 3000, '2027-06-01', app.me() from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'written decision'), 'a deduction needs its written decision');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by)
+  select restaurant_id, id, 'advance', 3000, '2027-06-01', app.me() from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'signed consent'), 'an advance needs signed consent');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
+  select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'a third of pay'), 'a loan paid back over a third of pay a month is refused');
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
+  select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true, 20000 from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select count(*) from public.pay_changes where kind = 'loan') = 1, 'a loan spread over months within a third of pay is saved');
+insert into public.person_checks (person_id, item, done_on, expires_on) values ('10000000-0000-0000-0000-00000000000d', 'health_check', current_date - 170, current_date + 10);
+select pg_temp.check((select set_by from public.person_checks where item = 'health_check') = '10000000-0000-0000-0000-00000000000b', 'a manager records the health certificate');
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+update public.people set date_of_birth = '2010-06-01', contract_type = 'fixed_term', contract_end = current_date + 7 where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select new_row::text from public.audit_log where table_name = 'people' order by id desc limit 1) not like '%full_name%', 'the audit log keeps only changed fields');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select pg_temp.check(exists (select 1 from public.hr_alerts() where what = 'Contract ends' and days = 7), 'a contract ending in 7 days is flagged');
+select pg_temp.check(exists (select 1 from public.hr_alerts() where what = 'Health certificate expires'), 'a health certificate about to expire is flagged');
+select pg_temp.check(exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01') where warning like 'Under 18%'),
+                     'the rota warns about under-18s at night');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
+select pg_temp.check((select (public.my_data() -> 'person' ->> 'full_name')) = 'Staff One', 'staff download their own data');
+select pg_temp.check((select count(*) from public.person_checks) = 1, 'staff see their own checks');
+select pg_temp.check(pg_temp.refused($$select public.anonymise_leavers(3)$$), 'only an owner anonymises');
+-- an agreed swap moves the shift when approved
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at)
+select restaurant_id, id, '2027-05-12', '2027-05-12 10:00', '2027-05-12 18:00' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+update public.requests set status = 'approved' where id = '20000000-0000-0000-0000-000000000017';
+reset role;
+select pg_temp.check((select person_id from public.shifts where work_date = '2027-05-12') = '10000000-0000-0000-0000-00000000000c', 'approving a swap moves the shift');
+select pg_temp.check((select bool_and(public.login_allowed('10.0.0.1')) from generate_series(1, 30)), '30 sign-in tries from one connection are allowed');
+select pg_temp.check(not public.login_allowed('10.0.0.1'), 'the 31st try within 15 minutes is refused');
 
 \echo ALL TESTS PASSED
