@@ -344,7 +344,7 @@ const MANAGER_MAIN = [
   ['/rota', 'Rota', 'Rota', 'grid', 'Plan the week, notes for the team, days off'],
   ['/end', 'End of day', 'Day close', 'moon', 'Takings, cash and confirming hours'],
   ['/cc', 'Control centre', 'Control', 'chart', 'Revenue, labour and alerts'],
-  ['/people', 'People', 'People', 'people', 'Staff records, access, pay and restaurant settings'],
+  ['/people', 'HR', 'HR', 'people', 'People, contracts, leave, pay items, payroll and exports'],
 ];
 const STAFF_MAIN = [
   ['/', 'Today', 'Today', 'cal', 'Your shifts and clock in'],
@@ -354,7 +354,7 @@ const STAFF_MAIN = [
 const isManagerUser = () => managedRestaurants().length > 0;
 const mainPages = () => (isManagerUser() ? MANAGER_MAIN : STAFF_MAIN);
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/letter': '/leave', '/person': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -1849,10 +1849,11 @@ async function showPeople(params) {
     q(sb.from('restaurant_budgets').select('month, sales_budget, labour_target_pct').eq('restaurant_id', rid).gte('month', addDays(today().slice(0, 8) + '01', -62)).order('month')).catch(() => []),
   ]);
   const months = [0, 1, 2, 3].map((k) => { const d = parseYmd(today().slice(0, 8) + '01'); return ymd(new Date(d.getFullYear(), d.getMonth() + k, 1)); });
-  view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
+  view.innerHTML = `<p class="eyebrow">${hrRestaurants().length ? 'HR · ' : ''}${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
     <div class="row"><h1 style="margin:0">People</h1>
       ${mine.length > 1 ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
       <span class="spacer"></span>${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button></div>
+    ${hrTabs('/people', rid)}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
     <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code. Only problems are flagged.</p>
@@ -2616,6 +2617,426 @@ function render() {
   return rendering;
 }
 
+// ------------------------------------------------------------------ HR hub: one place for people, contracts, leave, pay items, payroll and exports
+// GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
+const HR_TABS = [['/people', 'People'], ['/hr/checks', 'Contracts and checks'], ['/hr/leave', 'Leave and absence'], ['/hr/pay', 'Pay items'], ['/hr/payroll', 'Payroll'], ['/hr/export', 'Exports']];
+const hrRestaurants = () => managedRestaurants().filter((r) => isHrOf(r.id));
+function hrTabs(active, rid) {
+  if (!hrRestaurants().length) return '';
+  const r = rid ? `?r=${encodeURIComponent(rid)}` : '';
+  return `<nav class="hrtabs" aria-label="HR">${HR_TABS.map(([h, t]) => `<a href="#${h}${r}"${h === active ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+}
+const fullDate = (s) => (s ? parseYmd(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const monthName = (s) => parseYmd(s).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+const monthStart = (s) => s.slice(0, 8) + '01';
+const monthEnd = (s) => { const d = parseYmd(monthStart(s)); return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
+const addMonths = (s, k) => { const d = parseYmd(monthStart(s)); return ymd(new Date(d.getFullYear(), d.getMonth() + k, 1)); };
+const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '') && !Number.isNaN(parseYmd(v).getTime());
+const n2 = (v) => (v == null ? '–' : (Math.round(Number(v) * 100) / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 }));
+
+// The period every tab understands: p = m (this month), pm (last month), q (this quarter), ytd (this year), c (from f to t).
+const HR_PERIODS = [['m', 'This month'], ['pm', 'Last month'], ['q', 'This quarter'], ['ytd', 'This year'], ['c', 'Pick dates']];
+function hrPeriod(params, def = 'm') {
+  const t0 = today();
+  let p = HR_PERIODS.some(([k]) => k === params.get('p')) ? params.get('p') : def;
+  let from, to;
+  if (p === 'pm') { from = addMonths(t0, -1); to = monthEnd(from); }
+  else if (p === 'q') { const d = parseYmd(t0); from = ymd(new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1)); to = monthEnd(addMonths(from, 2)); }
+  else if (p === 'ytd') { from = t0.slice(0, 4) + '-01-01'; to = t0.slice(0, 4) + '-12-31'; }
+  else if (p === 'c' && isYmd(params.get('f')) && isYmd(params.get('t')) && params.get('f') <= params.get('t')) { from = params.get('f'); to = params.get('t'); }
+  else { if (p === 'c') p = 'm'; from = monthStart(t0); to = monthEnd(t0); }
+  // At most two years in one go, so a typo cannot ask for decades of rows.
+  if (Math.round((parseYmd(to) - parseYmd(from)) / 864e5) > 731) to = addDays(from, 731);
+  return { p, from, to, label: from === to ? fullDate(from) : `${fullDate(from)} – ${fullDate(to)}` };
+}
+// Which restaurants: one, or all you do HR for ('all' only when there is more than one).
+function hrPick(params) {
+  const mine = hrRestaurants();
+  const want = params.get('r');
+  const rsel = mine.some((r) => r.id === want) ? want : (want === 'all' && mine.length > 1) ? 'all'
+    : (mine.find((r) => r.id === me.restaurant_id) || mine[0])?.id;
+  return { mine, rsel, chosen: mine.filter((r) => rsel === 'all' || r.id === rsel), rn: (id) => mine.find((r) => r.id === id)?.name || '' };
+}
+function hrFilters(path, pick, per, { periods = true } = {}) {
+  const { mine, rsel } = pick;
+  return `<div class="hrfilters">
+    ${mine.length > 1 ? `<div><label for="hf-r">Restaurant</label><select id="hf-r"><option value="all"${rsel === 'all' ? ' selected' : ''}>All restaurants</option>${mine.map((r) => `<option value="${r.id}"${r.id === rsel ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+    ${periods ? `<div><span class="lbl">Period</span><div class="seg" role="group" aria-label="Period">${HR_PERIODS.map(([k, t]) => `<button type="button" data-p="${k}" class="${per.p === k ? 'on' : ''}" aria-pressed="${per.p === k}">${t}</button>`).join('')}</div></div>
+    <div class="hf-dates" ${per.p === 'c' ? '' : 'hidden'}><div><label for="hf-f">From</label><input type="date" id="hf-f" value="${per.from}"></div><div><label for="hf-t">To</label><input type="date" id="hf-t" value="${per.to}"></div><button type="button" id="hf-go">Show</button></div>` : ''}
+  </div>${periods ? `<p class="muted hf-label">${per.label}</p>` : ''}`;
+}
+function bindHrFilters(path, pick, per, extra = '') {
+  const url = (o) => { const r = o.r ?? pick.rsel, p = o.p ?? per.p;
+    return `#${path}?r=${encodeURIComponent(r)}&p=${p}${p === 'c' ? `&f=${o.f ?? per.from}&t=${o.t ?? per.to}` : ''}${extra}`; };
+  if ($('#hf-r')) $('#hf-r').onchange = (e) => go(url({ r: e.target.value }));
+  view.querySelectorAll('.hrfilters .seg button').forEach((b) => { b.onclick = () => {
+    if (b.dataset.p === 'c') { view.querySelector('.hf-dates').hidden = false; $('#hf-f').focus(); return; }
+    go(url({ p: b.dataset.p }));
+  }; });
+  if ($('#hf-go')) $('#hf-go').onclick = () => {
+    const f = $('#hf-f').value, t = $('#hf-t').value;
+    if (!isYmd(f) || !isYmd(t) || f > t) { $('#hf-f').setAttribute('aria-invalid', 'true'); $('#hf-f').focus(); return; }
+    go(url({ p: 'c', f, t }));
+  };
+}
+// Every row of a query, 1000 at a time (the server's page size).
+async function allRows(make) {
+  const out = [];
+  for (let from = 0; ; from += 1000) { const page = (await q(make().range(from, from + 999))) || []; out.push(...page); if (page.length < 1000) break; }
+  return out;
+}
+// Big "in" lists split up so the address stays short.
+async function inChunks(ids, make) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 150) out.push(...await allRows(() => make(ids.slice(i, i + 150))));
+  return out;
+}
+function hrGuard() {
+  if (hrRestaurants().length) return true;
+  go(managedRestaurants().length ? '#/people' : '#/'); return false;
+}
+const hrHead = (title, path, pick) => `<p class="eyebrow">HR${pick.rsel === 'all' ? ' · All restaurants' : pick.rsel ? ' · ' + esc(pick.rn(pick.rsel)) : ''}</p>
+  <h1>${title}</h1>${hrTabs(path, pick.rsel)}`;
+// Working days in a range (no weekends, no public holidays): how payroll counts leave and sickness.
+function workDays(a, b, from, to, hol) {
+  let n = 0;
+  for (let d = a < from ? from : a; d <= (b > to ? to : b); d = addDays(d, 1)) { const w = parseYmd(d).getDay(); if (w !== 0 && w !== 6 && !hol.has(d)) n++; }
+  return n;
+}
+async function holidaysFor(restaurants, from, to) {
+  const countries = [...new Set(restaurants.map((r) => r.country || 'RS'))];
+  const rows = await q(sb.from('public_holidays').select('country, day').in('country', countries).gte('day', from).lte('day', to)).catch(() => []);
+  const by = {}; for (const c of countries) by[c] = new Set(rows.filter((x) => x.country === c).map((x) => x.day));
+  return (rid) => by[restaurants.find((r) => r.id === rid)?.country || 'RS'] || new Set();
+}
+
+// ---- Contracts and checks: what HR must act on, soonest first
+async function showHrChecks(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params);
+  const within = ['30', '60', '90', 'all'].includes(params.get('w')) ? params.get('w') : '60';
+  const until = within === 'all' ? '9999-12-31' : addDays(today(), Number(within));
+  const ids = pick.chosen.map((r) => r.id);
+  const people = await allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, contract_type, contract_end, probation_end, date_of_birth')
+    .in('restaurant_id', ids).or(`end_date.is.null,end_date.gte.${addDays(today(), -60)}`).order('full_name'));
+  const pids = people.map((p) => p.id);
+  const [checks, rates] = await Promise.all([
+    inChunks(pids, (c) => sb.from('person_checks').select('person_id, item, done_on, expires_on').in('person_id', c)).catch(() => []),
+    inChunks(pids, (c) => sb.from('pay_rates').select('person_id').in('person_id', c)).catch(() => []),
+  ]);
+  const hasRate = new Set(rates.map((r) => r.person_id));
+  const t = today();
+  const rows = [];
+  const add = (p, group, what, due, list = null) => rows.push({ p, group, what: list ? `Missing: ${list.join(', ')}` : what, list, due, days: due ? Math.round((parseYmd(due) - parseYmd(t)) / 864e5) : null });
+  for (const p of people) {
+    const current = !p.end_date || p.end_date >= t;
+    const ck = (k) => checks.find((c) => c.person_id === p.id && c.item === k);
+    if (current && p.contract_end && p.contract_end <= until) add(p, 'Contracts', p.contract_end < t ? 'Fixed-term contract has ended, still on the team' : 'Fixed-term contract ends', p.contract_end);
+    if (current && p.probation_end && p.probation_end >= addDays(t, -7) && p.probation_end <= until) add(p, 'Contracts', 'Probation ends', p.probation_end);
+    const hc = ck('health_check');
+    if (current && hc?.expires_on && hc.expires_on <= until) add(p, 'Health certificates', hc.expires_on < t ? 'Health certificate has expired' : 'Health certificate expires', hc.expires_on);
+    const newish = current && (!p.start_date || p.start_date >= addDays(t, -90));
+    if (newish) { const miss = CHECKS.start.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
+      if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
+    if (p.end_date && p.end_date <= until) { const miss = CHECKS.leave.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
+      if (miss.length) add(p, 'Leavers', '', p.end_date, miss); }
+    if (current) { const gaps = [!p.start_date && 'Start date', !p.contract_type && 'Contract', !hasRate.has(p.id) && 'Pay rate', !p.date_of_birth && 'Date of birth', !p.job_title && 'Position'].filter(Boolean);
+      if (gaps.length) add(p, 'Missing details', '', null, gaps); }
+  }
+  const groups = ['Contracts', 'Health certificates', 'Starters', 'Leavers', 'Missing details'];
+  rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.p.full_name.localeCompare(b.p.full_name));
+  const when = (r) => r.due == null ? '' : r.days === 0 ? 'Today' : r.days > 0 ? `In ${r.days} days` : `${-r.days} days ago`;
+  view.innerHTML = `${hrHead('Contracts and checks', '/hr/checks', pick)}
+    ${hrFilters('/hr/checks', pick, null, { periods: false })}
+    <div class="seg" role="group" aria-label="Looking ahead">${[['30', 'Next 30 days'], ['60', 'Next 60 days'], ['90', 'Next 90 days'], ['all', 'Everything']].map(([k, l]) => `<button type="button" data-w="${k}" class="${within === k ? 'on' : ''}" aria-pressed="${within === k}">${l}</button>`).join('')}</div>
+    <div class="kpis" style="margin-top:20px">${groups.map((g) => `<div class="kpi"><span class="k">${g}</span><span class="v">${rows.filter((r) => r.group === g).length}</span></div>`).join('')}</div>
+    ${rows.length ? groups.map((g) => { const rs = rows.filter((r) => r.group === g); return rs.length ? `<h2>${g} <span class="muted" style="font-weight:300">${rs.length}</span></h2>
+      <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>What</th><th>Date</th><th>When</th></tr></thead><tbody>
+      ${rs.map((r) => `<tr><td><a href="#/person?id=${r.p.id}" data-raw>${esc(r.p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.p.restaurant_id))}</td>` : ''}<td class="wrap">${r.list ? `Missing: ${r.list.map((x) => `<span>${esc(x)}</span>`).join(', ')}` : esc(r.what)}</td>
+        <td>${fullDate(r.due)}</td><td class="${r.days != null && r.days < 0 ? 'bad' : r.days != null && r.days <= 14 ? 'warn' : ''}">${when(r)}</td></tr>`).join('')}</tbody></table></div>` : ''; }).join('')
+    : '<div class="card"><p style="margin:0">Nothing to do in this window.</p></div>'}
+    <div class="row" style="margin-top:20px"><button id="hc-csv">Download this list (CSV)</button></div>`;
+  bindHrFilters('/hr/checks', pick, hrPeriod(params), `&w=${within}`);
+  view.querySelectorAll('[data-w]').forEach((b) => { b.onclick = () => go(`#/hr/checks?r=${encodeURIComponent(pick.rsel)}&w=${b.dataset.w}`); });
+  $('#hc-csv').onclick = () => downloadCsv(`hr-checks-${today()}.csv`, ['Group', 'Restaurant', 'Name', 'Position', 'What', 'Date'],
+    rows.map((r) => [r.group, pick.rn(r.p.restaurant_id), r.p.full_name, r.p.job_title, r.what, r.due]));
+}
+
+// ---- Leave and absence over a period
+async function showHrLeave(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params), per = hrPeriod(params);
+  const st = ['all', 'pending', 'approved', 'declined'].includes(params.get('s')) ? params.get('s') : 'all';
+  const ids = pick.chosen.map((r) => r.id);
+  const [people, reqs, holOf] = await Promise.all([
+    allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, annual_leave_days').in('restaurant_id', ids)
+      .or(`end_date.is.null,end_date.gte.${per.from}`).order('full_name')),
+    allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, doctor_note, note, created_at').in('restaurant_id', ids)
+      .neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date')),
+    holidaysFor(pick.chosen, per.from, per.to),
+  ]);
+  const KINDS = ['annual_leave', 'paid_leave', 'sick', 'unpaid_leave', 'maternity', 'day_off'];
+  const tally = {};
+  for (const r of reqs.filter((x) => x.status === 'approved')) {
+    const n = r.kind === 'day_off' ? Math.round((parseYmd(r.end_date < per.to ? r.end_date : per.to) - parseYmd(r.start_date > per.from ? r.start_date : per.from)) / 864e5) + 1
+      : workDays(r.start_date, r.end_date, per.from, per.to, holOf(r.restaurant_id));
+    tally[r.person_id] ??= {}; tally[r.person_id][r.kind] = (tally[r.person_id][r.kind] || 0) + n;
+  }
+  const pending = {}; reqs.filter((x) => x.status === 'pending').forEach((x) => { pending[x.person_id] = (pending[x.person_id] || 0) + 1; });
+  const shown = people.filter((p) => tally[p.id] || pending[p.id]);
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || '';
+  const list = reqs.filter((x) => st === 'all' || x.status === st);
+  const tot = (k) => shown.reduce((a, p) => a + (tally[p.id]?.[k] || 0), 0);
+  const yr = Number(per.to.slice(0, 4));
+  view.innerHTML = `${hrHead('Leave and absence', '/hr/leave', pick)}
+    ${hrFilters('/hr/leave', pick, per)}
+    <div class="kpis">${[['Annual leave days', tot('annual_leave')], ['Paid leave days', tot('paid_leave')], ['Sick days', tot('sick')], ['Unpaid or maternity days', tot('unpaid_leave') + tot('maternity')], ['Waiting for an answer', reqs.filter((x) => x.status === 'pending').length]]
+      .map(([k, v]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>
+    <p class="muted" style="font-size:13px">Approved days in this period. Leave, paid leave, sickness and unpaid days are working days (no weekends or public holidays), the way payroll counts them; days off are calendar days.</p>
+    <h2>By person <span class="muted" style="font-weight:300">${shown.length}</span></h2>
+    ${shown.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th class="n">Leave</th><th class="n">Paid leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Maternity</th><th class="n">Days off</th><th class="n">Waiting</th><th class="n">Leave left ${yr}</th></tr></thead><tbody>
+      ${shown.map((p) => { const t = tally[p.id] || {}; return `<tr data-pid="${p.id}"><td><a href="#/person?id=${p.id}" data-raw>${esc(p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(p.restaurant_id))}</td>` : ''}
+        ${KINDS.map((k) => `<td class="n">${t[k] || ''}</td>`).join('')}<td class="n ${pending[p.id] ? 'warn' : ''}">${pending[p.id] || ''}</td><td class="n left">…</td></tr>`; }).join('')}</tbody></table></div>`
+      : '<div class="card"><p style="margin:0">No approved leave, sickness or days off in this period.</p></div>'}
+    <h2>Requests in this period <span class="muted" style="font-weight:300">${list.length}</span></h2>
+    <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
+    ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th></tr></thead><tbody>
+      ${list.map((r) => `<tr><td data-raw>${esc(nameOf(r.person_id))}</td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' ? (r.doctor_note ? ' · note in' : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
+        <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted">None.</p>'}
+    <div class="row" style="margin-top:20px"><button id="hl-csv1">Download totals by person (CSV)</button><button id="hl-csv2">Download requests (CSV)</button>
+      ${reqs.some((x) => x.status === 'pending') ? '<a class="btn" href="#/requests">Answer waiting requests</a>' : ''}</div>`;
+  bindHrFilters('/hr/leave', pick, per, `&s=${st}`);
+  view.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => go(`#/hr/leave?r=${encodeURIComponent(pick.rsel)}&p=${per.p}${per.p === 'c' ? `&f=${per.from}&t=${per.to}` : ''}&s=${b.dataset.s}`); });
+  const left = {};
+  $('#hl-csv1').onclick = () => downloadCsv(`leave-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Position', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid days', 'Maternity days', 'Days off', 'Requests waiting', `Leave left ${yr}`],
+    shown.map((p) => { const t = tally[p.id] || {}; return [pick.rn(p.restaurant_id), p.full_name, p.job_title, ...KINDS.map((k) => t[k] || 0), pending[p.id] || 0, left[p.id] ?? '']; }));
+  $('#hl-csv2').onclick = () => downloadCsv(`leave-requests-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Type', 'From', 'To', 'Status', 'Doctor\'s note', 'Note', 'Asked on'],
+    list.map((r) => [pick.rn(r.restaurant_id), nameOf(r.person_id), REQ_LABEL[r.kind] || r.kind, r.start_date, r.end_date, r.status, r.kind === 'sick' ? (r.doctor_note ? 'Yes' : 'No') : '', r.note, (r.created_at || '').slice(0, 10)]));
+  // Leave left fills in after the page shows: one question per person, a few at a time.
+  const todo = shown.slice(0, 300);
+  for (let i = 0; i < todo.length; i += 8) {
+    await Promise.all(todo.slice(i, i + 8).map(async (p) => {
+      try { const v = await q(sb.rpc('leave_left', { pid: p.id, yr })); left[p.id] = v == null || Number.isNaN(Number(v)) ? null : Number(v); } catch { left[p.id] = null; }
+      const cell = view.querySelector(`tr[data-pid="${p.id}"] .left`); if (cell) cell.textContent = left[p.id] == null ? '–' : n2(left[p.id]);
+    }));
+    if (!view.isConnected || !view.querySelector('#hl-csv1')) return;
+  }
+}
+
+// ---- Pay items: advances, loans, deductions and bonuses by date
+async function showHrPay(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params), per = hrPeriod(params);
+  const st = ['all', 'pending', 'approved', 'declined'].includes(params.get('s')) ? params.get('s') : 'all';
+  const ids = pick.chosen.map((r) => r.id);
+  const items = await allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, created_at')
+    .in('restaurant_id', ids).neq('kind', 'rate_change').gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date', { ascending: false }));
+  const pids = [...new Set(items.flatMap((i) => [i.person_id, i.requested_by, i.decided_by]).filter(Boolean))];
+  const names = await inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []);
+  const nameOf = (id) => names.find((p) => p.id === id)?.full_name || '';
+  const list = items.filter((i) => st === 'all' || i.status === st);
+  const kinds = [...new Set(items.map((i) => i.kind))];
+  const canDecide = (i) => i.status === 'pending' && i.person_id !== me.person_id && i.requested_by !== me.person_id && isHrOf(i.restaurant_id);
+  view.innerHTML = `${hrHead('Pay items', '/hr/pay', pick)}
+    ${hrFilters('/hr/pay', pick, per)}
+    <div class="kpis">${kinds.length ? kinds.map((k) => { const a = items.filter((i) => i.kind === k && i.status === 'approved');
+      return `<div class="kpi"><span class="k">${PAY_KIND[k] || esc(k)}</span><span class="v">${rsd(sum(a, 'amount'))}</span><span class="d">${a.length} approved, RSD</span></div>`; }).join('')
+      : '<div class="kpi"><span class="k">Pay items</span><span class="v">0</span></div>'}
+      <div class="kpi"><span class="k">Waiting for approval</span><span class="v">${items.filter((i) => i.status === 'pending').length}</span></div></div>
+    <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
+    ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Date</th><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Type</th><th class="n">Amount, RSD</th><th class="n">Per month</th><th>Status</th><th>Asked by</th><th>Note</th><th></th></tr></thead><tbody>
+      ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
+        <td>${PAY_KIND[i.kind] || esc(i.kind)}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
+        <td><span class="pill ${i.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined' })[i.status] || esc(i.status)}</span></td><td data-raw>${esc(nameOf(i.requested_by))}</td><td class="wrap" data-raw>${esc(i.note || '')}</td>
+        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? '<span class="muted">Someone else approves</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
+    <p class="error" id="hp-m" role="alert"></p>
+    <div class="row" style="margin-top:20px"><button id="hp-csv">Download pay items (CSV)</button></div>`;
+  bindHrFilters('/hr/pay', pick, per, `&s=${st}`);
+  view.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => go(`#/hr/pay?r=${encodeURIComponent(pick.rsel)}&p=${per.p}${per.p === 'c' ? `&f=${per.from}&t=${per.to}` : ''}&s=${b.dataset.s}`); });
+  const decide = async (b, id, status) => {
+    b.disabled = true; $('#hp-m').textContent = '';
+    try {
+      const done = await q(sb.from('pay_changes').update({ status, decided_by: me.person_id }).eq('id', id).eq('status', 'pending').select('id'));
+      sessionStorage.setItem('flash', done.length ? (status === 'approved' ? 'Pay item approved.' : 'Pay item declined.') : 'Someone already answered this one.'); render();
+    } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
+  };
+  view.querySelectorAll('[data-ok]').forEach((b) => { b.onclick = () => decide(b, b.dataset.ok, 'approved'); });
+  view.querySelectorAll('[data-no]').forEach((b) => { b.onclick = () => decide(b, b.dataset.no, 'declined'); });
+  $('#hp-csv').onclick = () => downloadCsv(`pay-items-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Type', 'Date', 'Amount', 'Per month', 'Status', 'Decision number', 'Consent', 'Asked by', 'Approved or declined by', 'Note'],
+    list.map((i) => [pick.rn(i.restaurant_id), nameOf(i.person_id), PAY_KIND[i.kind] || i.kind, i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), i.status,
+      i.decision_ref, i.consent ? 'Yes' : '', nameOf(i.requested_by), nameOf(i.decided_by), i.note]));
+}
+
+// How much of a pay item falls in a month: bonuses once, the rest spread by the monthly amount from its first month.
+function itemInMonth(i, m0) {
+  const k = (parseYmd(m0).getFullYear() - parseYmd(i.effective_date).getFullYear()) * 12 + parseYmd(m0).getMonth() - parseYmd(i.effective_date).getMonth();
+  const amt = Number(i.amount) || 0, per = Number(i.monthly_installment) || 0;
+  if (k < 0) return 0;
+  if (i.kind === 'bonus' || !per || per >= amt) return k === 0 ? amt : 0;
+  return Math.max(0, Math.min(per, amt - k * per));
+}
+async function payrollRows(restaurants, m0) {
+  const m1 = monthEnd(m0);
+  const [items, ...per] = await Promise.all([
+    allRows(() => sb.from('pay_changes').select('person_id, restaurant_id, kind, amount, monthly_installment, effective_date').in('restaurant_id', restaurants.map((r) => r.id))
+      .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).gte('effective_date', addMonths(m0, -36))).catch(() => []),
+    ...restaurants.map((r) => q(sb.rpc('payroll_month', { rid: r.id, month: m0 })).then((rows) => (rows || []).map((x) => ({ ...x, restaurant_id: r.id })))),
+  ]);
+  return per.flat().map((x) => {
+    const mine = items.filter((i) => i.person_id === x.person_id && i.restaurant_id === x.restaurant_id);
+    const bonus = mine.filter((i) => i.kind === 'bonus').reduce((a, i) => a + itemInMonth(i, m0), 0);
+    const minus = mine.filter((i) => i.kind !== 'bonus').reduce((a, i) => a + itemInMonth(i, m0), 0);
+    return { ...x, bonus, minus };
+  });
+}
+const PAYROLL_HEAD = ['Month', 'Restaurant', 'Name', 'Contract', 'Start date', 'Years of service', 'Hourly rate', 'Monthly gross', 'Hours', 'Night hours', 'Holiday hours',
+  'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid or maternity days', 'Bonuses', 'Advances, loans and deductions this month', 'Gross cost (before contributions)'];
+const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), rn(x.restaurant_id), x.full_name, x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
+  x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.unpaid_days, Math.round(x.bonus), Math.round(x.minus), x.cost];
+
+// ---- Payroll: one month, ready for the accountant
+async function showHrPayroll(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params);
+  // Payroll is done after the month ends, so last month opens first.
+  const mParam = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') + '-01' : addMonths(today(), -1);
+  const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
+  const [rows, gs] = await Promise.all([payrollRows(pick.chosen, m0), q(sb.from('group_settings').select('employer_contrib_pct')).catch(() => [])]);
+  const contrib = Number(gs?.[0]?.employer_contrib_pct ?? 15.15);
+  const find = params.get('q') || '';
+  const paid = rows.filter((x) => Number(x.hours) || Number(x.monthly_gross) || Number(x.cost) || x.leave_days || x.sick_days);
+  const gross = sum(rows, 'cost');
+  const unconf = rows.filter((x) => Number(x.unconfirmed_hours) > 0);
+  const noRate = rows.filter((x) => Number(x.hours) > 0 && x.hourly_rate == null && x.monthly_gross == null);
+  const prevM = addMonths(m0, -1), nextM = addMonths(m0, 1);
+  view.innerHTML = `${hrHead('Payroll', '/hr/payroll', pick)}
+    ${hrFilters('/hr/payroll', pick, null, { periods: false })}
+    <div class="row weeknav" style="margin:16px 0"><button id="pm-prev" aria-label="Month before">‹</button><b style="min-width:180px;text-align:center">${monthName(m0)}</b>
+      <button id="pm-next" aria-label="Next month" ${nextM > monthStart(today()) ? 'disabled' : ''}>›</button>
+      <input type="month" id="pm-m" aria-label="Pick a month" value="${m0.slice(0, 7)}" max="${today().slice(0, 7)}" style="max-width:180px"></div>
+    ${m0 === monthStart(today()) ? '<div class="notice">This month is not over yet: figures will still change.</div>' : ''}
+    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until a manager confirms them in <a href="#/end?at=hours">End of day</a>.</div>` : ''}
+    ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
+    <div class="kpis">${[['People', paid.length, ''], ['Hours', n2(sum(rows, 'hours')), `${n2(sum(rows, 'overtime_hours'))} overtime, ${n2(sum(rows, 'night_hours'))} night`],
+      ['Gross pay cost', rsd(gross), 'RSD, before contributions'], [`Employer contributions ${n2(contrib)}%`, rsd(gross * contrib / 100), 'RSD, estimate'],
+      ['Bonuses', rsd(sum(rows, 'bonus')), 'RSD'], ['Advances, loans and deductions', rsd(sum(rows, 'minus')), 'RSD, taken this month']]
+      .map(([k, v, d]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('')}</div>
+    <div class="row" style="margin:20px 0 12px"><input id="pm-find" type="search" placeholder="Search by name" aria-label="Search by name" value="${esc(find)}" style="max-width:280px"><span class="spacer"></span>
+      <button class="primary" id="pm-csv">Download for the accountant (CSV)</button></div>
+    ${rows.length ? `<div class="grid-wrap"><table class="board" id="pm-t"><thead><tr><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Contract</th><th class="n">Rate</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th>
+      <th class="n">Not confirmed</th><th class="n">Leave</th><th class="n">Paid leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Bonuses</th><th class="n">Deducted</th><th class="n">Gross cost</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr data-name="${esc(fold(x.full_name))}"><td><a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(x.restaurant_id))}</td>` : ''}
+        <td>${x.employment_type === 'casual' ? 'Casual' : 'Employee'}</td><td class="n">${x.monthly_gross != null ? rsd(x.monthly_gross) + '/mo' : x.hourly_rate != null ? rsd(x.hourly_rate) + '/h' : '<span class="bad">None</span>'}</td>
+        <td class="n">${n2(x.hours)}</td><td class="n">${Number(x.night_hours) ? n2(x.night_hours) : ''}</td><td class="n">${Number(x.holiday_hours) ? n2(x.holiday_hours) : ''}</td><td class="n">${Number(x.overtime_hours) ? n2(x.overtime_hours) : ''}</td>
+        <td class="n ${Number(x.unconfirmed_hours) ? 'warn' : ''}">${Number(x.unconfirmed_hours) ? n2(x.unconfirmed_hours) : ''}</td><td class="n">${x.leave_days || ''}</td><td class="n">${x.paid_leave_days || ''}</td><td class="n">${x.sick_days || ''}</td><td class="n">${x.unpaid_days || ''}</td>
+        <td class="n">${x.bonus ? rsd(x.bonus) : ''}</td><td class="n">${x.minus ? rsd(x.minus) : ''}</td><td class="n"><b>${rsd(x.cost)}</b></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><b>Total</b></td>${pick.rsel === 'all' ? '<td></td>' : ''}<td></td><td></td><td class="n"><b>${n2(sum(rows, 'hours'))}</b></td><td class="n">${n2(sum(rows, 'night_hours'))}</td><td class="n">${n2(sum(rows, 'holiday_hours'))}</td><td class="n">${n2(sum(rows, 'overtime_hours'))}</td>
+        <td class="n">${n2(sum(rows, 'unconfirmed_hours'))}</td><td class="n">${sum(rows, 'leave_days')}</td><td class="n">${sum(rows, 'paid_leave_days')}</td><td class="n">${sum(rows, 'sick_days')}</td><td class="n">${sum(rows, 'unpaid_days')}</td>
+        <td class="n">${rsd(sum(rows, 'bonus'))}</td><td class="n">${rsd(sum(rows, 'minus'))}</td><td class="n"><b>${rsd(gross)}</b></td></tr></tfoot></table></div>`
+      : '<div class="card"><p style="margin:0">Nobody to pay in this month.</p></div>'}
+    <p class="muted" style="font-size:13px">Gross cost = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums and 0.4% a year of service. Leave and sick days are working days; sick pay is paid by the employer for the first 30 days. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them.</p>`;
+  bindHrFilters('/hr/payroll', pick, hrPeriod(params), `&m=${m0.slice(0, 7)}`);
+  const goM = (m) => go(`#/hr/payroll?r=${encodeURIComponent(pick.rsel)}&m=${m.slice(0, 7)}`);
+  $('#pm-prev').onclick = () => goM(prevM);
+  $('#pm-next').onclick = () => goM(nextM);
+  $('#pm-m').onchange = (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) goM(e.target.value + '-01'); };
+  const filt = () => { const w = fold($('#pm-find').value).split(' ').filter(Boolean);
+    view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
+  $('#pm-find').oninput = filt; if (find) filt();
+  $('#pm-csv').onclick = () => downloadCsv(`payroll-${m0.slice(0, 7)}${pick.rsel === 'all' ? '' : '-' + fold(pick.rn(pick.rsel)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv`, PAYROLL_HEAD, rows.map((x) => payrollCsvRow(m0, pick.rn, x)));
+}
+
+// ---- Exports: every HR file for any period
+async function showHrExport(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params), per = hrPeriod(params, 'pm');
+  const months = []; for (let m = monthStart(per.from); m <= per.to && months.length < 24; m = addMonths(m, 1)) months.push(m);
+  const EXPORTS = [
+    ['staff', 'Staff list', 'Everyone employed at any time in the period: position, department, contract, dates, contact details, leave days and pay rate.'],
+    ['moves', 'Starters and leavers', 'People who started or left in the period, with their checklist.'],
+    ['hours', 'Hours, shift by shift', 'Every worked shift: start, end, break, hours, night and holiday hours, confirmed or not, no-shows.'],
+    ['payroll', 'Payroll, month by month', `One row per person per month (${months.length} ${months.length === 1 ? 'month' : 'months'}), with pay items. The same file as on Payroll.`],
+    ['leave', 'Leave and absence requests', 'Every request that touches the period, with its status.'],
+    ['items', 'Pay items', 'Advances, loans, deductions and bonuses dated in the period.'],
+    ['dept', 'Labour by department', 'Hours and labour cost by department, with employer contributions.'],
+  ];
+  view.innerHTML = `${hrHead('Exports', '/hr/export', pick)}
+    ${hrFilters('/hr/export', pick, per)}
+    <div class="list">${EXPORTS.map(([k, t, d]) => `<div class="card item"><div class="t"><b>${t}</b><span class="muted">${d}</span></div><button data-x="${k}">Download CSV</button></div>`).join('')}</div>
+    <p class="error" id="hx-m" role="alert"></p>
+    <p class="muted" style="font-size:13px">CSV files open in Excel and Google Sheets with Serbian letters intact. Daily takings are on the Control centre.</p>`;
+  bindHrFilters('/hr/export', pick, per);
+  const ids = pick.chosen.map((r) => r.id), tag = `${per.from}-${per.to}`;
+  const peopleIn = async () => (await allRows(() => sb.from('people').select('*').in('restaurant_id', ids).or(`end_date.is.null,end_date.gte.${per.from}`).order('full_name')))
+    .filter((p) => !p.start_date || p.start_date <= per.to);
+  const deptNames = async () => { const d = await q(sb.from('departments').select('id, name').in('restaurant_id', ids)); return (id) => d.find((x) => x.id === id)?.name || ''; };
+  const run = {
+    async staff() {
+      const [ps, dn] = await Promise.all([peopleIn(), deptNames()]);
+      const rates = await inChunks(ps.map((p) => p.id), (c) => sb.from('pay_rates').select('person_id, effective_from, hourly_rate, monthly_gross').in('person_id', c).lte('effective_from', per.to).order('effective_from', { ascending: false }));
+      const rate = (id) => rates.find((r) => r.person_id === id);
+      downloadCsv(`staff-${tag}.csv`, ['Restaurant', 'Name', 'Department', 'Position', 'Contract', 'Employee or casual', 'Start date', 'End date', 'Probation ends', 'Contract ends', 'Date of birth', 'Email', 'Phone', 'Leave days a year', 'Hourly rate', 'Monthly gross', 'Rate from'],
+        ps.map((p) => [pick.rn(p.restaurant_id), p.full_name, dn(p.department_id), p.job_title, CONTRACT_LABEL[p.contract_type] || p.contract_type, p.employment_type, p.start_date, p.end_date, p.probation_end, p.contract_end, p.date_of_birth,
+          /@(pin\.lafayette\.rs|test\.bottega\.invalid)$/.test(p.email || '') ? '' : p.email, p.phone, p.annual_leave_days == null ? '' : Number(p.annual_leave_days),
+          rate(p.id)?.hourly_rate == null ? '' : Number(rate(p.id).hourly_rate), rate(p.id)?.monthly_gross == null ? '' : Number(rate(p.id).monthly_gross), rate(p.id)?.effective_from]));
+    },
+    async moves() {
+      const [ps, dn] = await Promise.all([peopleIn(), deptNames()]);
+      const mv = ps.filter((p) => (p.start_date && p.start_date >= per.from && p.start_date <= per.to) || (p.end_date && p.end_date >= per.from && p.end_date <= per.to));
+      const ck = await inChunks(mv.map((p) => p.id), (c) => sb.from('person_checks').select('person_id, item, done_on').in('person_id', c)).catch(() => []);
+      const done = (id, k) => ck.find((c) => c.person_id === id && c.item === k)?.done_on || '';
+      const items = CHECKS.start.concat(CHECKS.leave);
+      downloadCsv(`starters-leavers-${tag}.csv`, ['Restaurant', 'Name', 'Department', 'Position', 'Started or left', 'Date', ...items.map(([, l]) => l)],
+        mv.flatMap((p) => [p.start_date >= per.from && p.start_date <= per.to ? 'Started' : null, p.end_date && p.end_date >= per.from && p.end_date <= per.to ? 'Left' : null].filter(Boolean)
+          .map((w) => [pick.rn(p.restaurant_id), p.full_name, dn(p.department_id), p.job_title, w, w === 'Started' ? p.start_date : p.end_date, ...items.map(([k]) => done(p.id, k))])));
+    },
+    async hours() {
+      const [h, d] = await Promise.all([
+        allRows(() => sb.from('hours').select('id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, no_show, note').in('restaurant_id', ids).gte('work_date', per.from).lte('work_date', per.to).order('work_date').order('id')),
+        allRows(() => sb.from('hours_detail').select('id, hours, night_hours, holiday_hours').in('restaurant_id', ids).gte('work_date', per.from).lte('work_date', per.to).order('id')),
+      ]);
+      const [ps, dn] = await Promise.all([inChunks([...new Set(h.map((x) => x.person_id))], (c) => sb.from('people').select('id, full_name, department_id, job_title').in('id', c)), deptNames()]);
+      const pp = (id) => ps.find((p) => p.id === id) || {}, dd = (id) => d.find((x) => x.id === id) || {};
+      const tm = (t) => (t ? String(t).slice(11, 16) : '');
+      downloadCsv(`hours-${tag}.csv`, ['Restaurant', 'Date', 'Name', 'Department', 'Position', 'Start', 'End', 'Unpaid break, min', 'Hours', 'Night hours', 'Holiday hours', 'Confirmed', 'No-show', 'From', 'Note'],
+        h.map((x) => [pick.rn(x.restaurant_id), x.work_date, pp(x.person_id).full_name, dn(pp(x.person_id).department_id), pp(x.person_id).job_title, tm(x.start_at), tm(x.end_at), x.break_min,
+          dd(x.id).hours == null ? '' : Number(dd(x.id).hours), dd(x.id).night_hours == null ? '' : Number(dd(x.id).night_hours), dd(x.id).holiday_hours == null ? '' : Number(dd(x.id).holiday_hours),
+          x.confirmed_by ? 'Yes' : 'No', x.no_show ? 'Yes' : '', x.source, x.note]));
+    },
+    async payroll() {
+      const out = [];
+      for (const m of months) { $('#hx-m').textContent = `Working on ${monthName(m)}…`; (await payrollRows(pick.chosen, m)).forEach((x) => out.push(payrollCsvRow(m, pick.rn, x))); }
+      $('#hx-m').textContent = '';
+      downloadCsv(`payroll-${months[0].slice(0, 7)}-to-${months[months.length - 1].slice(0, 7)}.csv`, PAYROLL_HEAD, out);
+    },
+    async leave() {
+      const rs = await allRows(() => sb.from('requests').select('restaurant_id, person_id, kind, start_date, end_date, status, doctor_note, note, decline_reason, created_at, decided_at').in('restaurant_id', ids).neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date'));
+      const ps = await inChunks([...new Set(rs.map((x) => x.person_id))], (c) => sb.from('people').select('id, full_name').in('id', c));
+      const nm = (id) => ps.find((p) => p.id === id)?.full_name || '';
+      downloadCsv(`leave-requests-${tag}.csv`, ['Restaurant', 'Name', 'Type', 'From', 'To', 'Status', 'Doctor\'s note', 'Note', 'Reason declined', 'Asked on', 'Answered on'],
+        rs.map((r) => [pick.rn(r.restaurant_id), nm(r.person_id), REQ_LABEL[r.kind] || r.kind, r.start_date, r.end_date, r.status, r.kind === 'sick' ? (r.doctor_note ? 'Yes' : 'No') : '', r.note, r.decline_reason, (r.created_at || '').slice(0, 10), (r.decided_at || '').slice(0, 10)]));
+    },
+    async items() {
+      const it = await allRows(() => sb.from('pay_changes').select('restaurant_id, person_id, kind, amount, monthly_installment, effective_date, status, decision_ref, consent, note').in('restaurant_id', ids).neq('kind', 'rate_change').gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date'));
+      const ps = await inChunks([...new Set(it.map((x) => x.person_id))], (c) => sb.from('people').select('id, full_name').in('id', c));
+      const nm = (id) => ps.find((p) => p.id === id)?.full_name || '';
+      downloadCsv(`pay-items-${tag}.csv`, ['Restaurant', 'Name', 'Type', 'Date', 'Amount', 'Per month', 'Status', 'Decision number', 'Consent', 'Note'],
+        it.map((i) => [pick.rn(i.restaurant_id), nm(i.person_id), PAY_KIND[i.kind] || i.kind, i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), i.status, i.decision_ref, i.consent ? 'Yes' : '', i.note]));
+    },
+    async dept() {
+      const rows = ((await q(sb.rpc('labour_by_department', { d_from: per.from, d_to: per.to > addDays(per.from, 400) ? addDays(per.from, 400) : per.to }))) || []).filter((x) => ids.includes(x.restaurant_id));
+      downloadCsv(`labour-by-department-${tag}.csv`, ['Restaurant', 'Department', 'Area', 'People', 'Hours confirmed', 'Hours not confirmed', 'Labour cost incl. contributions'],
+        rows.map((x) => [x.restaurant, x.department || 'No department', x.section, x.people, Number(x.hours), Number(x.unconfirmed_hours), x.labour_cost == null ? '' : Number(x.labour_cost)]));
+    },
+  };
+  view.querySelectorAll('[data-x]').forEach((b) => { b.onclick = async () => {
+    const label = b.textContent; b.disabled = true; b.textContent = 'Preparing…'; $('#hx-m').textContent = '';
+    try { await run[b.dataset.x](); } catch (err) { $('#hx-m').textContent = plainError(err); } finally { b.disabled = false; b.textContent = label; }
+  }; });
+}
+
 async function renderOnce() {
   try {
     closeDrawer();
@@ -2644,7 +3065,8 @@ async function renderOnce() {
     // Old addresses (bookmarks, links in messages) still land in the right place.
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     const pages = { '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
-      '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota, '/privacy': () => showPrivacy(true) };
+      '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
+      '/hr/checks': showHrChecks, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/export': showHrExport, '/privacy': () => showPrivacy(true) };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     await ((path === '/security' && !isMgr) ? showToday : (pages[path] || showToday))(params);
     const flash = sessionStorage.getItem('flash');

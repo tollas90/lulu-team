@@ -492,3 +492,22 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .chipbtn { border: 1px solid #0b0b0b; background: #fff; padding: 6px 12px; font: inherit; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; min-height: 0; }
 .chipbtn.warn { border-color: #a45a00; color: #a45a00; }
 .warnlist { padding-left: 18px; } .warnlist li { margin: 6px 0; }
+
+/* HR hub */
+.hrtabs { display: flex; gap: 0; margin: 18px 0 22px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.hrtabs a { flex: none; padding: 12px 16px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.hrtabs a:hover { color: var(--black); }
+.hrtabs a.on { color: var(--black); border-bottom-color: var(--black); font-weight: 500; }
+.hrfilters { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-bottom: 4px; }
+.hrfilters > div { min-width: 200px; }
+.hrfilters .seg { margin-top: 6px; }
+.hrfilters .lbl { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.hf-dates { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.hf-dates[hidden] { display: none; }
+.hf-dates > div { min-width: 160px; }
+.hf-label { margin: 10px 0 18px; }
+button.small { min-height: 34px; padding: 6px 12px; font-size: 12px; }
+a.btn { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 18px; border: 1px solid var(--black); color: var(--black); text-decoration: none; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
+.board td.wrap { white-space: normal; min-width: 180px; }
+.board tfoot td { border-top: 2px solid var(--black); background: var(--paper, #fafafa); }
+@media (max-width: 700px) { .hrfilters > div { min-width: 0; width: 100%; } .hrtabs a { padding: 12px 12px; } }
