@@ -727,6 +727,13 @@ select '20000000-0000-0000-0000-000000000016', restaurant_id, id, 'day_off', '20
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check(pg_temp.refused_with($$update public.requests set status = 'approved', end_date = '2027-05-20' where id = '20000000-0000-0000-0000-000000000016'$$, 'Only the decision'),
                      'deciding a request cannot change its days');
+-- a colleague can still agree to a swap
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, swap_person_id)
+select '20000000-0000-0000-0000-000000000017', restaurant_id, id, 'swap', '2027-05-12', '2027-05-12', '10000000-0000-0000-0000-00000000000c' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select public.agree_swap('20000000-0000-0000-0000-000000000017');
+select pg_temp.check((select swap_agreed_at is not null from public.requests where id = '20000000-0000-0000-0000-000000000017'), 'the colleague agrees to the swap');
 -- seniority adds 0.4% a year
 reset role;
 select set_config('request.jwt.claim.sub', '', false);

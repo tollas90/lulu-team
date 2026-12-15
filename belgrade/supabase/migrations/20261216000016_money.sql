@@ -354,6 +354,11 @@ create or replace function app.guard_requests_decide() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   if auth.uid() is null then return new; end if;
+  -- the colleague agreeing to a swap (public.agree_swap) only sets swap_agreed_at
+  if old.kind = 'swap' and old.swap_agreed_at is null and new.swap_agreed_at is not null and old.swap_person_id = app.me()
+     and row(new.status, new.decided_by) is not distinct from row(old.status, old.decided_by) then
+    old.swap_agreed_at := new.swap_agreed_at;
+  end if;
   if row(new.restaurant_id, new.person_id, new.kind, new.start_date, new.end_date, new.swap_person_id, new.swap_agreed_at,
          new.note, new.created_at, new.reason)
      is distinct from row(old.restaurant_id, old.person_id, old.kind, old.start_date, old.end_date, old.swap_person_id,
