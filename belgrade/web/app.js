@@ -1758,10 +1758,10 @@ async function showCC(params) {
       for (const r of chosen.filter((x) => isHrOf(x.id))) {
         const rows = await q(sb.rpc('payroll_month', { rid: r.id, month: a }));
         (rows || []).forEach((x) => out.push([r.name, x.full_name, x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
-          x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.unpaid_days, x.cost]));
+          x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, x.cost]));
       }
       downloadCsv(`payroll-${m}.csv`, ['Restaurant', 'Name', 'Contract', 'Start date', 'Years of service', 'Hourly rate', 'Monthly gross', 'Hours', 'Night hours', 'Holiday hours',
-        'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid or maternity days', 'Gross cost (before contributions)'], out);
+        'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days', 'Gross cost (before contributions)'], out);
     } catch (err) { fail(err); } finally { e.target.disabled = false; }
   };
   if ($('#tbl')) $('#tbl').onclick = (e) => {
@@ -3341,8 +3341,9 @@ async function showRequests(params) {
       <div class="two"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
       <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
-      <label class="check" id="ab-db" for="ab-d"><input type="checkbox" id="ab-d"> <span>Doctor's note (doznaka) received</span></label>
-      <p class="muted" style="font-size:13px">Sick days are paid at 65% for the first 30 days. Recorded absences are approved straight away.</p>
+      <div id="ab-db"><label class="check" for="ab-d"><input type="checkbox" id="ab-d"> <span>Doctor's note (doznaka) received</span></label>
+      <label class="check" for="ab-w"><input type="checkbox" id="ab-w"> <span>Injury at work or work-related illness (paid at 100%)</span></label></div>
+      <p class="muted" style="font-size:13px">Sick days are paid at 65% for the first 30 days (100% for an injury at work). From day 31 the employer pays and claims it back from RFZO. Recorded absences are approved straight away.</p>
       <p class="error" id="ab-m" role="alert"></p>
       <div class="row end" style="margin-top:12px"><button type="button" id="ab-c">Cancel</button><button class="primary" type="submit">Record</button></div></form>`;
     sheet.hidden = false; $('#ab-p', sheet).focus();
@@ -3358,7 +3359,7 @@ async function showRequests(params) {
         if ($('#ab-e', sheet).value < $('#ab-s', sheet).value) throw new Error('The end date is before the start date');
         if (k === 'paid_leave' && !$('#ab-r', sheet).value.trim()) throw new Error('Paid leave needs a reason');
         await q(sb.from('requests').insert({ restaurant_id: opt.dataset.r, person_id: opt.value, kind: k, start_date: $('#ab-s', sheet).value, end_date: $('#ab-e', sheet).value,
-          status: 'approved', decided_by: me.person_id, reason: k === 'paid_leave' ? $('#ab-r', sheet).value.trim() : null, doctor_note: k === 'sick' && $('#ab-d', sheet).checked }));
+          status: 'approved', decided_by: me.person_id, reason: k === 'paid_leave' ? $('#ab-r', sheet).value.trim() : null, doctor_note: k === 'sick' && $('#ab-d', sheet).checked, at_work: k === 'sick' && $('#ab-w', sheet).checked }));
         close(); sessionStorage.setItem('flash', `${REQ_LABEL[k]} recorded for ${opt.textContent}.`); go('#/requests?all=1');
       } catch (err) { $('#ab-m', sheet).textContent = plainError(err); e.submitter.disabled = false; }
     };
@@ -3955,9 +3956,9 @@ async function payrollRows(restaurants, m0) {
   });
 }
 const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Person code', 'Restaurant', 'Name', 'Contract type', 'Start date', 'Years of service', 'Hourly rate', 'Monthly gross', 'Hours', 'Night hours', 'Holiday hours',
-  'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid or maternity days', 'Bonuses', 'Settlements', 'Advances, loans and deductions this month', 'Gross pay incl. bonuses (before contributions)', 'Hours worked in another restaurant'];
+  'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days', 'Bonuses', 'Settlements', 'Advances, loans and deductions this month', 'Gross pay incl. bonuses (before contributions)', 'Hours worked in another restaurant'];
 const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.person_code || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
-  x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.unpaid_days, Math.round(x.bonus), Math.round(x.settle), Math.round(x.minus), Math.round(x.gross), x.hours_elsewhere || 0];
+  x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, Math.round(x.bonus), Math.round(x.settle), Math.round(x.minus), Math.round(x.gross), x.hours_elsewhere || 0];
 
 // ---- Payroll: one month, ready for the accountant
 async function showHrPayroll(params) {
@@ -3990,6 +3991,7 @@ async function showHrPayroll(params) {
     ${employers.length > 1 ? `<div class="hrfilters"><div><label for="pm-e">Employer</label><select id="pm-e"><option value="all">All employers</option>${employers.map(([id, n]) => `<option value="${id}" ${id === emp ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>` : ''}
     ${m0 === monthStart(today()) ? '<div class="notice">This month is not over yet: figures will still change.</div>' : ''}
     ${closedHere.length ? `<div class="notice">Payroll closed for ${closedHere.map((r) => esc(r.name)).join(', ')} on ${closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]}. Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.</div>` : ''}
+    ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
     ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: ${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, End of day</a>` : `${esc(pick.rn(id))} (ask the GM)`).join(' · ')}.</div>` : ''}
     ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
     <div class="kpis">${[['People', paid.length, ''], ['Hours', n2(sum(rows, 'hours')), `${n2(sum(rows, 'overtime_hours'))} overtime, ${n2(sum(rows, 'night_hours'))} night`],

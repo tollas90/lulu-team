@@ -830,7 +830,7 @@ insert into public.person_checks (person_id, item, done_on, expires_on) values (
 select pg_temp.check((select set_by from public.person_checks where item = 'health_check') = '10000000-0000-0000-0000-00000000000b', 'a manager records the health certificate');
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
-update public.people set date_of_birth = '2010-06-01', contract_type = 'fixed_term', contract_end = current_date + 7 where id = '10000000-0000-0000-0000-00000000000d';
+update public.people set date_of_birth = '2010-06-01', contract_type = 'fixed_term', contract_end = (now() at time zone 'Europe/Belgrade')::date + 7 where id = '10000000-0000-0000-0000-00000000000d';   -- the restaurant's date, not the server's
 select pg_temp.check((select new_row::text from public.audit_log where table_name = 'people' order by id desc limit 1) not like '%full_name%', 'the audit log keeps only changed fields');
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
@@ -1375,4 +1375,40 @@ update public.notifications set pushed_at = now() - interval '11 minutes' where 
 select pg_temp.check((select count(*) from public.claim_push_notices(200)) = 2, 'notices stuck in a crashed run are picked up again after 10 minutes');
 delete from public.notifications where kind = 'test';
 select pg_temp.check(not has_function_privilege('authenticated', 'public.claim_push_notices(integer)', 'execute'), 'only the push job can claim notices');
+-- payroll you can trust
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+create temp table pm_before as select person_id, hours, cost, closed from public.payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.hours set end_at = end_at + interval '2 hours', confirmed_by = '10000000-0000-0000-0000-00000000000b'
+ where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') and work_date between '2026-11-01' and '2026-11-30' and not no_show;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check((select bool_and(b.closed) from pm_before b) and not exists (
+  select 1 from public.payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01') a
+  full join pm_before b using (person_id) where a.hours is distinct from b.hours or a.cost is distinct from b.cost),
+  'a closed payroll month keeps its figures when hours change later');
+select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'OTHER'), null, '2026-11-15', null)$$, 'already closed'),
+  'a transfer cannot be dated into a closed payroll month');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+insert into public.rota_weeks (restaurant_id, week_start, status) select id, '2026-10-05', 'published' from public.restaurants where code = 'BOTTEGA-GAL'
+  on conflict (restaurant_id, week_start) do update set status = 'published';
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min)
+select '20000000-0000-0000-0000-0000000000d3', id, '10000000-0000-0000-0000-00000000000d', '2026-10-06', '2026-10-06 10:00', '2026-10-06 18:00', 0
+from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$update public.rota_weeks set status = 'locked' where week_start = '2026-10-05'$$, 'Confirm all hours'),
+  'a week with hours still to confirm cannot be locked');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+delete from public.hours where id = '20000000-0000-0000-0000-0000000000d3';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, at_work)
+select id, '10000000-0000-0000-0000-00000000000d', 'sick', '2027-03-01', '2027-04-20', 'approved', true from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select sick_days > 0 and injury_days > 0 from app.payroll_month_live((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d')
+                     and (select sick_days = 0 and sick_fund_days > 0 from app.payroll_month_live((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d'),
+  'sickness from day 31 and injury at work show in the payroll export');
+select pg_temp.check(app.salary_day_factor('10000000-0000-0000-0000-00000000000d', '2027-03-10') in (1, 1.00), 'an injury at work is paid at 100%');
+select pg_temp.check(pg_temp.refused($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, at_work)
+  select id, '10000000-0000-0000-0000-00000000000d', 'day_off', '2027-05-01', '2027-05-01', 'pending', true from public.restaurants where code = 'BOTTEGA-GAL'$$),
+  'only a sickness can be an injury at work');
 \echo ALL TESTS PASSED

@@ -1722,6 +1722,17 @@ const SR = {
   'You can change only your contact details on your own record. HR changes the rest': 'U svojim podacima možeš da menjaš samo kontakt. Ostalo menja HR',
   'The colleague must work in this restaurant, and cannot approve their own swap': 'Kolega mora da radi u ovom restoranu i ne može sam da odobri svoju zamenu',
   'The person who agrees to a swap cannot approve it': 'Ko pristane na zamenu ne može i da je odobri',
+  // Payroll you can trust (16 Dec)
+  'Injury at work or work-related illness (paid at {n}%)': 'Povreda na radu ili profesionalna bolest (plaća se {n}%)',
+  'Sick days are paid at {n}% for the first {n} days ({n}% for an injury at work). From day {n} the employer pays and claims it back from RFZO. Recorded absences are approved straight away.':
+    'Bolovanje se plaća najmanje {n}% prosečne zarade prvih {n} dana ({n}% za povredu na radu). Od {n}. dana poslodavac isplaćuje i refundira od RFZO. Upisana odsustva su odmah odobrena.',
+  'Sick days from day {n} (RFZO)': 'Dani bolovanja od {n}. dana (RFZO)',
+  'Of which injury at work': 'Od toga povreda na radu',
+  'Confirm all hours in this week first: {n} still to confirm': 'Prvo potvrdi sve sate u ovoj nedelji: još {n} za potvrdu',
+  'Someone is still clocked in this week. Clock them out on End of day first': 'Neko je još prijavljen ove nedelje. Prvo ga odjavi na Kraju dana',
+  'Payroll is already closed for that month. Choose a date in a month that is still open': 'Obračun za taj mesec je već zatvoren. Izaberi datum u mesecu koji je još otvoren',
+  '{n} week(s) where your people covered at another restaurant are not locked yet. Ask that restaurant to lock them first': 'Broj nedelja u kojima su tvoji ljudi radili u drugom restoranu, a još nisu zaključane: {n}. Zamoli taj restoran da ih prvo zaključa',
+  'Closed for payroll: these are the figures saved when the month was closed.': 'Zatvoreno za obračun: ovo su brojevi sačuvani pri zatvaranju meseca.',
   // UX review packages (15 Dec)
   'Something went wrong': 'Nešto nije u redu',
   'Your sign-in has ended': 'Prijava je istekla',
