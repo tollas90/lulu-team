@@ -511,3 +511,33 @@ a.btn { display: inline-flex; align-items: center; min-height: 44px; padding: 10
 .board td.wrap { white-space: normal; min-width: 180px; }
 .board tfoot td { border-top: 2px solid var(--black); background: var(--paper, #fafafa); }
 @media (max-width: 700px) { .hrfilters > div { min-width: 0; width: 100%; } .hrtabs a { padding: 12px 12px; } }
+details.todofold { margin-top: 24px; }
+details.todofold > summary { padding: 4px 0; }
+details.todofold[open] > summary { margin-bottom: 12px; }
+
+/* Control centre: smart filters and reports */
+.ccbar .seg { margin-top: 0; }
+.ccbar .hf-dates { margin-top: 12px; }
+.ccsel { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-top: 14px; }
+.ccsel > div { min-width: 200px; }
+.ccsel label.check { margin: 0 0 12px; }
+.views { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.views .chip { display: inline-flex; align-items: center; border: 1px solid var(--black); font-size: 12px; letter-spacing: .08em; }
+.views .chip a { padding: 6px 10px; text-decoration: none; color: var(--black); }
+.views .chip button { border: 0; border-left: 1px solid var(--black); min-height: 30px; padding: 4px 9px; background: none; }
+.views #cb-savebox { display: inline-flex; gap: 8px; align-items: center; }
+.views #cb-savebox[hidden] { display: none; }
+.views #cb-name { max-width: 240px; min-height: 36px; }
+.digest { border: 1px solid var(--black); padding: 16px 20px; margin: 8px 0 20px; }
+.digest .row { gap: 14px; align-items: baseline; }
+.digest ul { margin: 10px 0 0; padding-left: 18px; } .digest li { margin: 5px 0; }
+.dbar.score { width: 90px; }
+.legend { display: flex; gap: 18px; font-size: 12px; color: var(--muted); margin-top: 12px; }
+.legend .sw { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--black); vertical-align: middle; margin-right: 6px; }
+.legend .sw.fc { border-top: 2px dashed #8a8a8a; }
+.chart .ln { fill: none; stroke-width: 2; }
+.chart .ln.act { stroke: #0b0b0b; }
+.chart .ln.fc { stroke: #8a8a8a; stroke-dasharray: 5 4; }
+.chart .pt { fill: #0b0b0b; stroke: #fff; stroke-width: 2; }
+.board.heat td, .board.heat th { padding: 8px 6px; min-width: 34px; font-size: 12.5px; }
+@media (max-width: 700px) { .ccsel > div { min-width: 0; width: 100%; } }
