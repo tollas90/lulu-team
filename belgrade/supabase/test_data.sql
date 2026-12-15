@@ -95,10 +95,10 @@ select t.id, 'staff', r.id from tpp t, public.restaurants r where r.code = 'BOTT
 union all
 select t.id, t.role::public.app_role, r.id from tpp t, public.restaurants r where r.code = 'BOTTEGA-GAL' and t.role <> 'staff';
 
--- Salaried staff get an hourly equivalent too (monthly / 174 h), so labour cost covers everyone.
+-- Hourly staff get an hourly rate; salaried staff a monthly gross (costed per calendar day).
 insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, monthly_gross)
 select r.id, t.id, date_trunc('year', current_date)::date - 365,
-       coalesce(t.hourly, round(t.monthly / 174, 2)), t.monthly
+       case when t.monthly is null then t.hourly end, t.monthly
 from tpp t, public.restaurants r where r.code = 'BOTTEGA-GAL';
 
 -- 3. rota: 2 weeks back (locked), this week and next (published), the week after (draft) -----------
@@ -143,7 +143,7 @@ begin
         end if;
         insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
         values (rid, p.id, p.department_id, d, 'work', d + s,
-                case when e < s then d + 1 + e else d + e end, 30);
+                case when e < s then d + 1 + e else d + e end, 0);
       end loop;
     end loop;
   end loop;
@@ -154,7 +154,7 @@ begin
   if not found then
     delete from public.shifts where person_id = (select id from tpp where n = 44) and work_date = wk0 + 12;
     insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min)
-    select rid, id, department_id, wk0 + 12, 'work', (wk0 + 12) + time '09:00', (wk0 + 12) + time '23:30', 30
+    select rid, id, department_id, wk0 + 12, 'work', (wk0 + 12) + time '09:00', (wk0 + 12) + time '23:30', 0
     from public.people where id = (select id from tpp where n = 44);
   end if;
 

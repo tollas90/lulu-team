@@ -216,7 +216,8 @@ reset role;
 -- ---------------------------------------------------------------- mother board
 select pg_temp.check(app.build_daily_summary('2027-03-01') = 2, 'nightly summary built for both restaurants');
 select pg_temp.check((select labour_cost from public.daily_summary s join public.restaurants r on r.id = s.restaurant_id
-                      where r.code = 'BOTTEGA-GAL') = 4800, 'labour cost = 8 h x 600 RSD');
+                      where r.code = 'BOTTEGA-GAL') = 5976.29,
+                     'labour cost = (8 h x 600 + 2.5 night h x 600 x 26%) x 1.1515 employer contributions');
 select pg_temp.check((select closed from public.daily_summary s join public.restaurants r on r.id = s.restaurant_id
                       where r.code = 'OTHER') = false, 'missing Close the day is flagged');
 
@@ -316,10 +317,43 @@ select pg_temp.check((select net_sales from public.report('2027-03-01', '2027-03
 select pg_temp.check((select labour_cost from public.report('2027-03-01', '2027-03-01')) is null, 'manager report hides labour cost');
 select pg_temp.check((select sales_per_hour from public.report('2027-03-01', '2027-03-01')) = 31250, 'sales per labour hour = 250000 / 8');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select pg_temp.check((select labour_pct from public.report('2027-03-01', '2027-03-01')) = 1.9, 'GM report shows labour % (4800 / 250000)');
+select pg_temp.check((select labour_pct from public.report('2027-03-01', '2027-03-01')) = 2.4, 'GM report shows labour % (5976 / 250000)');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check((select count(*) from public.report('2027-03-01', '2027-03-01')) = 0, 'staff get no report');
 reset role;
+
+-- ---------------------------------------------------------------- labour cost details
+-- salaried GM: 174,000 a month accrues 174000 x 12 / 365 = 5720.55 a day, worked or not
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
+select id, '10000000-0000-0000-0000-00000000000c', '2026-01-01', 174000 from public.restaurants where code = 'BOTTEGA-GAL';
+-- unconfirmed hours and a no-show cost nothing
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
+select id, '10000000-0000-0000-0000-00000000000e', '2027-03-01', '2027-03-01 10:00', '2027-03-01 18:00' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(pg_temp.refused($$update public.hours set no_show = true where person_id = '10000000-0000-0000-0000-00000000000e'$$),
+                     'a no-show needs a reason');
+update public.hours set no_show = true, note = 'did not come, no call' where person_id = '10000000-0000-0000-0000-00000000000e';
+select pg_temp.check((select hours from public.hours_detail where person_id = '10000000-0000-0000-0000-00000000000e') = 0, 'a no-show counts 0 hours');
+update public.hours set no_show = false, note = null where person_id = '10000000-0000-0000-0000-00000000000e';
+select pg_temp.check((select unconfirmed_hours from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01', '2027-03-01')) = 8,
+                     'unconfirmed hours are shown separately');
+select pg_temp.check((select cost from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01', '2027-03-01'))
+                     = round((4800 + 390 + 174000 * 12 / 365.0) * 1.1515, 2),
+                     'labour cost adds the salaried GM per day and leaves out unconfirmed hours');
+select pg_temp.check((select cost from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-02', '2027-03-02'))
+                     = round(174000 * 12 / 365.0 * 1.1515, 2), 'a salaried person costs the same on a day with no hours');
+-- the rules switch no longer removes premiums
+update public.group_settings set rules_on = false;
+select pg_temp.check((select night_hours from public.hours_detail where person_id = '10000000-0000-0000-0000-00000000000d') = 2.5,
+                     'night premium hours still count with the rules switch off');
+update public.group_settings set rules_on = true;
+-- overtime: 6 confirmed 8 h days in one week -> 8 h over 40, paid at +26%
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, confirmed_by)
+select r.id, '10000000-0000-0000-0000-00000000000e', d::date, d + time '09:00', d + time '17:00', '10000000-0000-0000-0000-00000000000c'
+from public.restaurants r, generate_series('2027-03-08'::date, '2027-03-13', interval '1 day') d where r.code = 'BOTTEGA-GAL';
+select pg_temp.check((select overtime_hours from public.hours_weekly where person_id = '10000000-0000-0000-0000-00000000000e' and week_start = '2027-03-08') = 8,
+                     'weekly overtime is counted');
+select pg_temp.check((select missing_rates from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-13', '2027-03-13')) = 1,
+                     'people with hours but no pay rate are flagged');
 
 -- ---------------------------------------------------------------- board review fixes
 set role authenticated;
