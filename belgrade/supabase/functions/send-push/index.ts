@@ -36,10 +36,8 @@ Deno.serve(async (req: Request) => {
   if (te || ok !== true) return new Response('Forbidden', { status: 403 });
   const as = await appServer();
 
-  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const { data: notes, error: ne } = await admin.from('notifications')
-    .select('id, person_id, title_en, body_en, title_sr, body_sr, url')
-    .eq('push_state', 'waiting').gte('created_at', since).order('created_at').limit(200);
+  // Claim the notices first, so two overlapping runs never push the same one.
+  const { data: notes, error: ne } = await admin.rpc('claim_push_notices', { max_n: 200 });
   if (ne) { console.error('read notices', ne); return new Response('Error', { status: 500 }); }
   if (!notes?.length) return Response.json({ sent: 0 });
 

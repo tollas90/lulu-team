@@ -26,6 +26,11 @@ jobs:
           PGHOST: localhost
           PGPORT: "5432"
         run: bash belgrade/supabase/tests/run_local.sh
+      - name: Test data can be removed before go-live
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+        run: bash belgrade/supabase/tests/test_data_cycle.sh
   pages:
     runs-on: ubuntu-latest
     timeout-minutes: 5

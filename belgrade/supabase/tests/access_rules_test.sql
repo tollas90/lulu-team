@@ -1365,4 +1365,14 @@ reset role; select set_config('request.jwt.claim.sub', '', false);
 select pg_temp.check((select note = 'x' and (calc_hours, calc_night, calc_holiday) = (6.0, 4.0, 0.0) from public.hours where id = '20000000-0000-0000-0000-0000000000d2'),
                      'stored hour figures cannot be written by hand');
 delete from public.hours where id = '20000000-0000-0000-0000-0000000000d2';
+-- push: each notice is claimed by one run only
+update public.notifications set push_state = 'sent' where push_state = 'waiting';
+insert into public.notifications (person_id, kind, ref, title_en, body_en, title_sr, body_sr)
+values ('10000000-0000-0000-0000-00000000000d', 'test', 'p1', 't', 'b', 't', 'b'), ('10000000-0000-0000-0000-00000000000d', 'test', 'p2', 't', 'b', 't', 'b');
+select pg_temp.check((select count(*) from public.claim_push_notices(200)) = 2 and (select count(*) from public.claim_push_notices(200)) = 0,
+                     'a second push run does not pick up notices the first run claimed');
+update public.notifications set pushed_at = now() - interval '11 minutes' where kind = 'test';
+select pg_temp.check((select count(*) from public.claim_push_notices(200)) = 2, 'notices stuck in a crashed run are picked up again after 10 minutes');
+delete from public.notifications where kind = 'test';
+select pg_temp.check(not has_function_privilege('authenticated', 'public.claim_push_notices(integer)', 'execute'), 'only the push job can claim notices');
 \echo ALL TESTS PASSED

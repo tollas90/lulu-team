@@ -1,3 +1,14 @@
 # Minimal Supabase CLI config so `supabase db push --workdir belgrade` can find the migrations.
 # The live project is ojdgaybgykunyxogmqoj; staging is qovoxduuphcqrgzwddlb.
 project_id = "lafayette-backoffice"
+
+# All three functions check who is calling themselves (PIN, push token, manager session),
+# so the gateway's own JWT check must stay off or staff PIN sign-in stops working.
+[functions.staff-login]
+verify_jwt = false
+
+[functions.send-push]
+verify_jwt = false
+
+[functions.create-manager-login]
+verify_jwt = false
