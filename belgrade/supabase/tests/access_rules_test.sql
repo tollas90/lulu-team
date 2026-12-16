@@ -983,14 +983,10 @@ reset role;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 update public.restaurants set active = true where code = 'MIYA-GAL';
-insert into public.people (id, restaurant_id, full_name, email)
-  select '10000000-0000-0000-0000-000000000020', id, 'Chief Executive', 'ceo@test'
-  from public.restaurants where code = 'BOTTEGA-GAL';
-insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000020', 'ceo@test');
-update public.people set user_id = '00000000-0000-0000-0000-000000000020' where id = '10000000-0000-0000-0000-000000000020' and user_id is null;
-insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-000000000020', 'ceo', null);
-select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id)
-  select '10000000-0000-0000-0000-00000000000d', 'ceo', id from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a CEO is a group level, not one restaurant''s');
+-- five levels only (board 3, decision 6): CEO, area manager and supervisor can no longer be given
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-00000000000d', 'ceo', null)$$), 'a CEO level can no longer be given');
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-00000000000d', 'area_manager', null)$$), 'an area manager level can no longer be given');
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id) select '10000000-0000-0000-0000-00000000000d', 'supervisor', id from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a supervisor level can no longer be given');
 -- the doors see names, address names and designs before sign-in
 set role anon;
 select pg_temp.check((select count(*) from public.login_restaurants() where slug in ('bottega', 'miya')) = 2, 'the doors list Bottega and Miya with their address names');
@@ -998,18 +994,11 @@ select pg_temp.check((select theme->>'accent' from public.login_restaurants() wh
 reset role;
 set role authenticated;
 select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000020', false);   -- the CEO
-select pg_temp.check(app.has_role((select id from public.restaurants where code = 'MIYA-GAL'), array['owner']::public.app_role[]), 'the CEO sees what the owner sees');
-select pg_temp.check(not app.is_owner(), 'the CEO is not an owner');
-select pg_temp.check(app.is_hr((select id from public.restaurants where code = 'BOTTEGA-GAL')), 'the CEO sees pay and HR records');
-select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-00000000000d', 'owner', null), 'the CEO cannot make an owner');
-select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-00000000000d', 'ceo', null), 'the CEO cannot make another CEO');
-select pg_temp.check(app.can_grant('10000000-0000-0000-0000-00000000000d', 'area_manager', null), 'the CEO can make an area manager');
-select pg_temp.check(not app.can_grant('10000000-0000-0000-0000-000000000020', 'manager', (select id from public.restaurants where code = 'BOTTEGA-GAL')), 'the CEO cannot change their own access');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
 select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"accent":"#000000"}', 'x')$$), 'only an owner changes a design');
 select pg_temp.check(pg_temp.refused($$update public.restaurants set theme = '{}' where code = 'MIYA-GAL'$$) or
-  (select theme->>'accent' from public.restaurants where code = 'MIYA-GAL') = '#68789a', 'the CEO cannot write designs directly');
-select pg_temp.check((public.whoami()->>'is_ceo')::boolean, 'whoami tells the page this is a CEO');
+  coalesce((select theme->>'accent' from public.restaurants where code = 'MIYA-GAL'), '#68789a') = '#68789a', 'a GM cannot write designs directly');
+select pg_temp.check((select count(*) from public.access_matrix()) = 65 and (select level from public.access_matrix() where role = 'group_hr' and area = 'pay') = 2, 'who sees what comes from the code: 5 levels x 13 areas');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
 select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'),
   '{"logo":"/logos/miya.png","header":"#ffffff","text":"#68789a","accent":"#5a6a8c","tone":"light"}', 'Galerija · Belgrade', 'Test d.o.o.', '123456789');
@@ -1018,13 +1007,14 @@ select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((sele
 select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"accent":"red; background:url(x)"}', 'x')$$), 'colours must be plain hex values');
 select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"accent":"#000000","script":"x"}', 'x')$$), 'unknown design values are refused');
 select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{}', 'x', null, '12AB')$$), 'a PIB is 9 digits');
+select pg_temp.check(pg_temp.refused_with($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"header":"#ffffff","text":"#eeeeee"}', 'x')$$, 'not allowed'), 'a header text that cannot be read is refused');
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_design((select id from public.restaurants where code = 'MIYA-GAL'), '{"accent":"#fafafa"}', 'x')$$), 'an accent too pale for the white page is refused');
 reset role;
 
 -- ---------------------------------------------------------------- access presets and extra access
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
-select pg_temp.check((select count(*) from public.access_presets) = 104, 'the matrix has 8 levels x 13 areas');
-select pg_temp.check(not exists (select 1 from public.access_presets where level <> app.access_default(role, area)), 'presets start as the standard ones');
+select pg_temp.check(to_regclass('public.access_presets') is null and to_regclass('public.access_extras') is null, 'the editable presets and extras are gone');
 insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
 select id, '10000000-0000-0000-0000-00000000000e', '2027-10-04', '2027-10-04 10:00', '2027-10-04 18:00', 0, 'rota'
 from public.restaurants where code = 'BOTTEGA-GAL';
@@ -1036,15 +1026,7 @@ select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check((select count(*) from public.hours where person_id = '10000000-0000-0000-0000-00000000000e') = 0, 'staff do not see a colleague''s hours');
 select pg_temp.check((select level from public.my_access((select id from public.restaurants where code = 'BOTTEGA-GAL')) where area = 'hours') = 0, 'my_access says hours: none for staff');
-select pg_temp.check(pg_temp.refused($$select public.grant_extra_access('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'hours', 1::smallint)$$), 'nobody gives extra access any more');
-select pg_temp.check(pg_temp.refused($$select public.set_access_preset('staff', 'hours', 2::smallint)$$), 'the access table cannot be edited from the app');
--- fixed levels: an old extra no longer counts
-reset role;
-insert into public.access_extras (person_id, restaurant_id, area, level, granted_by)
-select '10000000-0000-0000-0000-00000000000d', id, 'hours', 2, '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL';
-set role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
-select pg_temp.check((select level from public.my_access((select id from public.restaurants where code = 'BOTTEGA-GAL')) where area = 'hours') = 0, 'extra access no longer counts');
+select pg_temp.check(to_regprocedure('public.grant_extra_access(uuid,uuid,text,smallint,date,text)') is null and to_regprocedure('public.set_access_preset(text,text,smallint)') is null, 'nobody gives extra access or edits the table any more');
 -- shift lead: only the GM or HR ticks it
 select pg_temp.refused($$update public.people set shift_lead = true where id = '10000000-0000-0000-0000-00000000000d'$$);
 reset role;
@@ -1097,7 +1079,6 @@ update public.people set shift_lead = false where id = '10000000-0000-0000-0000-
 set role authenticated;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
-delete from public.access_extras;
 
 -- rota structure: positions in order, groups inside departments
 select pg_temp.check(app.position_rank_default('Head chef') < app.position_rank_default('Sous chef') and app.position_rank_default('Sous chef') < app.position_rank_default('Commis chef')
@@ -1145,7 +1126,6 @@ reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
 -- ---------------------------------------------------------------- owner decisions (migrations 28-30)
-select pg_temp.check(app.role_rank('supervisor') = 1 and app.role_rank('manager') = 2 and app.role_rank('owner') = 7, 'supervisor ranks between team and manager');
 select pg_temp.check(not exists (select 1 from public.login_restaurants() where code = 'LAF-HO'), 'the head office is not on the door or the PIN sign-in');
 select pg_temp.check((select count(*) from public.restaurants where kind = 'restaurant' and company_id is null) = 0, 'every restaurant has a company');
 select pg_temp.check((select count(*) from public.people p join public.restaurants r on r.id = p.restaurant_id
@@ -1273,7 +1253,17 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e
 select pg_temp.check(not exists (select 1 from public.notifications where person_id = '10000000-0000-0000-0000-00000000000d'), 'nobody sees another person''s notices');
 -- transfer
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
-select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, '2027-12-01', null);
+select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date + 3, (select employer_id from public.people where id = '10000000-0000-0000-0000-00000000000e'))$$, 'day itself'), 'a move is dated today or earlier');
+select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date, null)$$, 'new start'), 'a move to another company is a leave and a new start');
+select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date, (select employer_id from public.people where id = '10000000-0000-0000-0000-00000000000e'))$$, 'new start'), 'also when the employer is kept but the restaurant belongs to another company');
+reset role;
+create temp table other_co as select company_id from public.restaurants where code = 'OTHER';
+update public.restaurants set company_id = (select company_id from public.restaurants where code = 'BOTTEGA-GAL') where code = 'OTHER';   -- same company for this move
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date, null);
+reset role;
+update public.restaurants set company_id = (select company_id from other_co) where code = 'OTHER';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 reset role; select set_config('request.jwt.claim.sub', '', false);
 select pg_temp.check((select r.code = 'OTHER' from public.people p join public.restaurants r on r.id = p.restaurant_id where p.id = '10000000-0000-0000-0000-00000000000e')
                      and exists (select 1 from public.role_assignments ra join public.restaurants r on r.id = ra.restaurant_id
@@ -1371,7 +1361,7 @@ select pg_temp.check((select bool_and(b.closed) from pm_before b) and not exists
   select 1 from public.payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01') a
   full join pm_before b using (person_id) where a.hours is distinct from b.hours or a.cost is distinct from b.cost),
   'a closed payroll month keeps its figures when hours change later');
-select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'OTHER'), null, '2026-11-15', null)$$, 'already closed'),
+select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'OTHER'), null, '2026-11-15', (select employer_id from public.people where id = '10000000-0000-0000-0000-00000000000d'))$$, 'already closed'),
   'a transfer cannot be dated into a closed payroll month');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 insert into public.rota_weeks (restaurant_id, week_start, status) select id, '2026-10-05', 'published' from public.restaurants where code = 'BOTTEGA-GAL'
@@ -1561,4 +1551,35 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaur
   'staff ask for annual leave at least 15 days ahead');
 reset role;
 select pg_temp.check(pg_temp.refused_with($$update public.people set annual_leave_days = 15 where id = '10000000-0000-0000-0000-00000000000d'$$, 'at least 20'), 'annual leave is at least 20 days');
+-- ---------------------------------------------------------------- board decisions: starters, pay approval, signatory
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+insert into public.people (restaurant_id, full_name, job_title, start_date)
+  select id, 'Gm Starter', 'Waiter', current_date + 2 from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select hr_pending from public.people where full_name = 'Gm Starter'), 'a starter the GM adds waits for HR');
+select pg_temp.check(exists (select 1 from public.role_assignments ra join public.people p on p.id = ra.person_id where p.full_name = 'Gm Starter' and ra.role = 'staff'), 'the starter gets team access straight away');
+select pg_temp.check(pg_temp.refused($$update public.people set hr_pending = false where full_name = 'Gm Starter'$$), 'the GM cannot mark the starter complete');
+insert into public.pay_rates (person_id, restaurant_id, effective_from, hourly_rate)
+  select p.id, p.restaurant_id, '2029-06-04', 400 from public.people p where p.full_name = 'Gm Starter';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+update public.people set hr_pending = false where full_name = 'Gm Starter';
+select pg_temp.check(not (select hr_pending from public.people where full_name = 'Gm Starter'), 'group HR completes the starter');
+insert into public.pay_rates (person_id, restaurant_id, effective_from, hourly_rate)
+  select p.id, p.restaurant_id, '2029-06-11', 450 from public.people p where p.full_name = 'Gm Starter';
+select pg_temp.check((select status from public.pay_rates where hourly_rate = 450) = 'pending', 'a rate group HR sets also waits for a second person');
+select pg_temp.check(pg_temp.refused($$update public.pay_rates set status = 'approved' where hourly_rate = 450$$)
+  or (select status from public.pay_rates where hourly_rate = 450) = 'pending', 'group HR cannot approve their own rate');
+update public.pay_rates set status = 'approved' where hourly_rate = 400;
+select pg_temp.check((select status from public.pay_rates where hourly_rate = 400) = 'approved', 'group HR approves the GM''s rate');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check((select status from public.pay_rates where hourly_rate = 450) = 'pending', 'still waiting');
+update public.pay_rates set status = 'approved' where hourly_rate = 450;
+select pg_temp.check((select status from public.pay_rates where hourly_rate = 450) = 'approved', 'the owner approves group HR''s rate');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+update public.companies set signatory_name = 'Ana Direktor', signatory_title = 'Director' where id = (select company_id from public.restaurants where code = 'BOTTEGA-GAL');
+select pg_temp.check((select signatory_name from public.companies where id = (select company_id from public.restaurants where code = 'BOTTEGA-GAL')) = 'Ana Direktor', 'group HR names the company signatory');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+delete from public.pay_rates where person_id = (select id from public.people where full_name = 'Gm Starter');
+delete from public.role_assignments where person_id = (select id from public.people where full_name = 'Gm Starter');
+delete from public.people where full_name = 'Gm Starter';
 \echo ALL TESTS PASSED
