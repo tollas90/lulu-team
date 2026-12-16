@@ -242,13 +242,13 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (res
   select id, '2027-03-01', 250000, 80, 4000, 3000, 40000, 40000, app.me(), 'Z-1' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'who approved'),
   'voids and comps over the limit need an approver and a reason');
 -- float and paid-outs: 40,000 POS cash - 2,000 paid out - 1,000 card tips paid in cash = 37,000 expected; counted 42,000 with a 5,000 float
-select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, tips_paid_cash, card_tips, closed_by, z_number)
-  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 1000, 1000, app.me(), 'Z-2' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'money_ok'),
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, tips_paid_cash, card_tips, closed_by, z_number, other_payments)
+  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 1000, 1000, app.me(), 'Z-2', 210000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'money_ok'),
   'paid-outs need a reason');
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, paid_out_reason, tips_paid_cash, card_tips, closed_by, z_number,
-                                 vat_20, vat_10, terminals, card_payments)
+                                 vat_20, vat_10, terminals, card_payments, other_payments)
   select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 'ice from the shop', 1000, 1000, app.me(), 'Z-2', 30000, 5000,
-         '[{"name": "Bar", "amount": 60000}, {"name": "Floor", "amount": 41000}]', 100000
+         '[{"name": "Bar", "amount": 60000}, {"name": "Floor", "amount": 41000}]', 100000, 110000
   from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check((select cash_diff from public.daily_closes where business_date = '2027-03-02') = 0, 'float, paid-outs and tips paid in cash balance the till');
 select pg_temp.check((select card_terminal from public.daily_closes where business_date = '2027-03-02') = 101000, 'the card terminal total is the sum of the terminals');
@@ -256,8 +256,8 @@ select pg_temp.check((select card_diff from public.daily_closes where business_d
 select pg_temp.check((select sales_ex_vat from public.daily_closes where business_date = '2027-03-02') = 215000, 'sales without VAT take off both VAT amounts');
 select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set vat_20 = 300000, edit_reason = 'typo', edit_approver_id = '10000000-0000-0000-0000-00000000000c' where business_date = '2027-03-02'$$, 'money_ok'),
   'VAT cannot be more than sales');
-insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by, z_number)
-  select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me(), 'Z-1'
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by, z_number, other_payments)
+  select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me(), 'Z-1', 210000
   from public.restaurants where code = 'BOTTEGA-GAL';
 update public.daily_closes set notes = 'checked' where business_date = '2027-03-01';
 select pg_temp.check((select edited_by from public.daily_closes where business_date = '2027-03-01') = '10000000-0000-0000-0000-00000000000b',
@@ -268,7 +268,7 @@ set role authenticated;
 -- card payments: a terminal total that differs from the POS needs a reason; tips can't be negative
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_payments = 150000, card_terminal = 149000 where business_date = '2027-03-01'$$),
   'a card difference needs a reason');
-update public.daily_closes set card_payments = 150000, card_terminal = 149000, card_diff_reason = 'one slip voided on the terminal only',
+update public.daily_closes set card_payments = 150000, other_payments = 60000, card_terminal = 149000, card_diff_reason = 'one slip voided on the terminal only',
   cash_tips = 3000, card_tips = 7500, note_service = 'Table 4 complaint about wait',
   edit_reason = 'card slips counted again', edit_approver_id = '10000000-0000-0000-0000-00000000000c' where business_date = '2027-03-01';
 select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-01') = -8500, 'card difference is terminal minus POS card payments minus card tips');
@@ -948,15 +948,15 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c
 select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, paid_outs, paid_out_reason, closed_by, z_number)
   select id, '2027-04-20', 100000, 10, 20000, 12000, 8000, 'plumber', app.me(), 'Z-9' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'second person'),
   'paid-outs over 5,000 need a second name');
-insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, paid_outs, paid_out_reason, paid_out_approver_id, closed_by, z_number)
-  select id, '2027-04-20', 100000, 10, 20000, 12000, 8000, 'plumber', '10000000-0000-0000-0000-00000000000b', app.me(), 'Z-9' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, paid_outs, paid_out_reason, paid_out_approver_id, closed_by, z_number, other_payments)
+  select id, '2027-04-20', 100000, 10, 20000, 12000, 8000, 'plumber', '10000000-0000-0000-0000-00000000000b', app.me(), 'Z-9', 80000 from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check((select cash_diff from public.daily_closes where business_date = '2027-04-20') = 0, 'an approved paid-out balances the till');
 -- VAT can't be more than its share of the sales
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set vat_20 = 90000 where business_date = '2027-04-20'$$), 'VAT over its share of sales is refused');
 -- an empty float means the usual float
 select public.set_standard_float((select id from public.restaurants where code = 'BOTTEGA-GAL'), 5000);
-insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number)
-  select id, '2027-04-21', 50000, 10, 10000, 15000, null, app.me(), 'Z-10' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, other_payments)
+  select id, '2027-04-21', 50000, 10, 10000, 15000, null, app.me(), 'Z-10', 40000 from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check((select float_amount from public.daily_closes where business_date = '2027-04-21') = 5000, 'an empty float is the usual float');
 -- approving leave inside a locked week waits until HR reopens it
 reset role;
@@ -1456,8 +1456,8 @@ delete from public.people where full_name in ('Board Starter', 'Manager Starter'
 
 -- 4. cash: tolerance, and a change after the close needs a second manager and is kept
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number)
-  select id, '2029-05-01', 200000, 60, 40000, 44800, 5000, app.me(), 'Z-9' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, other_payments)
+  select id, '2029-05-01', 200000, 60, 40000, 44800, 5000, app.me(), 'Z-9', 160000 from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check((select cash_diff from public.daily_closes where business_date = '2029-05-01') = -200, 'a cash difference inside the tolerance needs no witness');
 select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set cash_counted = 45000 where business_date = '2029-05-01'$$, 'already closed'),
   'the closer cannot change the figures alone after saving');
@@ -1930,4 +1930,33 @@ update public.rule_packs set rules = rules || '{"night_premium_pct": 30}' where 
 select pg_temp.check((app.rules_at(date '2001-01-01') ->> 'night_premium_pct')::numeric is distinct from 30
                  and (app.rules_at((now() at time zone 'Europe/Belgrade')::date) ->> 'night_premium_pct')::numeric = 30,
                      'a rule change applies from this month; earlier months keep the old rule');
+-- round 1 cash: payments must add up to the Z sales; card payments need the terminal; named people confirm
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, card_payments, card_terminal, closed_by, z_number, float_amount)
+  select id, '2030-02-03', 300000, 50, 50000, 55000, 200000, 200000, app.me(), 'Z-30', 5000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'apart'),
+  'payments 50,000 below the Z sales need a reason and a witness');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, card_payments, closed_by, z_number, float_amount)
+  select id, '2030-02-03', 250000, 50, 50000, 55000, 200000, app.me(), 'Z-30', 5000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'terminal total'),
+  'card payments need the card terminal total');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, card_payments, card_terminal, pay_gap_reason, witness_id, closed_by, z_number, float_amount)
+  select id, '2030-02-03', 300000, 50, 50000, 55000, 200000, 200000, 'voucher sales not in the POS payments', '10000000-0000-0000-0000-00000000000c', app.me(), 'Z-30', 5000
+  from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select pay_gap from public.daily_closes where business_date = '2030-02-03') = 50000, 'the payments gap is stored');
+select pg_temp.check((select count(*) from public.close_signoffs where business_date = '2030-02-03' and role = 'witness' and answer is null) = 1, 'the witness is asked to confirm');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff((select id from public.close_signoffs where business_date = '2030-02-03'), true)$$, 'not for you'),
+  'only the named person can confirm');
+select pg_temp.check((select signoffs_waiting from public.report(date '2030-02-03', date '2030-02-03', (select id from public.restaurants where code = 'BOTTEGA-GAL'))) = 1
+                 and (select pay_gap from public.report(date '2030-02-03', date '2030-02-03', (select id from public.restaurants where code = 'BOTTEGA-GAL'))) = 50000,
+  'report shows the payments gap and the waiting confirmation');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM, named as witness
+select pg_temp.check((select count(*) from public.notifications where kind = 'close_signoff' and person_id = app.me()) >= 1, 'the witness gets a notification');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff((select id from public.close_signoffs where business_date = '2030-02-03'), false)$$, 'what is wrong'),
+  '"not me" needs a note');
+select pg_temp.check(public.answer_close_signoff((select id from public.close_signoffs where business_date = '2030-02-03'), false, null, 'I was off that night'), 'the witness can say it was not them');
+select pg_temp.check((select signoffs_refused from public.report(date '2030-02-03', date '2030-02-03', (select id from public.restaurants where code = 'BOTTEGA-GAL'))) = 1,
+  'a refused confirmation shows on the report');
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+select pg_temp.check((select count(distinct person_id) from public.notifications where kind = 'close_signoff_no') >= 2,
+  'a refused confirmation shows on the report and warns the owners and the closer');
 \echo ALL TESTS PASSED
