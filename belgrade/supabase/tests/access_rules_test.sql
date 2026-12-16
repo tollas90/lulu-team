@@ -1959,4 +1959,21 @@ select pg_temp.check((select signoffs_refused from public.report(date '2030-02-0
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 select pg_temp.check((select count(distinct person_id) from public.notifications where kind = 'close_signoff_no') >= 2,
   'a refused confirmation shows on the report and warns the owners and the closer');
+-- round 1 money M1: a salaried part-timer covering at the other restaurant costs the group the same as working at home
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
+  select id, '10000000-0000-0000-0000-00000000000d', '2031-01-01', 90000 from public.restaurants where code = 'BOTTEGA-GAL';
+update public.people set week_hours = 20 where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by)
+  select r.id, '10000000-0000-0000-0000-00000000000d', d, d + time '09:00', d + time '15:00', 0, '10000000-0000-0000-0000-00000000000b'
+  from public.restaurants r, generate_series(date '2031-03-03', date '2031-03-07', interval '1 day') d where r.code = 'BOTTEGA-GAL';
+select set_config('t.lab_home', (select sum(cost)::text from app.labour(array(select id from public.restaurants where code in ('BOTTEGA-GAL', 'MIYA-GAL')), date '2031-03-03', date '2031-03-09')), false);
+update public.hours set restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL')
+  where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2031-03-07';
+select pg_temp.check(abs((select sum(cost) from app.labour(array(select id from public.restaurants where code in ('BOTTEGA-GAL', 'MIYA-GAL')), date '2031-03-03', date '2031-03-09'))
+                         - current_setting('t.lab_home')::numeric) < 1,
+  'hours above a part-time contract worked as cover at the other restaurant cost the group the same as at home');
+delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2031-03-03' and '2031-03-09';
+delete from public.pay_rates where person_id = '10000000-0000-0000-0000-00000000000d' and effective_from = '2031-01-01';
+update public.people set week_hours = null where id = '10000000-0000-0000-0000-00000000000d';
 \echo ALL TESTS PASSED
