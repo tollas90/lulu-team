@@ -620,7 +620,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 // All HR data lives at group level now; restaurants keep only the Team page (PINs and clock times).
 const peopleRestaurants = () => groupHrRestaurants();
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/audits': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/audits': '/', '/doc-dates': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -638,6 +638,7 @@ function renderNav(path) {
     ${main.map(([h, t]) => `<a href="#${h}" class="${here === h ? 'on' : ''}">${t}</a>`).join('')}
     ${!inGroup && !reportRestaurants().length && ccRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/cc?r=${currentRestaurant().id}" class="${here === '/cc' ? 'on' : ''}">Reporting</a>` : ''}
     ${!inGroup && auditRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/audits?r=${currentRestaurant().id}" class="${path === '/audits' ? 'on' : ''}">${trText('Audits')}</a>` : ''}
+    ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/doc-dates?r=${currentRestaurant().id}" class="${path === '/doc-dates' ? 'on' : ''}">${trText('Documents: valid until')}</a>` : ''}
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/settings" class="${path === '/settings' ? 'on' : ''}">Restaurant settings</a>` : ''}
     ${!inGroup && groupPages().length && mainPages() !== HR_MAIN ? `<div class="group" data-raw>Lafayette Group</div>${groupPages().map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}` : ''}
     ${(inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup) ? `<div class="group">${inGroup ? 'Restaurants' : 'Switch restaurant'}</div>${(me.restaurants || []).filter((r) => inGroup || r.code !== currentRestaurant()?.code).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`).join('')}` : ''}
@@ -3032,6 +3033,7 @@ async function showPerson(params) {
     ${missingStart.length ? `<div class="notice" role="status"><b>Cannot work yet</b><ul style="margin:6px 0">${missingStart.map((t) => `<li>${t}</li>`).join('')}</ul>Until this is done, nobody can put them on the rota and they cannot clock in.
       ${hr ? '<button type="button" class="link" id="allow-start">Allow work now, with a reason</button>' : 'HR can allow it with a reason.'}</div>` : ''}
     ${p.start_override ? `<p class="muted" style="font-size:13px">Allowed to work before the starter checks: ${esc(p.start_override)}</p>` : ''}
+    ${!isNew ? '<div id="docs-slot"></div>' : ''}
     <details class="card fold" ${missingStart.length ? 'open' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
       <form id="f-chk"><div class="list checks">${listItems.concat(extraItems).map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
         <div class="t"><b>${label}</b>${help ? `<span class="muted">${help}</span>` : ''}</div>
@@ -3219,6 +3221,7 @@ async function showPerson(params) {
     catch (err) { $('#rmsg').textContent = plainError(err); b.disabled = false; }
   }; });
   if ($('#transfer')) $('#transfer').onclick = () => transferSheet(p, companies);
+  if ($('#docs-slot')) personDocsInto($('#docs-slot'), p).catch(() => {});
   if ($('#allow-start')) $('#allow-start').onclick = () => askReason('Allow work before the checks', 'Reason (kept in the audit trail)', async (why) => {
     await q(sb.rpc('allow_start', { pid: p.id, why })); sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} can now be rostered and clock in.`); render();
   });
@@ -3865,6 +3868,91 @@ async function showAuditForm(e) {
     try { clearTimeout(timer); await q(sb.rpc('discard_audit', { entry: e.id })); go(back[0]); } catch (err) { fail(err); }
   };
 }
+// ------------------------------------------------------------------ HR documents (HR phase 5)
+// Group HR adds and opens them; the person opens their own on their own phone after confirming with the PIN.
+// GMs and managers never see the files; a GM prints the "valid until" list.
+const DOC_KIND = { contract: 'Employment contract', annex: 'Contract annex', id_card: 'ID card or passport', bank: 'Bank account', certificate: 'Certificate', health: 'Health certificate', permit: 'Work or residence permit', cv: 'CV', other: 'Other' };
+const docsHr = () => !!me?.strong && (me.is_group_hr || isOwner());
+async function openDoc(d) {
+  const { data, error } = await sb.storage.from('hr-docs').download(d.file_path);
+  if (error) throw new Error(`${trText('The document could not be opened')}: ${error.message}`);
+  const url = URL.createObjectURL(data.type ? data : new Blob([data], { type: d.mime }));
+  const w = window.open(url, '_blank', 'noopener');
+  if (!w) location.href = url;
+  setTimeout(() => URL.revokeObjectURL(url), 60e3);
+}
+const docRow = (d, canEdit) => `<div class="card item"><div class="t"><b data-raw>${esc(d.title)}</b><span class="muted">${esc(trText(DOC_KIND[d.kind] || d.kind))} · ${trText('added')} ${dayLabel(d.uploaded_at.slice(0, 10))}${d.valid_until ? ` · <span class="${d.valid_until < today() ? 'bad' : d.valid_until <= addDays(today(), 30) ? 'warn' : ''}">${trText('valid until')} ${fullDate(d.valid_until)}</span>` : ''}</span></div>
+  <button type="button" data-doc="${d.id}">${trText('Open')}</button>${canEdit ? ` <button type="button" class="link" data-docrm="${d.id}">${trText('Remove')}</button>` : ''}</div>`;
+async function personDocsInto(slot, p) {
+  if (!docsHr() || !p?.id) { slot.remove(); return; }
+  if (p.agency) { slot.innerHTML = `<p class="muted" style="font-size:13px">${trText('Agency staff have no HR documents here; their agency keeps them.')}</p>`; return; }
+  const docs = await q(sb.from('hr_documents').select('*').eq('person_id', p.id).order('uploaded_at', { ascending: false })).catch(() => []);
+  slot.innerHTML = `<details class="card fold" ${docs.length ? '' : 'open'}><summary>${trText('Documents')} <span class="muted">${docs.length}</span></summary>
+    <p class="muted" style="font-size:13px">${esc(trText('Only group HR and the person see these. The person opens them on their own phone, with their PIN.'))}</p>
+    ${docs.length ? `<div class="list">${docs.map((d) => docRow(d, true)).join('')}</div>` : ''}
+    <form id="f-doc" style="margin-top:12px"><div class="two"><div><label for="dk">${trText('Kind')}</label><select id="dk">${Object.entries(DOC_KIND).map(([k, t]) => `<option value="${k}">${esc(trText(t))}</option>`).join('')}</select></div>
+      <div><label for="dv">${trText('Valid until (optional)')}</label><input id="dv" type="date"></div></div>
+      <label for="dt">${trText('Title')}</label><input id="dt" maxlength="120" required placeholder="${esc(trText('e.g. Employment contract 2026'))}">
+      <label for="df">${trText('File (PDF or photo, up to 10 MB)')}</label><input id="df" type="file" accept="application/pdf,image/jpeg,image/png" required>
+      <p class="error" id="dmsg" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Add document')}</button></div></form></details>`;
+  slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(docs.find((d) => d.id === b.dataset.doc)).catch(fail); });
+  slot.querySelectorAll('[data-docrm]').forEach((b) => { b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = trText('Tap again to remove'); return; }
+    try { await q(sb.rpc('remove_hr_document', { doc: b.dataset.docrm })); personDocsInto(slot, p); } catch (err) { fail(err); }
+  }; });
+  $('#dk', slot).onchange = () => { if (!$('#dt', slot).value) $('#dt', slot).placeholder = trText(DOC_KIND[$('#dk', slot).value]); };
+  $('#f-doc', slot).onsubmit = async (ev) => {
+    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#dmsg', slot).textContent = '';
+    try {
+      const file = $('#df', slot).files[0];
+      if (!file) throw new Error(trText('Pick a file'));
+      if (file.size > 10485760) throw new Error(trText('That file is larger than 10 MB.'));
+      const mime = ['application/pdf', 'image/jpeg', 'image/png'].includes(file.type) ? file.type : /\.pdf$/i.test(file.name) ? 'application/pdf' : null;
+      if (!mime) throw new Error(trText('Only PDF, JPG or PNG files.'));
+      const kind = $('#dk', slot).value, ext = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' }[mime];
+      const path = `${p.id}/${kind}-${Date.now()}.${ext}`;
+      const { error } = await sb.storage.from('hr-docs').upload(path, file, { upsert: false, contentType: mime });
+      if (error) throw new Error(`${trText('The file could not be saved')}: ${error.message}`);
+      await q(sb.rpc('add_hr_document', { pid: p.id, kind, title: $('#dt', slot).value.trim() || trText(DOC_KIND[kind]), path, mime, size_bytes: file.size, valid_until: $('#dv', slot).value || null }));
+      personDocsInto(slot, p);
+    } catch (err) { $('#dmsg', slot).textContent = plainError(err); b.disabled = false; }
+  };
+}
+// My account: my own documents, only on my own phone and after my PIN.
+async function myDocsInto(slot) {
+  if (me.agency) { slot.remove(); return; }
+  const st = await q(sb.rpc('my_documents_state')).catch(() => null);
+  if (!st || !st.count) { slot.remove(); return; }
+  const mineOk = hasManagerRole() || ownPhone();
+  if (!mineOk) { slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('Your contract and other HR documents open only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
+  if (!st.unlocked) {
+    slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b> <span class="muted">${st.count}</span><p class="muted" style="margin:6px 0 10px">${esc(trText('Confirm with your PIN to open them. After a PIN reset you confirm again.'))}</p><button type="button" id="md-open">${trText('Open my documents')}</button></div>`;
+    $('#md-open', slot).onclick = () => askPinSign(trText('Open my documents'), trText('Enter your PIN to open your HR documents on this phone.'), async (pin) => {
+      await q(sb.rpc('unlock_my_documents', { pin })); myDocsInto(slot);
+    });
+    return;
+  }
+  const docs = await q(sb.from('hr_documents').select('*').eq('person_id', me.person_id).order('uploaded_at', { ascending: false })).catch(() => []);
+  slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><div class="list" style="margin-top:10px">${docs.map((d) => docRow(d, false)).join('')}</div></div>`;
+  slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(docs.find((d) => d.id === b.dataset.doc)).catch(fail); });
+}
+// The GM's "valid until" list for printing: names, kind and dates, never the files.
+async function showDocDates(params) {
+  view.className = 'narrowpage';
+  const mine = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && isHrOf(r.id));
+  if (!mine.length) return noAccess();
+  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
+  const rows = await q(sb.rpc('doc_valid_until', { rid })).catch(() => []);
+  view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Documents: valid until')}</h1>
+    <p class="muted" data-raw>${esc(mine.find((r) => r.id === rid)?.name || '')} · ${fullDate(today())}</p>
+    ${mine.length > 1 ? `<p class="subtabs noprint">${mine.map((r) => `<a href="#/doc-dates?r=${r.id}" class="${r.id === rid ? 'on' : ''}" data-raw>${esc(r.name)}</a>`).join(' · ')}</p>` : ''}
+    <div class="row noprint"><span class="spacer"></span><button id="print">${trText('Print or save as PDF')}</button></div>
+    ${rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Document')}</th><th>${trText('Valid until')}</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td data-raw>${esc(r.full_name)}</td><td data-raw>${esc(trText(DOC_KIND[r.kind] || r.kind))}: ${esc(r.title)}</td><td class="${r.valid_until < today() ? 'bad' : r.valid_until <= addDays(today(), 30) ? 'warn' : ''}">${fullDate(r.valid_until)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card"><p style="margin:0">${trText('No documents with a valid-until date yet.')}</p></div>`}
+    <p class="muted" style="font-size:13px">${esc(trText('Only the dates. The documents themselves stay with group HR.'))}</p>`;
+  $('#print').onclick = () => window.print();
+}
 // The leave decision (Rešenje) in Tamara's wording, shown from the copy frozen when the leave was approved.
 // Serbian is the legal text; an English translation follows for information.
 const daysSr = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'radnog dana' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'radna dana' : 'radnih dana');
@@ -3984,6 +4072,7 @@ async function showMe() {
       <button type="button" id="me-pick">${photo ? 'Change photo' : 'Add a photo'}</button><input type="file" id="me-file" accept="image/*" hidden>
       ${photo ? ' <button type="button" class="link" id="me-rm">Remove</button>' : ''}</div>
     </div>
+    <div id="mydocs"></div>
     <form id="f-me" class="card">
       <label for="me-ph">Phone number</label><input id="me-ph" type="tel" inputmode="tel" autocomplete="tel" value="${esc(p.phone || '')}" placeholder="+381 64 123 4567">
       <label for="me-em">Email</label><input id="me-em" type="email" autocomplete="email" value="${esc(p.email && !/\.invalid$/.test(p.email) ? p.email : '')}" ${signsInWithEmail ? 'readonly' : ''}>
@@ -4005,6 +4094,7 @@ async function showMe() {
       sessionStorage.setItem('flash', 'Your details are saved.'); render();
     } catch (err) { msg(plainError(err)); b.disabled = false; }
   };
+  myDocsInto($('#mydocs')).catch(() => {});
   $('#me-pick').onclick = () => $('#me-file').click();
   $('#me-file').onchange = async () => {
     const f = $('#me-file').files[0]; if (!f) return;
@@ -5362,7 +5452,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/audits': showAudits, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/audits': showAudits, '/doc-dates': showDocDates, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);

@@ -1747,4 +1747,43 @@ select pg_temp.check((select count(*) from public.form_entries where kind = 'aud
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
 select pg_temp.check((select count(*) from public.audit_scores(current_date - 1, current_date + 1)) = 2, 'the owner sees the scores');
 reset role; select set_config('request.jwt.claim.sub', '', false);
+-- ---------------------------------------------------------------- HR phase 5: HR documents
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.add_hr_document('10000000-0000-0000-0000-00000000000d', 'contract', 'Ugovor', '10000000-0000-0000-0000-00000000000d/contract-1.pdf', 'application/pdf', 1000)$$, 'Only group HR'), 'a GM cannot add HR documents');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused_with($$select public.add_hr_document('10000000-0000-0000-0000-00000000000d', 'contract', 'Ugovor', 'someone-else/contract-1.pdf', 'application/pdf', 1000)$$, 'does not belong'), 'the file must be in the person''s folder');
+select public.add_hr_document('10000000-0000-0000-0000-00000000000d', 'contract', 'Ugovor o radu', '10000000-0000-0000-0000-00000000000d/contract-1.pdf', 'application/pdf', 1000);
+select public.add_hr_document('10000000-0000-0000-0000-00000000000d', 'health', 'Sanitarna knjižica', '10000000-0000-0000-0000-00000000000d/health-2.jpg', 'image/jpeg', 2000, current_date + 100);
+select pg_temp.check((select count(*) from public.hr_documents) = 2, 'group HR sees the documents');
+select pg_temp.check(pg_temp.refused($$insert into public.hr_documents (person_id, kind, title, file_path, mime) values ('10000000-0000-0000-0000-00000000000d', 'cv', 'x', 'y', 'application/pdf')$$), 'documents are not written directly');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check((select count(*) from public.hr_documents) = 0, 'a GM sees no documents');
+select pg_temp.check((select count(*) from public.doc_valid_until((select id from public.restaurants where code = 'BOTTEGA-GAL'))) = 1, 'a GM gets the valid-until list');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check((select count(*) from public.hr_documents) = 0 and (select count(*) from public.doc_valid_until((select id from public.restaurants where code = 'BOTTEGA-GAL'))) = 0, 'a manager sees neither');
+select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
+select pg_temp.check((select count(*) from public.hr_documents) = 0, 'own documents are locked until the PIN is confirmed');
+select pg_temp.check(((public.my_documents_state()) ->> 'count')::int = 2, 'the person knows how many there are');
+select pg_temp.check(pg_temp.refused_with($$select public.unlock_my_documents('000000')$$, 'Wrong PIN'), 'a wrong PIN does not open them');
+select public.unlock_my_documents('482916');
+select pg_temp.check((select count(*) from public.hr_documents) = 2, 'the right PIN opens them');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.staff_pins set set_at = (select docs_ok_at from public.people where id = '10000000-0000-0000-0000-00000000000d') + interval '1 minute',
+       set_by = '10000000-0000-0000-0000-00000000000b' where person_id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.hr_documents) = 0, 'a PIN reset by someone else locks them again');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- another staff member
+select pg_temp.check((select count(*) from public.hr_documents) = 0, 'nobody else sees them');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select public.remove_hr_document((select id from public.hr_documents where kind = 'contract'));
+select pg_temp.check((select count(*) from public.hr_documents) = 1, 'a removed document is gone from the list');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000e';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(pg_temp.refused_with($$select public.add_hr_document('10000000-0000-0000-0000-00000000000e', 'cv', 'CV', '10000000-0000-0000-0000-00000000000e/cv-1.pdf', 'application/pdf', 1000)$$, 'Agency'), 'agency staff have no HR documents');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.people set agency = false where id = '10000000-0000-0000-0000-00000000000e';
 \echo ALL TESTS PASSED
