@@ -4644,9 +4644,11 @@ function itemInMonth(i, m0) {
 }
 async function payrollRows(restaurants, m0) {
   const m1 = monthEnd(m0);
-  const [items, ...per] = await Promise.all([
-    allRows(() => sb.from('pay_changes').select('person_id, restaurant_id, kind, amount, monthly_installment, effective_date').in('restaurant_id', (me.restaurants || []).map((r) => r.id))
-      .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).gte('effective_date', addMonths(m0, -36))).catch(() => []),
+  // Loans and advances are read until they are paid off (no 3-year window).
+  const [items, closes, ...per] = await Promise.all([
+    allRows(() => sb.from('pay_changes').select('person_id, restaurant_id, kind, amount, monthly_installment, effective_date, decided_at').in('restaurant_id', (me.restaurants || []).map((r) => r.id))
+      .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1)).catch(() => []),
+    q(sb.from('payroll_closes').select('restaurant_id, closed_at').eq('month', m0)).catch(() => []),
     ...restaurants.map((r) => q(sb.rpc('payroll_month', { rid: r.id, month: m0 })).then((rows) => (rows || []).map((x) => ({ ...x, restaurant_id: r.id })))),
   ]);
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
@@ -4654,7 +4656,9 @@ async function payrollRows(restaurants, m0) {
   return per.flat().map((x) => {
     x.payroll_no = nos.find((n) => n.id === x.person_id)?.payroll_no || null;
     // Pay follows the person (one record, one employer): their items wherever they were asked for.
-    const mine = items.filter((i) => i.person_id === x.person_id);
+    // A closed month keeps the items it was sent with: anything decided after the close is not part of that file.
+    const closedAt = closes.find((c) => c.restaurant_id === x.restaurant_id)?.closed_at;
+    const mine = items.filter((i) => i.person_id === x.person_id && !(closedAt && i.decided_at && i.decided_at > closedAt));
     // Gross pay = hours or salary + premiums + leave and sick pay (from the database) + bonuses; a settlement
     // (severance, payout on leaving) has its own column.
     const of = (k) => mine.filter((i) => i.kind === k).reduce((a, i) => a + itemInMonth(i, m0), 0);
@@ -4667,6 +4671,28 @@ const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Payroll number (šif
   'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days', 'Hours above part-time contract', 'Days over 12 h', 'Weeks over 48 h', 'Bonuses', 'Settlements', 'Advances, loans and deductions this month', 'Gross pay incl. bonuses (before contributions)', 'Hours worked in another restaurant'];
 const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.payroll_no || x.person_code || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
   x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, x.above_contract_hours || 0, x.long_days || 0, x.long_weeks || 0, Math.round(x.bonus), Math.round(x.settle), Math.round(x.minus), Math.round(x.gross), x.hours_elsewhere || 0];
+
+// Other labour costs (meal, transport, regres, agency invoices): one figure per restaurant and month, spread over the
+// days of the month in labour %. HR or the owner sets it.
+async function otherLabourInto(el, restaurants, m0) {
+  if (!el) return;
+  const can = isOwner() || restaurants.some((r) => (me.acc?.[r.id]?.payroll || 0) >= 2);
+  const have = await q(sb.from('other_labour_costs').select('restaurant_id, amount, note').eq('month', m0)).catch(() => []);
+  el.innerHTML = `<h2 style="margin-top:28px">${trText('Other labour costs')}</h2>
+    <p class="muted" style="margin-top:0">${esc(trText('Meal and transport allowances, regres, agency invoices and other staff costs that are not hours. The amount is spread over the days of the month in labour %.'))}</p>
+    <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th class="n">${trText('Amount, RSD')}</th><th>${trText('Note')}</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
+    ${restaurants.map((r) => { const o = have.find((x) => x.restaurant_id === r.id); return `<tr data-r="${r.id}"><td data-raw>${esc(r.name)}</td>
+      <td class="n">${can ? `<input type="number" min="0" step="1" class="ol-amt" value="${o ? Number(o.amount) : ''}" style="width:120px">` : rsd(o?.amount || 0)}</td>
+      <td>${can ? `<input class="ol-note" maxlength="300" value="${esc(o?.note || '')}">` : esc(o?.note || '')}</td>
+      ${can ? `<td><button class="ol-save">${trText('Save')}</button> <span class="ol-msg muted"></span></td>` : ''}</tr>`; }).join('')}</tbody></table></div>`;
+  el.querySelectorAll('.ol-save').forEach((b) => { b.onclick = async () => {
+    const tr = b.closest('tr'), msg = tr.querySelector('.ol-msg'); b.disabled = true; msg.textContent = '';
+    try {
+      await q(sb.rpc('set_other_labour_cost', { rid: tr.dataset.r, p_month: m0, p_amount: Number(tr.querySelector('.ol-amt').value || 0), p_note: tr.querySelector('.ol-note').value }));
+      msg.textContent = trText('Saved');
+    } catch (err) { msg.textContent = plainError(err); } finally { b.disabled = false; }
+  }; });
+}
 
 // ---- Payroll: one month, ready for the accountant
 async function showHrPayroll(params) {
@@ -4727,6 +4753,7 @@ async function showHrPayroll(params) {
       : '<div class="card"><p style="margin:0">Nobody to pay in this month.</p></div>'}
     <p class="muted" style="font-size:13px">Gross pay = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums, 0.4% a year of service, leave and paid leave at the average day, sick pay at 65% (employer pays the first 30 days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").</p>
     <div id="pm-adj"></div>
+    <div id="pm-other"></div>
     <h2 style="margin-top:28px">Cover between restaurants</h2>
     ${recharge.length ? `<p class="muted" style="margin-top:0">Hours worked outside the home restaurant, costed at the person's own rate with premiums and employer contributions. The restaurant where they worked carries the cost; where the companies differ, the employer recharges it at month end.</p>
       <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th><th>Employer</th><th>Worked at</th><th>Company there</th><th class="n">Hours</th><th class="n">Cost, RSD</th><th>Recharge</th></tr></thead><tbody>
@@ -4751,6 +4778,7 @@ async function showHrPayroll(params) {
   const filt = () => { const w = fold($('#pm-find').value).split(' ').filter(Boolean);
     view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
   $('#pm-find').oninput = filt; if (find) filt();
+  otherLabourInto($('#pm-other'), pick.chosen, m0);
   const adj = await adjP;
   if (adjErr && $('#pm-adj')) {
     $('#pm-adj').innerHTML = `<div class="notice warn" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`;
