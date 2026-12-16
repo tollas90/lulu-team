@@ -1538,4 +1538,27 @@ update public.restaurants set active = false where kind = 'head_office';
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 select pg_temp.check(pg_temp.refused($$delete from public.people where is_system$$) or exists (select 1 from public.people where is_system), 'the system person cannot be deleted');
 reset role; select set_config('request.jwt.claim.sub', '', false);
+-- ---------------------------------------------------------------- labour law switches (HR Settings tab)
+select pg_temp.check((select count(*) from public.law_switches) = 27 and (select bool_and(is_on) from public.law_switches), 'all 27 law switches start on');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('day', false, 'test')$$, 'Group HR'), 'a manager cannot switch a law rule');
+select pg_temp.check(pg_temp.refused($$update public.law_switches set is_on = false$$) or (select bool_and(is_on) from public.law_switches), 'nobody edits the switches table directly');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('nofines', false, '')$$, 'why this rule'), 'switching a rule off needs a reason');
+select public.set_law_switch('nofines', false, 'lawyer says fines are allowed in our contract');
+select pg_temp.check(not app.law('nofines') and app.law('day'), 'group HR switches one rule off; the others stay on');
+select pg_temp.check(not pg_temp.refused($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by) select id, '10000000-0000-0000-0000-00000000000d', 'fine', 1000, '2029-06-10', app.me() from public.restaurants where code = 'BOTTEGA-GAL'$$),
+  'with the rule off, a fine can be entered');
+select public.set_law_switch('nofines', true);
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by) select id, '10000000-0000-0000-0000-00000000000d', 'fine', 1000, '2029-06-11', app.me() from public.restaurants where code = 'BOTTEGA-GAL'$$, 'disciplinary'),
+  'switched back on, fines are refused again');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select count(*) from public.audit_log where table_name = 'law_switches') >= 2, 'switch changes are in the audit trail');
+delete from public.pay_changes where kind = 'fine';
+-- annual leave 15 days ahead, and at least 20 days a year
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date) select restaurant_id, id, 'annual_leave', current_date + 5, current_date + 6 from public.people where id = app.me()$$, '15 days'),
+  'staff ask for annual leave at least 15 days ahead');
+reset role;
+select pg_temp.check(pg_temp.refused_with($$update public.people set annual_leave_days = 15 where id = '10000000-0000-0000-0000-00000000000d'$$, 'at least 20'), 'annual leave is at least 20 days');
 \echo ALL TESTS PASSED
