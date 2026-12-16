@@ -1652,7 +1652,7 @@ set role authenticated; select set_config('request.jwt.claim.sub', '00000000-000
 select pg_temp.check(exists (select 1 from public.hr_alerts() where person_id = '10000000-0000-0000-0000-00000000000e' and what like 'Probation ends: decide now%'), 'probation escalates 14 days before the end');
 -- agency
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-select pg_temp.check(pg_temp.refused_with($$update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000d'$$, 'Only HR or the GM'), 'a manager cannot mark agency');
+select pg_temp.check(pg_temp.refused_with($$update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000d'$$, 'Only group HR'), 'a manager cannot mark agency');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(pg_temp.refused($$update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000d'$$)
                      or not (select agency from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'staff cannot mark themselves agency');
@@ -1906,7 +1906,7 @@ update public.people set week_hours = null where id = '10000000-0000-0000-0000-0
 -- other labour costs: HR sets them, they spread over the days of the month
 set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
-select pg_temp.check(pg_temp.refused_with($$select public.set_other_labour_cost((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2030-01-01', 31000, 'meal')$$, 'Only HR'), 'staff cannot set other labour costs');
+select pg_temp.check(pg_temp.refused_with($$select public.set_other_labour_cost((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2030-01-01', 31000, 'meal')$$, 'Only group HR'), 'staff cannot set other labour costs');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
 select public.set_other_labour_cost((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2030-01-15', 31000, 'meal and transport');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);

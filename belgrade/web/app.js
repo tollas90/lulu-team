@@ -4647,8 +4647,9 @@ async function payrollRows(restaurants, m0) {
   // Loans and advances are read until they are paid off (no 3-year window).
   const [items, closes, ...per] = await Promise.all([
     allRows(() => sb.from('pay_changes').select('person_id, restaurant_id, kind, amount, monthly_installment, effective_date, decided_at').in('restaurant_id', (me.restaurants || []).map((r) => r.id))
-      .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1)).catch(() => []),
-    q(sb.from('payroll_closes').select('restaurant_id, closed_at').eq('month', m0)).catch(() => []),
+      .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).order('id')),
+    // No silent fallback: a file without its bonuses or deductions must not go out.
+    q(sb.from('payroll_closes').select('restaurant_id, closed_at').eq('month', m0)),
     ...restaurants.map((r) => q(sb.rpc('payroll_month', { rid: r.id, month: m0 })).then((rows) => (rows || []).map((x) => ({ ...x, restaurant_id: r.id })))),
   ]);
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
@@ -4676,10 +4677,10 @@ const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employ
 // days of the month in labour %. HR or the owner sets it.
 async function otherLabourInto(el, restaurants, m0) {
   if (!el) return;
-  const can = isOwner() || restaurants.some((r) => (me.acc?.[r.id]?.payroll || 0) >= 2);
+  const can = isOwner() || !!me.is_group_hr;
   const have = await q(sb.from('other_labour_costs').select('restaurant_id, amount, note').eq('month', m0)).catch(() => []);
   el.innerHTML = `<h2 style="margin-top:28px">${trText('Other labour costs')}</h2>
-    <p class="muted" style="margin-top:0">${esc(trText('Meal and transport allowances, regres, agency invoices and other staff costs that are not hours. The amount is spread over the days of the month in labour %.'))}</p>
+    <p class="muted" style="margin-top:0">${esc(trText('Meal and transport allowances, regres and other staff costs that are not hours (agency hours are already counted). The amount is spread over the days of the month in labour %.'))}</p>
     <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th class="n">${trText('Amount, RSD')}</th><th>${trText('Note')}</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
     ${restaurants.map((r) => { const o = have.find((x) => x.restaurant_id === r.id); return `<tr data-r="${r.id}"><td data-raw>${esc(r.name)}</td>
       <td class="n">${can ? `<input type="number" min="0" step="1" class="ol-amt" value="${o ? Number(o.amount) : ''}" style="width:120px">` : rsd(o?.amount || 0)}</td>
@@ -4764,6 +4765,7 @@ async function showHrPayroll(params) {
   const goM = (m) => go(`#/hr/payroll?r=${encodeURIComponent(pick.rsel)}&m=${m.slice(0, 7)}${emp !== 'all' ? '&e=' + emp : ''}`);
   if ($('#pm-e')) $('#pm-e').onchange = (e) => go(`#/hr/payroll?r=${encodeURIComponent(pick.rsel)}&m=${m0.slice(0, 7)}${e.target.value !== 'all' ? '&e=' + e.target.value : ''}`);
   if ($('#pm-close')) $('#pm-close').onclick = async (e) => {
+    if (!confirm(`${trText('Close payroll for')} ${monthName(m0)}: ${openHere.map((r) => r.name).join(', ')}? ${trText('This cannot be undone.')}`)) return;
     const b = e.target; b.disabled = true; $('#pm-msg').textContent = '';
     try {
       for (const r of openHere) await q(sb.rpc('close_payroll_month', { rid: r.id, p_month: m0 }));
@@ -4821,7 +4823,11 @@ async function showHrPayslips(params) {
   const mine = slips.filter((d) => nameOf[d.person_id]);
   const paper = mine.filter((d) => d.delivery === 'paper');
   const consented = people.filter((x) => inMonth(x) && x.payslip_consent_at).length;
+  const locked = await q(sb.rpc('docs_locked_list')).then((r) => r || []).catch(() => []);
   view.innerHTML = `${head}
+    ${locked.length ? `<div class="card" style="margin-bottom:18px"><b>${trText('Documents locked after a PIN reset')}</b>
+      <p class="muted" style="margin:6px 0 10px">${esc(trText('Someone else set these people\'s PIN, so their documents and payslips are locked. Unlock each one once they have chosen their own PIN and you have checked it is really them.'))}</p>
+      <ul class="plain">${locked.map((x) => `<li data-p="${x.person_id}"><a href="#/person?id=${x.person_id}">${esc(x.full_name)}</a> ${x.own_pin ? `<button class="dl-unlock">${trText('Unlock documents')}</button>` : `<span class="muted">${trText('waiting for their own PIN')}</span>`} <span class="dl-msg muted"></span></li>`).join('')}</ul></div>` : ''}
     <p class="lead" style="max-width:64ch">${esc(trText('Ask the payroll provider for one PDF per person, with the payroll number (šifra) as the file name, e.g. 0042.pdf. Check the match below, then publish.'))}</p>
     <div class="hrfilters">
       ${cos.length > 1 ? `<div><label for="ps-e">${trText('Employer')}</label><select id="ps-e">${cos.map((c) => `<option value="${c.id}" ${c.id === emp ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
@@ -4842,6 +4848,11 @@ async function showHrPayslips(params) {
     <div id="ps-sign" class="printonly"></div>`;
   const goP = (m, e) => go(`#/hr/payslips?r=${encodeURIComponent(pick.rsel || '')}&m=${m}${e ? '&e=' + e : ''}`);
   $('#ps-m').onchange = (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) goP(e.target.value, emp); };
+  view.querySelectorAll('.dl-unlock').forEach((b) => { b.onclick = async () => {
+    const li = b.closest('li'), msg = li.querySelector('.dl-msg'); b.disabled = true; msg.textContent = '';
+    try { await q(sb.rpc('hr_unlock_documents', { pid: li.dataset.p })); msg.textContent = trText('Unlocked'); b.remove(); }
+    catch (err) { msg.textContent = plainError(err); b.disabled = false; }
+  }; });
   if ($('#ps-e')) $('#ps-e').onchange = (e) => goP(m0.slice(0, 7), e.target.value);
   view.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openDoc(mine.find((d) => d.id === b.dataset.open)).catch(fail); });
   view.querySelectorAll('[data-given]').forEach((b) => { b.onclick = async () => { b.disabled = true; try { await q(sb.rpc('payslip_paper_given', { doc: b.dataset.given })); render(); } catch (err) { fail(err); b.disabled = false; } }; });
