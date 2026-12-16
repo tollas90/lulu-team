@@ -1582,4 +1582,17 @@ reset role; select set_config('request.jwt.claim.sub', '', false);
 delete from public.pay_rates where person_id = (select id from public.people where full_name = 'Gm Starter');
 delete from public.role_assignments where person_id = (select id from public.people where full_name = 'Gm Starter');
 delete from public.people where full_name = 'Gm Starter';
+-- ---------------------------------------------------------------- person history (group HR and owners)
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check((select count(*) from public.person_history('10000000-0000-0000-0000-00000000000d')) > 0, 'group HR sees the change history on a record');
+select pg_temp.check(not exists (select 1 from public.person_history('10000000-0000-0000-0000-00000000000d') where table_name in ('staff_pins', 'shifts')), 'the history leaves out PINs and rota edits');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check((select count(*) from public.person_history('10000000-0000-0000-0000-00000000000d')) = 0, 'a manager does not see the history');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+-- daily budget spread by weekday still adds up to the month
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check(abs((select sum(budget_sales) from public.report('2027-10-01', '2027-10-31', (select id from public.restaurants where code = 'BOTTEGA-GAL'))) - 1000000) <= 31, 'the daily budgets add up to the month');
+reset role; select set_config('request.jwt.claim.sub', '', false);
 \echo ALL TESTS PASSED

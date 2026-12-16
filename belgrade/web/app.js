@@ -248,7 +248,7 @@ function doorFrame(inner, { back = '', step = '', backLabel = 'Back' } = {}) {
   const lang = localStorage.getItem('lang') || 'sr';
   view.innerHTML = `<div class="nd"><div class="ndh"><img src="/logos/lafayette.png" alt="Lafayette Group"></div>
     ${doorNote()}<div class="ndm">${inner}</div>
-    <div class="ndf">${back ? `<a class="ndback" href="${back}">← ${backLabel}</a>` : '<a class="ndback" href="#/privacy">Your data</a>'}<span class="ndstep" data-raw>${step}</span>
+    <div class="ndf">${back ? `<a class="ndback" href="${back}"><span aria-hidden="true">← </span>${trText(backLabel)}</a>` : '<a class="ndback" href="#/privacy">Your data</a>'}<span class="ndstep" data-raw>${step}</span>
       <div class="ndlang" role="group" aria-label="Language / Jezik" data-raw>${[['en', 'EN'], ['sr', 'SR']].map(([k, t]) => `<button type="button" data-lang="${k}" class="${lang === k ? 'on' : ''}" aria-pressed="${lang === k}">${t}</button>`).join('<span>·</span>')}</div></div></div>`;
   view.querySelectorAll('.ndlang button').forEach((b) => { b.onclick = () => { if (b.classList.contains('on')) return; localStorage.setItem('lang', b.dataset.lang); location.reload(); }; });
 }
@@ -314,7 +314,7 @@ async function showDoor2(params) {
 // Door 3: the restaurant's half and the same sign-in half for every restaurant.
 function door3(r, form) {
   const t = { ...LAF, ...(r.theme || {}) };
-  doorFrame(`<div class="sp">${restHalf(r)}<div class="half si" style="--accent:${esc(t.accent)}"><div class="in">${form}</div></div></div>`,
+  doorFrame(`<div class="sp">${restHalf(r)}<div class="half si" style="--accent:${esc(readableOnWhite(t.accent))}"><div class="in">${form}</div></div></div>`,
     { back: r.code === 'group' ? '#/' : '#/pick?as=' + (form.includes('f-pin') ? 'staff' : 'manager'), step: '3 / 3', backLabel: r.code === 'group' ? 'Back' : 'Change restaurant' });
 }
 
@@ -609,6 +609,7 @@ const HR_MAIN = [
   ['/people', 'HR', 'HR', 'people', 'People, contracts, leave, pay items, payroll and exports'],
   ['/rota', 'Rota', 'Rota', 'grid', 'Look at any restaurant\'s rota (view only)'],
   ['/end', 'End of day', 'End of day', 'moon', 'Takings and hours, view only'],
+  ['/leave', 'My days off', 'Days off', 'leave', 'Your own leave and days off'],
 ];
 let inGroup = false;
 const isManagerUser = () => managedRestaurants().length > 0;
@@ -849,7 +850,8 @@ async function showToday() {
       <a class="card item linkcard" href="#/me"><div class="t"><b>My details</b><span class="muted">Photo, phone number and email</span></div><span class="chev">›</span></a>`
       : '<div class="notice">Your profile is not linked to a restaurant yet. Ask HR to add you to one.</div>'}`;
   } else {
-    view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
+    view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><div class="row"><h1 style="margin:0">Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1><span class="spacer"></span>
+        <a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a></div>
       ${swapHtml}
       ${todo.html}
       ${newsHtml}
@@ -1058,7 +1060,7 @@ async function managerTodo(managed, hrOnly = false) {
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || 'Someone';
   const shown = reqs;   // every waiting request is decided here, so none are hidden
   const reqHtml = shown.length ? `<div class="asks reqs"><h3 style="margin:0 0 8px">${reqs.length} ${reqs.length === 1 ? 'request' : 'requests'} for days off and leave waiting</h3><div class="list">${shown.map((r) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
-    `${(() => { const n = Math.round((parseYmd(r.start_date) - parseYmd(bd)) / 864e5); return n < 0 ? '' : `<b>${n === 0 ? trText('Starts today') : n === 1 ? trText('Starts tomorrow') : trText('In {n} days').replace('{n}', n)}</b>. `; })()}${(() => { const o = reqs.filter((x) => x.id !== r.id && x.restaurant_id === r.restaurant_id && x.start_date <= r.end_date && x.end_date >= r.start_date).length; return o ? `${trText('{n} more asked off then').replace('{n}', o)}. ` : ''; })()}<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `)).join('')}</div>
+    `${(() => { const n = Math.round((parseYmd(r.start_date) - parseYmd(bd)) / 864e5); return n < 0 ? '' : `<b>${n === 0 ? trText('Starts today') : n === 1 ? trText('Starts tomorrow') : trText('In {n} days').replace('{n}', n)}</b>`; })()}${(() => { const o = reqs.filter((x) => x.id !== r.id && x.restaurant_id === r.restaurant_id && x.start_date <= r.end_date && x.end_date >= r.start_date).length; return o ? `${trText('{n} more asked off then').replace('{n}', o)}. ` : ''; })()}<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `)).join('')}</div>
     <p style="margin:8px 0 0"><a href="#/requests">${reqs.length > shown.length ? `All ${reqs.length} requests` : 'All requests and past decisions'}</a></p></div>` : '';
   // To do comes first on Today and is never folded: the heading says how many things and how many are urgent.
   const urgent = lines.filter((l) => l.includes('todo bad')).length, n = lines.length + reqs.length;
@@ -1308,7 +1310,7 @@ async function showRota(params) {
     // GM or above until the payroll cut-off, group HR after it; the database checks the date.
     locked: (me.is_group_hr || coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid)) ? '<button id="unlock">Reopen week</button>' : '',
   }[status];
-  if (viewOnly) actions = '';
+  if (viewOnly) actions = ''; else actions = `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>` + actions;
 
   view.innerHTML = `
     <p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
@@ -1697,13 +1699,13 @@ async function showCC(params) {
   const { mine, p, rsel, from, to, pFrom, pTo, vsLabel } = st;
   const lastMon = addDays(monday(businessDay()), -7);
   const [allNow, allPrev, pending, adopt, deptNow, deptPrev, wk] = await Promise.all([
-    q(sb.rpc('report', { d_from: from, d_to: to })),
-    q(sb.rpc('report', { d_from: pFrom, d_to: pTo })),
+    reportRows(from, to),
+    reportRows(pFrom, pTo),
     allRows(() => sb.from('requests').select('restaurant_id').in('restaurant_id', mine.map((r) => r.id)).eq('status', 'pending').order('id')),
     q(sb.rpc('adoption', { d_from: addDays(today(), -14), d_to: addDays(today(), -1) })).catch(() => []),
     q(sb.rpc('labour_by_department', { d_from: from, d_to: to })).catch(() => []),
     q(sb.rpc('labour_by_department', { d_from: pFrom, d_to: pTo })).catch(() => []),
-    q(sb.rpc('report', { d_from: addDays(lastMon, -7), d_to: addDays(lastMon, 6) })).catch(() => []),
+    reportRows(addDays(lastMon, -7), addDays(lastMon, 6)).catch(() => []),
   ]);
   const pick = (rows) => rsel === 'all' ? rows : rows.filter((r) => r.restaurant_id === rsel);
   const now = pick(allNow), prev = pick(allPrev);
@@ -1896,13 +1898,19 @@ function insights(now, prev, t, tp, mine, pending, seesPay) {
   if (missing.length) out.push({ level: 'bad', tag: 'Not closed', text: missing.length <= 4
     ? missing.map((r) => name(r.restaurant_id) + dayLabel(r.business_date)).join(', ') + ' is not closed yet.'
     : `${missing.length} days are not closed yet.` });
-  for (const r of now.filter((x) => Number(x.cash_diff))) {
+  // Board 3: one line per kind once there are more than 3, so the list stays short at 20 restaurants.
+  const cash = now.filter((x) => Number(x.cash_diff)), cards = now.filter((x) => Number(x.card_diff)), inc = now.filter((x) => (x.incidents || '').trim());
+  const sumAbs = (rs, k) => rs.reduce((a, r) => a + Math.abs(Number(r[k]) || 0), 0);
+  if (cash.length > 3) out.push({ level: 'bad', tag: 'Cash', text: `${trText('Cash differences on {n} days').replace('{n}', cash.length)}, ${rsd(sumAbs(cash, 'cash_diff'))} RSD ${trText('either way')}. <a href="#/cc/cash">${trText('Open Cash')}</a>` });
+  else for (const r of cash) {
     out.push({ level: 'bad', tag: 'Cash', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${Number(r.cash_diff) > 0 ? '+' : ''}${rsd(r.cash_diff)} RSD. ${esc(r.diff_reason || '')}` });
   }
-  for (const r of now.filter((x) => Number(x.card_diff))) {
+  if (cards.length > 3) out.push({ level: 'bad', tag: 'Cards', text: `${trText('Card differences on {n} days').replace('{n}', cards.length)}, ${rsd(sumAbs(cards, 'card_diff'))} RSD ${trText('either way')}. <a href="#/cc/cash">${trText('Open Cash')}</a>` });
+  else for (const r of cards) {
     out.push({ level: 'bad', tag: 'Cards', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: terminal ${Number(r.card_diff) > 0 ? '+' : ''}${rsd(r.card_diff)} RSD against the POS. ${esc(r.card_diff_reason || '')}` });
   }
-  for (const r of now.filter((x) => (x.incidents || '').trim())) {
+  if (inc.length > 3) out.push({ level: 'warn', tag: 'Incident', text: `${trText('{n} days with an incident note').replace('{n}', inc.length)}: ${inc.slice(-3).map((r) => `<a href="#/end?r=${r.restaurant_id}&d=${r.business_date}">${name(r.restaurant_id)}${dayLabel(r.business_date)}</a>`).join(', ')}…` });
+  else for (const r of inc) {
     out.push({ level: 'warn', tag: 'Incident', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${esc(r.incidents)} <a href="#/end?r=${r.restaurant_id}&d=${r.business_date}">Open the day</a>` });
   }
   if (seesPay) {
@@ -1934,7 +1942,7 @@ function insights(now, prev, t, tp, mine, pending, seesPay) {
   }
   if (pending.length) out.push({ level: 'info', tag: 'Team', text: `${pending.length} day-off and leave request${pending.length > 1 ? 's' : ''} waiting. <a href="#/requests">Open requests</a>` });
   const order = { bad: 0, warn: 1, good: 2, info: 3 };
-  return out.sort((a, b) => order[a.level] - order[b.level]);
+  return out.sort((a, b) => order[a.level] - order[b.level]).slice(0, 8);
 }
 
 // One series, so no legend. Each bar has a hover tooltip; a table view sits beside it.
@@ -2890,7 +2898,7 @@ async function showPerson(params) {
   const photo = !isNew && p.photo_path ? await photoUrl(p.photo_path) : null;
   view.className = 'narrowpage';
   const backTo = hrRestaurants().some((r) => r.id === rid) ? `#/people?r=${esc(rid)}` : '#/staff';
-  view.innerHTML = `<p class="eyebrow"><a href="${backTo}">‹ ${backTo === '#/staff' ? 'Team' : 'People'}</a></p>
+  view.innerHTML = `<p class="eyebrow"><a href="${backTo}">${backTo === '#/staff' ? 'Team' : 'People'}</a></p>
     <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}${isNew ? 'Add a person' : esc(p.full_name)}</h1>
     <form id="f-p" class="card">
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
@@ -3173,6 +3181,24 @@ async function showPerson(params) {
   if ($('#allow-start')) $('#allow-start').onclick = () => askReason('Allow work before the checks', 'Reason (kept in the audit trail)', async (why) => {
     await q(sb.rpc('allow_start', { pid: p.id, why })); sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} can now be rostered and clock in.`); render();
   });
+  // Board 3: the change history on the record, for group HR and owners (from the audit log; HR, pay and closes kept 5 years).
+  if (!isNew && me.strong && (me.is_group_hr || isOwner())) {
+    view.insertAdjacentHTML('beforeend', `<details class="card fold" id="hist" style="margin-top:16px"><summary>${trText('History of changes')} <span class="muted">${trText('who changed what, and when')}</span></summary><div id="hist-b"><p class="muted">${trText('Loading…')}</p></div></details>`);
+    const HT = { people: 'Record', pay_rates: 'Pay rate', pay_changes: 'Pay item', requests: 'Leave or absence', role_assignments: 'Access', person_checks: 'Starter checks', hours: 'Hours' };
+    const val = (v) => (v == null ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 60);
+    $('#hist').addEventListener('toggle', async () => {
+      if (!$('#hist').open || $('#hist').dataset.done) return; $('#hist').dataset.done = '1';
+      try {
+        const rows = (await q(sb.rpc('person_history', { pid: p.id, lim: 200 }))) || [];
+        $('#hist-b').innerHTML = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('When')}</th><th>${trText('What')}</th><th>${trText('Change')}</th><th>${trText('By')}</th></tr></thead><tbody>
+          ${rows.map((h) => { const keys = Object.keys(h.new_row || h.old_row || {}).slice(0, 5);
+            const what = h.action === 'UPDATE' ? keys.map((k) => `${esc(k)}: ${esc(val(h.old_row?.[k]))} → ${esc(val(h.new_row?.[k]))}`).join('<br>')
+              : `${trText(({ INSERT: 'Added', DELETE: 'Removed', TRANSFER: 'Transferred', CORRECT: 'Corrected', CANCEL: 'Cancelled' })[h.action] || h.action)}`;
+            return `<tr><td>${new Date(h.at).toLocaleString('en-GB', { timeZone: 'Europe/Belgrade', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td>${trText(HT[h.table_name] || h.table_name)}</td><td class="wrap" data-raw>${what}</td><td data-raw>${esc(h.actor_name || trText('System'))}</td></tr>`; }).join('')}</tbody></table></div>`
+          : `<p class="muted">${trText('No changes recorded yet.')}</p>`;
+      } catch (err) { $('#hist-b').innerHTML = `<p class="error">${esc(plainError(err))}</p>`; }
+    });
+  }
   if ($('#f-rate')) $('#f-rate').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -3535,6 +3561,13 @@ async function showRequests(params) {
       } catch (err) { $('#ab-m', sheet).textContent = plainError(err); e.submitter.disabled = false; }
     };
   };
+  // Opened from Today or the rota ("Record sickness"): the sheet opens at once with Sick chosen (board 3).
+  if (params.get('absent')) {
+    await $('#absent').onclick();
+    const k = params.get('absent'); if ($('#ab-k', sheet) && ['sick', 'paid_leave', 'unpaid_leave', 'maternity'].includes(k)) { $('#ab-k', sheet).value = k; $('#ab-k', sheet).onchange({ target: $('#ab-k', sheet) }); }
+    const who = params.get('p'); if (who && $('#ab-p', sheet)?.querySelector(`option[value="${CSS.escape(who)}"]`)) $('#ab-p', sheet).value = who;
+    const d = params.get('d'); if (isYmd(d)) { $('#ab-s', sheet).value = d; $('#ab-e', sheet).value = d; }
+  }
   const decide = async (id, patch, b) => {
     b.disabled = true;
     try { await decideRequest(id, patch); render(); }
@@ -3575,7 +3608,7 @@ async function showLetter(params) {
   // The decision date in Belgrade time, not UTC.
   const decidedDay = new Date(r.decided_at || Date.now()).toLocaleDateString('en-CA', { timeZone: 'Europe/Belgrade' });
   let back = info?.back || addDays(r.end_date, 1); if (!info?.back) while ([0, 6].includes(parseYmd(back).getDay()) || off.has(back)) back = addDays(back, 1);
-  view.innerHTML = `<p class="eyebrow noprint"><a href="${r.person_id === me.person_id ? '#/leave' : hrRestaurants().length ? '#/hr/leave' : '#/requests?all=1'}">‹ Back</a></p>
+  view.innerHTML = `<p class="eyebrow noprint"><a href="${r.person_id === me.person_id ? '#/leave' : hrRestaurants().length ? '#/hr/leave' : '#/requests?all=1'}">Back</a></p>
     <div class="row noprint"><span class="spacer"></span><button class="primary" id="print">Print or save as PDF</button></div>
     <article class="letter">
       <p>${co ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}${esc(place)}` : esc(place)}<br>Broj: ${esc(r.id.slice(0, 8).toUpperCase())}<br>Datum: ${srDate(decidedDay)}</p>
@@ -3787,8 +3820,8 @@ function hrPeriod(params, def = 'm') {
   else if (p === 'ytd') { from = t0.slice(0, 4) + '-01-01'; to = t0.slice(0, 4) + '-12-31'; }
   else if (p === 'c' && isYmd(params.get('f')) && isYmd(params.get('t')) && params.get('f') <= params.get('t')) { from = params.get('f'); to = params.get('t'); }
   else { if (p === 'c') p = 'm'; from = monthStart(t0); to = monthEnd(t0); }
-  // At most two years in one go, so a typo cannot ask for decades of rows.
-  if (Math.round((parseYmd(to) - parseYmd(from)) / 864e5) > 731) to = addDays(from, 731);
+  // At most a year in one go (the same cap as reporting), so a typo cannot ask for decades of rows.
+  if (Math.round((parseYmd(to) - parseYmd(from)) / 864e5) > 365) to = addDays(from, 365);
   return { p, from, to, label: from === to ? fullDate(from) : `${fullDate(from)} – ${fullDate(to)}` };
 }
 // Which restaurants: one, or all you do HR for ('all' only when there is more than one).
@@ -3823,6 +3856,12 @@ function bindHrFilters(path, pick, per, extra = '') {
   };
 }
 // Every row of a query, 1000 at a time (the server's page size).
+// Board 3: report() is read one restaurant at a time, so the API's 1,000-row cap never cuts a long period short.
+async function reportRows(d_from, d_to) {
+  const rids = (me?.restaurants || []).filter((r) => r.kind !== 'head_office').map((r) => r.id);
+  const parts = await Promise.all(rids.map((rid) => q(sb.rpc('report', { d_from, d_to, only_rid: rid }))));
+  return parts.flat().sort((a, b) => (a.restaurant || '').localeCompare(b.restaurant || '') || String(a.business_date).localeCompare(String(b.business_date)));
+}
 async function allRows(make) {
   const out = [];
   for (let from = 0; ; from += 1000) { const page = (await q(make().range(from, from + 999))) || []; out.push(...page); if (page.length < 1000) break; }
@@ -4430,7 +4469,7 @@ async function showExports(params) {
         it.map((i) => [pick.rn(i.restaurant_id), nm(i.person_id), PAY_KIND[i.kind] || i.kind, i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), ({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || i.status, i.decision_ref, i.consent ? 'Yes' : '', i.note]));
     },
     async daily() {
-      const rows = (await q(sb.rpc('report', { d_from: per.from, d_to: per.to }))).filter((r) => repIds.includes(r.restaurant_id));
+      const rows = (await reportRows(per.from, per.to)).filter((r) => repIds.includes(r.restaurant_id));
       downloadCsv(`daily-${tag}.csv`, ['Restaurant', 'Date', 'Closed', 'Sales without VAT', 'Budget', 'Last year', 'Covers', 'Average spend', 'Hours', 'Hours not confirmed', 'Labour cost', 'Labour %', 'Labour target %', 'Cash difference', 'Card difference', 'Tips'],
         rows.map((r) => [rn(r.restaurant_id), r.business_date, r.closed ? 'yes' : 'no', r.net_sales, r.budget_sales, r.ly_sales, r.covers, r.avg_spend, r.hours, r.unconfirmed_hours, r.labour_cost, r.labour_pct, r.labour_target, r.cash_diff, r.card_diff, r.tips]));
     },
@@ -4442,8 +4481,9 @@ async function showExports(params) {
           c.float_amount, c.paid_outs, c.paid_out_reason, c.tips_paid_cash, c.cash_counted, c.cash_diff, c.card_diff, c.cash_tips, c.card_tips, c.voids, c.comps, c.discounts, c.refunds]));
     },
     async dept() {
-      const rows = ((await q(sb.rpc('labour_by_department', { d_from: per.from, d_to: per.to > addDays(per.from, 183) ? addDays(per.from, 183) : per.to }))) || []).filter((x) => repIds.includes(x.restaurant_id));
-      downloadCsv(`labour-by-department-${tag}.csv`, ['Restaurant', 'Department', 'Area', 'People', 'Hours confirmed', 'Hours not confirmed', 'Labour cost incl. contributions'],
+      const dTo = per.to > addDays(per.from, 183) ? addDays(per.from, 183) : per.to;   // at most 6 months: the file name says the real period
+      const rows = ((await q(sb.rpc('labour_by_department', { d_from: per.from, d_to: dTo }))) || []).filter((x) => repIds.includes(x.restaurant_id));
+      downloadCsv(`labour-by-department-${dTo === per.to ? tag : `${per.from}-${dTo}`}.csv`, ['Restaurant', 'Department', 'Area', 'People', 'Hours confirmed', 'Hours not confirmed', 'Labour cost incl. contributions'],
         rows.map((x) => [x.restaurant, x.department || 'No department', x.section, x.people, Number(x.hours), Number(x.unconfirmed_hours), x.labour_cost == null ? '' : Number(x.labour_cost)]));
     },
   };
@@ -4567,7 +4607,7 @@ function weeklyDigest(rows, st, seesPay) {
 async function showCCRank(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [rep, prev, closes] = await Promise.all([
-    q(sb.rpc('report', { d_from: st.from, d_to: st.to })), q(sb.rpc('report', { d_from: st.pFrom, d_to: st.pTo })),
+    reportRows(st.from, st.to), reportRows(st.pFrom, st.pTo),
     allRows(() => sb.from('daily_closes').select('restaurant_id, business_date, closed_at').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
   ]);
   const rows = st.chosen.map((r) => {
@@ -4605,7 +4645,7 @@ async function showCCLabour(params) {
     allRows(() => span(sb.from('shifts').select('id, restaurant_id, person_id, department_id, work_date, start_at, end_at, break_min').eq('kind', 'work'))),
     allRows(() => span(sb.from('hours').select('id, restaurant_id, person_id, work_date, start_at, end_at, no_show'))),
     allRows(() => span(sb.from('hours_detail').select('id, restaurant_id, person_id, work_date, hours, night_hours, holiday_hours, confirmed_by'))),
-    ccPeople(st.ids), q(sb.rpc('report', { d_from: st.from, d_to: st.to })),
+    ccPeople(st.ids), reportRows(st.from, st.to),
   ]);
   const pers = (id) => people.find((p) => p.id === id) || {};
   const deptOfShift = (s) => s.department_id || pers(s.person_id).department_id;
@@ -4689,8 +4729,8 @@ async function showCCForecast(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const yd = addDays(businessDay(), -1), nextMon = addDays(monday(businessDay()), 7);
   const [hist, recent, overrides] = await Promise.all([
-    q(sb.rpc('report', { d_from: addDays(st.from, -28), d_to: st.to })),
-    q(sb.rpc('report', { d_from: addDays(yd, -55), d_to: yd })),
+    reportRows(addDays(st.from, -28), st.to),
+    reportRows(addDays(yd, -55), yd),
     q(sb.from('forecast_overrides').select('restaurant_id, day, sales, note').in('restaurant_id', st.ids).gte('day', nextMon).lte('day', addDays(nextMon, 6))).catch(() => []),
   ]);
   // Forecast = the average of the same weekday in the 4 weeks before, closed days only (the rota's forecast).
@@ -4854,7 +4894,7 @@ async function showSettings() {
   const place = await q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float').eq('id', rid)).then((r) => r[0] || null);
   if (!place) return gonePage('This restaurant is not available', 'It may have been closed in the app.');
   view.className = 'narrowpage';
-  view.innerHTML = `<p class="eyebrow"><a href="#/staff">‹ Team</a></p><h1>Settings</h1>
+  view.innerHTML = `<p class="eyebrow"><a href="#/staff">Team</a></p><h1>Settings</h1>
     <p class="lead">${esc(place.name)}: what the GM sets for the restaurant. Budgets and labour targets are set by the group.</p>
     <details class="card fold"><summary>Clock-in location <span class="muted">${place.clock_anywhere ? 'Test mode: anywhere' : place.latitude != null ? `Set, ${place.clock_radius_m} m` : 'Not set'}</span></summary>
       <p class="muted">Stand inside ${esc(place.name)}, near the middle, and tap the button on your phone. Staff can then clock in within the radius.</p>
@@ -4921,7 +4961,7 @@ async function showStaffHelp() {
     <div id="pinmsg" role="status"></div>
     <div class="grid-wrap"><table class="board" id="tl"><thead><tr><th>Name</th><th>Position</th><th>Sign-in</th><th></th></tr></thead><tbody>
     ${list.map((p) => { const s = pin(p.id); const can = hr || !p.user_id;
-      return `<tr data-name="${esc(fold(p.full_name))}"><td data-raw>${esc(p.full_name)}</td><td data-raw>${esc(p.job_title || dn(p.department_id))}</td>
+      return `<tr data-name="${esc(fold(p.full_name))}"><td data-raw>${hr ? `<a href="#/person?id=${p.id}">${esc(p.full_name)}</a>` : esc(p.full_name)}</td><td data-raw>${esc(p.job_title || dn(p.department_id))}</td>
         <td>${s?.locked ? '<span class="bad">Locked after wrong PINs</span>' : s?.has_pin ? 'PIN set' : '<span class="warn">No PIN yet</span>'}</td>
         <td class="n">${can ? `<button class="link" data-pin="${p.id}" data-n="${esc(p.full_name)}">New PIN</button>` : '<span class="muted">Ask HR</span>'}</td></tr>`; }).join('')}
     </tbody></table></div>
