@@ -1,6 +1,7 @@
 /* Bottega look: black header with the logo, white pages, black type,
    Geometria-like letter-spaced sans (Jost), square outlined buttons. */
 :root {
+  color-scheme: only light; /* always the light look (board 3, decision 14) */
   --black: #0b0b0b; --bg: #fff; --card: #fff; --ink: #0b0b0b; --text: #333; --muted: #666;
   --line: #dadada; --soft: #f5f5f3; --cream: #fef8ee;
   --warn: #8a5a00; --warn-bg: #fef8ee; --bad: #a3261b; --good: #2f6b3a;
