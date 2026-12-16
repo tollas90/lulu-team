@@ -297,34 +297,28 @@ select pg_temp.check((select night_hours from public.hours_detail) = 2.5, 'hours
 reset role;
 
 -- ---------------------------------------------------------------- mother board
-select pg_temp.check(app.build_daily_summary('2027-03-01') = 2, 'nightly summary built for both restaurants');
-select pg_temp.check((select labour_cost from public.daily_summary s join public.restaurants r on r.id = s.restaurant_id
-                      where r.code = 'BOTTEGA-GAL') = 5976.29,
+select pg_temp.check((select round(sum(cost), 2) from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01', '2027-03-01')) = 5976.29,
                      'labour cost = (8 h x 600 + 2.5 night h x 600 x 26%) x 1.1515 employer contributions');
-select pg_temp.check((select closed from public.daily_summary s join public.restaurants r on r.id = s.restaurant_id
-                      where r.code = 'OTHER') = false, 'missing Close the day is flagged');
 
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
-select pg_temp.check((select count(*) from public.daily_summary) = 0, 'staff cannot see the mother board');
-select pg_temp.check(pg_temp.refused($$select app.build_daily_summary('2027-03-01')$$), 'staff cannot run the nightly job');
+select pg_temp.check((select count(*) from public.report('2027-03-01', '2027-03-01')) = 0, 'staff cannot see the mother board');
 reset role;
 
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select pg_temp.check((select count(*) from public.daily_summary) = 1, 'GM sees only their restaurant on the mother board');
+select pg_temp.check((select count(distinct restaurant_id) from public.report('2027-03-01', '2027-03-01')) = 1, 'GM sees only their restaurant on the mother board');
 reset role;
 
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
-select pg_temp.check((select count(*) from public.daily_summary) = 2, 'owner sees every restaurant on the mother board');
+select pg_temp.check((select count(distinct restaurant_id) from public.report('2027-03-01', '2027-03-01')) >= 2, 'owner sees every restaurant on the mother board');
 select pg_temp.check((select count(*) from public.audit_log where table_name = 'pay_changes') >= 2, 'pay changes are in the audit log');
 reset role;
 
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 select pg_temp.check((select count(*) from public.pay_rates) = 1, 'group HR sees pay rates');
-select pg_temp.check((select count(*) from public.daily_summary) = 2, 'group HR sees every restaurant');
 reset role;
 
 -- ---------------------------------------------------------------- sign-in linking

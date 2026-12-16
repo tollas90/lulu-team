@@ -27,7 +27,6 @@ delete from public.person_checks where person_id in (select id from public.peopl
 delete from public.restaurant_budgets where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
 delete from public.forecast_overrides where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
 delete from public.rota_notes    where created_by in (select id from public.people where email like '%@test.bottega.invalid');
-delete from public.daily_summary where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
 delete from public.daily_closes  where closed_by in (select id from public.people where email like '%@test.bottega.invalid');
 update public.rota_weeks set published_by = null, locked_by = null, reopened_by = null where published_by in (select id from public.people where email like '%@test.bottega.invalid');
 delete from public.rota_weeks where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL');
@@ -442,9 +441,6 @@ select r.id, x.d, x.s, x.c, x.note from public.restaurants r,
 where r.code = 'BOTTEGA-GAL' and x.d >= current_date;
 update public.restaurants set card_terminals = array['Bar', 'Floor', 'Terrace'] where code = 'BOTTEGA-GAL';
 
--- 8. mother board rows from the start of last month -------------------------------------------------------------
-select app.build_daily_summary(current_date - g)
-from generate_series(1, current_date - date_trunc('month', current_date - interval '1 month')::date) g;
 
 commit;
 
@@ -456,6 +452,5 @@ select (select count(*) from public.people where email like '%@test.bottega.inva
        (select count(*) from public.daily_closes) as closes,
        (select count(*) from public.clock_entries ce join public.people p on p.id = ce.person_id where p.email like '%@test.bottega.invalid') as clock_entries,
        (select count(*) from public.rota_notes where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL')) as rota_notes,
-       (select count(*) from public.daily_summary) as summary_rows,
        (select count(*) from public.person_checks c join public.people p on p.id = c.person_id where p.email like '%@test.bottega.invalid') as checks,
        (select count(*) from public.rota_weeks where status = 'locked' and restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL')) as locked_weeks;

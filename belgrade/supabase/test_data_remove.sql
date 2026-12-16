@@ -42,7 +42,6 @@ begin
 end $$;
 
 -- stored summaries and test rota weeks of the two restaurants
-delete from public.daily_summary where restaurant_id in (select id from public.restaurants where code in ('BOTTEGA-GAL', 'MIYA-GAL'));
 select pg_temp.purge('public.people', 'id', (select array_agg(id) from test_people));
 delete from public.rota_weeks w where w.restaurant_id in (select id from public.restaurants where code in ('BOTTEGA-GAL', 'MIYA-GAL'))
   and not exists (select 1 from public.shifts s where s.restaurant_id = w.restaurant_id and s.work_date between w.week_start and w.week_start + 6);
