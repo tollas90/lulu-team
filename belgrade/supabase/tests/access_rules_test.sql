@@ -1704,4 +1704,47 @@ select pg_temp.check((select count(*) from public.form_entries where person_id =
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
 select pg_temp.check((select answers ->> 'improve' from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d') = 'Speed at the pass', 'group HR reads the answers');
 reset role; select set_config('request.jwt.claim.sub', '', false);
+-- ---------------------------------------------------------------- HR phase 4: Bottega's scored audits
+reset role; select set_config('request.jwt.claim.sub', '', false);
+-- on live the checklists are seeded for Bottega; here the restaurants are made after the migrations
+update public.form_templates set restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') where kind = 'audit';
+select pg_temp.check((select count(*) from public.form_templates where kind = 'audit') = 3, 'the three checklists are there');
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($$select public.start_audit('audit_bar', (select id from public.restaurants where code = 'BOTTEGA-GAL'))$$, 'Only the restaurant'), 'staff cannot start an audit');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant's manager
+select pg_temp.check(pg_temp.refused($$select public.start_audit('audit_bar', (select id from public.restaurants where code = 'BOTTEGA-GAL'))$$), 'no cross-site audits');
+select pg_temp.check(pg_temp.refused_with($$select public.start_audit('audit_bar', (select id from public.restaurants where code = 'OTHER'))$$, 'not set up'), 'Bottega''s checklists are only Bottega''s');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- Bottega manager
+select public.start_audit('audit_bar', (select id from public.restaurants where code = 'BOTTEGA-GAL'));
+select pg_temp.check(public.start_audit('audit_bar', (select id from public.restaurants where code = 'BOTTEGA-GAL'))
+                     = (select id from public.form_entries where kind = 'audit' and status = 'open'), 'an open audit is carried on, not doubled');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where kind = 'audit'), '{"b01": "yes"}')$$, 'and 24 more'), 'every item must be answered');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where kind = 'audit'), '{"b01": "maybe"}', false)$$, 'Pick Yes'), 'answers are Yes, Partly, No or N/A');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where kind = 'audit'), '{"b01_photo": "x/y/b01-1.jpg"}', false)$$, 'does not belong'), 'a photo path must be this audit''s');
+-- all yes, except: b01 (20) partly, b02 (30) no, b05 (50) n/a  -> max 770, earned 820-20-30-50+10 = 730 -> 94.8
+select public.save_form((select id from public.form_entries where kind = 'audit'),
+  (select jsonb_object_agg(f ->> 'id', case f ->> 'id' when 'b01' then 'partly' when 'b02' then 'no' when 'b05' then 'na' else 'yes' end)
+   from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_bar' and f ->> 'type' = 'check') || '{"b02_note": "Fridge door seal dirty"}'::jsonb);
+select pg_temp.check((select score from public.form_entries where kind = 'audit') = 94.8, 'the score counts partly as half and leaves N/A out');
+select pg_temp.check((select count(*) from public.audit_fixes) = 2, 'partly and no become fixes');
+select pg_temp.check((select note from public.audit_fixes where item_id = 'b02') = 'Fridge door seal dirty', 'the note goes with the fix');
+select public.fix_audit_item((select id from public.audit_fixes where item_id = 'b02'), 'Seal cleaned');
+select pg_temp.check((select status from public.audit_fixes where item_id = 'b02') = 'done', 'the manager marks a fix done');
+select pg_temp.check(pg_temp.refused($$update public.audit_fixes set status = 'open'$$) or not exists (select 1 from public.audit_fixes where item_id = 'b02' and status = 'open'), 'fixes are not changed directly');
+select pg_temp.check((select audits from public.audit_scores(current_date - 1, current_date + 1) where key = 'audit_bar') = 1, 'the score is in the audit scores');
+-- critical: kitchen out-of-use label No zeroes "Skladištenje namirnica"
+select public.save_form(public.start_audit('audit_kitchen', (select id from public.restaurants where code = 'BOTTEGA-GAL')),
+  (select jsonb_object_agg(f ->> 'id', case when coalesce((f ->> 'critical')::boolean, false) then 'no' else 'yes' end)
+   from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_kitchen' and f ->> 'type' = 'check'));
+select pg_temp.check((select (s ->> 'earned')::numeric from public.form_entries e, jsonb_array_elements(e.sections) s
+                      where e.kind = 'audit' and s ->> 'name' = 'Skladištenje namirnica') = 0, 'a critical No makes its section 0');
+select pg_temp.check((select score from public.form_entries e join public.form_templates t on t.id = e.template_id where t.key = 'audit_kitchen') = round(100 * 1340 / 1500.0, 1), 'the kitchen total is out of 1500');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant
+select pg_temp.check((select count(*) from public.form_entries where kind = 'audit') = 0 and (select count(*) from public.audit_fixes) = 0, 'another restaurant sees no audits');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check((select count(*) from public.form_entries where kind = 'audit') = 0, 'staff see no audits');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check((select count(*) from public.audit_scores(current_date - 1, current_date + 1)) = 2, 'the owner sees the scores');
+reset role; select set_config('request.jwt.claim.sub', '', false);
 \echo ALL TESTS PASSED

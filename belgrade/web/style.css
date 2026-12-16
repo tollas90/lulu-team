@@ -757,3 +757,18 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 
 .subtabs { margin: -6px 0 16px; font-size: 14px; }
 .subtabs b { font-weight: 600; }
+
+/* HR phase 4: audits */
+.audsec { margin-top: 18px; }
+.audsec h2 { font-size: 18px; margin: 18px 0 6px; }
+.auditem { border-top: 1px solid var(--line); padding: 10px 0; }
+.auditem .lbl { margin-bottom: 6px; }
+.auditem .aseg { margin-top: 0; }
+.auditem .aseg button { min-height: 36px; padding: 6px 12px; }
+.auditem.a-no .aseg button.on { background: var(--bad); }
+.auditem.a-partly .aseg button.on { background: var(--warn); }
+.auditem .more { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.auditem .more[hidden] { display: none; }
+.auditem .more input[type=text] { flex: 1 1 220px; margin: 0; }
+.auditem .btn.photo { cursor: pointer; }
+.audscore .big { font-size: 22px; }

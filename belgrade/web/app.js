@@ -558,6 +558,8 @@ async function loadMe() {
   if (me) {
     const rows = await q(sb.rpc('my_access_all')).catch(() => null);
     if (Array.isArray(rows)) { me.acc = {}; for (const x of rows) (me.acc[x.restaurant_id] ||= {})[x.area] = x.level; }
+    // HR phase 4: which restaurants have audit checklists (Bottega first).
+    me.audits = me.strong ? await q(sb.from('form_templates').select('id, key, title, title_sr, restaurant_id').eq('kind', 'audit').eq('active', true).order('key')).catch(() => []) : [];
   }
   // "This is my phone" belongs to the person who ticked it, not to the device.
   if (me && localStorage.getItem('my_phone') === '1' && !localStorage.getItem('my_phone_pid')) localStorage.setItem('my_phone_pid', me.person_id);
@@ -618,7 +620,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 // All HR data lives at group level now; restaurants keep only the Team page (PINs and clock times).
 const peopleRestaurants = () => groupHrRestaurants();
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/audits': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -635,6 +637,7 @@ function renderNav(path) {
     ${inGroup ? '<div class="group" data-raw>Lafayette Group</div>' : `<div class="group" data-raw>${esc(currentRestaurant()?.name || '')}</div>`}
     ${main.map(([h, t]) => `<a href="#${h}" class="${here === h ? 'on' : ''}">${t}</a>`).join('')}
     ${!inGroup && !reportRestaurants().length && ccRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/cc?r=${currentRestaurant().id}" class="${here === '/cc' ? 'on' : ''}">Reporting</a>` : ''}
+    ${!inGroup && auditRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/audits?r=${currentRestaurant().id}" class="${path === '/audits' ? 'on' : ''}">${trText('Audits')}</a>` : ''}
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/settings" class="${path === '/settings' ? 'on' : ''}">Restaurant settings</a>` : ''}
     ${!inGroup && groupPages().length && mainPages() !== HR_MAIN ? `<div class="group" data-raw>Lafayette Group</div>${groupPages().map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}` : ''}
     ${(inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup) ? `<div class="group">${inGroup ? 'Restaurants' : 'Switch restaurant'}</div>${(me.restaurants || []).filter((r) => inGroup || r.code !== currentRestaurant()?.code).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`).join('')}` : ''}
@@ -1059,13 +1062,34 @@ async function managerTodo(managed, hrOnly = false) {
   // HR phase 3: starter checks and monthly HR feedback due in the next 3 days (or late).
   const forms = hrOnly ? [] : await q(sb.rpc('forms_due')).catch(() => 0).then(() => q(sb.from('form_entries')
     .select('id, restaurant_id, person_id, stage, due_on, form_templates(title), people!form_entries_person_id_fkey(full_name)')
-    .in('restaurant_id', ids).eq('status', 'open').lte('due_on', addDays(bd, 3)).order('due_on'))).catch(() => []);
+    .in('restaurant_id', ids).eq('kind', 'hr').eq('status', 'open').lte('due_on', addDays(bd, 3)).order('due_on'))).catch(() => []);
   for (const f of forms) {
     if (f.person_id === me.person_id) continue;
     const who = f.people?.full_name ? `: ${esc(f.people.full_name)}` : '';
     const what = f.stage === 'day30' ? trText('30 days in') : f.stage === 'probation' ? trText('Probation ends in 14 days') : trText('This month');
     line(`#/form?id=${f.id}`, `${rn(f.restaurant_id)}${esc(trText(f.form_templates?.title || 'Form'))}${who}`, `${what} · ${dayLabel(f.due_on)}`,
       f.due_on < bd ? trText('Late') : trText('To fill in'), f.due_on < bd ? 'bad' : '');
+  }
+  // HR phase 4: audits started and not finished, fixes waiting, and checklists not done for a week.
+  const audIds = hrOnly ? [] : ids.filter((id) => auditsFor(id).length);
+  if (audIds.length) {
+    const [aOpen, aFix, aSc] = await Promise.all([
+      q(sb.from('form_entries').select('id, restaurant_id, created_at, form_templates(key, title, title_sr)').in('restaurant_id', audIds).eq('kind', 'audit').eq('status', 'open')).catch(() => []),
+      q(sb.from('audit_fixes').select('restaurant_id, created_at').in('restaurant_id', audIds).eq('status', 'open').order('created_at')).catch(() => []),
+      q(sb.rpc('audit_scores', { d_from: addDays(bd, -365), d_to: bd })).catch(() => []),
+    ]);
+    for (const a of aOpen) line(`#/form?id=${a.id}`, `${rn(a.restaurant_id)}${trText('Finish the audit')}: ${esc(auditTitle(a.form_templates))}`, `${trText('Started')} ${dayLabel(belgradeTime(a.created_at).slice(0, 10))}`, trText('Started'));
+    for (const id of audIds) {
+      const fx = aFix.filter((f) => f.restaurant_id === id);
+      if (fx.length) line(`#/audits?r=${id}`, `${rn(id)}${(fx.length === 1 ? trText('Fix 1 thing from audits') : trText('Fix {n} things from audits').replace('{n}', fx.length))}`, `${trText('Oldest')} ${dayLabel(belgradeTime(fx[0].created_at).slice(0, 10))}`, trText('To fix'),
+        Date.parse(bd) - Date.parse(belgradeTime(fx[0].created_at).slice(0, 10)) > 3 * 864e5 ? 'bad' : '');
+      for (const t of auditsFor(id)) {
+        if (aOpen.some((a) => a.restaurant_id === id && a.form_templates?.key === t.key)) continue;
+        const sc = aSc.find((x) => x.restaurant_id === id && x.key === t.key);
+        const days = sc ? Math.round((Date.parse(bd) - Date.parse(belgradeTime(sc.last_at).slice(0, 10))) / 864e5) : null;
+        if (days == null || days >= 7) line(`#/audits?r=${id}`, `${rn(id)}${esc(auditTitle(t))}`, days == null ? trText('Not done in the app yet') : trText('Last done {n} days ago').replace('{n}', days), trText('Due'));
+      }
+    }
   }
   if (hrLines.length > hrMax) line('#/?hr=all', `${hrLines.length - 6} more people things to check`, 'Contracts, probation and health certificates', '');
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || 'Someone';
@@ -3628,6 +3652,7 @@ async function showForm(params) {
   const back = hrRestaurants().length ? ['#/hr/forms', 'Manager feedback'] : ['#/', 'Today'];
   const [e] = await q(sb.from('form_entries').select('*, form_templates(title, title_sr), people!form_entries_person_id_fkey(full_name, job_title), filler:people!form_entries_filled_by_fkey(full_name)').eq('id', id)).catch(() => []);
   if (!e) return gonePage('This form is not available', 'It may be done already, or it is for another restaurant.', back);
+  if (e.kind === 'audit') return showAuditForm(e);
   const done = e.status === 'done', canFix = isHrOf(e.restaurant_id);
   const editable = !done || canFix;
   const title = (srLang() && e.form_templates?.title_sr) || e.form_templates?.title || 'Form';
@@ -3660,7 +3685,7 @@ async function showHrForms(params) {
   const ids = pick.chosen.map((r) => r.id);
   await q(sb.rpc('forms_due')).catch(() => 0);
   const rows = await allRows(() => sb.from('form_entries').select('id, restaurant_id, stage, due_on, status, filled_at, answers, form_templates(key, title), people!form_entries_person_id_fkey(full_name)')
-    .in('restaurant_id', ids).gte('due_on', addDays(today(), -365)).order('due_on', { ascending: false }).order('id'));
+    .in('restaurant_id', ids).eq('kind', 'hr').gte('due_on', addDays(today(), -365)).order('due_on', { ascending: false }).order('id'));
   const open = rows.filter((r) => r.status === 'open'), done = rows.filter((r) => r.status === 'done');
   const brief = (r) => r.form_templates?.key === 'starter_check' ? [r.answers?.meets && `${trText('Meets expectations?')} ${trText(r.answers.meets)}`, r.answers?.decision && trText(r.answers.decision)].filter(Boolean).join(' · ')
     : (r.answers?.issues || '').slice(0, 90);
@@ -3673,6 +3698,172 @@ async function showHrForms(params) {
     <h2>${trText('Waiting')} <span class="muted" style="font-weight:300">${open.length}</span></h2>${open.length ? table(open) : `<div class="card"><p style="margin:0">${trText('Nothing waiting.')}</p></div>`}
     <h2>${trText('Done')} <span class="muted" style="font-weight:300">${done.length}</span></h2>${done.length ? table(done) : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}`;
   bindHrFilters('/hr/forms', pick, hrPeriod(params), '');
+}
+// ------------------------------------------------------------------ audits (HR phase 4): Bottega's scored checklists
+// Yes = full points, Partly = half, No = 0, N/A left out; a No on a critical item makes its section 0.
+// Every Partly or No becomes a fix on Today until a manager marks it fixed. Scores feed Ranking.
+const AUD_ANS = [['yes', 'Yes'], ['partly', 'Partly'], ['no', 'No'], ['na', 'N/A']];
+const auditTitle = (t) => (srLang() && t?.title_sr) || t?.title || trText('Audit');
+const auditRestaurants = () => {
+  const withT = new Set((me.audits || []).map((t) => t.restaurant_id));
+  const any = (me.audits || []).some((t) => !t.restaurant_id);
+  return (me.restaurants || []).filter((r) => r.kind !== 'head_office' && (any || withT.has(r.id)) && (isManagerOf(r.id) || ccRestaurants().some((x) => x.id === r.id)));
+};
+const auditsFor = (rid) => (me.audits || []).filter((t) => !t.restaurant_id || t.restaurant_id === rid);
+// The same sum the database makes, for the running score while filling in.
+function auditScore(fields, ans) {
+  const secs = [];
+  for (const f of fields.filter((x) => x.type === 'check')) {
+    let s = secs.find((x) => x.name === f.section);
+    if (!s) secs.push(s = { name: f.section, earned: 0, max: 0, crit: false, answered: 0, items: 0 });
+    const a = ans[f.id]; s.items++;
+    if (a) s.answered++;
+    if (a !== 'na') s.max += f.points;
+    if (a === 'yes') s.earned += f.points; else if (a === 'partly') s.earned += f.points / 2;
+    if (a === 'no' && f.critical) s.crit = true;
+  }
+  secs.forEach((s) => { if (s.crit) s.earned = 0; });
+  const e = secs.reduce((x, s) => x + s.earned, 0), m = secs.reduce((x, s) => x + s.max, 0);
+  return { secs, score: m ? Math.round(1000 * e / m) / 10 : null, answered: secs.reduce((x, s) => x + s.answered, 0), items: secs.reduce((x, s) => x + s.items, 0) };
+}
+const pctTxt = (v) => (v == null ? '–' : `${Number(v).toFixed(1).replace('.0', '')}%`);
+async function uploadAuditPhoto(rid, entry, item, file) {
+  if (file.size > 25e6) throw new Error(trText('That photo is too large. Take it again with the camera.'));
+  const blob = await shrinkImage(file).catch(() => { throw new Error(trText('This file is not a photo the app can read. Take the photo with the camera.')); });
+  if (blob.size > 3e6) throw new Error(trText('That photo is too large. Take it again with the camera.'));
+  const path = `${rid}/${entry}/${item}-${Date.now()}.jpg`;
+  const { error } = await sb.storage.from('audit-photos').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
+  if (error) throw new Error(`${trText('The photo could not be saved')}: ${error.message}`);
+  return path;
+}
+async function showAuditPhoto(path) {
+  const { data, error } = await sb.storage.from('audit-photos').download(path);
+  if (error) return fail(error);
+  const url = URL.createObjectURL(data);
+  sheet.innerHTML = `<div class="card" role="dialog" aria-label="${esc(trText('Photo'))}"><img src="${url}" alt="" style="max-width:100%;display:block"><div class="row end" style="margin-top:12px"><button id="ph-c">${trText('Close')}</button></div></div>`;
+  sheet.hidden = false;
+  $('#ph-c', sheet).onclick = () => { URL.revokeObjectURL(url); sheet.hidden = true; sheet.innerHTML = ''; };
+}
+
+async function showAudits(params) {
+  view.className = 'narrowpage';
+  const list = auditRestaurants();
+  if (!list.length) return outcomePage('Audits', trText('No audits here yet'), trText('Audits are set up for Bottega first. Other restaurants follow.'));
+  const rid = list.some((r) => r.id === params.get('r')) ? params.get('r') : (list.find((r) => r.id === currentRestaurant()?.id) || list[0]).id;
+  const canDo = isManagerOf(rid);
+  const [scores, open, fixes, hist] = await Promise.all([
+    q(sb.rpc('audit_scores', { d_from: addDays(today(), -365), d_to: today() })).catch(() => []),
+    q(sb.from('form_entries').select('id, template_id, stage, created_at, answers').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'open').order('created_at')).catch(() => []),
+    q(sb.from('audit_fixes').select('id, entry_id, section, label, answer, note, photo, status, created_at').eq('restaurant_id', rid).eq('status', 'open').order('created_at')).catch(() => []),
+    q(sb.from('form_entries').select('id, score, filled_at, form_templates(key, title, title_sr), filler:people!form_entries_filled_by_fkey(full_name)').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'done')
+      .gte('filled_at', addDays(today(), -120)).order('filled_at', { ascending: false }).limit(60)).catch(() => []),
+  ]);
+  const ts = auditsFor(rid);
+  const card = (t) => {
+    const s = scores.find((x) => x.restaurant_id === rid && x.key === t.key), o = open.find((x) => x.template_id === t.id);
+    const days = s?.last_at ? Math.round((Date.parse(today()) - Date.parse(belgradeTime(s.last_at).slice(0, 10))) / 864e5) : null;
+    return `<div class="card"><div class="row"><b data-raw>${esc(auditTitle(t))}</b><span class="spacer"></span>${s ? `<span class="${s.last_score < 80 ? 'bad' : ''}">${pctTxt(s.last_score)}</span>` : ''}</div>
+      <p class="muted" style="margin:4px 0 10px">${s ? `${trText('Last done')} ${fullDate(belgradeTime(s.last_at).slice(0, 10))}${days > 7 ? ` · <span class="bad">${trText('{n} days ago').replace('{n}', days)}</span>` : ''} · ${trText('Average this year')} ${pctTxt(s.avg_score)} (${s.audits})` : trText('Not done in the app yet')}</p>
+      ${canDo ? `<button class="${o ? 'primary' : ''}" data-start="${esc(t.key)}">${o ? trText('Carry on') : trText('Start')}</button>` : ''}</div>`;
+  };
+  view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Audits')}</h1>
+    ${list.length > 1 ? `<p class="subtabs">${list.map((r) => `<a href="#/audits?r=${r.id}" class="${r.id === rid ? 'on' : ''}" data-raw>${esc(r.name)}</a>`).join(' · ')}</p>` : `<p class="muted" data-raw>${esc(list[0].name)}</p>`}
+    <div class="list">${ts.map(card).join('')}</div>
+    <h2>${trText('To fix')} <span class="muted" style="font-weight:300">${fixes.length}</span></h2>
+    ${fixes.length ? `<div class="list">${fixes.map((f) => `<div class="card item"><div class="t"><b data-raw>${esc(f.label)}</b><span class="muted" data-raw>${esc(f.section || '')} · ${trText(f.answer === 'no' ? 'No' : 'Partly')} · ${dayLabel(belgradeTime(f.created_at).slice(0, 10))}${f.note ? ` · ${esc(f.note)}` : ''}</span>
+      ${f.photo ? `<button type="button" class="link" data-ph="${esc(f.photo)}">${trText('See photo')}</button>` : ''}</div>${canDo ? `<button data-fix="${f.id}">${trText('Fixed')}</button>` : ''}</div>`).join('')}</div>`
+      : `<div class="ok">${trText('Nothing to fix.')}</div>`}
+    <h2>${trText('Done')}</h2>
+    ${hist.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Audit')}</th><th class="n">${trText('Score')}</th><th>${trText('By')}</th></tr></thead><tbody>
+      ${hist.map((h) => `<tr><td><a href="#/form?id=${h.id}">${fullDate(belgradeTime(h.filled_at).slice(0, 10))}</a></td><td data-raw>${esc(auditTitle(h.form_templates))}</td><td class="n ${h.score < 80 ? 'bad' : ''}">${pctTxt(h.score)}</td><td data-raw>${esc(h.filler?.full_name || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}
+    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No on a critical item makes its section 0. Every Partly or No goes on Today until it is fixed.'))}</p>`;
+  view.querySelectorAll('[data-start]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { const id = await q(sb.rpc('start_audit', { tkey: b.dataset.start, rid })); go(`#/form?id=${id}`); } catch (err) { fail(err); b.disabled = false; }
+  }; });
+  view.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
+  view.querySelectorAll('[data-fix]').forEach((b) => { b.onclick = () => {
+    const f = fixes.find((x) => x.id === b.dataset.fix);
+    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Fixed'))}"><h2 style="margin-top:0" data-raw>${esc(f.label)}</h2>
+      <label for="fx-n">${trText('What was done (optional)')}</label><textarea id="fx-n" rows="2" maxlength="500"></textarea>
+      <label for="fx-p">${trText('Photo of the fix (optional)')}</label><input id="fx-p" type="file" accept="image/*" capture="environment">
+      <p class="error" id="fx-m" role="alert"></p>
+      <div class="row end" style="margin-top:12px"><button type="button" id="fx-c">${trText('Cancel')}</button><button class="primary" type="submit">${trText('Fixed')}</button></div></form>`;
+    sheet.hidden = false; $('#fx-n', sheet).focus();
+    $('#fx-c', sheet).onclick = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+    $('form', sheet).onsubmit = async (ev) => {
+      ev.preventDefault(); ev.submitter.disabled = true;
+      try {
+        const file = $('#fx-p', sheet).files[0];
+        const photo = file ? await uploadAuditPhoto(rid, f.entry_id, 'fix', file) : null;
+        await q(sb.rpc('fix_audit_item', { fix: f.id, note_text: $('#fx-n', sheet).value.trim() || null, photo_path: photo }));
+        sheet.hidden = true; sheet.innerHTML = ''; sessionStorage.setItem('flash', trText('Saved: marked as fixed.')); render();
+      } catch (err) { $('#fx-m', sheet).textContent = plainError(err); ev.submitter.disabled = false; }
+    };
+  }; });
+}
+
+// Filling in an audit: one tap per item, a note and a photo when it is not right. Saved as you go.
+async function showAuditForm(e) {
+  const back = ['#/audits?r=' + e.restaurant_id, 'Audits'];
+  const done = e.status === 'done', editable = !done && isManagerOf(e.restaurant_id);
+  const ans = { ...(e.answers || {}) };
+  const checks = (e.fields || []).filter((f) => f.type === 'check'), texts = (e.fields || []).filter((f) => f.type === 'text');
+  const sections = [...new Set(checks.map((f) => f.section))];
+  const rname = (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name || '';
+  const fixes = done ? await q(sb.from('audit_fixes').select('item_id, status, fix_note, fixed_at').eq('entry_id', e.id)).catch(() => []) : [];
+  const item = (f) => { const a = ans[f.id] || '', bad = a === 'partly' || a === 'no';
+    return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(f.label)} <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}</div>
+      <div class="seg aseg" role="radiogroup" aria-label="${esc(f.label)}">${AUD_ANS.map(([k, t]) => `<button type="button" role="radio" aria-checked="${a === k}" class="${a === k ? 'on' : ''}" data-a="${k}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
+      <div class="more" ${bad || ans[f.id + '_note'] || ans[f.id + '_photo'] ? '' : 'hidden'}>
+        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText('What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
+        <label class="btn photo">${trText(ans[f.id + '_photo'] ? 'Change photo' : 'Add photo')}<input type="file" accept="image/*" capture="environment" hidden data-photo></label>` : `<span data-raw>${esc(ans[f.id + '_note'] || '')}</span>`}
+        ${ans[f.id + '_photo'] ? `<button type="button" class="link" data-ph="${esc(ans[f.id + '_photo'])}">${trText('See photo')}</button>` : ''}
+        ${done && bad ? (() => { const x = fixes.find((y) => y.item_id === f.id); return x ? ` <span class="pill ${x.status === 'done' ? 'approved' : 'pending'}">${trText(x.status === 'done' ? 'Fixed' : 'To fix')}</span>` : ''; })() : ''}</div></div>`; };
+  const head = () => { const s = auditScore(e.fields || [], ans);
+    return `<div class="card audscore"><div class="row"><b>${trText(done ? 'Score' : 'Score so far')}</b><span class="spacer"></span><b class="big ${s.score != null && s.score < 80 ? 'bad' : ''}">${pctTxt(done ? e.score : s.score)}</b></div>
+      <p class="muted" style="margin:4px 0 0">${done ? '' : `${trText('{a} of {n} answered').replace('{a}', s.answered).replace('{n}', s.items)} · `}${s.secs.map((x) => `<span data-raw>${esc(x.name)}</span> ${x.max ? Math.round(100 * x.earned / x.max) + '%' : '–'}${x.crit ? ' (' + trText('critical') + ')' : ''}`).join(' · ')}</p></div>`; };
+  view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(auditTitle(e.form_templates))}</h1>
+    <p class="muted" data-raw>${esc(rname)} · ${fullDate(e.due_on)}${done ? ` · ${esc(e.filler?.full_name || '')}` : ''}</p>
+    <div id="ahead">${head()}</div>
+    ${sections.map((s) => `<section class="audsec"><h2 data-raw>${esc(s)}</h2>${checks.filter((f) => f.section === s).map(item).join('')}</section>`).join('')}
+    <section class="audsec">${texts.map((f) => `<label for="f-${esc(f.id)}">${esc(fLabel(f))}</label><textarea id="f-${esc(f.id)}" rows="2" maxlength="2000" ${editable ? '' : 'disabled'}>${esc(ans[f.id] || '')}</textarea>`).join('')}</section>
+    <p class="error" id="fm-m" role="alert"></p><p class="muted" id="fm-s" aria-live="polite" style="font-size:13px"></p>
+    ${editable ? `<div class="row end"><button type="button" id="discard">${trText('Discard this audit')}</button><span class="spacer"></span><button class="primary" id="finish">${trText('Finish audit')}</button></div>` : ''}`;
+  view.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
+  if (!editable) return;
+  let timer = null, saving = Promise.resolve();
+  const collect = () => { texts.forEach((f) => { const v = $(`#f-${CSS.escape(f.id)}`).value.trim(); if (v) ans[f.id] = v; else delete ans[f.id]; }); return ans; };
+  const save = (finish = false) => (saving = saving.then(() => q(sb.rpc('save_form', { entry: e.id, ans: collect(), finish }))));
+  const later = () => { clearTimeout(timer); $('#fm-s').textContent = ''; timer = setTimeout(() => save().then(() => { $('#fm-s').textContent = trText('Saved as you go.'); }).catch((err) => { $('#fm-m').textContent = plainError(err); }), 1200); };
+  view.querySelectorAll('.auditem').forEach((row) => {
+    const id = row.dataset.id;
+    row.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => {
+      ans[id] = b.dataset.a;
+      row.querySelectorAll('[data-a]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
+      row.className = `auditem a-${b.dataset.a}`;
+      $('.more', row).hidden = !['partly', 'no'].includes(b.dataset.a) && !ans[id + '_note'] && !ans[id + '_photo'];
+      $('#ahead').innerHTML = head(); later();
+    }; });
+    const n = $('[data-note]', row); if (n) n.oninput = () => { if (n.value.trim()) ans[id + '_note'] = n.value.trim(); else delete ans[id + '_note']; later(); };
+    const p = $('[data-photo]', row); if (p) p.onchange = async () => {
+      const file = p.files[0]; if (!file) return;
+      $('#fm-s').textContent = trText('Saving the photo…');
+      try { ans[id + '_photo'] = await uploadAuditPhoto(e.restaurant_id, e.id, id, file); await save(); $('#fm-s').textContent = trText('Photo saved.'); p.parentElement.firstChild.textContent = trText('Change photo'); }
+      catch (err) { $('#fm-m').textContent = plainError(err); $('#fm-s').textContent = ''; }
+    };
+  });
+  texts.forEach((f) => { $(`#f-${CSS.escape(f.id)}`).oninput = later; });
+  $('#finish').onclick = async () => {
+    const b = $('#finish'); b.disabled = true; clearTimeout(timer); $('#fm-m').textContent = '';
+    try { const r = await save(true); sessionStorage.setItem('flash', `${trText('Audit saved')}: ${pctTxt(r?.score)}`); go(back[0]); }
+    catch (err) { $('#fm-m').textContent = plainError(err); b.disabled = false; const first = view.querySelector('.auditem:not([class*="a-"])'); if (first) first.scrollIntoView({ block: 'center' }); }
+  };
+  $('#discard').onclick = async () => {
+    if ($('#discard').dataset.sure !== '1') { $('#discard').dataset.sure = '1'; $('#discard').textContent = trText('Tap again to discard'); return; }
+    try { clearTimeout(timer); await q(sb.rpc('discard_audit', { entry: e.id })); go(back[0]); } catch (err) { fail(err); }
+  };
 }
 // The leave decision (Rešenje) in Tamara's wording, shown from the copy frozen when the leave was approved.
 // Serbian is the legal text; an English translation follows for information.
@@ -4739,9 +4930,10 @@ function weeklyDigest(rows, st, seesPay) {
 // ---- Ranking: one score per restaurant from four things a GM controls
 async function showCCRank(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
-  const [rep, prev, closes] = await Promise.all([
+  const [rep, prev, closes, aud] = await Promise.all([
     reportRows(st.from, st.to), reportRows(st.pFrom, st.pTo),
     allRows(() => sb.from('daily_closes').select('restaurant_id, business_date, closed_at').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    q(sb.rpc('audit_scores', { d_from: st.from, d_to: st.to })).catch(() => []),
   ]);
   const rows = st.chosen.map((r) => {
     const now = rep.filter((x) => x.restaurant_id === r.id), a = totals(now), b = totals(prev.filter((x) => x.restaurant_id === r.id));
@@ -4753,20 +4945,23 @@ async function showCCRank(params) {
     const s = { sales: budPct != null ? clamp(50 + (budPct - 100) * 5) : growth != null ? clamp(50 + growth * 5) : null,
       labour: a.labourPct != null ? clamp(100 - Math.max(0, a.labourPct - tgt) * 10) : null,
       cash: cl.length ? 100 * (1 - issues / cl.length) : null, time: due ? 100 * onTime / due : null };
+    // HR phase 4: the average audit score in the period, when the restaurant does audits in the app.
+    const au = aud.filter((x) => x.restaurant_id === r.id), auN = au.reduce((x, y) => x + y.audits, 0);
+    s.audit = auN ? au.reduce((x, y) => x + Number(y.avg_score) * y.audits, 0) / auN : null;
     const parts = Object.values(s).filter((v) => v != null);
     return { r, a, budPct, growth, tgt, issues, cl: cl.length, onTime, due, s, score: parts.length ? parts.reduce((x, y) => x + y, 0) / parts.length : null };
   }).sort((x, y) => (y.score ?? -1) - (x.score ?? -1));
   const shown = rows.filter((x) => !st.only || (x.score != null && x.score < 70));
   view.innerHTML = `${ccHead(st, 'Ranking')}${ccBar('/cc/rank', st)}
     ${st.chosen.length < 2 ? '<div class="notice">Pick All restaurants to compare them. One restaurant is scored on its own here.</div>' : ''}
-    ${shown.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th class="n">#</th><th>Restaurant</th><th>Score</th><th class="n">Sales vs budget</th><th class="n">Labour vs target</th><th class="n">Cash right</th><th class="n">Closed by 11:00</th><th class="n">Sales, RSD</th><th class="n">vs before</th></tr></thead><tbody>
+    ${shown.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th class="n">#</th><th>Restaurant</th><th>Score</th><th class="n">Sales vs budget</th><th class="n">Labour vs target</th><th class="n">Cash right</th><th class="n">Closed by 11:00</th><th class="n">Audits</th><th class="n">Sales, RSD</th><th class="n">vs before</th></tr></thead><tbody>
       ${shown.map((x) => `<tr><td class="n">${rows.indexOf(x) + 1}</td><td><a href="${ccHash('/cc', st, { r: x.r.id })}">${esc(x.r.name)}</a></td><td class="${x.score != null && x.score < 70 ? 'bad' : ''}">${scoreBar(x.score)}</td>
         <td class="n ${x.budPct != null && x.budPct < 100 ? 'bad' : ''}">${x.budPct != null ? pct(x.budPct, 0) : x.growth != null ? `<span class="muted">no budget,</span> ${x.growth >= 0 ? '+' : ''}${x.growth.toFixed(1)}%` : '–'}</td>
         <td class="n ${x.a.labourPct != null && x.a.labourPct > x.tgt ? 'bad' : ''}">${x.a.labourPct != null ? `${pct(x.a.labourPct)} / ${x.tgt}%` : '–'}</td>
         <td class="n ${x.issues ? 'bad' : ''}">${x.cl ? `${x.cl - x.issues}/${x.cl}` : '–'}</td><td class="n ${x.due && x.onTime < x.due ? 'warn' : ''}">${x.due ? `${x.onTime}/${x.due}` : '–'}</td>
-        <td class="n">${rsd(x.a.sales)}</td><td class="n ${x.growth == null ? '' : x.growth >= 0 ? 'good' : 'bad'}">${x.growth == null ? '–' : (x.growth >= 0 ? '+' : '') + x.growth.toFixed(1) + '%'}</td></tr>`).join('')}</tbody></table></div>`
+        <td class="n ${x.s.audit != null && x.s.audit < 80 ? 'bad' : ''}">${x.s.audit != null ? pctTxt(x.s.audit) : '–'}</td><td class="n">${rsd(x.a.sales)}</td><td class="n ${x.growth == null ? '' : x.growth >= 0 ? 'good' : 'bad'}">${x.growth == null ? '–' : (x.growth >= 0 ? '+' : '') + x.growth.toFixed(1) + '%'}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="ok">No restaurant scores under 70.</div>'}
-    <p class="muted" style="font-size:13px">The score is the average of four parts, each out of 100: sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on ${st.vsLabel}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within 500 RSD), and days closed by 11:00 the next morning. Under 70 is flagged.${st.seesPay ? '' : ' Labour cost is only in the score for those who see pay.'}</p>`;
+    <p class="muted" style="font-size:13px">The score is the average of four parts, each out of 100 (five where the restaurant does audits in the app: the average audit score): sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on ${st.vsLabel}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within 500 RSD), and days closed by 11:00 the next morning. Under 70 is flagged.${st.seesPay ? '' : ' Labour cost is only in the score for those who see pay.'}</p>`;
   bindCcBar('/cc/rank', st);
 }
 
@@ -5167,7 +5362,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/audits': showAudits, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
