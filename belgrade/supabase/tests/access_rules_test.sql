@@ -1595,4 +1595,37 @@ set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
 select pg_temp.check(abs((select sum(budget_sales) from public.report('2027-10-01', '2027-10-31', (select id from public.restaurants where code = 'BOTTEGA-GAL'))) - 1000000) <= 31, 'the daily budgets add up to the month');
 reset role; select set_config('request.jwt.claim.sub', '', false);
+-- ---------------------------------------------------------------- leave decision letters (Rešenje), issued once
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check(exists (select 1 from public.leave_letters l join public.requests q on q.id = l.request_id
+                             where q.person_id = '10000000-0000-0000-0000-00000000000d' and q.start_date = '2027-04-07' and l.voided_at is null
+                               and l.fingerprint ~ '^[0-9a-f]{64}$' and (l.data ->> 'days')::int = 1), 'approved leave gets its letter with a fingerprint');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, decided_by)
+  select '50000000-0000-0000-0000-0000000000c1', id, '10000000-0000-0000-0000-00000000000d', 'annual_leave', '2027-08-02', '2027-08-20', 'approved', '10000000-0000-0000-0000-00000000000c'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select data ->> 'part' from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null) in ('first', 'whole'),
+                     'a block of 10 working days is the first part');
+select pg_temp.check((select (data ->> 'entitlement')::numeric from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1') >= 20, 'the letter states the full entitlement');
+select pg_temp.check((select data ->> 'approved_by' from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1') is not null, 'the letter names who approved it');
+update public.requests set end_date = '2027-08-19' where id = '50000000-0000-0000-0000-0000000000c1';
+select pg_temp.check((select count(*) from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1') = 2
+                     and (select version from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null) = 2,
+                     'changed dates void the old letter and issue version 2');
+insert into public.staff_pins (person_id, pin_hash) values ('10000000-0000-0000-0000-00000000000d', crypt('482916', gen_salt('bf', 4)))
+  on conflict (person_id) do update set pin_hash = excluded.pin_hash, failed = 0, locked_until = null, must_change = false;
+set role authenticated; select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the staff member
+select pg_temp.check((select count(*) from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1') = 2, 'the person sees their own letters');
+select pg_temp.check(pg_temp.refused_with($$select public.confirm_leave_letter((select id from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null), '111111')$$, 'Wrong PIN'),
+                     'a wrong PIN does not confirm receipt');
+select pg_temp.check(pg_temp.refused_with($$select public.confirm_leave_letter((select id from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is not null), '482916')$$, 'replaced'),
+                     'an old version cannot be confirmed');
+select public.confirm_leave_letter((select id from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null), '482916');
+select pg_temp.check((select received_how from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null) = 'app', 'the right PIN confirms receipt');
+select pg_temp.check(pg_temp.refused($$update public.leave_letters set data = '{}'$$) or not exists (select 1 from public.leave_letters where data = '{}'), 'nobody can edit an issued letter');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant's manager
+select pg_temp.check((select count(*) from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1') = 0, 'another restaurant cannot see the letter');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.requests set status = 'cancelled' where id = '50000000-0000-0000-0000-0000000000c1';
+select pg_temp.check(not exists (select 1 from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null), 'cancelled leave voids its letter');
 \echo ALL TESTS PASSED
