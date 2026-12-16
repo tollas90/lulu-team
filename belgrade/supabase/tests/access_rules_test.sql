@@ -1976,4 +1976,23 @@ select pg_temp.check(abs((select sum(cost) from app.labour(array(select id from 
 delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2031-03-03' and '2031-03-09';
 delete from public.pay_rates where person_id = '10000000-0000-0000-0000-00000000000d' and effective_from = '2031-01-01';
 update public.people set week_hours = null where id = '10000000-0000-0000-0000-00000000000d';
+-- round 1 database H1: changing a rule or a law switch makes no corrections for a closed month
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
+  select id, '10000000-0000-0000-0000-000000000099', '2026-09-01', 90000 from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select id, '10000000-0000-0000-0000-000000000099', 'sick', '2026-10-05', '2026-10-09', 'approved' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.payroll_snapshots (restaurant_id, month, rows_json)
+  select r.id, date '2026-10-01', (select jsonb_agg(to_jsonb(x)) from app.payroll_month_live(r.id, date '2026-10-01') x)
+  from public.restaurants r where r.code = 'BOTTEGA-GAL';
+select set_config('t.rules', (select rules::text from public.rule_packs where code = (select rule_pack from public.group_settings limit 1)), false);
+update public.rule_packs set rules = rules || '{"sick_pay_pct": 70}' where code = (select rule_pack from public.group_settings limit 1);
+update public.law_switches set is_on = not is_on where key = 'sick31';
+select pg_temp.check((select count(*) from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2026-12-01') where for_month = date '2026-10-01') = 0,
+  'a rule change or a law switch this month makes no corrections for a closed month');
+update public.law_switches set is_on = not is_on where key = 'sick31';
+update public.rule_packs set rules = current_setting('t.rules')::jsonb where code = (select rule_pack from public.group_settings limit 1);
+delete from public.payroll_snapshots where month = date '2026-10-01';
+delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'sick' and start_date = '2026-10-05';
+delete from public.pay_rates where person_id = '10000000-0000-0000-0000-000000000099' and effective_from = '2026-09-01';
 \echo ALL TESTS PASSED
