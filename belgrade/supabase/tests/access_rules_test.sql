@@ -1616,7 +1616,7 @@ insert into public.staff_pins (person_id, pin_hash) values ('10000000-0000-0000-
 set role authenticated; select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the staff member
 select pg_temp.check((select count(*) from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1') = 2, 'the person sees their own letters');
-select pg_temp.check(pg_temp.refused_with($$select public.confirm_leave_letter((select id from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null), '111111')$$, 'Wrong PIN'),
+select pg_temp.check(public.confirm_leave_letter((select id from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null), '111111') is null,
                      'a wrong PIN does not confirm receipt');
 select pg_temp.check(pg_temp.refused_with($$select public.confirm_leave_letter((select id from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is not null), '482916')$$, 'replaced'),
                      'an old version cannot be confirmed');
@@ -1664,7 +1664,7 @@ select pg_temp.check(app.starter_block((select id from public.people where full_
 select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(not (public.whoami() ->> 'privacy_seen')::boolean, 'the privacy sheet shows until confirmed');
-select pg_temp.check(pg_temp.refused_with($$select public.confirm_privacy('000000')$$, 'Wrong PIN'), 'a wrong PIN does not confirm the privacy sheet');
+select pg_temp.check(public.confirm_privacy('000000') is null, 'a wrong PIN does not confirm the privacy sheet');
 select public.confirm_privacy('482916');
 select pg_temp.check((public.whoami() ->> 'privacy_seen')::boolean, 'the right PIN confirms the privacy sheet');
 select pg_temp.check(pg_temp.refused($$update public.people set privacy_seen_at = null where id = '10000000-0000-0000-0000-00000000000d'$$), 'nobody resets it by hand');
@@ -1748,6 +1748,7 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a
 select pg_temp.check((select count(*) from public.audit_scores(current_date - 1, current_date + 1)) = 2, 'the owner sees the scores');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 -- ---------------------------------------------------------------- HR phase 5: HR documents
+reset role; update public.people set docs_locked = false where id = '10000000-0000-0000-0000-00000000000d';   -- (HR unlock, tested below)
 set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
 select pg_temp.check(pg_temp.refused_with($$select public.add_hr_document('10000000-0000-0000-0000-00000000000d', 'contract', 'Ugovor', '10000000-0000-0000-0000-00000000000d/contract-1.pdf', 'application/pdf', 1000)$$, 'Only group HR'), 'a GM cannot add HR documents');
@@ -1766,7 +1767,7 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
 select pg_temp.check((select count(*) from public.hr_documents) = 0, 'own documents are locked until the PIN is confirmed');
 select pg_temp.check(((public.my_documents_state()) ->> 'count')::int = 2, 'the person knows how many there are');
-select pg_temp.check(pg_temp.refused_with($$select public.unlock_my_documents('000000')$$, 'Wrong PIN'), 'a wrong PIN does not open them');
+select pg_temp.check(not public.unlock_my_documents('000000'), 'a wrong PIN does not open them');
 select public.unlock_my_documents('482916');
 select pg_temp.check((select count(*) from public.hr_documents) = 2, 'the right PIN opens them');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -1796,6 +1797,7 @@ select pg_temp.check(pg_temp.refused_with($$select public.set_payroll_no('100000
 select pg_temp.check(pg_temp.refused_with($$select public.add_payslip('10000000-0000-0000-0000-00000000000d', current_date, 'pay', '10000000-0000-0000-0000-00000000000d/payslip-1.pdf', 1000)$$, 'Only group HR'), 'a GM cannot publish payslips');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
 select public.set_payroll_no('10000000-0000-0000-0000-00000000000d', '0042');
+select public.hr_unlock_documents('10000000-0000-0000-0000-00000000000d');
 select pg_temp.check(pg_temp.refused_with($$select public.set_payroll_no('10000000-0000-0000-0000-00000000000e', '0042')$$, 'already has payroll number'), 'payroll numbers are unique per employer');
 select pg_temp.check(pg_temp.refused($$update public.people set payroll_no = '9' where id = '10000000-0000-0000-0000-00000000000d'$$), 'payroll numbers are not written directly');
 select pg_temp.check((public.add_payslip('10000000-0000-0000-0000-00000000000d', current_date, 'pay', '10000000-0000-0000-0000-00000000000d/payslip-1.pdf', 1000)) ->> 'delivery' = 'paper', 'without consent a payslip goes on paper');
@@ -1804,7 +1806,7 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
 select public.unlock_my_documents('482916');
 select pg_temp.check((select count(*) from public.hr_documents where kind = 'payslip') = 0, 'a paper payslip is not shown in the app');
-select pg_temp.check(pg_temp.refused_with($$select public.consent_payslips('000000')$$, 'Wrong PIN'), 'consent needs the right PIN');
+select pg_temp.check(not public.consent_payslips('000000'), 'consent needs the right PIN');
 select public.consent_payslips('482916');
 select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
@@ -1817,7 +1819,7 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
 select pg_temp.check((select count(*) from public.hr_documents where kind = 'payslip') = 1, 'the person sees the payslip delivered in the app');
 select pg_temp.check(((public.my_documents_state()) ->> 'payslips')::int = 1, 'My details counts the payslips');
-select pg_temp.check(pg_temp.refused_with($$select public.open_payslip((select id from public.hr_documents where kind = 'payslip'), '000000')$$, 'Wrong PIN'), 'a payslip opens only with the PIN');
+select pg_temp.check(not public.open_payslip((select id from public.hr_documents where kind = 'payslip'), '000000'), 'a payslip opens only with the PIN');
 select public.open_payslip((select id from public.hr_documents where kind = 'payslip'), '482916');
 select pg_temp.check((select received_at is not null from public.hr_documents where kind = 'payslip'), 'opening it records when it was received');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- another staff member
@@ -1833,4 +1835,36 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e
 select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01')$$, 'Only the GM or HR'), 'staff cannot see adjustments');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 delete from public.payroll_snapshots where month = date '2020-01-01';
+-- ---------------------------------------------------------------- hardest review, package 1
+set role authenticated; select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff on a PIN
+select pg_temp.check(pg_temp.refused($$insert into public.colleagues (restaurant_id, full_name) values ((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'Ghost')$$), 'nobody adds people through the colleagues list');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.staff_pins set failed = 0, locked_until = null, lock_count = 0 where person_id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select public.consent_payslips('111111'); select public.consent_payslips('111112'); select public.consent_payslips('111113'); select public.consent_payslips('111114'); select public.consent_payslips('111115');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select locked_until > now() from public.staff_pins where person_id = '10000000-0000-0000-0000-00000000000d'), 'five wrong PINs inside the app lock the PIN');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused_with($$select public.consent_payslips('482916')$$, 'Too many'), 'a locked PIN is refused even when right');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.staff_pins set failed = 0, locked_until = null, lock_count = 0 where person_id = '10000000-0000-0000-0000-00000000000d';
+update public.people set docs_locked = false where id = '10000000-0000-0000-0000-00000000000d';
+update public.staff_pins set set_by = '10000000-0000-0000-0000-00000000000b', set_at = now(), must_change = true where person_id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select docs_locked from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'a PIN set by someone else locks the documents');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused_with($$select public.unlock_my_documents('482916')$$, 'Ask HR'), 'the person cannot unlock them with that PIN');
+select pg_temp.check((select count(*) from public.hr_documents) = 0, 'and sees none');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.staff_pins set pin_hash = crypt('593017', gen_salt('bf', 4)), must_change = false where person_id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select docs_locked from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'choosing a new PIN does not unlock them');
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.hr_unlock_documents('10000000-0000-0000-0000-00000000000d')$$, 'Only group HR'), 'a GM cannot unlock documents');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select public.hr_unlock_documents('10000000-0000-0000-0000-00000000000d');
+select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(public.unlock_my_documents('593017'), 'after HR unlocks, the person opens them with their own PIN');
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 \echo ALL TESTS PASSED

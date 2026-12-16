@@ -3782,6 +3782,9 @@ async function showAuditForm(e) {
   const back = ['#/audits?r=' + e.restaurant_id, 'Audits'];
   const done = e.status === 'done', editable = !done && isManagerOf(e.restaurant_id);
   const ans = { ...(e.answers || {}) };
+  // Answers are kept on the phone until the server has them (store rooms have no signal).
+  const draftKey = `audit-draft-${e.id}`;
+  if (!done) { try { Object.assign(ans, JSON.parse(localStorage.getItem(draftKey) || '{}')); } catch { /* ignore a broken draft */ } }
   const checks = (e.fields || []).filter((f) => f.type === 'check'), texts = (e.fields || []).filter((f) => f.type === 'text');
   const sections = [...new Set(checks.map((f) => f.section))];
   const rname = (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name || '';
@@ -3808,8 +3811,13 @@ async function showAuditForm(e) {
   if (!editable) return;
   let timer = null, saving = Promise.resolve();
   const collect = () => { texts.forEach((f) => { const v = $(`#f-${CSS.escape(f.id)}`).value.trim(); if (v) ans[f.id] = v; else delete ans[f.id]; }); return ans; };
-  const save = (finish = false) => (saving = saving.then(() => q(sb.rpc('save_form', { entry: e.id, ans: collect(), finish }))));
-  const later = () => { clearTimeout(timer); $('#fm-s').textContent = ''; timer = setTimeout(() => save().then(() => { $('#fm-s').textContent = trText('Saved as you go.'); }).catch((err) => { $('#fm-m').textContent = plainError(err); }), 1200); };
+  const save = (finish = false) => {
+    // A failed save must not block the next one: each save starts after the previous one, whatever its result.
+    const run = saving.catch(() => {}).then(() => q(sb.rpc('save_form', { entry: e.id, ans: collect(), finish })))
+      .then((r) => { localStorage.removeItem(draftKey); $('#fm-m').textContent = ''; return r; });
+    saving = run; return run;
+  };
+  const later = () => { clearTimeout(timer); $('#fm-s').textContent = ''; try { localStorage.setItem(draftKey, JSON.stringify(collect())); } catch { /* storage full */ } timer = setTimeout(() => save().then(() => { $('#fm-s').textContent = trText('Saved as you go.'); }).catch((err) => { $('#fm-m').textContent = plainError(err); }), 1200); };
   view.querySelectorAll('.auditem').forEach((row) => {
     const id = row.dataset.id;
     row.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => {
@@ -3847,8 +3855,17 @@ async function openDoc(d) {
   const { data, error } = await sb.storage.from('hr-docs').download(d.file_path);
   if (error) throw new Error(`${trText('The document could not be opened')}: ${error.message}`);
   const url = URL.createObjectURL(data.type ? data : new Blob([data], { type: d.mime }));
-  const w = window.open(url, '_blank', 'noopener');
-  if (!w) location.href = url;
+  // Never send the app's own tab to the file (an installed app has no way back).
+  if (d.mime !== 'application/pdf') {
+    sheet.innerHTML = `<div class="card wide" role="dialog" aria-modal="true" aria-label="${esc(d.title)}"><div class="row"><b data-raw>${esc(d.title)}</b><span class="spacer"></span><button type="button" id="dv-x">${trText('Close')}</button></div><img src="${url}" alt="${esc(d.title)}" style="max-width:100%;margin-top:10px"></div>`;
+    sheet.hidden = false;
+    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; URL.revokeObjectURL(url); };
+    $('#dv-x', sheet).onclick = close; sheet.onclick = (ev) => { if (ev.target === sheet) close(); };
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = url; a.download = `${(d.title || 'document').replace(/[^\p{L}\p{N} ._-]+/gu, '-').trim()}.pdf`; a.rel = 'noopener';
+  document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60e3);
 }
 const SLIP_KIND = { pay: 'Payslip', advance: 'Advance', correction: 'Correction' };
@@ -3865,6 +3882,7 @@ async function personDocsInto(slot, p) {
     <p class="muted" style="font-size:13px">${esc(trText('Only group HR and the person see these. The person opens them on their own phone, with their PIN.'))}</p>
     <form id="f-pno" class="row" style="gap:8px;align-items:flex-end;margin-bottom:6px"><div><label for="pno">${trText('Payroll number (šifra)')}</label><input id="pno" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,19}" value="${esc(p.payroll_no || '')}" style="max-width:160px"></div><button type="submit">${trText('Save')}</button></form>
     <p class="muted" style="font-size:13px;margin-top:0">${p.payslip_consent_at ? `${trText('Payslips in the app: agreed on')} ${fullDate(p.payslip_consent_at.slice(0, 10))}` : trText('Payslips on paper: has not agreed to payslips in the app yet.')}</p>
+    ${p.docs_locked ? `<div class="notice warn" style="margin:6px 0">${trText('Documents and payslips are locked because the PIN was set by someone else. Unlock them only after checking it is really this person.')} <button type="button" id="docs-unlock">${trText('Unlock documents')}</button></div>` : ''}
     <p class="error" id="pnomsg" role="alert"></p>
     ${docs.length ? `<div class="list">${docs.map((d) => docRow(d, true)).join('')}</div>` : ''}
     ${slips.length ? `<details style="margin-top:10px"><summary>${trText('Payslips')} <span class="muted">${slips.length}</span></summary><div class="list">${slips.map((d) => docRow(d, true)).join('')}</div></details>` : ''}
@@ -3874,6 +3892,10 @@ async function personDocsInto(slot, p) {
       <label for="df">${trText('File (PDF or photo, up to 10 MB)')}</label><input id="df" type="file" accept="application/pdf,image/jpeg,image/png" required>
       <p class="error" id="dmsg" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Add document')}</button></div></form></details>`;
   slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(all.find((d) => d.id === b.dataset.doc)).catch(fail); });
+  if ($('#docs-unlock', slot)) $('#docs-unlock', slot).onclick = async (ev) => {
+    ev.target.disabled = true;
+    try { await q(sb.rpc('hr_unlock_documents', { pid: p.id })); p.docs_locked = false; personDocsInto(slot, p); } catch (err) { fail(err); ev.target.disabled = false; }
+  };
   $('#f-pno', slot).onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#pnomsg', slot).textContent = '';
     try { await q(sb.rpc('set_payroll_no', { pid: p.id, no: $('#pno', slot).value.trim() })); p.payroll_no = $('#pno', slot).value.trim() || null; b.textContent = trText('Saved'); }
@@ -3908,10 +3930,14 @@ async function myDocsInto(slot) {
   if (!st || !st.count) { slot.remove(); return; }
   const mineOk = hasManagerRole() || ownPhone();
   if (!mineOk) { slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('Your contract and other HR documents open only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
+  if (!st.unlocked && st.hr_locked) {
+    slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b> <span class="muted">${st.count}</span><p class="muted" style="margin:6px 0 0">${esc(trText('Your PIN was set by someone else, so your documents are locked. Ask HR to unlock them.'))}</p></div>`;
+    return;
+  }
   if (!st.unlocked) {
     slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b> <span class="muted">${st.count}</span><p class="muted" style="margin:6px 0 10px">${esc(trText('Confirm with your PIN to open them. After a PIN reset you confirm again.'))}</p><button type="button" id="md-open">${trText('Open my documents')}</button></div>`;
     $('#md-open', slot).onclick = () => askPinSign(trText('Open my documents'), trText('Enter your PIN to open your HR documents on this phone.'), async (pin) => {
-      await q(sb.rpc('unlock_my_documents', { pin })); myDocsInto(slot);
+      if (!(await q(sb.rpc('unlock_my_documents', { pin })))) throw new Error(trText('Wrong PIN.')); myDocsInto(slot);
     });
     return;
   }
@@ -3923,7 +3949,7 @@ async function myDocsInto(slot) {
   slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => {
     const d = all.find((x) => x.id === b.dataset.doc);
     if (d.kind !== 'payslip') { openDoc(d).catch(fail); return; }
-    askPinSign(d.title, trText('Enter your PIN to open this payslip.'), async (pin) => { await q(sb.rpc('open_payslip', { doc: d.id, pin })); await openDoc(d); });
+    askPinSign(d.title, trText('Enter your PIN to open this payslip.'), async (pin) => { if (!(await q(sb.rpc('open_payslip', { doc: d.id, pin })))) throw new Error(trText('Wrong PIN.')); await openDoc(d); });
   }; });
 }
 // My details: agree to get payslips and HR letters in the app (tap + PIN); otherwise they come on paper.
@@ -3935,7 +3961,7 @@ async function myPayslipConsentInto(slot) {
     <p class="muted" lang="sr" style="font-size:13px;margin:0 0 10px">Saglasan/na sam da obračun zarade i akta poslodavca primam elektronski u ovoj aplikaciji umesto u papirnom obliku. U svakom trenutku mogu tražiti papirni primerak od službe za ljudske resurse.</p>
     <button type="button" id="pc-yes">${trText('I agree, with my PIN')}</button></div>`;
   $('#pc-yes', slot).onclick = () => askPinSign(trText('Payslips in the app'), trText('Enter your PIN to agree. This is saved with the date and time.'), async (pin) => {
-    await q(sb.rpc('consent_payslips', { pin })); slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b><p class="muted" style="margin:6px 0 0">${trText('Thank you. Your payslips will appear under My documents.')}</p></div>`;
+    if (!(await q(sb.rpc('consent_payslips', { pin })))) throw new Error(trText('Wrong PIN.')); slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b><p class="muted" style="margin:6px 0 0">${trText('Thank you. Your payslips will appear under My documents.')}</p></div>`;
   });
 }
 // The GM's "valid until" list for printing: names, kind and dates, never the files.
@@ -4000,7 +4026,7 @@ async function showLetter(params) {
     </article>`;
   $('#print').onclick = () => window.print();
   if ($('#got')) $('#got').onclick = () => askPinSign(trText('I received my leave decision'), trText('Confirm that you received this decision. The date and time are saved on it.'), async (pin) => {
-    await q(sb.rpc('confirm_leave_letter', { letter: L.id, pin })); sessionStorage.setItem('flash', 'Saved: you received your leave decision.'); render();
+    if (!(await q(sb.rpc('confirm_leave_letter', { letter: L.id, pin })))) throw new Error(trText('Wrong PIN.')); sessionStorage.setItem('flash', 'Saved: you received your leave decision.'); render();
   });
   if ($('#paper')) $('#paper').onclick = async () => {
     try { await q(sb.rpc('leave_letter_paper', { letter: L.id })); sessionStorage.setItem('flash', 'Saved: received on paper.'); render(); } catch (err) { fail(err); }
@@ -4147,7 +4173,7 @@ function showPrivacyFirst() {
       <div class="row end"><button class="primary" type="submit">${esc(trText('Confirm'))}</button></div></form>`;
   $('#pv-f').onsubmit = async (e) => {
     e.preventDefault(); const b = $('#pv-f button[type=submit]'); b.disabled = true; $('#pv-m').textContent = '';
-    try { await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null })); me.privacy_seen = true; $('#burger').hidden = false; render(); }
+    try { if (!(await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null })))) throw new Error(trText('Wrong PIN.')); me.privacy_seen = true; $('#burger').hidden = false; render(); }
     catch (err) { $('#pv-m').textContent = plainError(err); b.disabled = false; }
   };
 }
@@ -4649,7 +4675,8 @@ async function showHrPayroll(params) {
   // Payroll is done after the month ends, so last month opens first.
   const mParam = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') + '-01' : addMonths(today(), -1);
   const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
-  const adjP = Promise.all(pick.chosen.map((r) => q(sb.rpc('payroll_adjustments', { rid: r.id, month: m0 })).then((a) => (a || []).map((x) => ({ ...x, restaurant_id: r.id }))).catch(() => []))).then((a) => a.flat());
+  let adjErr = false;
+  const adjP = Promise.all(pick.chosen.map((r) => q(sb.rpc('payroll_adjustments', { rid: r.id, month: m0 })).then((a) => (a || []).map((x) => ({ ...x, restaurant_id: r.id }))).catch(() => { adjErr = true; return []; }))).then((a) => a.flat());
   const [allPay, gs, closes, recharge] = await Promise.all([payrollRows(pick.chosen, m0), q(sb.from('group_settings').select('employer_contrib_pct, payroll_cutoff_day')).catch(() => []),
     q(sb.from('payroll_closes').select('restaurant_id, month, closed_at').eq('month', m0)).catch(() => []), q(sb.rpc('cover_recharge', { month: m0 })).then((x) => x || []).catch(() => [])]);
   const contrib = Number(gs?.[0]?.employer_contrib_pct ?? 15.15);
@@ -4725,6 +4752,10 @@ async function showHrPayroll(params) {
     view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
   $('#pm-find').oninput = filt; if (find) filt();
   const adj = await adjP;
+  if (adjErr && $('#pm-adj')) {
+    $('#pm-adj').innerHTML = `<div class="notice warn" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`;
+    $('#pm-csv').disabled = true;
+  }
   if (adj.length && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Adjustments for')} ${monthName(addMonths(m0, -1))}</h2>
     <p class="muted" style="margin-top:0">${esc(trText('Changes made after that month was closed for payroll. They are in this month\'s file, below the main rows, for the payroll provider to correct.'))}</p>
     <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
@@ -4790,14 +4821,16 @@ async function showHrPayslips(params) {
     document.body.classList.add('printing-only'); window.print(); setTimeout(() => document.body.classList.remove('printing-only'), 500);
   };
   let plan = [];
+  $('#ps-k').onchange = () => { if ($('#ps-f').files.length) $('#ps-f').onchange(); };
   $('#ps-f').onchange = () => {
-    const files = [...$('#ps-f').files];
+    const files = [...$('#ps-f').files], kind = $('#ps-k').value;
     const byNo = new Map(people.filter((x) => x.payroll_no).map((x) => [noKey(x.payroll_no), x]));
     const seen = new Set();
     plan = files.map((f) => {
       const no = slipNo(f.name), x = byNo.get(noKey(no));
       let issue = !/\.pdf$/i.test(f.name) && f.type !== 'application/pdf' ? 'Not a PDF' : f.size > 10485760 ? 'Larger than 10 MB'
-        : !x ? 'No one with this payroll number' : x.agency ? 'Agency staff: no payslips here' : seen.has(x.id) ? 'Second file for the same person' : '';
+        : !x ? 'No one with this payroll number' : x.agency ? 'Agency staff: no payslips here' : seen.has(x.id) ? 'Second file for the same person'
+        : kind !== 'correction' && slips.some((d) => d.person_id === x.id && d.slip_kind === kind) ? 'Already published for this month' : '';
       if (x && !issue) seen.add(x.id);
       const how = x && x.payslip_consent_at && (!x.end_date || x.end_date >= today()) ? 'app' : 'paper';
       return { f, no, x, issue, how };
@@ -4812,11 +4845,12 @@ async function showHrPayslips(params) {
       const kind = $('#ps-k').value; let n = 0;
       try {
         for (const r of ok) {
+          if (r.done) { n += 1; continue; }
           const path = `${r.x.id}/payslip-${Date.now()}${n}.pdf`;
           const { error } = await sb.storage.from('hr-docs').upload(path, r.f, { upsert: false, contentType: 'application/pdf' });
           if (error) throw new Error(`${r.f.name}: ${error.message}`);
           await q(sb.rpc('add_payslip', { pid: r.x.id, p_month: m0, p_kind: kind, path, size_bytes: r.f.size }));
-          n += 1; b.textContent = `${trText('Publishing')} ${n}/${ok.length}`;
+          r.done = true; n += 1; b.textContent = `${trText('Publishing')} ${n}/${ok.length}`;
         }
         sessionStorage.setItem('flash', `${n} ${trText('payslips published')}`); render();
       } catch (err) { $('#ps-msg').textContent = `${n ? `${n} ${trText('published')}; ` : ''}${plainError(err)}`; b.disabled = false; }

@@ -2123,6 +2123,12 @@ const SR = {
   "Publishing": "Objavljujem",
   "payslips published": "platnih listića objavljeno",
   "published": "objavljeno",
+  // Hard review, package 1
+  "Documents and payslips are locked because the PIN was set by someone else. Unlock them only after checking it is really this person.": "Dokumenta i platni listići su zaključani jer je PIN postavio neko drugi. Otključajte ih tek kada proverite da je to zaista ta osoba.",
+  "Unlock documents": "Otključaj dokumenta",
+  "Your PIN was set by someone else, so your documents are locked. Ask HR to unlock them.": "Vaš PIN je postavio neko drugi, pa su vaša dokumenta zaključana. Zamolite HR da ih otključa.",
+  "Wrong PIN.": "Pogrešan PIN.",
+  "Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.": "Ispravke nakon zatvaranja prošlog meseca nisu učitane, pa bi fajl bio bez njih. Osvežite stranicu pre preuzimanja.",
   // HR phase 4: audits
   'Fix 1 thing from audits': 'Popravi 1 stavku iz kontrola',
   'N/A': 'N/P',
