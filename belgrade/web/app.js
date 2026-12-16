@@ -210,7 +210,8 @@ const isGroupUser = () => reportRestaurants().length > 0 || groupHrRestaurants()
 // Reporting pages: the group reporters' restaurants, plus a GM's own restaurant (decision 4: GMs get the same reporting, for their restaurant).
 const ccRestaurants = () => { const g = reportRestaurants();
   return g.concat((me?.restaurants || []).filter((r) => !g.some((x) => x.id === r.id)
-    && (me?.acc ? !!me.strong && canAt(r.id, 'sales', 2) && canAt(r.id, 'control_centre', 2) : coversRole(['gm'], r.id)))); };
+    && (me?.acc ? !!me.strong && canAt(r.id, 'sales', 2) && canAt(r.id, 'control_centre', 2) : coversRole(['gm'], r.id))))
+    .filter((r) => r.kind !== 'head_office'); };   // head office has no sales: it is not a restaurant in the figures
 
 // ------------------------------------------------------------------ sign-in (signed out)
 // Two doors, as in LULU: staff with name + PIN, managers with email + strong password + a second step.
@@ -821,7 +822,7 @@ async function showToday() {
       <div class="goto"><h2>Go to</h2>${tiles(HR_MAIN.slice(1))}</div>`;
   } else if (!managed.length) {
     // Shift lead (a tick on a team member): the whole day, clock people out, mark no-shows. No pay, no confirming.
-    const leadRid = me.restaurant_id && canAt(me.restaurant_id, 'hours', 1) ? me.restaurant_id : null;
+    const leadRid = me.restaurant_id && me.shift_lead ? me.restaurant_id : null;
     const lead = leadRid ? await shiftLeadCard(leadRid).catch((e) => { console.error(e); return ''; }) : '';
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
       ${swapHtml}
@@ -940,7 +941,7 @@ async function managerGlance(managed) {
       <div class="gl-row">
         <div><span class="k">On today</span><b>${heads}</b><span class="muted">${byDept.join(' · ') || 'Nobody on the rota'}</span></div>
         <div><span class="k">Clocked in now</span><b>${inNow}</b><span class="muted">${late.length ? '' : 'Nobody late'}</span></div>
-        ${yr ? `<div><span class="k">Yesterday</span><b>${rsd(yr.net_sales)}</b><span class="muted">RSD${Number(yr.budget_sales) ? ` · ${Number(yr.net_sales) >= Number(yr.budget_sales) ? trText('above budget') : trText('below budget')} ${rsd(yr.budget_sales)}` : ''}${yr.labour_pct != null ? ` · ${trText('labour')} ${pct(yr.labour_pct)}` : ''}</span></div>` : ''}
+        ${yr ? `<div><span class="k">Yesterday</span><b>${rsd(yr.net_sales)}</b><span class="muted">RSD${Number(yr.budget_sales) ? ` · ${Number(yr.net_sales) >= Number(yr.budget_sales) ? trText('above budget') : trText('below budget')} ${rsd(yr.budget_sales)}` : ''}${yr.labour_pct != null ? ` · ${trText('labour')} ${pct(yr.labour_pct)}${Number(yr.unconfirmed_hours) > 0 ? ` (${trText('provisional')})` : ''}` : ''}</span></div>` : ''}
         ${fc && fc.forecast_sales != null ? `<div><span class="k">Forecast</span><b>${rsd(fc.forecast_sales)}</b><span class="muted">RSD · ${rsd(fc.forecast_covers)} covers</span></div>` : ''}
       </div>
       ${late.length ? `<div class="notice"><b>Not clocked in yet:</b> ${late.join(', ')}</div>` : ''}
@@ -953,15 +954,13 @@ async function managerGlance(managed) {
 
 // The shift lead's card on Today: who is on, who is in, who is late. Clock out and no-show in one tap each.
 async function shiftLeadCard(rid) {
-  const t = businessDay(), nowMs = Date.now();
-  const [shifts, clocks, hrs] = await Promise.all([
-    allRows(() => sb.from('shifts').select('person_id, start_at, end_at').eq('restaurant_id', rid).eq('work_date', t).eq('kind', 'work').order('start_at').order('id')),
-    allRows(() => sb.from('clock_entries').select('id, person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', t).order('id')),
-    q(sb.from('hours').select('person_id, no_show').eq('restaurant_id', rid).eq('work_date', t)).catch(() => []),
-  ]);
-  const pids = [...new Set(shifts.map((x) => x.person_id).concat(clocks.map((c) => c.person_id)))];
-  const people = pids.length ? await inChunks(pids, (c) => sb.from('colleagues').select('id, full_name').in('id', c)) : [];
-  const nm = (id) => people.find((p) => p.id === id)?.full_name || trText('A colleague');
+  const nowMs = Date.now();
+  // Today only: names, shift times and the clock (board 3, decision 2). No personal details, no other days.
+  const day = await q(sb.rpc('lead_today', { rid }));
+  const shifts = day.filter((x) => x.start_at).map((x) => ({ person_id: x.person_id, start_at: x.start_at, end_at: x.end_at }));
+  const clocks = day.filter((x) => x.entry_id).map((x) => ({ id: x.entry_id, person_id: x.person_id, in_at: x.in_at, out_at: x.out_at }));
+  const hrs = day.filter((x) => x.no_show).map((x) => ({ person_id: x.person_id, no_show: true }));
+  const nm = (id) => day.find((p) => p.person_id === id)?.full_name || trText('A colleague');
   const inNow = clocks.filter((c) => !c.out_at && c.person_id !== me.person_id);
   const late = [...new Set(shifts.map((x) => x.person_id))].filter((pid) => pid !== me.person_id).map((pid) => shifts.find((x) => x.person_id === pid))
     .filter((sh) => tsMs(sh.start_at) < nowMs - 10 * 60e3 && !clocks.some((c) => c.person_id === sh.person_id) && !hrs.some((h) => h.person_id === sh.person_id && h.no_show));
@@ -1162,7 +1161,7 @@ async function showRota(params) {
   const ckey = `${rid}|${week}`, quick = rotaQuick && rotaStatic?.key === ckey && Date.now() - rotaStatic.at < 120000;
   rotaQuick = false;
   const keep = (i, make) => (quick ? Promise.resolve(rotaStatic.data[i]) : make());
-  const [depts, people, weeks, shifts, warnings, notes, plan, asks, positions, rgroups, rmembers, openShifts, recent] = await Promise.all([
+  const [depts, homePeople, weeks, shifts, warnings, notes, plan, asks, positions, rgroups, rmembers, openShifts, recent, guests] = await Promise.all([
     keep(0, () => q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order').order('name'))),
     keep(1, () => q(sb.from('people').select('id, full_name, department_id, end_date, job_title').eq('restaurant_id', rid).eq('off_rota', false).order('full_name'))),
     q(sb.from('rota_weeks').select('id, status, published_at').eq('restaurant_id', rid).eq('week_start', week)),
@@ -1182,8 +1181,12 @@ async function showRota(params) {
       .is('filled_at', null).gte('work_date', week).lte('work_date', end).order('work_date').order('start_at')).catch(() => []),
     // the shifts this restaurant uses most (last 4 weeks): one-tap presets in the cell editor
     keep(12, () => q(sb.from('shifts').select('start_at, end_at, break_min').eq('restaurant_id', rid).eq('kind', 'work').gte('work_date', addDays(week, -28)).lt('work_date', week).limit(2000)).catch(() => [])),
+    // people lent to this restaurant this week (board 3): they show on the grid under their name and home restaurant
+    q(sb.rpc('rota_guests', { rid, week })).catch(() => []),
   ]);
-  rotaStatic = { key: ckey, at: quick ? rotaStatic.at : Date.now(), data: { 0: depts, 1: people, 8: positions, 9: rgroups, 10: rmembers, 12: recent } };
+  rotaStatic = { key: ckey, at: quick ? rotaStatic.at : Date.now(), data: { 0: depts, 1: homePeople, 8: positions, 9: rgroups, 10: rmembers, 12: recent } };
+  const people = homePeople.concat((guests || []).filter((g) => !homePeople.some((p) => p.id === g.id))
+    .map((g) => ({ ...g, guest: true, job_title: [g.job_title, trText('on loan from {x}').replace('{x}', g.home)].filter(Boolean).join(' · ') })));
   const presets = Object.values(recent.reduce((m, x) => { const k = `${hhmm(x.start_at)}-${hhmm(x.end_at)}-${x.break_min || 0}`;
     (m[k] ||= { s: hhmm(x.start_at), e: hhmm(x.end_at), b: x.break_min || 0, n: 0 }).n++; return m; }, {})).sort((a, b) => b.n - a.n).slice(0, 6).sort((a, b) => a.s.localeCompare(b.s));
   // A shift on an approved day off is a warning like any other (red, and it opens the cell).
@@ -1249,8 +1252,10 @@ async function showRota(params) {
     if (!ds.length) continue;
     groups.push({ section: section === 'FOH' ? 'Front of house' : 'Back of house', depts: ds.map((d) => withSubs(d, active.filter((p) => p.department_id === d.id))) });
   }
-  const loose = active.filter((p) => !depts.some((d) => d.id === p.department_id));
+  const loose = active.filter((p) => !p.guest && !depts.some((d) => d.id === p.department_id));
   if (loose.length) groups.push({ section: 'Other', depts: [withSubs({ id: null, name: 'No department', section: 'FOH' }, loose)] });
+  const lent = active.filter((p) => p.guest && !depts.some((d) => d.id === p.department_id));
+  if (lent.length) groups.push({ section: trText('On loan'), depts: [withSubs({ id: null, name: trText('From another restaurant'), section: 'FOH' }, lent)] });
 
   const rows = groups.map((g) => `<tr class="section"><td colspan="9">${g.section}</td></tr>` + g.depts.map((d) =>
     `<tr class="dept"><td colspan="9" data-raw>${esc(d.name)}</td></tr>` + (d.people.length ? d.subs.filter((sg) => sg.people.length).map((sg) => (sg.name ? `<tr class="grp"><td colspan="9" data-raw>${esc(sg.name)}</td></tr>` : '') + sg.people.map((p) => {
@@ -1616,21 +1621,22 @@ function parseMoney(raw) {
 }
 const rsd = (n) => n == null ? '–' : Math.round(n).toLocaleString('en-GB');
 const pct = (n, d = 1) => n == null || !isFinite(n) ? '–' : n.toFixed(d) + '%';
-const delta = (now, before) => before ? ((now - before) / before) * 100 : null;
+const delta = (now, before) => (now == null || !Number.isFinite(Number(now)) || !before) ? null : ((now - before) / before) * 100;
 const sum = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
 let LABOUR_TARGET = 28;   // % of net sales; the group setting from the report replaces it
 
 function totals(rows) {
   const sales = sum(rows, 'net_sales'), covers = sum(rows, 'covers'), hours = sum(rows, 'hours');
-  // Labour % and sales per hour only use days that are closed and whose hours are all confirmed
-  // (a day with 10 of 300 hours confirmed would show a far too low labour %).
-  const both = rows.filter((r) => r.closed && Number(r.hours) > 0 && !(Number(r.unconfirmed_hours) > 0));
+  // Labour % and sales per hour use closed days. Hours still to confirm are costed provisionally by the database
+  // (leaving them out made labour % look far too low), so such a figure is marked provisional.
+  const both = rows.filter((r) => r.closed && Number(r.hours) > 0);
   const bSales = sum(both, 'net_sales'), bHours = sum(both, 'hours');
   const costRows = both.filter((r) => r.labour_cost != null);
   const cost = costRows.length ? sum(costRows, 'labour_cost') : null;
   return { sales, covers, hours, cost,
     avg: covers ? sales / covers : null,
     labourPct: cost != null && bSales ? (100 * cost) / bSales : null,
+    provisional: both.some((r) => Number(r.unconfirmed_hours) > 0),
     splh: bHours ? bSales / bHours : null,
     incomplete: rows.filter((r) => r.business_date < businessDay() && r.closed !== Number(r.hours) > 0).length,
     unconfirmed: sum(rows, 'unconfirmed_hours'),
@@ -1712,7 +1718,7 @@ async function showCC(params) {
     ly ? kpi('Against last year', `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%`, null, 'up', `Same weekdays, ${rsd(ly)} RSD${openNote}`) : '',
     kpi('Covers', rsd(t.covers), delta(t.covers, tp.covers)),
     kpi('Average spend, RSD', rsd(t.avg), delta(t.avg, tp.avg)),
-    seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `Target ${LABOUR_TARGET}%`)
+    seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `Target ${LABOUR_TARGET}%${t.provisional ? ` · ${trText('provisional')}` : ''}`)
       .replace(/% vs/, ' pts vs') : kpi('Labour hours', rsd(t.hours), delta(t.hours, tp.hours), 'down'),
     kpi('Sales per labour hour, RSD', rsd(t.splh), delta(t.splh, tp.splh)),
   ].join('');
@@ -1885,13 +1891,13 @@ function insights(now, prev, t, tp, mine, pending, seesPay) {
   if (seesPay) {
     if (t.noRate) out.push({ level: 'bad', tag: 'Pay', text: `${t.noRate} ${t.noRate > 1 ? 'people have' : 'person has'} hours but no pay rate, so labour cost is too low. Add it in People.` });
     const tg = (r) => (r.labour_target != null ? Number(r.labour_target) : LABOUR_TARGET);
-    const high = now.filter((r) => r.closed && !(Number(r.unconfirmed_hours) > 0) && r.labour_pct != null && Number(r.labour_pct) > tg(r));
+    const high = now.filter((r) => r.closed && r.labour_pct != null && Number(r.labour_pct) > tg(r));
     if (high.length) out.push({ level: 'warn', tag: 'Labour', text: `Labour cost above target on ${high.length} day${high.length > 1 ? 's' : ''}: ` +
       high.slice(0, 4).map((r) => `${name(r.restaurant_id)}${dayLabel(r.business_date)} ${pct(Number(r.labour_pct))} / ${tg(r)}%`).join(', ') + '.' });
   }
   if (t.unconfirmed > 0) {
     const first = now.filter((r) => Number(r.unconfirmed_hours) > 0).sort((a, b) => a.business_date.localeCompare(b.business_date))[0];
-    out.push({ level: 'warn', tag: 'Hours', text: `${t.unconfirmed.toFixed(1)} hours are not confirmed yet and are left out of labour cost. <a href="#/end?r=${first.restaurant_id}&d=${first.business_date}&at=hours">Confirm hours</a>` });
+    out.push({ level: 'warn', tag: 'Hours', text: `${t.unconfirmed.toFixed(1)} hours are not confirmed yet: labour cost counts them provisionally until they are. <a href="#/end?r=${first.restaurant_id}&d=${first.business_date}&at=hours">Confirm hours</a>` });
   }
   const dSales = delta(t.sales, tp.sales);
   if (dSales != null && Math.abs(dSales) >= 5) out.push({ level: dSales < 0 ? 'warn' : 'good', tag: 'Sales',
@@ -1999,10 +2005,13 @@ async function showEnd(params) {
     q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
     q(sb.from('clock_entries').select('id, person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', day).order('in_at')).catch(() => []),
     q(sb.from('restaurants').select('card_terminals, standard_float').eq('id', rid)).catch(() => []),
-    q(sb.from('group_settings').select('void_approval_limit, paid_out_limit')).catch(() => []),
+    q(sb.from('group_settings').select('void_approval_limit, paid_out_limit, cash_tolerance')).catch(() => q(sb.from('group_settings').select('void_approval_limit, paid_out_limit')).catch(() => [])),
     q(sb.from('rota_weeks').select('status').eq('restaurant_id', rid).eq('week_start', monday(day))).catch(() => []),
   ]);
   const c = existing[0];
+  // A day already closed: changing its figures needs a second manager and a reason (board 3).
+  const approvers = c ? await q(sb.rpc('close_approvers', { rid })).catch(() => []) : [];
+  const cashTol = Number(gs[0]?.cash_tolerance ?? 300);
   const terms = restRow[0]?.card_terminals || [];
   const stdFloat = restRow[0]?.standard_float != null ? Number(restRow[0].standard_float) : null;
   const voidLimit = Number(gs[0]?.void_approval_limit ?? 5000);
@@ -2076,6 +2085,13 @@ async function showEnd(params) {
       </div>
       <h3>Count the cash</h3>
       <div class="two">${num('c-cnt', 'Cash counted, float included', c?.cash_counted, 'required')}<div class="paysum"><span class="muted" id="exptxt"></span></div></div>
+      ${c ? `<div class="notice" id="editbox">
+        <strong>${trText('This day is already closed.')}</strong> <span class="muted">${trText('Changing a figure needs a second manager and a reason. Notes change freely.')}</span>
+        ${c.changed_after_close ? `<p class="muted" style="margin:6px 0 0">${trText('Changed after the close')}${c.original_cash_diff != null ? ` · ${trText('first cash difference')} ${rsd(c.original_cash_diff)} RSD` : ''}${c.edit_reason ? ` · ${esc(c.edit_reason)}` : ''}</p>` : ''}
+        <label for="c-ewhy">${trText('Why the figures change')}</label><input id="c-ewhy" maxlength="300">
+        <label for="c-eap">${trText('Approved by (a second manager)')}</label><select id="c-eap"><option value="">${trText('Choose…')}</option>
+          ${approvers.map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join('')}</select>
+      </div>` : ''}
       <div id="diffbox" class="notice" hidden>
         <strong id="difftxt"></strong>
         <label for="c-why">Reason for the cash difference</label><input id="c-why" value="${esc(c?.diff_reason || '')}">
@@ -2257,7 +2273,7 @@ async function showEnd(params) {
     const flt = () => (has('#c-float') ? val('#c-float') : (stdFloat ?? 0));   // empty = the usual float
     const upd = () => {
       const d = (val('#c-cnt') - flt()) - expected();
-      const show = has('#c-cnt') && has('#c-exp') && Math.abs(d) >= 0.005;
+      const show = has('#c-cnt') && has('#c-exp') && Math.abs(d) > cashTol;
       $('#diffbox').hidden = !show;
       const bad = ['#c-cnt', '#c-exp', '#c-float', '#c-paid', '#c-tpaid', '#c-card', '#c-oth', '#c-sales'].some((id) => $(id) && has(id) && !Number.isFinite(val(id)));
       $('#difftxt').textContent = show && !bad ? (d > 0 ? `Cash is over by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.` : `Cash is short by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.`) : '';
@@ -2342,13 +2358,31 @@ async function showEnd(params) {
         // One note box (decision 6): an incident goes where reporting reads incidents, anything else to the GM's notes.
         NOTES.forEach(([k]) => { row[k] = null; });
         { const txt = $('#n-one').value.trim() || null; if ($('#n-inc').checked) row.note_incidents = txt; else row.notes = txt; }
+        if (c) {
+          // a reason or witness once saved stays (the database refuses to clear them)
+          if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
+          if (!row.witness_id && c.witness_id) row.witness_id = c.witness_id;
+          const free = new Set(['report_file', 'diff_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
+          const same = (a, b) => (a == null || a === '') && (b == null || b === '') ? true
+            : typeof a === 'object' || typeof b === 'object' ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+            : Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' ? Math.abs(Number(a) - Number(b)) < 0.005 : String(a) === String(b);
+          const changed = Object.keys(row).some((k) => !free.has(k) && k !== 'restaurant_id' && k !== 'business_date' && !same(row[k], c[k]));
+          if (changed) {
+            if (!$('#c-ewhy').value.trim() || !$('#c-eap').value) {
+              const id = !$('#c-ewhy').value.trim() ? '#c-ewhy' : '#c-eap';
+              $(id).setAttribute('aria-invalid', 'true'); $(id).focus();
+              throw new Error(trText('This day is already closed. Say why the figures change and choose the second manager who approves it.'));
+            }
+            row.edit_reason = $('#c-ewhy').value.trim(); row.edit_approver_id = $('#c-eap').value;
+          }
+        }
         try {
           if (c) await q(sb.from('daily_closes').update(row).eq('id', c.id));
           else await q(sb.from('daily_closes').insert({ ...row, closed_by: me.person_id }));
         } catch (dbErr) {
           const m = String(dbErr.message || '');
           if (/duplicate key/.test(m)) throw new Error('Another manager has just closed this day. Refresh the page to see their figures.');
-          if (/witness/.test(m)) throw new Error('The witness must be someone other than the manager who closed the day.');
+          if (/witness/.test(m) && !/above/i.test(m)) throw new Error('The witness must be someone other than the manager who closed the day.');
           if (/is locked/.test(m)) throw new Error(`This week is locked. ${trText(LOCK_RULE)}`);
           throw dbErr;
         }
@@ -3123,6 +3157,35 @@ async function showPerson(params) {
 }
 
 // A short reason asked in a sheet; `done(reason)` saves it.
+// HR or the GM corrects the dates of a recorded absence or approved leave, or cancels it (board 3).
+const canCorrectAt = (rid) => !!me?.strong && (groupHrRestaurants().some((r) => r.id === rid) || canAt(rid, 'hr_records', 2)
+  || (canAt(rid, 'rota_edit', 2) && me.roles.some((x) => ['gm', 'area_manager', 'owner', 'ceo'].includes(x.role) && (x.restaurant_id === null || x.restaurant_id === rid))));
+function correctSheet(r, who) {
+  sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Correct or cancel'))}"><h2 style="margin-top:0">${esc(trText('Correct or cancel'))}</h2>
+    <p class="muted" style="margin-top:-8px">${esc(who)} · ${REQ_LABEL[r.kind] || esc(r.kind)}</p>
+    <div class="two"><div><label for="cr-s">${trText('From')}</label><input id="cr-s" type="date" value="${r.start_date}"></div>
+      <div><label for="cr-e">${trText('To')}</label><input id="cr-e" type="date" value="${r.end_date}"></div></div>
+    <label class="check" for="cr-x"><input type="checkbox" id="cr-x"> <span>${trText('Cancel it completely (entered by mistake)')}</span></label>
+    <label for="cr-w">${trText('Why')}</label><input id="cr-w" required maxlength="200" placeholder="${esc(trText('e.g. back at work on Thursday'))}">
+    <p class="muted" style="font-size:13px">${trText('Shifts taken off the rota for these days do not come back by themselves: put them back on the rota if needed.')}</p>
+    <p class="error" id="cr-m" role="alert"></p>
+    <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">${trText('Back')}</button><button class="primary" type="submit">${trText('Save')}</button></div></form>`;
+  sheet.hidden = false;
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+  $('#no', sheet).onclick = close;
+  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  $('#cr-x', sheet).onchange = (e) => { $('#cr-s', sheet).disabled = $('#cr-e', sheet).disabled = e.target.checked; };
+  $('form', sheet).onsubmit = async (e) => {
+    e.preventDefault(); const why = $('#cr-w', sheet).value.trim(); if (!why) return;
+    const b = $('button[type=submit]', sheet); b.disabled = true;
+    const cancel = $('#cr-x', sheet).checked;
+    try {
+      await q(sb.rpc('correct_request', { req: r.id, p_start: cancel ? null : $('#cr-s', sheet).value, p_end: cancel ? null : $('#cr-e', sheet).value, p_cancel: cancel, why }));
+      close(); sessionStorage.setItem('flash', trText(cancel ? 'Cancelled. It is kept in the history with the reason.' : 'Corrected. The old dates are kept in the history.')); render();
+    } catch (err) { $('#cr-m', sheet).textContent = plainError(err); b.disabled = false; }
+  };
+}
+
 function askReason(title, label, done) {
   sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText(title))}"><h2 style="margin-top:0">${esc(title)}</h2>
     <label for="why">${esc(label)}</label><input id="why" required maxlength="200">
@@ -3372,10 +3435,11 @@ async function showRequests(params) {
         <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
-        : `${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">Leave decision</a>` : ''}${r.kind === 'sick' && r.status === 'approved' ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
+        : `${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">Leave decision</a>` : ''}${r.kind === 'sick' && r.status === 'approved' ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
 
   $('#toggle').onclick = () => go(showAll ? '#/requests' : '#/requests?all=1');
+  view.querySelectorAll('[data-fix]').forEach((b) => { b.onclick = () => { const r = reqs.find((x) => x.id === b.dataset.fix); if (r) correctSheet(r, nameOf(r.person_id)); }; });
   view.querySelectorAll('[data-note]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { await q(sb.from('requests').update({ doctor_note: true }).eq('id', b.dataset.note)); sessionStorage.setItem('flash', 'Doctor\'s note recorded.'); render(); }
@@ -3877,13 +3941,15 @@ async function showHrLeave(params) {
       : '<div class="card"><p style="margin:0">No approved leave, sickness or days off in this period.</p></div>'}
     <h2>Requests in this period <span class="muted" style="font-weight:300">${list.length}</span></h2>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
-    ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th></tr></thead><tbody>
+    ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((r) => `<tr><td data-raw>${esc(nameOf(r.person_id))}</td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' ? (r.doctor_note ? ' · note in' : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
-        <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
+        <td>${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
     <div class="row" style="margin-top:20px"><button id="hl-csv1">Download totals by person (CSV)</button><button id="hl-csv2">Download requests (CSV)</button>
       ${reqs.some((x) => x.status === 'pending' && isManagerOf(x.restaurant_id)) ? '<a class="btn" href="#/requests">Answer waiting requests</a>' : ''}</div>`;
   bindHrFilters('/hr/leave', pick, per, `&s=${st}`);
+  view.querySelectorAll('[data-fix]').forEach((b) => { b.onclick = () => { const r = list.find((x) => x.id === b.dataset.fix); if (r) correctSheet(r, nameOf(r.person_id)); }; });
   view.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => go(`#/hr/leave?r=${encodeURIComponent(pick.rsel)}&p=${per.p}${per.p === 'c' ? `&f=${per.from}&t=${per.to}` : ''}&s=${b.dataset.s}`); });
   const left = {};
   $('#hl-csv1').onclick = () => downloadCsv(`leave-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Position', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid days', 'Maternity days', 'Days off', 'Requests waiting', `Leave left ${yr}`],
