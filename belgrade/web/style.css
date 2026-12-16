@@ -753,3 +753,6 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 }
 .seg { max-width: 100%; }
 .sticky1 table thead th:first-child { background: var(--black); }
+
+.subtabs { margin: -6px 0 16px; font-size: 14px; }
+.subtabs b { font-weight: 600; }

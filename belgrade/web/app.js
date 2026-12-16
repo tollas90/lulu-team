@@ -30,7 +30,7 @@ const sheet = $('#sheet');
 const MANAGER_ROLES = ['supervisor', 'manager', 'gm', 'area_manager', 'ceo', 'owner'];
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 // Decision 4: one sentence everywhere on who can reopen a locked week.
-const LOCK_RULE = 'The GM can reopen it until payroll day, then group HR.';
+const LOCK_RULE = 'Weeks lock by themselves on payroll day once every hour is confirmed. The GM can reopen a week until payroll day, then group HR.';
 const KIND_LABEL = { work: 'Work', off: 'Off', annual_leave: 'Leave', sick: 'Sick' };
 
 let me = null;   // { person_id, full_name, restaurant_id, roles: [{role, restaurant_id}], restaurants: [...] }
@@ -820,9 +820,13 @@ async function showToday() {
       ${todo.html}
       <div class="goto"><h2>Go to</h2>${tiles(HR_MAIN.slice(1))}</div>`;
   } else if (!managed.length) {
+    // Shift lead (a tick on a team member): the whole day, clock people out, mark no-shows. No pay, no confirming.
+    const leadRid = me.restaurant_id && canAt(me.restaurant_id, 'hours', 1) ? me.restaurant_id : null;
+    const lead = leadRid ? await shiftLeadCard(leadRid).catch((e) => { console.error(e); return ''; }) : '';
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
       ${swapHtml}
       ${todayCard}
+      ${lead}
       ${newsHtml}
       ${pushOffer}
       ${mine ? `<h2>Coming up</h2>${mine.upcoming}
@@ -840,6 +844,7 @@ async function showToday() {
     bindDecisions(view, () => render());
   }
   if (st === 'failed') $('#clk-retry').onclick = () => render(); else if (st) bindClock(st);
+  bindShiftLead();
   if ($('#news-read')) $('#news-read').onclick = async () => {
     try { await q(sb.rpc('mark_notifications_read', { ids: null })); $('.news')?.remove(); } catch (e) { fail(e); } };
   // Tapping a notice: it goes away at once and opens the page it is about.
@@ -944,6 +949,41 @@ async function managerGlance(managed) {
     </div>`;
   }).join('');
   return blocks ? `<h2>Today at a glance</h2>${blocks}` : '';
+}
+
+// The shift lead's card on Today: who is on, who is in, who is late. Clock out and no-show in one tap each.
+async function shiftLeadCard(rid) {
+  const t = businessDay(), nowMs = Date.now();
+  const [shifts, clocks, hrs] = await Promise.all([
+    allRows(() => sb.from('shifts').select('person_id, start_at, end_at').eq('restaurant_id', rid).eq('work_date', t).eq('kind', 'work').order('start_at').order('id')),
+    allRows(() => sb.from('clock_entries').select('id, person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', t).order('id')),
+    q(sb.from('hours').select('person_id, no_show').eq('restaurant_id', rid).eq('work_date', t)).catch(() => []),
+  ]);
+  const pids = [...new Set(shifts.map((x) => x.person_id).concat(clocks.map((c) => c.person_id)))];
+  const people = pids.length ? await inChunks(pids, (c) => sb.from('colleagues').select('id, full_name').in('id', c)) : [];
+  const nm = (id) => people.find((p) => p.id === id)?.full_name || trText('A colleague');
+  const inNow = clocks.filter((c) => !c.out_at && c.person_id !== me.person_id);
+  const late = [...new Set(shifts.map((x) => x.person_id))].filter((pid) => pid !== me.person_id).map((pid) => shifts.find((x) => x.person_id === pid))
+    .filter((sh) => tsMs(sh.start_at) < nowMs - 10 * 60e3 && !clocks.some((c) => c.person_id === sh.person_id) && !hrs.some((h) => h.person_id === sh.person_id && h.no_show));
+  return `<section aria-labelledby="h-lead"><h2 id="h-lead">${trText('Shift lead')}</h2><div class="card glance">
+    <div class="gl-row"><div><span class="k">${trText('On today')}</span><b>${new Set(shifts.map((x) => x.person_id)).size}</b></div>
+      <div><span class="k">${trText('Clocked in now')}</span><b>${clocks.filter((c) => !c.out_at).length}</b></div></div>
+    ${late.length ? `<p class="label">${trText('Not clocked in yet')}</p><div class="list">${late.map((sh) => `<div class="card item"><div class="t"><b data-raw>${esc(nm(sh.person_id))}</b><span class="muted">${trText('Rota')} ${hhmm(sh.start_at)}–${hhmm(sh.end_at)}</span></div>
+      <button type="button" class="ns" data-nsp="${sh.person_id}" data-nsr="${rid}">${trText('No-show')}</button></div>`).join('')}</div>` : ''}
+    ${inNow.length ? `<p class="label">${trText('Clocked in')}</p><div class="list">${inNow.map((c) => `<div class="card item"><div class="t"><b data-raw>${esc(nm(c.person_id))}</b><span class="muted">${trText('since')} ${timeBG(c.in_at)}</span></div>
+      <button type="button" data-out="${c.id}">${trText('Clock out now')}</button></div>`).join('')}</div>` : ''}
+    <p class="error" id="lead-m" role="alert"></p></div></section>`;
+}
+function bindShiftLead() {
+  view.querySelectorAll('[data-out]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { await q(sb.rpc('close_clock_entry', { entry: b.dataset.out, out_local: nowBG().replace(' ', 'T').slice(0, 16) + ':00' }));
+      sessionStorage.setItem('flash', trText('Clocked out.')); render(); }
+    catch (e) { $('#lead-m').textContent = plainError(e); b.disabled = false; } }; });
+  view.querySelectorAll('[data-nsp]').forEach((b) => { b.onclick = () => askReason(trText('No-show'), trText('What happened'), async (why) => {
+    await q(sb.rpc('mark_no_show', { pid: b.dataset.nsp, rid: b.dataset.nsr, day: businessDay(), why: why || null }));
+    sessionStorage.setItem('flash', trText('Marked as a no-show. The manager sees it on End of day.')); render();
+  }); });
 }
 
 // What a manager should do next, newest problems first. Each line opens the exact screen.
@@ -2474,7 +2514,7 @@ async function showPeople(params) {
   if (!mine.length) { return noAccess(); }
   const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
   const [people, depts, pins] = await Promise.all([
-    allRows(() => sb.from('people').select('id, full_name, department_id, email, phone, employment_type, start_date, end_date').eq('restaurant_id', rid).order('full_name').order('id')),
+    allRows(() => sb.from('people').select('id, full_name, department_id, email, phone, employment_type, start_date, end_date').eq('restaurant_id', rid).eq('is_system', false).order('full_name').order('id')),
     q(sb.from('departments').select('id, name, section').eq('restaurant_id', rid).order('sort_order')),
     q(sb.rpc('pin_status', { rid })),
   ]);
@@ -2497,6 +2537,7 @@ async function showPeople(params) {
       ${mine.length > 1 ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
       <span class="spacer"></span>${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button></div>
     ${hrTabs('/people', rid)}
+    ${hrRestaurants().length ? `<p class="subtabs"><a href="#/hr/checks${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Needs action: contracts, probation and health certificates')} ›</a></p>` : ''}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
     <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code. Only problems are flagged.</p>
@@ -2775,7 +2816,10 @@ async function showPerson(params) {
   const ORDER = ['staff', 'supervisor', 'manager', 'gm', 'area_manager', 'group_hr', 'ceo', 'owner'];
   const myRank = Math.max(-1, ...me.roles.filter((r) => r.restaurant_id === null || r.restaurant_id === rid).map((r) => ORDER.indexOf(r.role)));
   // Decision 3: access levels are given by group HR (and the CEO or an owner), not by the GM.
-  const grantable = isOwner() ? ORDER.slice(1) : groupHr ? ['supervisor', 'manager', 'gm', 'area_manager'].filter((r) => ORDER.indexOf(r) < myRank) : [];
+  // Fixed levels (simplify decision 1): Team, Manager, GM, Group HR, Owner. Supervisor is now a "shift lead" tick; CEO counts as owner.
+  const grantable = isOwner() ? ['manager', 'gm', 'group_hr', 'owner'] : groupHr ? ['manager', 'gm'].filter((r) => ORDER.indexOf(r) < myRank) : [];
+  const isGmHere = myRank >= ORDER.indexOf('gm');
+  const acting = roles.find((r) => r.role === 'manager' && r.restaurant_id === rid && r.valid_until);
   const topRole = above.filter((r) => r.restaurant_id === null || r.restaurant_id === rid).map((r) => r.role).sort((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0] || 'staff';
   const restName = (id) => (me.restaurants || []).find((r) => r.id === id)?.name || 'another restaurant';
   const ratePending = rates.filter((r) => r.status === 'pending');
@@ -2830,15 +2874,20 @@ async function showPerson(params) {
       ${locked ? `<p>${ROLE_LABEL[topRole] || 'Staff'}: ${p.id === me.person_id ? 'someone above you changes your own access.' : 'only someone above this level can change it.'}</p>` : `<p class="muted" style="margin-top:0">One level. Each level includes everything below it.</p>
       ${['staff', ...grantable].map((r) => `<label class="check"><input type="radio" name="lvl" value="${r}" ${r === topRole ? 'checked' : ''}> ${ROLE_LABEL[r]} <span class="muted">${LEVEL_NOTE[r]}</span></label>`).join('')}`}
       ${!grantable.length && !locked ? '<p class="muted" style="font-size:13px">Group HR gives access levels.</p>' : ''}
+      ${topRole === 'staff' && p.id !== me.person_id ? `<label class="check" for="p-lead" style="margin-top:12px"><input type="checkbox" id="p-lead"${p.shift_lead ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Shift lead')}</b> <span class="muted">${trText('sees the whole day with their PIN, clocks people out and marks no-shows. No pay, no confirming hours.')}</span></span></label>` : ''}
+      ${isGmHere && p.id !== me.person_id && (topRole === 'staff' || acting) ? `<h3 style="margin:18px 0 6px;font-size:14px">${trText('Acting manager')}</h3>
+        ${acting ? `<div class="card item"><div class="t"><b>${trText('Acting manager until {d}').replace('{d}', dayLabel(acting.valid_until))}</b></div><button type="button" data-rmrole="${acting.id}">${trText('End now')}</button></div>`
+        : `<form id="f-act" class="row" style="flex-wrap:wrap;align-items:flex-end"><div><label for="act-u">${trText('Manager here until')}</label><input id="act-u" type="date" min="${today()}" max="${addDays(today(), 92)}" required></div><button type="submit">${trText('Make acting manager')}</button></form>
+        <p class="muted" style="font-size:13px">${trText('For holiday cover, up to 3 months. They sign in with email; it ends by itself.')}</p>`}` : ''}
       <h3 style="margin:18px 0 6px;font-size:14px">Also works at</h3>
       ${elsewhere.length ? `<div class="list">${elsewhere.map((r) => `<div class="card item"><div class="t"><b>${esc(restName(r.restaurant_id))}</b>
         <span class="muted">${ROLE_LABEL[r.role] || esc(r.role)}${r.valid_from ? ` from ${dayLabel(r.valid_from)}` : ''}${r.valid_until ? ` until ${dayLabel(r.valid_until)}` : ''}</span></div>
-        ${grantable.length || isOwner() ? `<button type="button" data-rmrole="${r.id}">Remove</button>` : ''}</div>`).join('')}</div>` : '<p class="muted" style="margin:0">Only here.</p>'}
-      ${grantable.length || isOwner() ? `<form id="f-also" class="row" style="margin-top:10px;flex-wrap:wrap;align-items:flex-end">
+        ${grantable.length || isOwner() || (isGmHere && r.valid_until) ? `<button type="button" data-rmrole="${r.id}">Remove</button>` : ''}</div>`).join('')}</div>` : '<p class="muted" style="margin:0">Only here.</p>'}
+      ${grantable.length || isOwner() || isGmHere ? `<form id="f-also" class="row" style="margin-top:10px;flex-wrap:wrap;align-items:flex-end">
         <div><label for="aw-r">Restaurant</label><select id="aw-r">${(me.restaurants || []).filter((r) => r.id !== rid && r.kind !== 'head_office').map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
-        <div><label for="aw-l">As</label><select id="aw-l">${['staff', ...grantable.filter((r) => ['supervisor', 'manager', 'gm'].includes(r))].map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
+        <div><label for="aw-l">As</label><select id="aw-l">${['staff', ...grantable.filter((r) => ['manager', 'gm'].includes(r))].map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
         <div><label for="aw-f">From</label><input id="aw-f" type="date" value="${today()}"></div>
-        <div><label for="aw-u">Until</label><input id="aw-u" type="date"></div>
+        <div><label for="aw-u">Until</label><input id="aw-u" type="date"${grantable.length || isOwner() ? '' : ` required max="${addDays(today(), 92)}"`}></div>
         <button type="submit">Add</button></form>
         <p class="muted" style="font-size:13px">For cover, an acting manager or someone shared between restaurants. Hours there are costed to that restaurant at their own rate; pay stays with their employer.</p>` : ''}
       ${groupHr && p.id !== me.person_id ? '<div class="row" style="margin-top:14px"><button type="button" id="transfer">Transfer to another restaurant</button></div>' : ''}
@@ -3027,6 +3076,21 @@ async function showPerson(params) {
   };
   view.querySelectorAll('[data-rok]').forEach((b) => { b.onclick = () => decideRate(b.dataset.rok, 'approved', b); });
   view.querySelectorAll('[data-rrej]').forEach((b) => { b.onclick = () => decideRate(b.dataset.rrej, 'rejected', b); });
+  if ($('#p-lead')) $('#p-lead').onchange = async (e) => {
+    e.target.disabled = true; $('#rmsg').textContent = '';
+    try { const done = await q(sb.from('people').update({ shift_lead: e.target.checked }).eq('id', p.id).select('id'));
+      if (!done.length) throw new Error(trText('The GM or HR ticks who is a shift lead'));
+      sessionStorage.setItem('flash', e.target.checked ? trText('{x} is now a shift lead.').replace('{x}', p.full_name.split(' ')[0]) : trText('{x} is no longer a shift lead.').replace('{x}', p.full_name.split(' ')[0])); render(); }
+    catch (err) { $('#rmsg').textContent = plainError(err); e.target.checked = !e.target.checked; e.target.disabled = false; }
+  };
+  if ($('#f-act')) $('#f-act').onsubmit = async (e) => {
+    e.preventDefault(); $('#rmsg').textContent = '';
+    try {
+      if (!p.email) throw new Error('Add an email first: managers sign in with email.');
+      await q(sb.from('role_assignments').insert({ person_id: p.id, role: 'manager', restaurant_id: rid, valid_from: today(), valid_until: $('#act-u').value }));
+      sessionStorage.setItem('flash', trText('{x} is acting manager until {d}.').replace('{x}', p.full_name.split(' ')[0]).replace('{d}', dayLabel($('#act-u').value))); render();
+    } catch (err) { $('#rmsg').textContent = plainError(err); }
+  };
   if ($('#f-also')) $('#f-also').onsubmit = async (e) => {
     e.preventDefault(); $('#rmsg').textContent = '';
     try {
@@ -3224,7 +3288,7 @@ async function showLeave() {
         const d = $('#sw-d').value;
         await q(sb.from('requests').insert({ restaurant_id: me.restaurant_id, person_id: me.person_id, kind: 'swap', start_date: d, end_date: d,
           swap_person_id: $('#sw-p').value, note: $('#rn').value.trim() || null }));
-        sessionStorage.setItem('flash', `Swap asked. ${$('#sw-p').selectedOptions[0].textContent.split(' ')[0]} agrees first, then your manager.`);
+        sessionStorage.setItem('flash', `Swap asked. ${$('#sw-p').selectedOptions[0].textContent.split(' ')[0]} agrees, and the shift moves to them.`);
         render(); return;
       }
       if ($('#re').value < $('#rs').value) throw new Error('The end date is before the start date');
@@ -3232,7 +3296,7 @@ async function showLeave() {
       await q(sb.from('requests').insert({ restaurant_id: me.restaurant_id, person_id: me.person_id, kind,
         start_date: $('#rs').value, end_date: $('#re').value, note: $('#rn').value.trim() || null,
         reason: kind === 'paid_leave' ? $('#pl-r').value : null }));
-      sessionStorage.setItem('flash', 'Request sent. You will see the answer here.');
+      sessionStorage.setItem('flash', kind === 'sick' ? trText('Sickness recorded. Your manager is told. Bring the doctor\'s note (doznaka) when you have it.') : 'Request sent. You will see the answer here.');
       render();
     } catch (err) { $('#rmsg').textContent = plainError(err); btn.disabled = false; }
   };
@@ -3246,11 +3310,11 @@ async function showLeave() {
 // Swap asked of you: "I agree" / "I can't", on Today and in Days off.
 const swapCard = (r, who) => `<div class="card item swapask"><div class="t"><b>${esc(trText('{x} asks you to take their shift').replace('{x}', who))}</b>
   <span>${range(r)}</span>${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}</div>
-  ${r.swap_agreed_at ? `<div class="row"><span class="pill pending">You agreed. Waiting for the manager</span><button data-nope="${r.id}">I can't any more</button></div>` : `<div class="row"><button data-nope="${r.id}">I can't</button><button class="primary" data-agree="${r.id}">I agree</button></div>`}</div>`;
+  ${r.swap_agreed_at ? `<div class="row"><span class="pill pending">You agreed. Your manager sorts out a clash</span><button data-nope="${r.id}">I can't any more</button></div>` : `<div class="row"><button data-nope="${r.id}">I can't</button><button class="primary" data-agree="${r.id}">I agree</button></div>`}</div>`;
 function bindSwapAnswers(view) {
   view.querySelectorAll('[data-agree]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
-    try { await q(sb.rpc('agree_swap', { req: b.dataset.agree })); sessionStorage.setItem('flash', 'Thanks. Your manager approves it next, then it shows on your shifts.'); render(); } catch (err) { fail(err); b.disabled = false; }
+    try { await q(sb.rpc('agree_swap', { req: b.dataset.agree })); sessionStorage.setItem('flash', trText('Thanks. The shift is yours now; if it clashes with another shift, your manager sorts it out.')); render(); } catch (err) { fail(err); b.disabled = false; }
   }; });
   // Saying no (also after agreeing, until the manager approves): a reason is optional.
   view.querySelectorAll('[data-nope]').forEach((b) => { b.onclick = async () => {
@@ -3552,7 +3616,9 @@ function render() {
 
 // ------------------------------------------------------------------ HR hub: one place for people, contracts, leave, pay items, payroll and exports
 // GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
-const HR_TABS = [['/people', 'People'], ['/hr/checks', 'Contracts and checks'], ['/hr/leave', 'Leave and absence'], ['/hr/pay', 'Pay items'], ['/hr/payroll', 'Payroll'], ['/exports', 'Exports'], ['/hr/companies', 'Companies'], ['/hr/access', 'Access']];
+// Five tabs (decision 3). Contracts and checks open from People; Pay items from Pay; Companies from Group set-up.
+const HR_TABS = [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/payroll', 'Pay'], ['/exports', 'Exports'], ['/hr/access', 'Group set-up']];
+const HR_TAB_OF = { '/hr/checks': '/people', '/hr/pay': '/hr/payroll', '/hr/companies': '/hr/access' };
 // Group HR is not a manager role but still gets the HR hub, for every restaurant.
 const hrRestaurants = () => groupHrRestaurants();
 function hrTabs(active, rid) {
@@ -3560,7 +3626,8 @@ function hrTabs(active, rid) {
   // The restaurant and the period go with you from tab to tab.
   const cur = route().params; const keepP = ['p', 'f', 't'].filter((k) => cur.get(k)).map((k) => `&${k}=${encodeURIComponent(cur.get(k))}`).join('');
   const r = rid ? `?r=${encodeURIComponent(rid)}${keepP}` : keepP ? `?${keepP.slice(1)}` : '';
-  return `<nav class="hrtabs" aria-label="HR">${HR_TABS.map(([h, t]) => `<a href="#${h}${r}"${h === active ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
+  const on = HR_TAB_OF[active] || active;
+  return `<nav class="hrtabs" aria-label="HR">${HR_TABS.map(([h, t]) => `<a href="#${h}${r}"${h === on ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 }
 const fullDate = memo((s) => (s ? parseYmd(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''));
 const monthName = (s) => parseYmd(s).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -3673,58 +3740,36 @@ const ACC_AREAS = [
   ['payroll', 'Payroll and pay items', 'Limited: view only'], ['control_centre', 'Restaurant reporting', 'Limited: basic report'],
   ['group', 'Group reporting', 'Limited: summary only'], ['access', 'Give access', 'Limited: levels below your own']];
 const ACC_LV = ['No access', 'Limited', 'Full'];
+// ---- Group set-up (simplify decision 1 + 3): who sees what (fixed, read only), acting managers and loans, companies.
 async function showHrAccess(params) {
   if (!hrGuard()) return;
-  const pick = hrPick(params); if (pick.rsel === 'all') pick.rsel = pick.mine[0]?.id;
-  const rid = pick.rsel;
-  const [presets, extras, people] = await Promise.all([
+  const pick = hrPick(params);
+  const [presets, loans, companies] = await Promise.all([
     q(sb.from('access_presets').select('role, area, level')),
-    q(sb.from('access_extras').select('id, person_id, area, level, until, note, created_at').eq('restaurant_id', rid).order('created_at', { ascending: false })),
-    q(sb.from('people').select('id, full_name, job_title, end_date').eq('restaurant_id', rid).is('end_date', null).order('full_name'))]);
+    q(sb.rpc('loans')).then((x) => x || []).catch(() => []),
+    q(sb.from('companies').select('id, name, pib').order('name')).catch(() => []),
+  ]);
   const lv = {}; for (const x of presets) lv[x.role + ':' + x.area] = x.level;
-  const pn = (id) => people.find((x) => x.id === id)?.full_name || '–';
-  const own = isOwner();
   const dot = (v) => `<i class="lvdot l${v}" aria-hidden="true"></i>`;
-  view.innerHTML = `${hrHead('Access', '/hr/access', pick)}${hrFilters('/hr/access', pick, {}, { periods: false })}
-    <h2>Access presets</h2>
-    <p class="muted" style="margin-top:-8px">${own ? 'Tap a cell to change it. A change applies to everyone on that level, in every restaurant. Sales also covers the takings in End of day.' : 'Only an Owner changes the presets. For one person, add extra access below.'}</p>
-    <div class="grid-wrap"><table class="board accm"><thead><tr><th>Area</th>${ACC_LEVELS.map(([, t]) => `<th class="c">${t}</th>`).join('')}</tr></thead>
-    <tbody>${ACC_AREAS.map(([a, t, d]) => `<tr><td>${t}${d ? `<small class="muted" style="display:block">${d}</small>` : ''}</td>${ACC_LEVELS.map(([r, rt]) => {
-      const v = lv[r + ':' + a] ?? 0, fixed = !own || a === 'own' || r === 'owner';
-      return `<td class="c">${fixed ? `<span title="${ACC_LV[v]}">${dot(v)}<span class="sr-only">${ACC_LV[v]}</span></span>` : `<button type="button" class="lvbtn" data-r="${r}" data-a="${a}" data-v="${v}" aria-label="${esc(trText(t))}, ${esc(trText(rt))}: ${trText(ACC_LV[v])}">${dot(v)}</button>`}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
-    <p class="muted lvkey">${dot(2)} Full ${dot(1)} Limited ${dot(0)} <span>No access</span>${own ? ' · <button type="button" class="link" id="acc-reset">Back to the standard presets</button>' : ''}</p>
-    <p class="error" id="acc-m" role="alert"></p>
-    <h2>Extra access</h2>
-    <p class="muted" style="margin-top:-8px">For one person at this restaurant, on top of their level. It can end on a date. People with extra access sign in with email and 2-step, like managers.</p>
-    ${extras.length ? `<div class="list">${extras.map((x) => `<div class="card item"><div class="t"><b>${esc(pn(x.person_id))}</b><span class="muted">${esc(trText(ACC_AREAS.find((a) => a[0] === x.area)?.[1] || x.area))}: ${trText(ACC_LV[x.level])}${x.until ? ` · ${trText('Until')} ${fullDate(x.until)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}</span></div><button type="button" class="link" data-rm="${x.id}">Remove</button></div>`).join('')}</div>` : '<p class="muted">No extra access at this restaurant.</p>'}
-    <form id="acc-add" class="card" style="padding:16px;margin-top:12px">
-      <div class="two"><div><label for="ax-p">Person</label><select id="ax-p" required><option value="">Choose…</option>${people.filter((x) => x.id !== me.person_id).map((x) => `<option value="${x.id}">${esc(x.full_name)}${x.job_title ? ' · ' + esc(x.job_title) : ''}</option>`).join('')}</select></div>
-      <div><label for="ax-a">Area</label><select id="ax-a">${ACC_AREAS.filter(([a]) => !['own', 'access'].includes(a)).map(([a, t]) => `<option value="${a}">${t}</option>`).join('')}</select></div></div>
-      <div class="two"><div><label for="ax-l">Level</label><select id="ax-l"><option value="1">Limited</option><option value="2">Full</option></select></div>
-      <div><label for="ax-u">Until (optional)</label><input type="date" id="ax-u" min="${today()}"></div></div>
-      <label for="ax-n">Why (optional)</label><input id="ax-n" maxlength="300" placeholder="e.g. Covers the bar rota in January">
-      <button class="primary" type="submit">Give extra access</button>
-      <p class="error" id="ax-m" role="alert"></p>
-    </form>`;
-  bindHrFilters('/hr/access', pick, {});
-  const again = () => showHrAccess(new URLSearchParams(`r=${rid}`));
-  view.querySelectorAll('.lvbtn').forEach((b) => { b.onclick = async () => {
-    const v = (Number(b.dataset.v) + 2) % 3; b.disabled = true;
-    try { await q(sb.rpc('set_access_preset', { p_role: b.dataset.r, p_area: b.dataset.a, p_level: v })); again(); }
-    catch (e) { $('#acc-m').textContent = plainError(e); b.disabled = false; } }; });
-  if ($('#acc-reset')) $('#acc-reset').onclick = async () => {
-    try { await q(sb.rpc('reset_access_presets')); again(); } catch (e) { $('#acc-m').textContent = plainError(e); } };
-  view.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = async () => {
-    b.disabled = true; try { await q(sb.rpc('remove_extra_access', { p_id: b.dataset.rm })); again(); } catch (e) { $('#acc-m').textContent = plainError(e); b.disabled = false; } }; });
-  $('#acc-add').onsubmit = async (e) => {
-    e.preventDefault(); $('#ax-m').textContent = '';
-    const b = e.target.querySelector('button[type=submit]'); b.disabled = true;
-    try {
-      await q(sb.rpc('grant_extra_access', { p_person: $('#ax-p').value, p_rid: rid, p_area: $('#ax-a').value, p_level: Number($('#ax-l').value),
-        p_until: $('#ax-u').value || null, p_note: $('#ax-n').value.trim() || null }));
-      again();
-    } catch (err) { $('#ax-m').textContent = plainError(err); b.disabled = false; }
-  };
+  const LEVELS = ACC_LEVELS.filter(([r]) => ['staff', 'manager', 'gm', 'group_hr', 'owner'].includes(r));
+  const today0 = today();
+  view.innerHTML = `${hrHead('Group set-up', '/hr/access', pick)}
+    <h2>${trText('Who sees what')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('Five fixed levels. A shift lead is a team member with a tick: the whole day with their PIN, clocking people out and no-shows, no pay.')}</p>
+    <div class="grid-wrap"><table class="board accm"><thead><tr><th>Area</th>${LEVELS.map(([, t]) => `<th class="c">${t}</th>`).join('')}</tr></thead>
+    <tbody>${ACC_AREAS.filter(([a]) => a !== 'access').map(([a, t, d]) => `<tr><td>${t}${d ? `<small class="muted" style="display:block">${d}</small>` : ''}</td>${LEVELS.map(([r]) => {
+      const v = lv[r + ':' + a] ?? 0;
+      return `<td class="c"><span title="${ACC_LV[v]}">${dot(v)}<span class="sr-only">${ACC_LV[v]}</span></span></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="muted lvkey">${dot(2)} Full ${dot(1)} Limited ${dot(0)} <span>No access</span></p>
+    <h2>${trText('Acting managers and staff on loan')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('A GM makes an acting manager or lends staff to another restaurant of the same employer, always with an end date. It ends by itself.')}</p>
+    ${loans.length ? `<div class="list">${loans.map((l) => `<a class="card item todo" href="#/person?id=${l.person_id}"><div class="t"><b>${esc(l.full_name)}</b>
+      <span class="muted">${l.role === 'manager' ? trText('Acting manager at {x}').replace('{x}', esc(l.restaurant)) : trText('From {a} to {b}').replace('{a}', esc(l.home)).replace('{b}', esc(l.restaurant))} · ${l.valid_from ? dayLabel(l.valid_from) + ' – ' : ''}${dayLabel(l.valid_until)}</span></div>
+      <span class="pill ${l.valid_until < today0 ? '' : 'approved'}">${l.valid_until < today0 ? trText('Ended') : trText('Now')}</span><span class="chev">›</span></a>`).join('')}</div>`
+      : `<div class="ok">${trText('Nobody is acting manager or on loan.')}</div>`}
+    <h2>${trText('Companies')}</h2>
+    <div class="list">${companies.map((c) => `<div class="card item"><div class="t"><b>${esc(c.name)}</b><span class="muted">PIB ${esc(c.pib || '–')}</span></div></div>`).join('')}</div>
+    <p style="margin-top:8px"><a href="#/hr/companies">${trText('Change companies and which restaurant belongs to which')}</a></p>`;
 }
 
 // ---- Contracts and checks: what HR must act on, soonest first
@@ -3766,7 +3811,7 @@ async function showHrChecks(params) {
   const groups = ['Contracts', 'Health certificates', 'Starters', 'Leavers', 'Missing details'];
   rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.p.full_name.localeCompare(b.p.full_name));
   const when = (r) => r.due == null ? '' : r.days === 0 ? 'Today' : r.days > 0 ? `In ${r.days} days` : `${-r.days} days ago`;
-  view.innerHTML = `${hrHead('Contracts and checks', '/hr/checks', pick)}
+  view.innerHTML = `${hrHead('Contracts and checks', '/hr/checks', pick)}<p class="subtabs"><a href="#/people?r=${encodeURIComponent(pick.rsel || '')}">‹ ${trText('All people')}</a></p>
     ${hrFilters('/hr/checks', pick, null, { periods: false })}
     <div class="seg" role="group" aria-label="Looking ahead">${[['30', 'Next 30 days'], ['60', 'Next 60 days'], ['90', 'Next 90 days'], ['all', 'Everything']].map(([k, l]) => `<button type="button" data-w="${k}" class="${within === k ? 'on' : ''}" aria-pressed="${within === k}">${l}</button>`).join('')}</div>
     <div class="kpis" style="margin-top:20px">${groups.map((g) => `<div class="kpi"><span class="k">${g}</span><span class="v">${rows.filter((r) => r.group === g).length}</span></div>`).join('')}</div>
@@ -3862,7 +3907,7 @@ async function showHrPay(params) {
   const rates = await q(sb.from('pay_rates').select('id, restaurant_id, person_id, effective_from, hourly_rate, monthly_gross, set_by, set_at').in('restaurant_id', ids).eq('status', 'pending').order('set_at')).catch(() => []);
   const rnames = rates.length ? await inChunks([...new Set(rates.flatMap((r) => [r.person_id, r.set_by]).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []) : [];
   const rname = (id) => rnames.find((x) => x.id === id)?.full_name || nameOf(id);
-  view.innerHTML = `${hrHead('Pay items', '/hr/pay', pick)}
+  view.innerHTML = `${hrHead('Pay', '/hr/pay', pick)}<p class="subtabs"><a href="#/hr/payroll?r=${encodeURIComponent(pick.rsel || '')}">${trText('Payroll')}</a> · <b>${trText('Pay items')}</b></p>
     ${hrFilters('/hr/pay', pick, per)}
     <div class="kpis">${kinds.length ? kinds.map((k) => { const a = items.filter((i) => i.kind === k && i.status === 'approved');
       return `<div class="kpi"><span class="k">${PAY_KIND[k] || esc(k)}</span><span class="v">${rsd(sum(a, 'amount'))}</span><span class="d">${a.length} approved, RSD</span></div>`; }).join('')
@@ -3961,7 +4006,7 @@ async function showHrPayroll(params) {
   const noRate = rows.filter((x) => Number(x.hours) > 0 && x.hourly_rate == null && x.monthly_gross == null);
   const overLimit = rows.filter((x) => x.long_days || x.long_weeks);
   const prevM = addMonths(m0, -1), nextM = addMonths(m0, 1);
-  view.innerHTML = `${hrHead('Payroll', '/hr/payroll', pick)}
+  view.innerHTML = `${hrHead('Pay', '/hr/payroll', pick)}<p class="subtabs"><b>${trText('Payroll')}</b> · <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Pay items')}</a></p>
     ${hrFilters('/hr/payroll', pick, null, { periods: false })}
     <div class="row weeknav" style="margin:16px 0"><button id="pm-prev" aria-label="Month before">‹</button><b style="min-width:180px;text-align:center">${monthName(m0)}</b>
       <button id="pm-next" aria-label="Next month" ${nextM > monthStart(today()) ? 'disabled' : ''}>›</button>

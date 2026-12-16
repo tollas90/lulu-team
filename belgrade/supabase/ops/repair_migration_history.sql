@@ -43,5 +43,6 @@ insert into supabase_migrations.schema_migrations (version, name) values
   ('20261216000036', 'hours_figures_locked'),
   ('20261216000037', 'push_claim'),
   ('20261216000038', 'payroll_trust'),
-  ('20261216000039', 'legal_limits');
+  ('20261216000039', 'legal_limits'),
+  ('20261216000040', 'fewer_steps');
 commit;
