@@ -1628,4 +1628,50 @@ select pg_temp.check((select count(*) from public.leave_letters where request_id
 reset role; select set_config('request.jwt.claim.sub', '', false);
 update public.requests set status = 'cancelled' where id = '50000000-0000-0000-0000-0000000000c1';
 select pg_temp.check(not exists (select 1 from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null), 'cancelled leave voids its letter');
+-- ---------------------------------------------------------------- HR phase 2: certificates, permits, probation, agency, privacy sheet
+reset role; select set_config('request.jwt.claim.sub', '', false);
+insert into public.rota_weeks (restaurant_id, week_start) select id, '2028-01-03' from public.restaurants where code = 'BOTTEGA-GAL' on conflict do nothing;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000d', '2028-01-04', '2028-01-04 09:00', '2028-01-04 17:00', 30 from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.person_checks (person_id, item, done_on, expires_on) values
+  ('10000000-0000-0000-0000-00000000000d', 'health_check', '2027-06-01', '2027-12-01'),
+  ('10000000-0000-0000-0000-00000000000d', 'work_permit', '2027-01-01', current_date + 45),
+  ('10000000-0000-0000-0000-00000000000d', 'hygiene_minimum', '2025-01-01', current_date - 2)
+  on conflict (person_id, item) do update set done_on = excluded.done_on, expires_on = excluded.expires_on;
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2028-01-03')
+                             where work_date = '2028-01-04' and warning like 'Health certificate expired on 01.12.2027'), 'an expired health certificate is red on the shift');
+select pg_temp.check(exists (select 1 from public.hr_alerts() where person_id = '10000000-0000-0000-0000-00000000000d' and what = 'Work permit expires'), 'a permit warns 60 days ahead');
+select pg_temp.check(exists (select 1 from public.hr_alerts() where person_id = '10000000-0000-0000-0000-00000000000d' and what = 'Hygiene minimum has expired'), 'an expired hygiene minimum is on Today');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant's manager
+select pg_temp.check(not exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2028-01-03')), 'another restaurant sees no warnings');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.people set start_date = current_date - 60, end_date = null, probation_end = current_date + 10 where id = '10000000-0000-0000-0000-00000000000e';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- Staff Two now works at OTHER
+select pg_temp.check(exists (select 1 from public.hr_alerts() where person_id = '10000000-0000-0000-0000-00000000000e' and what like 'Probation ends: decide now%'), 'probation escalates 14 days before the end');
+-- agency
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000d'$$, 'Only HR or the GM'), 'a manager cannot mark agency');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused($$update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000d'$$)
+                     or not (select agency from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'staff cannot mark themselves agency');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+insert into public.people (restaurant_id, full_name, job_title, start_date, agency)
+  select id, 'Agency Cook', 'Cook', current_date + 1, true from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(app.starter_block((select id from public.people where full_name = 'Agency Cook')) is null, 'agency staff are not stopped by contract or CROSO checks');
+-- privacy sheet
+select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(not (public.whoami() ->> 'privacy_seen')::boolean, 'the privacy sheet shows until confirmed');
+select pg_temp.check(pg_temp.refused_with($$select public.confirm_privacy('000000')$$, 'Wrong PIN'), 'a wrong PIN does not confirm the privacy sheet');
+select public.confirm_privacy('482916');
+select pg_temp.check((public.whoami() ->> 'privacy_seen')::boolean, 'the right PIN confirms the privacy sheet');
+select pg_temp.check(pg_temp.refused($$update public.people set privacy_seen_at = null where id = '10000000-0000-0000-0000-00000000000d'$$), 'nobody resets it by hand');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check(app.weekly_cert_list() >= 2, 'the weekly list goes to the owner and group HR');
+select pg_temp.check(app.weekly_cert_list() = 0, 'only once a week');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = '10000000-0000-0000-0000-00000000000a' and kind = 'cert_week'), 'the owner gets it');
+delete from public.role_assignments where person_id = (select id from public.people where full_name = 'Agency Cook');
+delete from public.people where full_name = 'Agency Cook';
 \echo ALL TESTS PASSED

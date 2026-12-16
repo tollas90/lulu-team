@@ -1181,7 +1181,7 @@ async function showRota(params) {
   const keep = (i, make) => (quick ? Promise.resolve(rotaStatic.data[i]) : make());
   const [depts, homePeople, weeks, shifts, warnings, notes, plan, asks, positions, rgroups, rmembers, openShifts, recent, guests] = await Promise.all([
     keep(0, () => q(sb.from('departments').select('id, name, section, sort_order').eq('restaurant_id', rid).order('sort_order').order('name'))),
-    keep(1, () => q(sb.from('people').select('id, full_name, department_id, end_date, job_title').eq('restaurant_id', rid).eq('off_rota', false).order('full_name'))),
+    keep(1, () => q(sb.from('people').select('id, full_name, department_id, end_date, job_title, agency').eq('restaurant_id', rid).eq('off_rota', false).order('full_name'))),
     q(sb.from('rota_weeks').select('id, status, published_at').eq('restaurant_id', rid).eq('week_start', week)),
     q(sb.from('shifts').select('id, person_id, department_id, work_date, kind, start_at, end_at, break_min, job_title').eq('restaurant_id', rid)
       .gte('work_date', week).lte('work_date', end)),
@@ -1278,7 +1278,7 @@ async function showRota(params) {
   const rows = groups.map((g) => `<tr class="section"><td colspan="9">${g.section}</td></tr>` + g.depts.map((d) =>
     `<tr class="dept"><td colspan="9" data-raw>${esc(d.name)}</td></tr>` + (d.people.length ? d.subs.filter((sg) => sg.people.length).map((sg) => (sg.name ? `<tr class="grp"><td colspan="9" data-raw>${esc(sg.name)}</td></tr>` : '') + sg.people.map((p) => {
       const hrs = days.reduce((a, day) => a + cellOf(p.id, day).reduce((b, s) => b + shiftHours(s), 0), 0);
-      return `<tr class="${d.section}"><td class="name" data-raw>${esc(p.full_name)}${p.job_title ? `<span class="pos">${esc(p.job_title)}</span>` : ''}</td>` +
+      return `<tr class="${d.section}"><td class="name" data-raw>${esc(p.full_name)}${p.agency ? ` <small class="pill">${trText('agency')}</small>` : ''}${p.job_title ? `<span class="pos">${esc(p.job_title)}</span>` : ''}</td>` +
         days.map((day) => `<td class="cell ${readOnly ? 'ro' : ''}" data-p="${p.id}" data-d="${day}" data-dept="${d.id || ''}">${cellOf(p.id, day).map((x) => shiftText(x, p.job_title || '')).join('')}${askTag(p.id, day)}${!cellOf(p.id, day).length && !askTag(p.id, day) ? '&nbsp;' : ''}</td>`).join('') +
         `<td class="hrs">${hrs ? hrs.toFixed(1) + ' h' : ''}</td></tr>`;
     }).join('')).join('') : `<tr><td colspan="9" class="muted">Nobody in this department yet</td></tr>`)).join('')).join('');
@@ -2830,8 +2830,12 @@ const CHECKS = {
     ['safety_training', 'Safety at work training', ''], ['health_check', 'Health certificate (sanitarna knjižica)', 'Food staff, renewed every 6 months']],
   leave: [['croso_deregistered', 'Deregistered with CROSO', 'Within 3 days of the last day'], ['final_pay', 'Final pay done', 'Within 30 days'],
     ['unused_leave_paid', 'Unused leave paid out', ''], ['equipment_returned', 'Uniform, keys and equipment back', '']],
+  // Dated checks that are not needed by everyone: listed, never counted as missing (HR phase 2).
+  more: [['work_permit', 'Work or residence permit', 'Foreign workers only: Today warns 60 days before it runs out'],
+    ['hygiene_minimum', 'Hygiene minimum (higijenski minimum)', 'Kitchen and bar staff']],
   minor: [['parental_consent', 'Written consent of a parent or guardian', 'Under 18 (Art. 25)'], ['medical_fitness', 'Medical fitness finding for this work', 'Under 18, before starting (Art. 25)']],
 };
+const EXPIRY_CHECKS = ['health_check', 'work_permit', 'hygiene_minimum'];
 const HR_ONLY_CHECKS = ['croso_registered', 'croso_deregistered', 'final_pay', 'unused_leave_paid'];
 const WEEKDAY_SHORT = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
 const plusMonths = (s, k) => { const d = parseYmd(s); const t = new Date(d.getFullYear(), d.getMonth() + k, d.getDate()); return ymd(t); };
@@ -2877,6 +2881,7 @@ async function showPerson(params) {
   const over24 = lawOn('fixed') && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
   const leaving = !!p.end_date;
   const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])];
+  const extraItems = CHECKS.more;
   const hrOnly = !hr && !isNew ? 'disabled' : '';
   const chk = (k) => checks.find((c) => c.item === k);
   const doneCount = listItems.filter(([k]) => chk(k)?.done_on).length;
@@ -2920,6 +2925,7 @@ async function showPerson(params) {
         <div><label for="pl">Leave days a year</label><input ${hrOnly} id="pl" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Legal minimum" value="${p.annual_leave_days ?? ''}"></div></div>
       <fieldset class="wdays"><legend>Usual working days</legend>${WEEKDAY_SHORT.map(([n, l]) => `<label class="check"><input type="checkbox" name="wd" value="${n}" ${hrOnly} ${(p.work_days || [1, 2, 3, 4, 5]).includes(n) ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
       <label class="check"><input type="checkbox" id="poff" ${hrOnly} ${p.off_rota ? 'checked' : ''}> Back office: never on a rota</label>
+      <label class="check"><input type="checkbox" id="pag" ${hrOnly} ${p.agency ? 'checked' : ''}> Agency or student service: works here, employed by them (no contract checks, no HR documents or payslips here)</label>
       <p class="muted" style="font-size:13px;margin:4px 0 0">Leave, sick and paid days count on these days. ${hrOnly ? 'Contract, dates, leave days and working days are changed by HR or the GM.' : ''}</p>
       <label for="px">Last day (when someone leaves)</label><input ${hrOnly} id="px" type="date" value="${p.end_date || ''}">
       ${hrOnly ? '<p class="muted" style="font-size:13px;margin:4px 0 0">HR sets the last day. Tell HR when someone is leaving.</p>' : ''}
@@ -2992,9 +2998,9 @@ async function showPerson(params) {
       ${hr ? '<button type="button" class="link" id="allow-start">Allow work now, with a reason</button>' : 'HR can allow it with a reason.'}</div>` : ''}
     ${p.start_override ? `<p class="muted" style="font-size:13px">Allowed to work before the starter checks: ${esc(p.start_override)}</p>` : ''}
     <details class="card fold" ${missingStart.length ? 'open' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
-      <form id="f-chk"><div class="list checks">${listItems.map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
+      <form id="f-chk"><div class="list checks">${listItems.concat(extraItems).map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
         <div class="t"><b>${label}</b>${help ? `<span class="muted">${help}</span>` : ''}</div>
-        ${k === 'health_check' ? `<div class="dates2"><label><span class="muted">Done on</span><input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px"></label>
+        ${EXPIRY_CHECKS.includes(k) ? `<div class="dates2"><label><span class="muted">Done on</span><input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px"></label>
           <label><span class="muted">Expires</span><input id="ce-${k}" class="ce" type="date" value="${c?.expires_on || ''}" style="max-width:160px"></label></div>`
           : `<input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px" aria-label="${label}: done on" ${!hr && HR_ONLY_CHECKS.includes(k) ? 'disabled title="HR or the GM ticks this"' : ''}>`}</div>`; }).join('')}</div>
         <p class="muted" style="font-size:13px">Put the date each one was done. The health certificate expiry is set 6 months ahead unless you change it; Today warns 30 days before.</p>
@@ -3013,7 +3019,7 @@ async function showPerson(params) {
       contract_end: $('#pce').value || null, probation_end: $('#ppe').value || null, date_of_birth: $('#pdob').value || null, start_date: $('#ps').value || null,
       annual_leave_days: $('#pl').value === '' ? null : Number($('#pl').value),
       week_hours: $('#pwh').value === '' || Number($('#pwh').value) >= 40 ? null : Number($('#pwh').value),
-      work_days: [...view.querySelectorAll('input[name=wd]:checked')].map((x) => Number(x.value)), off_rota: !!$('#poff')?.checked });
+      work_days: [...view.querySelectorAll('input[name=wd]:checked')].map((x) => Number(x.value)), off_rota: !!$('#poff')?.checked, agency: !!$('#pag')?.checked });
     try {
       if (!hrOnly) {
         if (['fixed_term', 'temporary'].includes(ct) && !row.contract_end) throw new Error('A fixed-term or temporary contract needs the date it ends');
@@ -3773,6 +3779,27 @@ const PRIVACY_TEXT = `<p>Your employer keeps what it needs to run your work and 
   <p><b>Why.</b> To meet the employment contract and the law (Zakon o radu, Zakon o zaštiti podataka o ličnosti), including payroll and records the law requires us to keep.</p>
   <p><b>How long.</b> While you work here and for as long as the law requires after you leave. After that your name and details are removed and only the anonymous hours and money stay for the accounts. Every change is logged: HR, pay and end-of-day changes are kept for 5 years, rota and clock changes for 12 months.</p>
   <p><b>Your rights.</b> You can see and download your data, ask for a correction, and complain to the Commissioner for Information of Public Importance and Personal Data Protection (Poverenik). Ask HR for anything else.</p>`;
+// Serbian is the legal text (decision 7); the English one above follows it.
+const PRIVACY_TEXT_SR = `<p>Vaš poslodavac čuva ono što mu je potrebno da organizuje vaš rad i da vam isplati zaradu: ime i prezime, kontakt podatke, ugovor, zaradu, raspored, odrađene sate, vreme prijave na posao samo sa udaljenošću od restorana (nikada gde se nalazite), odmore i odsustva, i provere pri zaposlenju i odlasku.</p>
+  <p><b>Ko vidi podatke.</b> Vi vidite svoje podatke. Vaši rukovodioci vide zaposlene u svom restoranu; zaradu vide samo generalni menadžer i kadrovska služba. Kolege vide samo vaše ime i odeljenje.</p>
+  <p><b>Zašto.</b> Radi izvršenja ugovora o radu i ispunjenja zakonskih obaveza (Zakon o radu, Zakon o zaštiti podataka o ličnosti), uključujući obračun zarade i evidencije koje smo dužni da vodimo.</p>
+  <p><b>Koliko dugo.</b> Dok radite kod nas i onoliko koliko zakon zahteva posle odlaska. Posle toga se vaše ime i podaci brišu, a ostaju samo anonimni sati i iznosi za knjigovodstvo. Svaka izmena se beleži: izmene kadrovskih podataka, zarade i dnevnih zaključaka čuvaju se 5 godina, izmene rasporeda i prijava 12 meseci.</p>
+  <p><b>Vaša prava.</b> Možete da vidite i preuzmete svoje podatke, da tražite ispravku i da podnesete pritužbu Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti. Za sve ostalo obratite se kadrovskoj službi.</p>`;
+function showPrivacyFirst() {
+  const pin = !hasManagerRole();
+  view.className = 'narrowpage';
+  view.innerHTML = `<h1>Obaveštenje o obradi podataka o ličnosti</h1><div lang="sr" data-raw>${PRIVACY_TEXT_SR}</div>
+    <details class="card fold" lang="en"><summary>${esc(trText('English translation'))}</summary>${PRIVACY_TEXT}</details>
+    <form id="pv-f" class="card" style="margin-top:16px"><p style="margin-top:0"><b>${esc(trText('I have read how my data is used.'))}</b></p>
+      ${pin ? `<label for="pv-pin">${esc(trText('Your PIN'))}</label><input id="pv-pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required autocomplete="off">` : ''}
+      <p class="error" id="pv-m" role="alert"></p>
+      <div class="row end"><button class="primary" type="submit">${esc(trText('Confirm'))}</button></div></form>`;
+  $('#pv-f').onsubmit = async (e) => {
+    e.preventDefault(); const b = $('#pv-f button[type=submit]'); b.disabled = true; $('#pv-m').textContent = '';
+    try { await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null })); me.privacy_seen = true; $('#burger').hidden = false; render(); }
+    catch (err) { $('#pv-m').textContent = plainError(err); b.disabled = false; }
+  };
+}
 async function showPrivacy(signedIn = true) {
   view.className = 'narrowpage';
   view.innerHTML = `<p class="eyebrow">${signedIn ? '' : '<a href="#/">Sign in</a>'}</p><h1>Your data</h1>${PRIVACY_TEXT}
@@ -4067,8 +4094,12 @@ async function showHrChecks(params) {
     const ck = (k) => checks.find((c) => c.person_id === p.id && c.item === k);
     if (current && p.contract_end && p.contract_end <= until) add(p, 'Contracts', p.contract_end < t ? 'Fixed-term contract has ended, still on the team' : 'Fixed-term contract ends', p.contract_end);
     if (current && p.probation_end && p.probation_end >= addDays(t, -7) && p.probation_end <= until) add(p, 'Contracts', 'Probation ends', p.probation_end);
-    const hc = ck('health_check');
-    if (current && lawOn('health') && hc?.expires_on && hc.expires_on <= until) add(p, 'Health certificates', hc.expires_on < t ? 'Health certificate has expired' : 'Health certificate expires', hc.expires_on);
+    // Certificates and permits (HR phase 2): expired ones stay on the list until renewed.
+    for (const [k, name, ahead] of [['health_check', 'Health certificate', 0], ['hygiene_minimum', 'Hygiene minimum', 0], ['work_permit', 'Work permit', 30]]) {
+      const c = ck(k);
+      if (!current || !c?.expires_on || (k !== 'work_permit' && !lawOn('health'))) continue;
+      if (c.expires_on <= (until === '9999-12-31' ? until : addDays(until, ahead))) add(p, 'Certificates and permits', `${name} ${c.expires_on < t ? 'has expired' : 'expires'}`, c.expires_on);
+    }
     const newish = current && (!p.start_date || p.start_date >= addDays(t, -90));
     if (current && lawOn('fixed') && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
     if (current && isMinor(p.date_of_birth)) { const miss = CHECKS.minor.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
@@ -4080,7 +4111,7 @@ async function showHrChecks(params) {
     if (current) { const gaps = [!p.start_date && 'Start date', !p.contract_type && 'Contract', !hasRate.has(p.id) && 'Pay rate', !p.date_of_birth && 'Date of birth', !p.job_title && 'Position'].filter(Boolean);
       if (gaps.length) add(p, 'Missing details', '', null, gaps); }
   }
-  const groups = ['Contracts', 'Health certificates', 'Starters', 'Leavers', 'Missing details'];
+  const groups = ['Contracts', 'Certificates and permits', 'Starters', 'Leavers', 'Missing details'];
   rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.p.full_name.localeCompare(b.p.full_name));
   const when = (r) => r.due == null ? '' : r.days === 0 ? 'Today' : r.days > 0 ? `In ${r.days} days` : `${-r.days} days ago`;
   view.innerHTML = `${hrHead('Contracts and checks', '/hr/checks', pick)}<p class="subtabs"><a href="#/people?r=${encodeURIComponent(pick.rsel || '')}">‹ ${trText('All people')}</a></p>
@@ -4092,9 +4123,10 @@ async function showHrChecks(params) {
       ${rs.map((r) => `<tr><td><a href="#/person?id=${r.p.id}" data-raw>${esc(r.p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.p.restaurant_id))}</td>` : ''}<td class="wrap">${r.list ? `Missing: ${r.list.map((x) => `<span>${esc(x)}</span>`).join(', ')}` : esc(r.what)}</td>
         <td>${fullDate(r.due)}</td><td class="${r.days != null && r.days < 0 ? 'bad' : r.days != null && r.days <= 14 ? 'warn' : ''}">${when(r)}</td></tr>`).join('')}</tbody></table></div>` : ''; }).join('')
     : '<div class="card"><p style="margin:0">Nothing to do in this window.</p></div>'}
-    <div class="row" style="margin-top:20px"><button id="hc-csv">Download this list (CSV)</button></div>`;
+    <div class="row noprint" style="margin-top:20px"><button id="hc-csv">Download this list (CSV)</button><button id="hc-print">${trText('Print the valid-until list')}</button></div>`;
   bindHrFilters('/hr/checks', pick, hrPeriod(params), `&w=${within}`);
   view.querySelectorAll('[data-w]').forEach((b) => { b.onclick = () => go(`#/hr/checks?r=${encodeURIComponent(pick.rsel)}&w=${b.dataset.w}`); });
+  $('#hc-print').onclick = () => window.print();
   $('#hc-csv').onclick = () => downloadCsv(`hr-checks-${today()}.csv`, ['Group', 'Restaurant', 'Name', 'Position', 'What', 'Date'],
     rows.map((r) => [r.group, pick.rn(r.p.restaurant_id), r.p.full_name, r.p.job_title, r.what, r.due]));
 }
@@ -5043,6 +5075,8 @@ async function renderOnce() {
       showSetPassword(() => { me = null; render(); });
       return;
     }
+    // HR phase 2: the privacy sheet at first sign-in, confirmed once with a tap and the PIN.
+    if (me.privacy_seen === false && path !== '/privacy') { setChrome(true); $('#burger').hidden = true; showPrivacyFirst(); return; }
     const back = sessionStorage.getItem('after_login');
     if (back) { sessionStorage.removeItem('after_login'); if (path === '/' && back !== location.hash) { go(back); return; } }
     // Decision 9: owner, CEO and group HR open on the group page the first time, then wherever they were last.
