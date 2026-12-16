@@ -620,7 +620,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 // All HR data lives at group level now; restaurants keep only the Team page (PINs and clock times).
 const peopleRestaurants = () => groupHrRestaurants();
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/audits': '/', '/doc-dates': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/audits': '/', '/doc-dates': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -1024,6 +1024,9 @@ async function managerTodo(managed, hrOnly = false) {
   const lines = [];
   const hrNow = Number(nowBG().slice(11, 13));
   const line = (href, title, sub, tag, lv = '') => lines.push(`<a class="card item todo ${lv}" href="${href}"><div class="t"><b>${title}</b><span class="muted">${sub}</span></div>${tag ? `<span class="pill ${lv === 'bad' ? 'declined' : 'pending'}">${tag}</span>` : ''}<span class="chev">›</span></a>`);
+  // Closes where someone named me as witness or approver: confirm it was me (panel round 1).
+  const mySigns = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(() => []);
+  for (const x of mySigns) line(`#/signoff?id=${x.id}`, `${trText('Confirm the close')}: ${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}`, `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, trText('To confirm'), 'bad');
   // After 22:00 tonight's close comes first.
   if (!hrOnly && (hrNow >= 22 || hrNow < 6)) for (const id of ids.filter((x) => !closes.some((c) => c.restaurant_id === x && c.business_date === bd))) line(`#/end?r=${id}&d=${bd}`, `${rn(id)}${trText('Close tonight')}`, trText('Takings, covers and the cash count'), '');
   // Every day of the last week that was not closed, oldest first: a missed Sunday stays here until it is done.
@@ -1697,8 +1700,9 @@ function totals(rows) {
     unconfirmed: sum(rows, 'unconfirmed_hours'),
     noRate: Math.max(0, ...rows.map((r) => Number(r.missing_rates) || 0)),
     // Differences either way add up (+500 and −500 are two problems, not none).
-    cash: rows.reduce((a, r) => a + Math.abs(Number(r.cash_diff) || 0) + Math.abs(Number(r.card_diff) || 0), 0),
-    cashDays: rows.filter((r) => Number(r.cash_diff) || Number(r.card_diff)).length,
+    // report() gives pay_gap only when it is above the cash tolerance; a "not me" from a witness counts as a cash day too
+    cash: rows.reduce((a, r) => a + Math.abs(Number(r.cash_diff) || 0) + Math.abs(Number(r.card_diff) || 0) + Math.abs(Number(r.pay_gap) || 0), 0),
+    cashDays: rows.filter((r) => Number(r.cash_diff) || Number(r.card_diff) || Number(r.pay_gap) || Number(r.signoffs_refused)).length,
     voids: sum(rows, 'voids_comps'),
     missing: rows.filter((r) => !r.closed && r.business_date < businessDay()).length };
 }
@@ -2044,6 +2048,8 @@ async function showEnd(params) {
   const c = existing[0];
   // A day already closed: changing its figures needs a second manager and a reason (board 3).
   const approvers = c ? await q(sb.rpc('close_approvers', { rid })).catch(() => []) : [];
+  // Named witnesses and approvers confirm the close themselves (panel round 1).
+  const signs = c ? await q(sb.from('close_signoffs').select('role, person_id, answer, note').eq('close_id', c.id).order('asked_at')).then((r) => r || []).catch(() => []) : [];
   const cashTol = Number(gs[0]?.cash_tolerance ?? 300);
   const terms = restRow[0]?.card_terminals || [];
   const stdFloat = restRow[0]?.standard_float != null ? Number(restRow[0].standard_float) : null;
@@ -2081,6 +2087,9 @@ async function showEnd(params) {
       <div class="row" style="margin:12px 0 4px;gap:6px">
         ${Math.round(Number(c.cash_diff)) ? `<span class="pill declined">${c.cash_diff > 0 ? 'Cash over' : 'Cash short'} ${rsd(Math.abs(c.cash_diff))} RSD</span>` : '<span class="pill approved">Cash OK</span>'}
         ${c.card_terminal == null ? '<span class="pill">Card terminal not checked</span>' : Math.round(Number(c.card_diff)) ? `<span class="pill declined">${c.card_diff > 0 ? 'Cards over' : 'Cards short'} ${rsd(Math.abs(c.card_diff))} RSD</span>` : '<span class="pill approved">Cards OK</span>'}
+        ${Math.abs(Number(c.pay_gap) || 0) > cashTol ? `<span class="pill declined">${trText('Payments vs sales')} ${Number(c.pay_gap) > 0 ? '−' : '+'}${rsd(Math.abs(c.pay_gap))} RSD</span>` : ''}
+        ${signs.filter((x) => !x.answer).length ? `<span class="pill pending">${trText('Waiting for {n} to confirm').replace('{n}', esc(signs.filter((x) => !x.answer).map((x) => nameOf(x.person_id) || trText('someone')).join(', ')))}</span>` : ''}
+        ${signs.filter((x) => x.answer === 'no').map((x) => `<span class="pill declined">${esc(nameOf(x.person_id) || trText('Someone'))}: ${trText('not me')}${x.note ? ` · ${esc(x.note)}` : ''}</span>`).join('')}
         ${filled.length ? `<span class="pill">${filled.length} ${filled.length === 1 ? 'note' : 'notes'}</span>` : ''}
         ${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
       <div class="kvs">
@@ -2096,7 +2105,7 @@ async function showEnd(params) {
         ${Number(c.voids) + Number(c.comps) + Number(c.discounts) + Number(c.refunds) ? money('Voids, comps, discounts, refunds', Number(c.voids) + Number(c.comps) + Number(c.discounts) + Number(c.refunds)) : ''}
       </div>
       ${c.void_approver_id ? `<p class="muted" style="font-size:13px">Voids and comps approved by ${esc(nameOf(c.void_approver_id))}: ${esc(c.void_reason || '')}</p>` : ''}
-      ${c.diff_reason ? `<p class="muted" style="font-size:13px">Cash: ${esc(c.diff_reason)}</p>` : ''}${c.card_diff_reason ? `<p class="muted" style="font-size:13px">Cards: ${esc(c.card_diff_reason)}</p>` : ''}
+      ${c.diff_reason ? `<p class="muted" style="font-size:13px">Cash: ${esc(c.diff_reason)}</p>` : ''}${c.pay_gap_reason ? `<p class="muted" style="font-size:13px">${trText('Payments vs sales')}: ${esc(c.pay_gap_reason)}</p>` : ''}${c.card_diff_reason ? `<p class="muted" style="font-size:13px">Cards: ${esc(c.card_diff_reason)}</p>` : ''}
       ${filled.map(([k, t]) => `<div class="daynote"><b>${t}</b> <span class="muted">${esc(c[k])}</span></div>`).join('')}</div>`
     : `<div class="closewrap"><form id="f-close" class="card">
       <p class="muted" style="margin-top:0">${trText('Take a photo of the Z report, type sales and covers, then the POS cash and cards, and count the cash.')}</p>
@@ -2117,6 +2126,11 @@ async function showEnd(params) {
         <strong id="cardtxt"></strong>
         <label for="c-cwhy">Reason for the card difference</label><input id="c-cwhy" value="${esc(c?.card_diff_reason || '')}" placeholder="e.g. slip voided on the terminal only">
       </div>
+      <div id="gapbox" class="notice" hidden>
+        <strong id="gaptxt"></strong>
+        <label for="c-gwhy">${trText('Why payments and sales differ')}</label><input id="c-gwhy" maxlength="300" value="${esc(c?.pay_gap_reason || '')}" placeholder="${trText('e.g. vouchers sold, invoice to pay later')}">
+        <span class="muted" style="font-size:13px">${trText('A witness confirms it below.')}</span>
+      </div>
       <h3>Count the cash</h3>
       <div class="two">${num('c-cnt', 'Cash counted, float included', c?.cash_counted, 'required')}<div class="paysum"><span class="muted" id="exptxt"></span></div></div>
       ${c ? `<div class="notice" id="editbox">
@@ -2128,7 +2142,7 @@ async function showEnd(params) {
       </div>` : ''}
       <div id="diffbox" class="notice" hidden>
         <strong id="difftxt"></strong>
-        <label for="c-why">Reason for the cash difference</label><input id="c-why" value="${esc(c?.diff_reason || '')}">
+        <div id="c-why-wrap"><label for="c-why">Reason for the cash difference</label><input id="c-why" value="${esc(c?.diff_reason || '')}"></div>
         <label for="c-wit">Witness (counted with you)</label><select id="c-wit"><option value="">Choose…</option>
           ${people.filter((p) => p.id !== me.person_id && p.id !== c?.closed_by && (!p.end_date || p.end_date >= day)).map((p) => `<option value="${p.id}" ${p.id === c?.witness_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>
       </div>
@@ -2309,7 +2323,13 @@ async function showEnd(params) {
     const upd = () => {
       const d = (val('#c-cnt') - flt()) - expected();
       const show = has('#c-cnt') && has('#c-exp') && Math.abs(d) > cashTol;
-      $('#diffbox').hidden = !show;
+      const gtot = val('#c-exp') + val('#c-card') + val('#c-oth');
+      const gapv = val('#c-sales') - gtot;
+      const gshow = has('#c-sales') && (has('#c-exp') || has('#c-card')) && Number.isFinite(gapv) && Math.abs(gapv) > cashTol;
+      $('#gapbox').hidden = !gshow;
+      $('#gaptxt').textContent = gshow ? (gapv > 0 ? trText('Payments are {n} RSD below the Z sales. Give a reason and a witness.') : trText('Payments are {n} RSD above the Z sales. Give a reason and a witness.')).replace('{n}', rsd(Math.abs(gapv))) : '';
+      $('#diffbox').hidden = !(show || gshow);
+      $('#c-why-wrap').hidden = !show;
       const bad = ['#c-cnt', '#c-exp', '#c-float', '#c-paid', '#c-tpaid', '#c-card', '#c-oth', '#c-sales'].some((id) => $(id) && has(id) && !Number.isFinite(val(id)));
       $('#difftxt').textContent = show && !bad ? (d > 0 ? `Cash is over by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.` : `Cash is short by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.`) : '';
       $('#exptxt').innerHTML = has('#c-exp') && !bad ? `<span>Expected in the till: ${rsd(expected() + flt())} RSD</span> (<span>POS cash</span>${val('#c-paid') ? ' − <span>paid-outs</span>' : ''}${val('#c-tpaid') ? ' − <span>tips paid</span>' : ''}${flt() ? ' + <span>float</span>' : ''})` : bad ? '<span>Check the amounts: one of them is not a number.</span>' : '';
@@ -2365,10 +2385,14 @@ async function showEnd(params) {
         if (!$('#floatbox').hidden && !$('#c-fwhy').value.trim()) flag('#c-fwhy', 'Say why the float is different from usual.');
         if (!$('#pobox').hidden && !$('#c-pap').value) flag('#c-pap', `Paid-outs over ${rsd(paidLimit)} RSD need the name of a second person who approved them.`);
         if (val('#c-tpaid') > val('#c-ktip')) flag('#c-tpaid', 'Card tips paid from the till can\'t be more than the card tips.');
-        const diff = !$('#diffbox').hidden, cdiff = !$('#cardbox').hidden, vbox = !$('#voidbox').hidden;
+        const gap = !$('#gapbox').hidden;
+        const diff = !$('#diffbox').hidden && !$('#c-why-wrap').hidden, cdiff = !$('#cardbox').hidden, vbox = !$('#voidbox').hidden;
         if (vbox && (!$('#c-vap').value || !$('#c-vwhy').value.trim())) flag(!$('#c-vap').value ? '#c-vap' : '#c-vwhy', `Voids and comps over ${rsd(voidLimit)} RSD need who approved them and why.`);
         if (diff && (!$('#c-why').value.trim() || !$('#c-wit').value)) flag(!$('#c-why').value.trim() ? '#c-why' : '#c-wit', 'A cash difference needs a reason and a witness.');
         if (cdiff && !$('#c-cwhy').value.trim()) flag('#c-cwhy', 'A card difference needs a reason.');
+        if (gap && !$('#c-gwhy').value.trim()) flag('#c-gwhy', 'Payments that do not match the Z sales need a reason.');
+        if (gap && !diff && !$('#c-wit').value) flag('#c-wit', 'Payments that do not match the Z sales need a witness.');
+        if (val('#c-card') > 0 && !termHas()) flag(terms.length ? termIds[0] : '#c-term', 'Enter the card terminal total: card payments are checked against it.');
         if (probs.length) {
           $(probs[0].id)?.focus();
           const err = new Error(probs.length === 1 ? trText(probs[0].msg) : `${trText('{n} things to fix:').replace('{n}', probs.length)} ` + probs.map((x, i) => `${i + 1}. ${trText(x.msg)}`).join(' '));
@@ -2388,7 +2412,8 @@ async function showEnd(params) {
           card_terminal: termHas() ? termTotal() : null, card_diff_reason: cdiff ? $('#c-cwhy').value.trim() : null,
           void_approver_id: vbox ? $('#c-vap').value : null, void_reason: vbox ? $('#c-vwhy').value.trim() : null,
           cash_tips: val('#c-ctip'), card_tips: val('#c-ktip'),
-          diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff ? $('#c-wit').value : null };
+          diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff || gap ? $('#c-wit').value : null,
+          pay_gap_reason: gap ? $('#c-gwhy').value.trim() : null };
         // One note box (decision 6): an incident goes where reporting reads incidents, anything else to the GM's notes.
         NOTES.forEach(([k]) => { row[k] = null; });
         { const txt = $('#n-one').value.trim() || null; if ($('#n-inc').checked) row.note_incidents = txt; else row.notes = txt; }
@@ -2396,7 +2421,8 @@ async function showEnd(params) {
           // a reason or witness once saved stays (the database refuses to clear them)
           if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
           if (!row.witness_id && c.witness_id) row.witness_id = c.witness_id;
-          const free = new Set(['report_file', 'diff_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
+          if (!row.pay_gap_reason && c.pay_gap_reason) row.pay_gap_reason = c.pay_gap_reason;
+          const free = new Set(['report_file', 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
           const same = (a, b) => (a == null || a === '') && (b == null || b === '') ? true
             : typeof a === 'object' || typeof b === 'object' ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
             : Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' ? Math.abs(Number(a) - Number(b)) < 0.005 : String(a) === String(b);
@@ -3965,6 +3991,30 @@ async function myPayslipConsentInto(slot) {
   });
 }
 // The GM's "valid until" list for printing: names, kind and dates, never the files.
+// A witness or approver named in a close confirms it was them, or says it was not (panel round 1).
+const SIGN_ROLE = { witness: 'Witness to the cash count', void: 'Approved voids and comps', paid_out: 'Approved paid-outs', edit: 'Approved a change to the figures' };
+async function showSignoff(params) {
+  view.className = 'narrowpage';
+  const x = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, detail, answer, answered_at, note, person_id').eq('id', params.get('id') || '00000000-0000-0000-0000-000000000000')).then((r) => r?.[0]).catch(() => null);
+  if (!x || x.person_id !== me.person_id) { view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Confirm the close')}</h1><div class="card"><p style="margin:0">${trText('This confirmation is not for you, or it no longer exists.')}</p></div>`; return; }
+  const place = (me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '';
+  view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Confirm the close')}</h1>
+    <div class="card"><p style="margin:0 0 6px" data-raw><b>${esc(place)}</b> · ${fullDate(x.business_date)}</p>
+      <p style="margin:0 0 6px">${trText('You were named as')}: <b>${trText(SIGN_ROLE[x.role] || x.role)}</b></p>
+      ${x.detail ? `<p class="muted" style="margin:0" data-raw>${esc(x.detail)}</p>` : ''}</div>
+    ${x.answer ? `<div class="${x.answer === 'yes' ? 'ok' : 'notice'}">${x.answer === 'yes' ? trText('You confirmed it was you.') : `${trText('You said it was not you.')}${x.note ? ` <span data-raw>${esc(x.note)}</span>` : ''}`}</div>`
+      : `<div class="row" style="gap:8px;margin-top:12px"><button class="primary" id="sg-yes">${trText('Yes, it was me')}</button><button id="sg-no2">${trText('No, it was not me')}</button></div>
+         <div id="sg-nobox" hidden><label for="sg-note">${trText('What is wrong')}</label><textarea id="sg-note" rows="3" maxlength="300"></textarea>
+         <div class="row end" style="margin-top:8px"><button class="primary" id="sg-send">${trText('Send to the owners')}</button></div></div>`}`;
+  if (x.answer) return;
+  const answer = (yes, note) => askPinSign(trText('Confirm the close'), yes ? trText('Enter your PIN to confirm it was you.') : trText('Enter your PIN. The owners and the person who closed will see your answer.'), async (pin) => {
+    if (!(await q(sb.rpc('answer_close_signoff', { sid: x.id, yes, pin, note_text: note || null })))) throw new Error(trText('Wrong PIN.'));
+    sessionStorage.setItem('flash', yes ? trText('Thank you. Confirmed.') : trText('Sent. The owners will look into it.')); render();
+  });
+  $('#sg-yes').onclick = () => answer(true);
+  $('#sg-no2').onclick = () => { $('#sg-nobox').hidden = false; $('#sg-note').focus(); };
+  $('#sg-send').onclick = () => { const n = $('#sg-note').value.trim(); if (!n) { $('#sg-note').setAttribute('aria-invalid', 'true'); $('#sg-note').focus(); return; } answer(false, n); };
+}
 async function showDocDates(params) {
   view.className = 'narrowpage';
   const mine = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && isHrOf(r.id));
@@ -5070,9 +5120,9 @@ async function showExports(params) {
     async takings() {
       const rows = await allRows(() => sb.from('daily_closes').select('*').in('restaurant_id', repIds).gte('business_date', per.from).lte('business_date', per.to).order('business_date').order('id'));
       downloadCsv(`takings-${tag}.csv`, ['Restaurant', 'Date', 'Z report', 'Sales incl. VAT', 'VAT 20%', 'VAT 10%', 'Sales without VAT', 'Covers', 'Cash (POS)', 'Cards (POS)', 'Other payments',
-        'Card terminals', 'Float', 'Paid-outs', 'Paid-out reason', 'Card tips paid in cash', 'Cash counted', 'Cash difference', 'Card difference', 'Cash tips', 'Card tips', 'Voids', 'Comps', 'Discounts', 'Refunds'],
+        'Card terminals', 'Float', 'Paid-outs', 'Paid-out reason', 'Card tips paid in cash', 'Cash counted', 'Cash difference', 'Card difference', 'Sales minus payments', 'Why payments differ', 'Cash tips', 'Card tips', 'Voids', 'Comps', 'Discounts', 'Refunds'],
         rows.map((c) => [rn(c.restaurant_id), c.business_date, c.z_number, c.net_sales, c.vat_20, c.vat_10, c.sales_ex_vat, c.covers, c.cash_expected, c.card_payments, c.other_payments, c.card_terminal,
-          c.float_amount, c.paid_outs, c.paid_out_reason, c.tips_paid_cash, c.cash_counted, c.cash_diff, c.card_diff, c.cash_tips, c.card_tips, c.voids, c.comps, c.discounts, c.refunds]));
+          c.float_amount, c.paid_outs, c.paid_out_reason, c.tips_paid_cash, c.cash_counted, c.cash_diff, c.card_diff, c.pay_gap, c.pay_gap_reason, c.cash_tips, c.card_tips, c.voids, c.comps, c.discounts, c.refunds]));
     },
     async dept() {
       const dTo = per.to > addDays(per.from, 183) ? addDays(per.from, 183) : per.to;   // at most 6 months: the file name says the real period
@@ -5389,14 +5439,18 @@ async function showCCForecast(params) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('restaurant_id, business_date, cash_diff, card_diff, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, edit_reason, edit_approver_id').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
-    q(sb.from('group_settings').select('paid_out_limit')).catch(() => []),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, edit_reason, edit_approver_id').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')).catch(() => []),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
-  const who = await inChunks([...new Set(closes.flatMap((c) => [c.closed_by, c.paid_out_approver_id, c.edit_approver_id]).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []);
+  const gapTol = Number(gs[0]?.cash_tolerance ?? 300);
+  const isGap = (c) => Math.abs(Number(c.pay_gap) || 0) > gapTol;
+  // Witnesses and approvers who have not confirmed, or said it was not them (panel round 1).
+  const signs = await inChunks(closes.map((c) => c.id), (ch) => sb.from('close_signoffs').select('close_id, role, person_id, answer, note').in('close_id', ch).or('answer.is.null,answer.eq.no')).catch(() => []);
+  const who = await inChunks([...new Set(closes.flatMap((c) => [c.closed_by, c.paid_out_approver_id, c.edit_approver_id]).concat(signs.map((x) => x.person_id)).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []);
   const nm = (id) => who.find((p) => p.id === id)?.full_name || '–';
   const LIMIT = 100;
-  const isDiff = (c) => Math.abs(Number(c.cash_diff) || 0) >= LIMIT || Math.abs(Number(c.card_diff) || 0) >= LIMIT;
+  const isDiff = (c) => Math.abs(Number(c.cash_diff) || 0) >= LIMIT || Math.abs(Number(c.card_diff) || 0) >= LIMIT || isGap(c);
   const agg = (rs) => ({ n: rs.length, days: rs.filter(isDiff).length, net: sum(rs, 'cash_diff'), abs: rs.reduce((a, c) => a + Math.abs(Number(c.cash_diff) || 0), 0),
     card: rs.reduce((a, c) => a + Math.abs(Number(c.card_diff) || 0), 0) });
   const perR = st.chosen.map((r) => ({ r, ...agg(closes.filter((c) => c.restaurant_id === r.id)) })).filter((x) => x.n && (!st.only || x.days));
@@ -5411,7 +5465,7 @@ async function showCCCash(params) {
     <div class="kpis">${[['Days closed', t.n, ''], ['Days with a difference', t.days, t.n ? `${Math.round(100 * t.days / t.n)}% of closes` : ''], ['Cash over and short', sgn(t.net), `RSD net; ${rsd(t.abs)} either way`], ['Card differences', rsd(t.card), 'RSD either way'],
       ['Paid-outs', rsd(sum(closes, 'paid_outs')), `RSD; ${closes.filter((c) => Number(c.paid_outs) > poLimit).length} over ${rsd(poLimit)}`], ['Card tips paid from the till', rsd(sum(closes, 'tips_paid_cash')), 'RSD']]
       .map(([k, v, d]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('')}</div>
-    <p class="muted" style="font-size:13px">A difference is ${LIMIT} RSD or more in cash or on the card terminals against the POS. A closer is flagged with 3 or more such days, or a difference on 30% of their closes.</p>
+    <p class="muted" style="font-size:13px">A difference is ${LIMIT} RSD or more in cash or on the card terminals against the POS, or payments more than ${rsd(gapTol)} RSD away from the Z sales. A closer is flagged with 3 or more such days, or a difference on 30% of their closes.</p>
     ${perR.length > 1 ? `<h2>By restaurant</h2><div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">Closes</th><th class="n">Days with a difference</th><th class="n">Cash net, RSD</th><th class="n">Cash either way</th><th class="n">Cards either way</th></tr></thead><tbody>
       ${perR.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${x.n}</td><td class="n ${x.days ? 'bad' : ''}">${x.days}</td><td class="n">${sgn(x.net)}</td><td class="n">${rsd(x.abs)}</td><td class="n">${rsd(x.card)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <h2>By who closed</h2>
@@ -5423,9 +5477,14 @@ async function showCCCash(params) {
     ${(() => { const big = closes.filter((c) => Number(c.paid_outs) > poLimit).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return big.length ? `<h2>Paid-outs over ${rsd(poLimit)} RSD <span class="muted" style="font-weight:300">${big.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>Day</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Closed by</th><th>Approved by</th><th class="n">Paid out, RSD</th><th>What for</th></tr></thead><tbody>
       ${big.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${c.paid_out_approver_id ? esc(nm(c.paid_out_approver_id)) : '<span class="warn">Nobody</span>'}</td><td class="n">${rsd(c.paid_outs)}</td><td class="wrap" data-raw>${esc(c.paid_out_reason || '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
-    ${list.length ? `<h2>Every difference <span class="muted" style="font-weight:300">${list.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>Day</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Closed by</th><th class="n">Cash</th><th class="n">Cards</th><th>Reason</th></tr></thead><tbody>
+    ${list.length ? `<h2>Every difference <span class="muted" style="font-weight:300">${list.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>Day</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Closed by</th><th class="n">Cash</th><th class="n">Cards</th><th class="n">${trText('Payments vs sales')}</th><th>Reason</th></tr></thead><tbody>
       ${list.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td>
-        <td class="n">${Number(c.cash_diff) ? sgn(Number(c.cash_diff)) : ''}</td><td class="n">${Number(c.card_diff) ? sgn(Number(c.card_diff)) : ''}</td><td class="wrap" data-raw>${esc([c.diff_reason, c.card_diff_reason].filter(Boolean).join(' · '))}${c.changed_after_close ? ` <span class="pill pending">${trText('Changed after the close')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        <td class="n">${Number(c.cash_diff) ? sgn(Number(c.cash_diff)) : ''}</td><td class="n">${Number(c.card_diff) ? sgn(Number(c.card_diff)) : ''}</td><td class="n">${isGap(c) ? sgn(-Number(c.pay_gap)) : ''}</td><td class="wrap" data-raw>${esc([c.diff_reason, c.card_diff_reason, c.pay_gap_reason].filter(Boolean).join(' · '))}${c.changed_after_close ? ` <span class="pill pending">${trText('Changed after the close')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${signs.length ? `<h2>${trText('Not confirmed by the people named')} <span class="muted" style="font-weight:300">${signs.length}</span></h2>
+      <p class="muted" style="margin-top:-8px">${trText('Witnesses and approvers confirm a close with their own PIN. These are waiting, or the person said it was not them.')}</p>
+      <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th>${trText('Named')}</th><th>${trText('As')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
+      ${signs.map((x) => ({ x, c: closes.find((c) => c.id === x.close_id) })).filter((o) => o.c).sort((a, b) => b.c.business_date.localeCompare(a.c.business_date)).slice(0, 60).map(({ x, c }) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${esc(nm(x.person_id))}</td><td>${trText(SIGN_ROLE[x.role] || x.role)}</td>
+        <td>${x.answer === 'no' ? `<span class="pill declined">${trText('not me')}</span> <span data-raw>${esc(x.note || '')}</span>` : `<span class="pill pending">${trText('Waiting')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(() => { const ch = closes.filter((c) => c.changed_after_close).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return ch.length ? `<h2>${trText('Changed after the close')} <span class="muted" style="font-weight:300">${ch.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Figures changed after the day was saved. A second manager approved each change.')}</p>
@@ -5632,7 +5691,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/audits': showAudits, '/doc-dates': showDocDates, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/audits': showAudits, '/doc-dates': showDocDates, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
