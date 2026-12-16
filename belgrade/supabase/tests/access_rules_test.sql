@@ -1786,4 +1786,51 @@ set role authenticated; select set_config('request.jwt.claim.sub', '00000000-000
 select pg_temp.check(pg_temp.refused_with($$select public.add_hr_document('10000000-0000-0000-0000-00000000000e', 'cv', 'CV', '10000000-0000-0000-0000-00000000000e/cv-1.pdf', 'application/pdf', 1000)$$, 'Agency'), 'agency staff have no HR documents');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 update public.people set agency = false where id = '10000000-0000-0000-0000-00000000000e';
+-- ---------------------------------------------------------------- HR phase 6: payslips
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.staff_pins set set_at = now() - interval '1 hour' where person_id = '10000000-0000-0000-0000-00000000000d';
+update public.people set employer_id = coalesce(employer_id, (select id from public.companies limit 1)) where id in ('10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000e');
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.set_payroll_no('10000000-0000-0000-0000-00000000000d', '0042')$$, 'Only group HR'), 'a GM cannot set payroll numbers');
+select pg_temp.check(pg_temp.refused_with($$select public.add_payslip('10000000-0000-0000-0000-00000000000d', current_date, 'pay', '10000000-0000-0000-0000-00000000000d/payslip-1.pdf', 1000)$$, 'Only group HR'), 'a GM cannot publish payslips');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select public.set_payroll_no('10000000-0000-0000-0000-00000000000d', '0042');
+select pg_temp.check(pg_temp.refused_with($$select public.set_payroll_no('10000000-0000-0000-0000-00000000000e', '0042')$$, 'already has payroll number'), 'payroll numbers are unique per employer');
+select pg_temp.check(pg_temp.refused($$update public.people set payroll_no = '9' where id = '10000000-0000-0000-0000-00000000000d'$$), 'payroll numbers are not written directly');
+select pg_temp.check((public.add_payslip('10000000-0000-0000-0000-00000000000d', current_date, 'pay', '10000000-0000-0000-0000-00000000000d/payslip-1.pdf', 1000)) ->> 'delivery' = 'paper', 'without consent a payslip goes on paper');
+select pg_temp.check(pg_temp.refused_with($$select public.add_payslip('10000000-0000-0000-0000-00000000000d', current_date, 'pay', '10000000-0000-0000-0000-00000000000d/contract-9.pdf', 1000)$$, 'does not belong'), 'a payslip file is a payslip PDF in the person''s folder');
+select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
+select public.unlock_my_documents('482916');
+select pg_temp.check((select count(*) from public.hr_documents where kind = 'payslip') = 0, 'a paper payslip is not shown in the app');
+select pg_temp.check(pg_temp.refused_with($$select public.consent_payslips('000000')$$, 'Wrong PIN'), 'consent needs the right PIN');
+select public.consent_payslips('482916');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check((public.add_payslip('10000000-0000-0000-0000-00000000000d', current_date, 'advance', '10000000-0000-0000-0000-00000000000d/payslip-2.pdf', 1000)) ->> 'delivery' = 'app', 'with consent a payslip goes in the app');
+select public.payslip_paper_given((select id from public.hr_documents where file_path like '%payslip-1.pdf'));
+select pg_temp.check((select paper_given_at is not null from public.hr_documents where file_path like '%payslip-1.pdf'), 'HR records the paper payslip as handed over');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check((select count(*) from public.hr_documents) = 0, 'a GM sees no payslips');
+select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
+select pg_temp.check((select count(*) from public.hr_documents where kind = 'payslip') = 1, 'the person sees the payslip delivered in the app');
+select pg_temp.check(((public.my_documents_state()) ->> 'payslips')::int = 1, 'My details counts the payslips');
+select pg_temp.check(pg_temp.refused_with($$select public.open_payslip((select id from public.hr_documents where kind = 'payslip'), '000000')$$, 'Wrong PIN'), 'a payslip opens only with the PIN');
+select public.open_payslip((select id from public.hr_documents where kind = 'payslip'), '482916');
+select pg_temp.check((select received_at is not null from public.hr_documents where kind = 'payslip'), 'opening it records when it was received');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- another staff member
+select pg_temp.check(pg_temp.refused_with($$select public.open_payslip((select id from public.hr_documents where file_path like '%payslip-2.pdf'), null)$$, 'not there'), 'nobody else opens it');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+insert into public.payroll_snapshots (restaurant_id, month, rows_json)
+values ((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-01-01',
+        '[{"person_id": "10000000-0000-0000-0000-00000000000d", "full_name": "Test", "hours": 5, "cost": 100}]');
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check((select count(*) from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01') where person_id = '10000000-0000-0000-0000-00000000000d' and hours = -5) = 1, 'changes after a close show as next month''s adjustments');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01')$$, 'Only the GM or HR'), 'staff cannot see adjustments');
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+delete from public.payroll_snapshots where month = date '2020-01-01';
 \echo ALL TESTS PASSED
