@@ -4779,22 +4779,24 @@ async function showHrPayroll(params) {
     view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
   $('#pm-find').oninput = filt; if (find) filt();
   otherLabourInto($('#pm-other'), pick.chosen, m0);
-  const adj = await adjP;
+  // Corrections are per employer, like the main file: each company's file carries only its own people.
+  const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp);
   if (adjErr && $('#pm-adj')) {
     $('#pm-adj').innerHTML = `<div class="notice warn" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`;
     $('#pm-csv').disabled = true;
   }
-  if (adj.length && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Adjustments for')} ${monthName(addMonths(m0, -1))}</h2>
-    <p class="muted" style="margin-top:0">${esc(trText('Changes made after that month was closed for payroll. They are in this month\'s file, below the main rows, for the payroll provider to correct.'))}</p>
-    <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
-    ${adj.map((x) => `<tr><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>`;
-  const adjRows = () => {
-    if (!adj.length) return [];
-    const nos = Object.fromEntries(rows.map((x) => [x.person_id, x.payroll_no || x.person_code || '']));
-    return [[], [`${trText('Adjustments for')} ${addMonths(m0, -1).slice(0, 7)}`], ['For month', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours', 'Night hours', 'Holiday hours', 'Overtime hours', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid days', 'Gross cost (before contributions)'],
-      ...adj.map((x) => [x.for_month.slice(0, 7), nos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.unpaid_days, Number(x.cost)])];
-  };
-  $('#pm-csv').onclick = () => downloadCsv(`payroll-${m0.slice(0, 7)}${emp !== 'all' ? '-' + fold(employers.find(([id]) => id === emp)?.[1] || '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : pick.rsel === 'all' ? '' : '-' + fold(pick.rn(pick.rsel)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv`, PAYROLL_HEAD, [...rows.map((x) => payrollCsvRow(m0, pick.rn, x)), ...adjRows()]);
+  if (adj.length && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Corrections to closed months')}</h2>
+    <p class="muted" style="margin-top:0">${esc(trText('Changes made after a month was closed for payroll. Each one is reported once, in its own file for the payroll provider, and stays with this month once it is closed.'))}</p>
+    <div class="row" style="margin-bottom:10px"><button id="pm-adjcsv">${trText('Download corrections (CSV)')}</button></div>
+    <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
+    ${adj.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>`;
+  // Payroll numbers are read for everyone in the corrections, leavers included.
+  const adjIds = [...new Set(adj.map((x) => x.person_id))];
+  const adjNos = adjIds.length ? Object.fromEntries((await allRows(() => sb.from('people').select('id, payroll_no').in('id', adjIds).order('id')).catch(() => [])).map((n) => [n.id, n.payroll_no || ''])) : {};
+  if ($('#pm-adjcsv')) $('#pm-adjcsv').onclick = () => downloadCsv(`payroll-corrections-${m0.slice(0, 7)}.csv`,
+    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours', 'Night hours', 'Holiday hours', 'Overtime hours', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid days', 'Gross cost (before contributions)'],
+    adj.map((x) => [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([id]) => id === x.employer_id)?.[1] || '', adjNos[x.person_id] || x.person_id.slice(0, 8).toUpperCase(), pick.rn(x.restaurant_id), x.full_name, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.unpaid_days, Number(x.cost)]));
+  $('#pm-csv').onclick = () => downloadCsv(`payroll-${m0.slice(0, 7)}${emp !== 'all' ? '-' + fold(employers.find(([id]) => id === emp)?.[1] || '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : pick.rsel === 'all' ? '' : '-' + fold(pick.rn(pick.rsel)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv`, PAYROLL_HEAD, rows.map((x) => payrollCsvRow(m0, pick.rn, x)));
 }
 
 // ---- Payslips (HR phase 6): the payroll provider sends one PDF per person, named by the payroll number (šifra).

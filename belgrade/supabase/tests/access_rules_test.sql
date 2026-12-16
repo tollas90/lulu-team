@@ -1834,6 +1834,15 @@ select pg_temp.check((select count(*) from public.payroll_adjustments((select id
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
 select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01')$$, 'Only the GM or HR'), 'staff cannot see adjustments');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+-- package 2b: a correction is reported once; later months look back more than one month
+select pg_temp.check((select count(*) from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-04-01') where for_month = date '2020-01-01') = 1,
+                     'corrections reach back more than one month');
+insert into public.payroll_adjustments_sent (restaurant_id, for_month, reported_in, person_id, full_name, hours, cost)
+select (select id from public.restaurants where code = 'BOTTEGA-GAL'), a.for_month, date '2020-02-01', a.person_id, a.full_name, a.hours, a.cost
+from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01') a;
+select pg_temp.check((select count(*) from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-03-01') where for_month = date '2020-01-01') = 0,
+                     'a correction already reported is not reported again');
+delete from public.payroll_adjustments_sent where reported_in = date '2020-02-01';
 delete from public.payroll_snapshots where month = date '2020-01-01';
 -- ---------------------------------------------------------------- hardest review, package 1
 set role authenticated; select set_config('request.jwt.claims', '{}', false);
@@ -1905,4 +1914,20 @@ select pg_temp.check((select cost from app.labour(array[(select id from public.r
                      'other labour costs are spread over the month in labour');
 delete from public.other_labour_costs where month = date '2030-01-01';
 select pg_temp.check((select count(*) from app.absence_cost(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2020-01-01', date '2020-12-31')) >= 0, 'leave pay with the 12-month average runs');
+-- package 2b: a move is dated; days before stay with the old restaurant
+select set_config('t.old_home', (select restaurant_id::text from public.people where id = '10000000-0000-0000-0000-00000000000e'), false);
+select set_config('app.move_date', '2030-01-15', false);
+update public.people set restaurant_id = (select id from public.restaurants where code = 'MIYA-GAL') where id = '10000000-0000-0000-0000-00000000000e';
+select set_config('app.move_date', '', false);
+select pg_temp.check(app.home_on('10000000-0000-0000-0000-00000000000e', date '2030-01-10') = current_setting('t.old_home')::uuid
+                 and app.home_on('10000000-0000-0000-0000-00000000000e', date '2030-01-20') = (select id from public.restaurants where code = 'MIYA-GAL'),
+                     'a move counts from its date: before it the old restaurant, after it the new one');
+select set_config('app.move_date', '2030-01-15', false);
+update public.people set restaurant_id = current_setting('t.old_home')::uuid where id = '10000000-0000-0000-0000-00000000000e';
+select set_config('app.move_date', '', false);
+-- package 2b: rules have dates
+update public.rule_packs set rules = rules || '{"night_premium_pct": 30}' where code = (select rule_pack from public.group_settings limit 1);
+select pg_temp.check((app.rules_at(date '2001-01-01') ->> 'night_premium_pct')::numeric is distinct from 30
+                 and (app.rules_at((now() at time zone 'Europe/Belgrade')::date) ->> 'night_premium_pct')::numeric = 30,
+                     'a rule change applies from this month; earlier months keep the old rule');
 \echo ALL TESTS PASSED

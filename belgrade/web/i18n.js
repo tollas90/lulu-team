@@ -2131,6 +2131,10 @@ const SR = {
   "Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.": "Ispravke nakon zatvaranja prošlog meseca nisu učitane, pa bi fajl bio bez njih. Osvežite stranicu pre preuzimanja.",
   "Other labour costs": "Ostali troškovi rada",
   "Meal and transport allowances, regres, agency invoices and other staff costs that are not hours. The amount is spread over the days of the month in labour %.": "Topli obrok, prevoz, regres, fakture agencija i ostali troškovi zaposlenih koji nisu sati. Iznos se raspoređuje na dane u mesecu u procentu troška rada.",
+  "Corrections to closed months": "Ispravke zatvorenih meseci",
+  "Changes made after a month was closed for payroll. Each one is reported once, in its own file for the payroll provider, and stays with this month once it is closed.": "Promene nastale posle zatvaranja meseca za obračun. Svaka se prijavljuje jednom, u posebnom fajlu za obračunsku službu, i ostaje uz ovaj mesec kada se zatvori.",
+  "Download corrections (CSV)": "Preuzmi ispravke (CSV)",
+  "For month": "Za mesec",
   // HR phase 4: audits
   'Fix 1 thing from audits': 'Popravi 1 stavku iz kontrola',
   'N/A': 'N/P',
