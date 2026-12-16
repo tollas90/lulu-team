@@ -10,9 +10,8 @@ Blueprint: https://claude.ai/artifact/NXBsT3NARzYzeZQ9ArSW1h
 
 | Path | What it is |
 |---|---|
-| `supabase/migrations/…_core.sql` | Tables: restaurants, departments, people, roles, rota weeks, shifts, hours, requests, pay rates, pay changes, daily closes, mother board summary, audit log |
-| `supabase/migrations/…_access_rules.sql` | Who may see and change what, enforced by the database (row level security) |
-| `supabase/migrations/…_labour_rules.sql` | Night, holiday and overtime hours, rota warnings, leave left, staff actions, the nightly mother board build |
+| `supabase/migrations/…_baseline.sql` | The whole database in one starting file: tables, access rules (row level security), labour and pay rules, scheduled jobs. New changes go in new files after it |
+| `supabase/migrations_archive/` | The 41 step-by-step files the baseline was made from (history only, nothing runs them) |
 | `supabase/seed.sql` | Serbian rule pack, 2027 public holidays, the Bottega restaurant and starting departments |
 | `supabase/tests/` | Local tests for the access and labour rules (`./tests/run_local.sh`) |
 | `supabase/local/` | A stand-in for Supabase's sign-in, for local tests only |

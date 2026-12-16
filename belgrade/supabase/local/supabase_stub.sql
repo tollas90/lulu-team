@@ -36,3 +36,10 @@ language sql stable as $$
   select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{"aal": "aal2"}')::jsonb
 $$;
 grant execute on function auth.jwt() to anon, authenticated, service_role;
+
+-- Supabase gives the API roles default rights on everything created in the public schema; the migrations
+-- then take rights away where needed. Do the same here, so a local build has the same rights as the live one.
+grant usage on schema public to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
