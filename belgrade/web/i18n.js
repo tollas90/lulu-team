@@ -2129,6 +2129,8 @@ const SR = {
   "Your PIN was set by someone else, so your documents are locked. Ask HR to unlock them.": "Vaš PIN je postavio neko drugi, pa su vaša dokumenta zaključana. Zamolite HR da ih otključa.",
   "Wrong PIN.": "Pogrešan PIN.",
   "Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.": "Ispravke nakon zatvaranja prošlog meseca nisu učitane, pa bi fajl bio bez njih. Osvežite stranicu pre preuzimanja.",
+  "Other labour costs": "Ostali troškovi rada",
+  "Meal and transport allowances, regres, agency invoices and other staff costs that are not hours. The amount is spread over the days of the month in labour %.": "Topli obrok, prevoz, regres, fakture agencija i ostali troškovi zaposlenih koji nisu sati. Iznos se raspoređuje na dane u mesecu u procentu troška rada.",
   // HR phase 4: audits
   'Fix 1 thing from audits': 'Popravi 1 stavku iz kontrola',
   'N/A': 'N/P',

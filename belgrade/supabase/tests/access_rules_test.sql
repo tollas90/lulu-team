@@ -807,7 +807,7 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (rest
 insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
   select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true from public.people where id = '10000000-0000-0000-0000-00000000000d';
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR approves
-select pg_temp.check(pg_temp.refused_with($$update public.pay_changes set status = 'approved', decided_by = app.me() where kind = 'loan'$$, 'a third of pay'),
+select pg_temp.check(pg_temp.refused_with($$update public.pay_changes set status = 'approved', decided_by = app.me() where kind = 'loan'$$, 'a third of net pay'),
                      'approving a loan paid back over a third of pay a month is refused');
 select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, decision_ref, monthly_installment)
   select restaurant_id, id, 'deduction', 90000, '2027-06-01', app.me(), 'R-1/2027', 10000 from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, '20%'),
@@ -1867,4 +1867,42 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(public.unlock_my_documents('593017'), 'after HR unlocks, the person opens them with their own PIN');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+-- ---------------------------------------------------------------- hardest review, package 2a (money)
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+insert into public.payroll_closes (restaurant_id, month, closed_by)
+  select restaurant_id, date '2020-03-01', '10000000-0000-0000-0000-00000000000b' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, note)
+  select restaurant_id, id, 'bonus', 50000, date '2020-03-20', '10000000-0000-0000-0000-00000000000b', 'late bonus' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR approves after the close
+update public.pay_changes set status = 'approved', decided_by = app.me() where note = 'late bonus';
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+select pg_temp.check((select effective_date = date '2020-04-01' and note like '%moved from 03.2020%' from public.pay_changes where note like 'late bonus%'),
+                     'a pay item approved after its month closed moves to the first open month');
+delete from public.pay_changes where note like 'late bonus%';
+delete from public.payroll_closes where month = date '2020-03-01';
+-- agency staff are not in our payroll
+update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(not exists (select 1 from app.payroll_month_live((select restaurant_id from public.people where id = '10000000-0000-0000-0000-00000000000d'), date_trunc('month', current_date)::date)
+                                 where person_id = '10000000-0000-0000-0000-00000000000d'), 'agency staff are left out of the payroll file');
+update public.people set agency = false where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(exists (select 1 from app.payroll_month_live((select restaurant_id from public.people where id = '10000000-0000-0000-0000-00000000000d'), date_trunc('month', current_date)::date)
+                                 where person_id = '10000000-0000-0000-0000-00000000000d'), 'and come back when unmarked');
+-- the rota stops a part-timer going above the contract
+update public.people set week_hours = 4 where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.shift_legal_block('10000000-0000-0000-0000-00000000000d', (select restaurant_id from public.people where id = '10000000-0000-0000-0000-00000000000d'),
+                     date '2030-01-07', timestamp '2030-01-07 09:00', timestamp '2030-01-07 15:00', 0, null) like 'Above the part-time contract%',
+                     'a shift above a part-time contract is blocked');
+update public.people set week_hours = null where id = '10000000-0000-0000-0000-00000000000d';
+-- other labour costs: HR sets them, they spread over the days of the month
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($$select public.set_other_labour_cost((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2030-01-01', 31000, 'meal')$$, 'Only HR'), 'staff cannot set other labour costs');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select public.set_other_labour_cost((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2030-01-15', 31000, 'meal and transport');
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+select pg_temp.check((select cost from app.labour(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2030-01-10', date '2030-01-10')) >= 1000,
+                     'other labour costs are spread over the month in labour');
+delete from public.other_labour_costs where month = date '2030-01-01';
+select pg_temp.check((select count(*) from app.absence_cost(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2020-01-01', date '2020-12-31')) >= 0, 'leave pay with the 12-month average runs');
 \echo ALL TESTS PASSED
