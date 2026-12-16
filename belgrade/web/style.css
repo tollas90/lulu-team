@@ -479,9 +479,6 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .lang button.on { background: var(--hd-fg); color: var(--hd); opacity: 1; }
 @media print { .lang { display: none; } }
 /* language switch inside the side menu too */
-.dlang { display: flex; gap: 8px; margin: 8px 0 4px; }
-.dlang button { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.5); padding: 10px 14px; font: inherit; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; cursor: pointer; }
-.dlang button.on { background: #fff; color: #0b0b0b; }
 .dates2 { display: flex; gap: 10px; flex-wrap: wrap; }
 .dates2 label { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 12px; }
 .pos { display: block; font-size: 11px; color: var(--muted, #6b6b6b); letter-spacing: .02em; font-weight: 400; }
@@ -513,15 +510,18 @@ a.btn { display: inline-flex; align-items: center; min-height: 44px; padding: 10
 .board td.wrap { white-space: normal; min-width: 180px; }
 .board tfoot td { border-top: 2px solid var(--black); background: var(--paper, #fafafa); }
 @media (max-width: 700px) { .hrfilters > div { min-width: 0; width: 100%; } .hrtabs a { padding: 12px 12px; } }
-details.todofold { margin-top: 24px; }
-details.todofold > summary { padding: 4px 0; }
-details.todofold[open] > summary { margin-bottom: 12px; }
 
 /* Control centre: smart filters and reports */
 .ccbar .seg { margin-top: 0; }
 .ccbar .hf-dates { margin-top: 12px; }
 .ccsel { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin-top: 14px; }
 .ccsel > div { min-width: 200px; }
+.ccline { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
+.ccline > div { min-width: 180px; }
+.ccline label { margin-top: 0; }
+details.morefilters { margin-top: 10px; }
+details.morefilters > summary { cursor: pointer; font-size: 14px; color: var(--muted, #666); min-height: 32px; display: inline-flex; align-items: center; }
+details.morefilters .views { margin-top: 12px; }
 .ccsel label.check { margin: 0 0 12px; }
 .views { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
 .views .chip { display: inline-flex; align-items: center; border: 1px solid var(--black); font-size: 12px; letter-spacing: .08em; }
@@ -542,7 +542,7 @@ details.todofold[open] > summary { margin-bottom: 12px; }
 .chart .ln.fc { stroke: #8a8a8a; stroke-dasharray: 5 4; }
 .chart .pt { fill: var(--black); stroke: #fff; stroke-width: 2; }
 .board.heat td, .board.heat th { padding: 8px 6px; min-width: 34px; font-size: 12.5px; }
-@media (max-width: 700px) { .ccsel > div { min-width: 0; width: 100%; } }
+@media (max-width: 700px) { .ccsel > div, .ccline > div { min-width: 0; width: 100%; } }
 
 /* my details: profile photo */
 .avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; background: #eee; }
@@ -705,7 +705,6 @@ body.loading::before { content: ""; position: fixed; top: 0; left: 0; height: 3p
 .chipmore.warn > summary { border-color: #a45a00; color: #a45a00; }
 .chipmore > summary::-webkit-details-marker { display: none; }
 .chipmore .chipbox { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-.closefirst { margin-top: 0; border-left: 3px solid var(--accent); }
 #c-msg ol { margin: 6px 0 0; padding-left: 20px; }
 #c-msg ol a { color: var(--bad); }
 
