@@ -14,7 +14,7 @@
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.55;
-       font-weight: 300; letter-spacing: .04em; }
+       font-weight: 400; letter-spacing: .04em; }   /* 400 at every width: thin strokes read badly at night (board 3) */
 b, strong { font-weight: 500; color: var(--ink); }
 a { color: var(--ink); }
 
@@ -476,7 +476,7 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 @media print { .slips { grid-template-columns: 1fr 1fr; } }
 /* EN / SR switch in the header */
 .lang { display: flex; border: 1px solid var(--hd-fg); }
-.lang button { background: transparent; color: var(--hd-fg); border: 0; padding: 6px 9px; font-size: 11px; letter-spacing: .12em; min-height: 0; cursor: pointer; opacity: .65; }
+.lang button { background: transparent; color: var(--hd-fg); border: 0; padding: 6px 9px; font-size: 11px; letter-spacing: .12em; min-height: 0; cursor: pointer; opacity: .85; }
 .lang button.on { background: var(--hd-fg); color: var(--hd); opacity: 1; }
 @media print { .lang { display: none; } }
 /* language switch inside the side menu too */
@@ -604,11 +604,11 @@ a.bar:hover { filter: brightness(.98); }
 .si { align-items: stretch; text-align: left; }
 .si .in { width: 100%; max-width: 360px; margin: 0 auto; }
 .si .ey { font-size: 12px; letter-spacing: .24em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; font-weight: 400; }
-.si label:not(.check) { font-size: 12px; letter-spacing: .16em; color: #8a8b86; }
+.si label:not(.check) { font-size: 12px; letter-spacing: .16em; color: #5f605b; }
 .si input:not([type=checkbox]) { border: 0; border-bottom: 1px solid #cfc9be; background: transparent; padding-left: 2px; }
 .si .go { width: 100%; margin-top: 18px; min-height: 50px; border-radius: 3px; letter-spacing: .24em; text-transform: uppercase; font-size: 12px; }
 .si .go2 { width: 100%; margin-top: 10px; background: none; border: 1px solid #cfc9be; border-radius: 3px; min-height: 46px; }
-.si .hint { font-size: 12px; color: #8a8b86; margin: 14px 0 0; }
+.si .hint { font-size: 12px; color: #5f605b; margin: 14px 0 0; }
 @media (max-width: 720px) {
   .ndh { padding-top: calc(32px + env(safe-area-inset-top)); } .ndh img { height: 30px; }
   .ndm { padding: 24px 14px 8px; gap: 10px; } .ndf { padding: 10px 14px calc(14px + env(safe-area-inset-bottom)); }
@@ -730,12 +730,12 @@ button .pill, a .pill { pointer-events: none; }
 #view { overflow-x: clip; }
 
 /* desktop: the same tabs as on phones, as a bar under the header (decision 6) */
-@media (min-width: 900px) {
+@media (min-width: 641px) {   /* tablets get the bar too (board 3) */
   .tabs:not([hidden]) { display: flex; justify-content: center; gap: 4px; position: sticky; top: 84px; z-index: 9;
     background: var(--hd); border-bottom: 1px solid var(--line); padding: 0 20px; }
   .tabs a { display: flex; align-items: center; gap: 8px; padding: 12px 18px; color: var(--hd-fg); text-decoration: none;
-    font-size: 12px; letter-spacing: .12em; text-transform: uppercase; border-bottom: 2px solid transparent; opacity: .75; }
-  .tabs a.on { opacity: 1; border-bottom-color: var(--accent); }
+    font-size: 12px; letter-spacing: .12em; text-transform: uppercase; border-bottom: 2px solid transparent; opacity: .85; }
+  .tabs a.on { opacity: 1; border-bottom-color: var(--hd-fg); font-weight: 500; }   /* the header text colour: visible on every brand */
   .tabs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; }
   body.doors .tabs { display: none; }
 }
