@@ -603,7 +603,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 // All HR data lives at group level now; restaurants keep only the Team page (PINs and clock times).
 const peopleRestaurants = () => groupHrRestaurants();
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -2838,7 +2838,7 @@ async function showPerson(params) {
   // Someone who already signs in gets a new PIN from HR only (a manager-set PIN would let them see that person's data).
   const canPin = hr || !p.user_id;
   // Fixed-term work is limited to 24 months in total (Art. 37).
-  const over24 = p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
+  const over24 = lawOn('fixed') && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
   const leaving = !!p.end_date;
   const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])];
   const hrOnly = !hr && !isNew ? 'disabled' : '';
@@ -3338,7 +3338,7 @@ async function showLeave() {
       : '<p class="muted">No requests yet.</p>'}</div>`;
 
   let kind = 'day_off';
-  const HELP = { day_off: '', annual_leave: `Ask at least 15 days ahead. You have ${left ?? '–'} days left this year.`,
+  const HELP = { day_off: '', annual_leave: `${lawOn('al15') ? 'Ask at least 15 days ahead. ' : ''}You have ${left ?? '–'} days left this year.`,
     sick: 'Call your manager as well. Bring the doctor\'s note (doznaka) within 3 days.', paid_leave: 'Up to 5 working days, for example for your wedding, the birth of your child or a death in the family.',
     unpaid_leave: 'Unpaid leave needs your manager\'s agreement.',
     swap: 'Your colleague agrees first, then your manager approves and the rota changes by itself.' };
@@ -3435,7 +3435,7 @@ async function showRequests(params) {
         <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
-        : `${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">Leave decision</a>` : ''}${r.kind === 'sick' && r.status === 'approved' ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
+        : `${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">Leave decision</a>` : ''}${r.kind === 'sick' && r.status === 'approved' && lawOn('sicknote') ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
 
   $('#toggle').onclick = () => go(showAll ? '#/requests' : '#/requests?all=1');
@@ -3693,7 +3693,7 @@ function render() {
 // ------------------------------------------------------------------ HR hub: one place for people, contracts, leave, pay items, payroll and exports
 // GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
 // Five tabs (decision 3). Contracts and checks open from People; Pay items from Pay; Companies from Group set-up.
-const HR_TABS = [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/payroll', 'Pay'], ['/exports', 'Exports'], ['/hr/access', 'Group set-up']];
+const HR_TABS = [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/payroll', 'Pay'], ['/exports', 'Exports'], ['/hr/access', 'Group set-up'], ['/hr/settings', 'Settings']];
 const HR_TAB_OF = { '/hr/checks': '/people', '/hr/pay': '/hr/payroll', '/hr/companies': '/hr/access' };
 // Group HR is not a manager role but still gets the HR hub, for every restaurant.
 const hrRestaurants = () => groupHrRestaurants();
@@ -3848,6 +3848,75 @@ async function showHrAccess(params) {
     <p style="margin-top:8px"><a href="#/hr/companies">${trText('Change companies and which restaurant belongs to which')}</a></p>`;
 }
 
+// ---- Settings: each Serbian labour-law rule the app checks, switched on or off by group HR (16 Dec 2026)
+// Off means the app stops blocking or warning on that rule; the records are still kept. Every change is logged.
+const lawOn = (k) => me?.law?.[k] !== false;
+const LAW_GROUPS = [
+  ['Working time', 'How long people can work.', [
+    ['day', 'At most 12 hours on one day', 'The rota warns above 12 hours on one day.', 'Law'],
+    ['week', '40-hour week and at most 8 hours overtime a week', 'The rota warns above 48 hours a week.', 'Law'],
+    ['contract', 'Warn above the contracted hours (part-time)', 'The rota warns when a part-timer is planned above their contract.', 'Policy'],
+    ['rest12', '12 hours rest between two working days', 'The rota warns when a shift starts less than 12 hours after the last.', 'Law'],
+    ['rest36', 'Weekly rest of 24 + 12 hours in a row', 'The rota warns when someone has no 36 hours off in a row in the week.', 'Law'],
+    ['notice', 'Publish the rota 5 days ahead', 'Warns on a week that starts in under 5 days and is not published.', 'Law'],
+    ['max16', 'A shift can be at most 16 hours', 'Stops typing mistakes such as 08:00 to 08:00 the next day.', 'Policy']]],
+  ['Young and protected workers', 'Under-18s and protected periods (pregnancy, new parents).', [
+    ['u18night', 'Under 18: no work between 22:00 and 06:00', 'Hard stop on the rota, publishing and clock-in.', 'Law'],
+    ['u18day', 'Under 18: at most 8 hours a day and 35 a week', 'Hard stop above 8 hours a day, warning above 35 a week.', 'Law'],
+    ['protnight', 'Protected period: no night work, no overtime', 'Hard stop on night shifts, warning above 40 hours a week.', 'Law']]],
+  ['Starting work', 'What must be in place before someone can be on the rota.', [
+    ['croso', 'Contract signed and CROSO registration done', 'New starters cannot go on the rota until both are ticked. HR can allow it with a reason.', 'Law'],
+    ['health', 'Health certificate for food handlers', 'Warns when the certificate is missing or expires.', 'Law'],
+    ['safety', 'Safety at work training', 'Warns when the training is not recorded.', 'Law'],
+    ['fixed', 'Fixed-term contract at most 24 months', 'Warns when a fixed-term contract runs past 24 months.', 'Law']]],
+  ['Leave and absence', 'Annual leave, paid leave, sickness.', [
+    ['al20', 'At least 20 days annual leave a year', 'A person\'s yearly leave cannot be set below 20 days.', 'Law'],
+    ['al15', 'Ask for annual leave 15 days ahead', 'Staff cannot ask for leave that starts sooner; a manager can still record it.', 'Law'],
+    ['alcap', 'Cannot take more leave than is left', 'A request over the balance is refused.', 'Policy'],
+    ['paid5', 'Paid leave up to 5 working days a year, with a reason', 'Wedding, birth, death in the family (5), blood donation (2 each time).', 'Law'],
+    ['sicknote', 'Doctor\'s note (doznaka) within 3 days', 'A sickness shows "no doctor\'s note" until it is ticked.', 'Law'],
+    ['sick31', 'From day 31 of sickness the fund pays (RFZO)', 'Payroll splits company-paid and fund-paid days.', 'Law']]],
+  ['Pay and deductions', 'What can be taken from pay.', [
+    ['third', 'Deductions at most a third of monthly pay', 'Loans and deductions above a third of pay are refused.', 'Law'],
+    ['disc20', 'Disciplinary deduction at most 20% for up to 3 months, with a written decision', 'Refused without the decision number and date.', 'Law'],
+    ['nofines', 'No fines, only disciplinary deductions', 'A fine cannot be entered.', 'Law'],
+    ['loanok', 'Loans paid back from pay only with the person\'s agreement', 'Needs the agreement ticked.', 'Law']]],
+  ['Records and sign-off', 'Who confirms what, and when it is frozen.', [
+    ['lock', 'Weeks lock themselves on payroll cut-off', 'Locked weeks change only after HR reopens them with a reason.', 'Policy'],
+    ['above', 'Only someone ranked above confirms hours, pay and requests', 'Off: a colleague at the same level may decide too, never their own.', 'Policy'],
+    ['keep', 'Keep leavers\' records, anonymise only after the legal period', 'Off: the owner can anonymise leavers sooner.', 'Law']]],
+];
+async function showHrSettings(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params);
+  const rows = await q(sb.from('law_switches').select('key, is_on, changed_by, changed_at, why'));
+  const by = Object.fromEntries(rows.map((r) => [r.key, r]));
+  const who = [...new Set(rows.map((r) => r.changed_by).filter(Boolean))];
+  const names = who.length ? await q(sb.from('people').select('id, full_name').in('id', who)).catch(() => []) : [];
+  const nm = (id) => names.find((x) => x.id === id)?.full_name || '';
+  const canSwitch = !!me?.strong && (me.is_group_hr || me.is_owner);
+  const offN = rows.filter((r) => !r.is_on).length;
+  view.innerHTML = `${hrHead(trText('Settings'), '/hr/settings', pick)}
+    <h2>${trText('Serbian labour law')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('Each rule the app checks, for every restaurant. Off means the app stops blocking or warning on that rule; the records are still kept. Every change is logged with who, when and why.')}</p>
+    ${offN ? `<div class="notice" role="status">${trText('{n} of {t} rules are switched off.').replace('{n}', offN).replace('{t}', rows.length)}</div>` : `<div class="ok">${trText('All {t} rules are on.').replace('{t}', rows.length)}</div>`}
+    ${canSwitch ? '' : `<p class="muted">${trText('Only group HR or an owner can switch a rule.')}</p>`}
+    ${LAW_GROUPS.map(([g, d, list]) => `<h3 style="margin-top:24px">${trText(g)}</h3><p class="muted" style="margin:-6px 0 8px">${trText(d)}</p>
+      <div class="list">${list.filter(([k]) => by[k]).map(([k, t, what, kind]) => { const r = by[k];
+        return `<div class="card item"><div class="t"><b>${trText(t)}</b><span class="muted">${trText(what)} · ${trText(kind)}</span>
+          ${r.changed_at ? `<span class="muted" style="font-size:13px">${r.is_on ? trText('Switched on') : trText('Switched off')} ${fullDate(String(r.changed_at).slice(0, 10))}${nm(r.changed_by) ? ` · ${esc(nm(r.changed_by))}` : ''}${r.why ? ` · ${esc(r.why)}` : ''}</span>` : ''}</div>
+          <label class="check" style="margin:0"><input type="checkbox" role="switch" data-law="${k}"${r.is_on ? ' checked' : ''}${canSwitch ? '' : ' disabled'} aria-label="${esc(trText(t))}"> <span>${r.is_on ? trText('On') : trText('Off')}</span></label></div>`; }).join('')}</div>`).join('')}
+    <p class="muted" style="margin-top:24px">${trText('Pay rates (night 26%, holiday 110%, overtime 26%, seniority 0.4% a year, sick pay 65%) are set in the rule pack, not switched here.')}</p>
+    <p class="error" id="law-m" role="alert"></p>`;
+  view.querySelectorAll('[data-law]').forEach((b) => { b.onchange = () => {
+    const k = b.dataset.law, on = b.checked;
+    const save = async (why) => { await q(sb.rpc('set_law_switch', { k, v: on, reason: why || null }));
+      if (me.law) me.law[k] = on; sessionStorage.setItem('flash', trText(on ? 'Rule switched on.' : 'Rule switched off.')); render(); };
+    if (on) { b.disabled = true; save(null).catch((e) => { $('#law-m').textContent = plainError(e); b.checked = !on; b.disabled = false; }); }
+    else { b.checked = true; askReason(trText('Switch this rule off'), trText('Why is it switched off? (e.g. the lawyer\'s advice)'), save); }
+  }; });
+}
+
 // ---- Contracts and checks: what HR must act on, soonest first
 async function showHrChecks(params) {
   if (!hrGuard()) return;
@@ -3872,9 +3941,9 @@ async function showHrChecks(params) {
     if (current && p.contract_end && p.contract_end <= until) add(p, 'Contracts', p.contract_end < t ? 'Fixed-term contract has ended, still on the team' : 'Fixed-term contract ends', p.contract_end);
     if (current && p.probation_end && p.probation_end >= addDays(t, -7) && p.probation_end <= until) add(p, 'Contracts', 'Probation ends', p.probation_end);
     const hc = ck('health_check');
-    if (current && hc?.expires_on && hc.expires_on <= until) add(p, 'Health certificates', hc.expires_on < t ? 'Health certificate has expired' : 'Health certificate expires', hc.expires_on);
+    if (current && lawOn('health') && hc?.expires_on && hc.expires_on <= until) add(p, 'Health certificates', hc.expires_on < t ? 'Health certificate has expired' : 'Health certificate expires', hc.expires_on);
     const newish = current && (!p.start_date || p.start_date >= addDays(t, -90));
-    if (current && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
+    if (current && lawOn('fixed') && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
     if (current && isMinor(p.date_of_birth)) { const miss = CHECKS.minor.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
     if (newish) { const miss = CHECKS.start.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
@@ -3942,7 +4011,7 @@ async function showHrLeave(params) {
     <h2>Requests in this period <span class="muted" style="font-weight:300">${list.length}</span></h2>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.map((r) => `<tr><td data-raw>${esc(nameOf(r.person_id))}</td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' ? (r.doctor_note ? ' · note in' : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
+      ${list.map((r) => `<tr><td data-raw>${esc(nameOf(r.person_id))}</td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote') ? (r.doctor_note ? ' · note in' : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
         <td>${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
@@ -4851,7 +4920,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
