@@ -1835,6 +1835,7 @@ const SR = {
   'Group set-up': 'Podešavanje grupe',
   'Weeks lock by themselves on payroll day once every hour is confirmed. The GM can reopen a week until payroll day, then group HR.': 'Nedelje se same zaključavaju na dan obračuna kada su svi sati potvrđeni. GM može ponovo otvoriti nedelju do dana obračuna, posle toga HR grupe.',
   'Five fixed levels': 'Pet stalnih nivoa',
+  "Ill? Call your manager. They record your sick days, and you bring the doctor's note (doznaka).": 'Ako si bolestan ili bolesna, pozovi menadžera. Menadžer beleži bolovanje, a ti doneseš doznaku.',
   // UX review packages (15 Dec)
   'Something went wrong': 'Nešto nije u redu',
   'Your sign-in has ended': 'Prijava je istekla',

@@ -1069,11 +1069,13 @@ select '10000000-0000-0000-0000-00000000000e', 'manager', id, current_date, curr
 select pg_temp.check(exists (select 1 from public.loans() where person_id = '10000000-0000-0000-0000-00000000000e' and role = 'manager'), 'the GM makes an acting manager, and it shows in the loans list');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
 select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until) select '10000000-0000-0000-0000-00000000000d', 'manager', id, current_date, current_date + 14 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a manager cannot make an acting manager');
--- sickness is a notice: approved as soon as it is sent
+-- sickness: staff call their manager, who records it (approved straight away); staff cannot send it themselves
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date) select id, '10000000-0000-0000-0000-00000000000d', 'sick', '2029-03-05', '2029-03-06' from public.restaurants where code = 'BOTTEGA-GAL'$$), 'staff cannot send a sickness themselves');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
 select id, '10000000-0000-0000-0000-00000000000d', 'sick', '2029-03-05', '2029-03-06' from public.restaurants where code = 'BOTTEGA-GAL';
-select pg_temp.check((select status from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and kind = 'sick' and start_date = '2029-03-05') = 'approved', 'sickness is approved as soon as it is sent');
+select pg_temp.check((select status from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and kind = 'sick' and start_date = '2029-03-05') = 'approved', 'a sickness the manager records is approved straight away');
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000e' and role = 'manager' and valid_until is not null;

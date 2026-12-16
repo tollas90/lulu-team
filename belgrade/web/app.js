@@ -3180,7 +3180,19 @@ async function showTeamRota(params) {
   const rid = currentRestaurant()?.id || me.restaurant_id;
   if (!rid) { return noAccess(); }
   const week = monday(/^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? params.get('w') : businessDay());
-  const rows = (await q(sb.rpc('team_rota', { rid, week }))) || [];
+  const [rows0, positions, rgroups, rmembers] = await Promise.all([
+    q(sb.rpc('team_rota', { rid, week })),
+    q(sb.from('positions').select('name, rank').eq('restaurant_id', rid)).catch(() => []),
+    q(sb.from('rota_groups').select('id, department_id, sort_order, name').eq('restaurant_id', rid).order('sort_order').order('name')).catch(() => []),
+    q(sb.from('rota_group_members').select('person_id, group_id').eq('restaurant_id', rid)).catch(() => [])]);
+  const rows = rows0 || [];
+  // Same order as the manager's rota: departments in their order; inside each, people without a group first
+  // (usually the head of the department), then each group; inside each, the highest position first, then by name.
+  const rankOf = rotaRanker(positions || []);
+  const groupAt = new Map((rgroups || []).map((g, i) => [g.id, i + 1]));
+  const groupOf = new Map((rmembers || []).map((m) => [m.person_id, groupAt.get(m.group_id) || 0]));
+  const byRota = (a, b) => (groupOf.get(a.person_id) || 0) - (groupOf.get(b.person_id) || 0)
+    || rankOf(a.job_title) - rankOf(b.job_title) || a.full_name.localeCompare(b.full_name) || String(a.start_at).localeCompare(String(b.start_at));
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
   const pickDay = days.includes(params.get('d')) ? params.get('d') : days.includes(businessDay()) ? businessDay() : week;
   const nav = (w, d = '') => go(`#/team?w=${w}${d ? `&d=${d}` : ''}`);
@@ -3194,7 +3206,7 @@ async function showTeamRota(params) {
     <div class="daychips one" role="group" aria-label="Day" style="margin-top:12px">${days.map((d) => `<button type="button" aria-pressed="${d === pickDay}" class="${d === pickDay ? 'on' : ''}" data-d="${d}"><span>${DAYS[(parseYmd(d).getDay() + 6) % 7]}</span><b>${Number(d.slice(8))}</b></button>`).join('')}</div>
     ${!rows.length ? '<p class="muted" style="margin-top:16px">This week is not published yet.</p>'
       : !on.length ? `<p class="muted" style="margin-top:16px">Nobody is on the rota on ${dayLabel(pickDay)}.</p>`
-      : depts.map((dn) => `<p class="label" data-raw>${esc(dn)}</p><div class="list">${on.filter((r) => (r.department || 'Other') === dn).map((r) =>
+      : depts.map((dn) => `<p class="label" data-raw>${esc(dn)}</p><div class="list">${on.filter((r) => (r.department || 'Other') === dn).sort(byRota).map((r) =>
         `<div class="card item ${r.person_id === me.person_id ? 'me' : ''}"><div class="t" data-raw><b>${esc(r.full_name)}</b>${r.job_title ? `<span class="muted">${esc(r.job_title)}</span>` : ''}</div>
           <span class="shift">${hhmm(r.start_at)}–${hhmm(r.end_at)}</span></div>`).join('')}</div>`).join('')}
     <p class="muted" style="font-size:13px;margin-top:16px">View only. To give a shift away, use "Ask someone to take my shift" in Days off, or talk to your manager.</p>`;
@@ -3237,12 +3249,12 @@ async function showLeave() {
       <div class="kinds" id="rk">
         <button type="button" data-k="day_off" class="on">Day off</button>
         <button type="button" data-k="annual_leave">Annual leave</button>
-        <button type="button" data-k="sick">Sick</button>
         <button type="button" data-k="paid_leave">Paid leave</button>
         <button type="button" data-k="unpaid_leave">Unpaid leave</button>
         ${myShiftsAhead.length && mates.length ? '<button type="button" data-k="swap">Ask someone to take my shift</button>' : ''}
       </div>
       <p class="muted" id="rk-help" style="font-size:13px"></p>
+      <p class="muted" style="font-size:13px">Ill? Call your manager. They record your sick days, and you bring the doctor's note (doznaka).</p>
       <div id="pl-box" hidden><label for="pl-r">Reason</label><select id="pl-r"><option value="">Choose…</option>
         ${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}</select></div>
       <div id="sw-box" hidden><div class="two"><div><label for="sw-d">Your shift</label><select id="sw-d">${myShiftsAhead.map((x) => `<option value="${x.work_date}">${dayLabel(x.work_date)}, ${hhmm(x.start_at)}–${hhmm(x.end_at)}</option>`).join('')}</select></div>
