@@ -1,0 +1,52 @@
+# One deploy path: tests, then database changes, then pages. Database first, so pages never go live
+# ahead of the functions they call. Manual for now (Actions > Deploy > Run workflow); once it has run
+# cleanly a few times it can run on every push and Cloudflare's own auto-deploy can be switched off.
+# Secrets: SUPABASE_DB_URL (shared with the backup), CLOUDFLARE_API_TOKEN (Pages: Edit), CLOUDFLARE_ACCOUNT_ID.
+name: Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show which database changes would be applied"
+        type: boolean
+        default: true
+concurrency: { group: deploy, cancel-in-progress: false }
+jobs:
+  tests:
+    uses: ./.github/workflows/db-tests.yml
+  database:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Which migrations are new
+        env: { DB: "${{ secrets.SUPABASE_DB_URL }}" }
+        run: npx -y supabase@2 migration list --db-url "$DB" --workdir belgrade
+      - name: Apply new migrations (each in its own transaction)
+        env: { DB: "${{ secrets.SUPABASE_DB_URL }}" }
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npx -y supabase@2 db push --db-url "$DB" --workdir belgrade --dry-run
+          else
+            npx -y supabase@2 db push --db-url "$DB" --workdir belgrade --yes
+          fi
+  pages:
+    needs: database
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build the pages (minified copy in belgrade/dist)
+        run: bash belgrade/build.sh
+      - name: Deploy pages to Cloudflare
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy belgrade/dist --project-name belgrade-backoffice --branch main --commit-dirty=true

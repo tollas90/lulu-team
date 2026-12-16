@@ -1,0 +1,77 @@
+# Nightly off-site backup: the whole database (encrypted) plus the photo and Z-report files,
+# copied to a private Cloudflare R2 bucket. Runs at 02:30 Belgrade time, or by hand from the Actions tab.
+# Secrets (Settings > Secrets and variables > Actions), added by the owner, never committed:
+#   SUPABASE_DB_URL        Supabase > Connect > Session pooler connection string (with the DB password)
+#   BACKUP_PASSPHRASE      long random passphrase; keep a copy in the password manager, it is needed to restore
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY   Cloudflare R2 API token (Object Read & Write, this bucket only)
+#   SUPABASE_S3_KEY_ID, SUPABASE_S3_SECRET  (optional) Supabase > Storage > S3 access keys, for the file copy
+# Restore steps: belgrade/BACKUP.md
+name: Nightly backup
+on:
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+concurrency: { group: backup, cancel-in-progress: false }
+env:
+  BUCKET: lafayette-backups
+  SUPABASE_REF: ojdgaybgykunyxogmqoj
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+      - name: Dump the database (pg_dump 17)
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          test -n "$DB" || { echo "SUPABASE_DB_URL secret is missing"; exit 1; }
+          docker run --rm -e DB -v "$PWD:/out" postgres:17 \
+            sh -c 'pg_dump "$DB" -Fc --no-owner --no-privileges -f /out/db.dump'
+          test "$(stat -c %s db.dump)" -gt 100000 || { echo "Dump looks too small"; exit 1; }
+          docker run --rm -v "$PWD:/out" postgres:17 pg_restore -l /out/db.dump | grep -c "TABLE DATA" 
+      - name: Encrypt
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          test -n "$PASS" || { echo "BACKUP_PASSPHRASE secret is missing"; exit 1; }
+          echo "STAMP=$(TZ=Europe/Belgrade date +%Y-%m-%d)" >> "$GITHUB_ENV"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" \
+              --symmetric --cipher-algo AES256 -o db.dump.gpg db.dump
+          rm db.dump
+      - name: Upload to R2 and prune old copies
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+        run: |
+          rclone copyto db.dump.gpg "r2:$BUCKET/daily/db-$STAMP.dump.gpg"
+          if [ "$(date +%d)" = "01" ]; then rclone copyto db.dump.gpg "r2:$BUCKET/monthly/db-$STAMP.dump.gpg"; fi
+          rclone delete "r2:$BUCKET/daily" --min-age 31d
+          rclone delete "r2:$BUCKET/monthly" --min-age 370d
+          rclone lsl "r2:$BUCKET/daily" | tail -3
+      - name: Copy photo and Z-report files
+        env:
+          HAS_KEYS: ${{ secrets.SUPABASE_S3_KEY_ID != '' }}
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+          RCLONE_CONFIG_SB_TYPE: s3
+          RCLONE_CONFIG_SB_PROVIDER: Other
+          RCLONE_CONFIG_SB_ACCESS_KEY_ID: ${{ secrets.SUPABASE_S3_KEY_ID }}
+          RCLONE_CONFIG_SB_SECRET_ACCESS_KEY: ${{ secrets.SUPABASE_S3_SECRET }}
+          RCLONE_CONFIG_SB_ENDPOINT: https://${{ env.SUPABASE_REF }}.storage.supabase.co/storage/v1/s3
+          RCLONE_CONFIG_SB_REGION: eu-central-1
+          RCLONE_CONFIG_SB_FORCE_PATH_STYLE: "true"
+        run: |
+          if [ "$HAS_KEYS" != "true" ]; then echo "No Supabase S3 keys yet: skipping the file copy"; exit 0; fi
+          for b in profile-photos z-reports; do
+            rclone sync "sb:$b" "r2:$BUCKET/storage/$b" --checksum
+          done

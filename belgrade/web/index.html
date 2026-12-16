@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b0b0b">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Team">
+<title>Lafayette Group · Team</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <button class="burger" id="burger" aria-label="Menu" aria-expanded="false" aria-controls="drawer" hidden><span></span></button>
+  <a class="logo" href="#/" aria-label="Home">
+    <img id="logo-img" src="/logos/lafayette.png" alt="Lafayette Group">
+    <span id="logo-text" hidden><span class="word">LAFAYETTE</span><span class="sub">GROUP</span></span>
+  </a>
+  <div class="right"></div>
+</header>
+<div id="drawer" class="drawer" hidden></div>
+<nav id="tabs" class="tabs" aria-label="Main" hidden></nav>
+<main id="view">
+  <p class="muted">Loading…</p>
+</main>
+<footer class="foot">Lafayette Group · Team</footer>
+<div id="sheet" class="sheet" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
