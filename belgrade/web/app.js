@@ -620,7 +620,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 // All HR data lives at group level now; restaurants keep only the Team page (PINs and clock times).
 const peopleRestaurants = () => groupHrRestaurants();
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/audits': '/', '/doc-dates': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/audits': '/', '/doc-dates': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -1832,36 +1832,6 @@ async function showCC(params) {
     <p class="muted" style="margin-top:24px">${trText('Every file for this view is under')} <a href="${ccHash('/exports', st)}">${trText('Exports')}</a>${hrRestaurants().length ? `; ${trText('payroll is in')} <a href="#/hr/payroll">HR › Payroll</a>` : ''}.</p>`;
 
   bindCcBar('/cc', st);
-  const chosen = mine.filter((r) => rsel === 'all' || r.id === rsel);
-  const monthRange = () => { const m = $('#dl-m').value || today().slice(0, 7); const first = `${m}-01`;
-    return [first, addDays(ymd(new Date(parseYmd(first).getFullYear(), parseYmd(first).getMonth() + 1, 1)), -1), m]; };
-  if ($('#dl-take')) $('#dl-take').onclick = async (e) => {
-    e.target.disabled = true;
-    try {
-      const [a, b, m] = monthRange();
-      const rows = (await allRows(() => sb.from('daily_closes').select('*').in('restaurant_id', chosen.map((r) => r.id)).gte('business_date', a).lte('business_date', b).order('business_date').order('id'))) || [];
-      const rn = (id) => mine.find((r) => r.id === id)?.name || '';
-      downloadCsv(`takings-${m}.csv`, ['Restaurant', 'Date', 'Z report', 'Sales incl. VAT', 'VAT 20%', 'VAT 10%', 'Sales without VAT', 'Covers', 'Cash (POS)', 'Cards (POS)', 'Other payments',
-        'Card terminals', 'Float', 'Paid-outs', 'Paid-out reason', 'Card tips paid in cash', 'Cash counted', 'Cash difference', 'Card difference', 'Cash tips', 'Card tips', 'Voids', 'Comps', 'Discounts', 'Refunds'],
-        rows.sort((x, y) => rn(x.restaurant_id).localeCompare(rn(y.restaurant_id)) || x.business_date.localeCompare(y.business_date)).map((c) => [rn(c.restaurant_id), c.business_date, c.z_number, c.net_sales, c.vat_20, c.vat_10, c.sales_ex_vat, c.covers,
-          c.cash_expected, c.card_payments, c.other_payments, c.card_terminal, c.float_amount, c.paid_outs, c.paid_out_reason, c.tips_paid_cash, c.cash_counted, c.cash_diff, c.card_diff,
-          c.cash_tips, c.card_tips, c.voids, c.comps, c.discounts, c.refunds]));
-    } catch (err) { fail(err); } finally { e.target.disabled = false; }
-  };
-  if ($('#dl-pay')) $('#dl-pay').onclick = async (e) => {
-    e.target.disabled = true;
-    try {
-      const [a, , m] = monthRange();
-      const out = [];
-      for (const r of chosen.filter((x) => isHrOf(x.id))) {
-        const rows = await q(sb.rpc('payroll_month', { rid: r.id, month: a }));
-        (rows || []).forEach((x) => out.push([r.name, x.full_name, x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
-          x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, x.above_contract_hours || 0, x.long_days || 0, x.long_weeks || 0, x.cost]));
-      }
-      downloadCsv(`payroll-${m}.csv`, ['Restaurant', 'Name', 'Contract', 'Start date', 'Years of service', 'Hourly rate', 'Monthly gross', 'Hours', 'Night hours', 'Holiday hours',
-        'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days', 'Hours above part-time contract', 'Days over 12 h', 'Weeks over 48 h', 'Gross cost (before contributions)'], out);
-    } catch (err) { fail(err); } finally { e.target.disabled = false; }
-  };
   if ($('#tbl')) $('#tbl').onclick = (e) => {
     const show = $('#daytable').hidden; $('#daytable').hidden = !show; $('#chart').hidden = show;
     e.target.textContent = show ? 'Show as chart' : 'Show as table';
@@ -3871,7 +3841,7 @@ async function showAuditForm(e) {
 // ------------------------------------------------------------------ HR documents (HR phase 5)
 // Group HR adds and opens them; the person opens their own on their own phone after confirming with the PIN.
 // GMs and managers never see the files; a GM prints the "valid until" list.
-const DOC_KIND = { contract: 'Employment contract', annex: 'Contract annex', id_card: 'ID card or passport', bank: 'Bank account', certificate: 'Certificate', health: 'Health certificate', permit: 'Work or residence permit', cv: 'CV', other: 'Other' };
+const DOC_KIND = { contract: 'Employment contract', annex: 'Contract annex', id_card: 'ID card or passport', bank: 'Bank account', certificate: 'Certificate', health: 'Health certificate', permit: 'Work or residence permit', cv: 'CV', other: 'Other', payslip: 'Payslip' };
 const docsHr = () => !!me?.strong && (me.is_group_hr || isOwner());
 async function openDoc(d) {
   const { data, error } = await sb.storage.from('hr-docs').download(d.file_path);
@@ -3881,21 +3851,34 @@ async function openDoc(d) {
   if (!w) location.href = url;
   setTimeout(() => URL.revokeObjectURL(url), 60e3);
 }
-const docRow = (d, canEdit) => `<div class="card item"><div class="t"><b data-raw>${esc(d.title)}</b><span class="muted">${esc(trText(DOC_KIND[d.kind] || d.kind))} · ${trText('added')} ${dayLabel(d.uploaded_at.slice(0, 10))}${d.valid_until ? ` · <span class="${d.valid_until < today() ? 'bad' : d.valid_until <= addDays(today(), 30) ? 'warn' : ''}">${trText('valid until')} ${fullDate(d.valid_until)}</span>` : ''}</span></div>
+const SLIP_KIND = { pay: 'Payslip', advance: 'Advance', correction: 'Correction' };
+const slipNote = (d) => (d.kind !== 'payslip' ? '' : d.delivery === 'paper' ? ` · ${d.paper_given_at ? `${trText('handed over on paper')} ${fullDate(d.paper_given_at.slice(0, 10))}` : `<span class="warn">${trText('to hand over on paper')}</span>`}`
+  : d.received_at ? ` · ${trText('opened')} ${fullDate(d.received_at.slice(0, 10))}` : ` · ${trText('not opened yet')}`);
+const docRow = (d, canEdit) => `<div class="card item"><div class="t"><b data-raw>${esc(d.title)}</b><span class="muted">${esc(trText(DOC_KIND[d.kind] || d.kind))}${slipNote(d)} · ${trText('added')} ${dayLabel(d.uploaded_at.slice(0, 10))}${d.valid_until ? ` · <span class="${d.valid_until < today() ? 'bad' : d.valid_until <= addDays(today(), 30) ? 'warn' : ''}">${trText('valid until')} ${fullDate(d.valid_until)}</span>` : ''}</span></div>
   <button type="button" data-doc="${d.id}">${trText('Open')}</button>${canEdit ? ` <button type="button" class="link" data-docrm="${d.id}">${trText('Remove')}</button>` : ''}</div>`;
 async function personDocsInto(slot, p) {
   if (!docsHr() || !p?.id) { slot.remove(); return; }
   if (p.agency) { slot.innerHTML = `<p class="muted" style="font-size:13px">${trText('Agency staff have no HR documents here; their agency keeps them.')}</p>`; return; }
-  const docs = await q(sb.from('hr_documents').select('*').eq('person_id', p.id).order('uploaded_at', { ascending: false })).catch(() => []);
+  const all = await q(sb.from('hr_documents').select('*').eq('person_id', p.id).order('uploaded_at', { ascending: false })).catch(() => []);
+  const docs = all.filter((d) => d.kind !== 'payslip'), slips = all.filter((d) => d.kind === 'payslip');
   slot.innerHTML = `<details class="card fold" ${docs.length ? '' : 'open'}><summary>${trText('Documents')} <span class="muted">${docs.length}</span></summary>
     <p class="muted" style="font-size:13px">${esc(trText('Only group HR and the person see these. The person opens them on their own phone, with their PIN.'))}</p>
+    <form id="f-pno" class="row" style="gap:8px;align-items:flex-end;margin-bottom:6px"><div><label for="pno">${trText('Payroll number (šifra)')}</label><input id="pno" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,19}" value="${esc(p.payroll_no || '')}" style="max-width:160px"></div><button type="submit">${trText('Save')}</button></form>
+    <p class="muted" style="font-size:13px;margin-top:0">${p.payslip_consent_at ? `${trText('Payslips in the app: agreed on')} ${fullDate(p.payslip_consent_at.slice(0, 10))}` : trText('Payslips on paper: has not agreed to payslips in the app yet.')}</p>
+    <p class="error" id="pnomsg" role="alert"></p>
     ${docs.length ? `<div class="list">${docs.map((d) => docRow(d, true)).join('')}</div>` : ''}
-    <form id="f-doc" style="margin-top:12px"><div class="two"><div><label for="dk">${trText('Kind')}</label><select id="dk">${Object.entries(DOC_KIND).map(([k, t]) => `<option value="${k}">${esc(trText(t))}</option>`).join('')}</select></div>
+    ${slips.length ? `<details style="margin-top:10px"><summary>${trText('Payslips')} <span class="muted">${slips.length}</span></summary><div class="list">${slips.map((d) => docRow(d, true)).join('')}</div></details>` : ''}
+    <form id="f-doc" style="margin-top:12px"><div class="two"><div><label for="dk">${trText('Kind')}</label><select id="dk">${Object.entries(DOC_KIND).filter(([k]) => k !== 'payslip').map(([k, t]) => `<option value="${k}">${esc(trText(t))}</option>`).join('')}</select></div>
       <div><label for="dv">${trText('Valid until (optional)')}</label><input id="dv" type="date"></div></div>
       <label for="dt">${trText('Title')}</label><input id="dt" maxlength="120" required placeholder="${esc(trText('e.g. Employment contract 2026'))}">
       <label for="df">${trText('File (PDF or photo, up to 10 MB)')}</label><input id="df" type="file" accept="application/pdf,image/jpeg,image/png" required>
       <p class="error" id="dmsg" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Add document')}</button></div></form></details>`;
-  slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(docs.find((d) => d.id === b.dataset.doc)).catch(fail); });
+  slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(all.find((d) => d.id === b.dataset.doc)).catch(fail); });
+  $('#f-pno', slot).onsubmit = async (ev) => {
+    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#pnomsg', slot).textContent = '';
+    try { await q(sb.rpc('set_payroll_no', { pid: p.id, no: $('#pno', slot).value.trim() })); p.payroll_no = $('#pno', slot).value.trim() || null; b.textContent = trText('Saved'); }
+    catch (err) { $('#pnomsg', slot).textContent = plainError(err); } finally { b.disabled = false; }
+  };
   slot.querySelectorAll('[data-docrm]').forEach((b) => { b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = trText('Tap again to remove'); return; }
     try { await q(sb.rpc('remove_hr_document', { doc: b.dataset.docrm })); personDocsInto(slot, p); } catch (err) { fail(err); }
@@ -3932,9 +3915,28 @@ async function myDocsInto(slot) {
     });
     return;
   }
-  const docs = await q(sb.from('hr_documents').select('*').eq('person_id', me.person_id).order('uploaded_at', { ascending: false })).catch(() => []);
-  slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><div class="list" style="margin-top:10px">${docs.map((d) => docRow(d, false)).join('')}</div></div>`;
-  slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(docs.find((d) => d.id === b.dataset.doc)).catch(fail); });
+  const all = await q(sb.from('hr_documents').select('*').eq('person_id', me.person_id).order('uploaded_at', { ascending: false })).catch(() => []);
+  const docs = all.filter((d) => d.kind !== 'payslip'), slips = all.filter((d) => d.kind === 'payslip').sort((a, b) => (b.pay_month || '').localeCompare(a.pay_month || ''));
+  slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b>
+    ${docs.length ? `<div class="list" style="margin-top:10px">${docs.map((d) => docRow(d, false)).join('')}</div>` : ''}
+    ${slips.length ? `<h3 style="margin:16px 0 6px">${trText('My payslips')}</h3><p class="muted" style="font-size:13px;margin:0 0 8px">${esc(trText('Your PIN is asked each time a payslip opens.'))}</p><div class="list">${slips.map((d) => docRow(d, false)).join('')}</div>` : ''}</div>`;
+  slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => {
+    const d = all.find((x) => x.id === b.dataset.doc);
+    if (d.kind !== 'payslip') { openDoc(d).catch(fail); return; }
+    askPinSign(d.title, trText('Enter your PIN to open this payslip.'), async (pin) => { await q(sb.rpc('open_payslip', { doc: d.id, pin })); await openDoc(d); });
+  }; });
+}
+// My details: agree to get payslips and HR letters in the app (tap + PIN); otherwise they come on paper.
+async function myPayslipConsentInto(slot) {
+  const st = await q(sb.rpc('my_documents_state')).catch(() => null);
+  if (!st || st.agency || st.consent || me.agency) { slot.remove(); return; }
+  slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b>
+    <p style="margin:6px 0 4px">${esc(trText('I agree to receive my payslips and HR letters electronically in this app, instead of on paper. I can ask HR for paper at any time.'))}</p>
+    <p class="muted" lang="sr" style="font-size:13px;margin:0 0 10px">Saglasan/na sam da obračun zarade i akta poslodavca primam elektronski u ovoj aplikaciji umesto u papirnom obliku. U svakom trenutku mogu tražiti papirni primerak od službe za ljudske resurse.</p>
+    <button type="button" id="pc-yes">${trText('I agree, with my PIN')}</button></div>`;
+  $('#pc-yes', slot).onclick = () => askPinSign(trText('Payslips in the app'), trText('Enter your PIN to agree. This is saved with the date and time.'), async (pin) => {
+    await q(sb.rpc('consent_payslips', { pin })); slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b><p class="muted" style="margin:6px 0 0">${trText('Thank you. Your payslips will appear under My documents.')}</p></div>`;
+  });
 }
 // The GM's "valid until" list for printing: names, kind and dates, never the files.
 async function showDocDates(params) {
@@ -4072,7 +4074,7 @@ async function showMe() {
       <button type="button" id="me-pick">${photo ? 'Change photo' : 'Add a photo'}</button><input type="file" id="me-file" accept="image/*" hidden>
       ${photo ? ' <button type="button" class="link" id="me-rm">Remove</button>' : ''}</div>
     </div>
-    <div id="mydocs"></div>
+    <div id="mydocs"></div><div id="mypc"></div>
     <form id="f-me" class="card">
       <label for="me-ph">Phone number</label><input id="me-ph" type="tel" inputmode="tel" autocomplete="tel" value="${esc(p.phone || '')}" placeholder="+381 64 123 4567">
       <label for="me-em">Email</label><input id="me-em" type="email" autocomplete="email" value="${esc(p.email && !/\.invalid$/.test(p.email) ? p.email : '')}" ${signsInWithEmail ? 'readonly' : ''}>
@@ -4095,6 +4097,7 @@ async function showMe() {
     } catch (err) { msg(plainError(err)); b.disabled = false; }
   };
   myDocsInto($('#mydocs')).catch(() => {});
+  myPayslipConsentInto($("#mypc")).catch(() => {});
   $('#me-pick').onclick = () => $('#me-file').click();
   $('#me-file').onchange = async () => {
     const f = $('#me-file').files[0]; if (!f) return;
@@ -4189,7 +4192,7 @@ function render() {
 // GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
 // Five tabs (decision 3). Contracts and checks open from People; Pay items from Pay; Companies from Group set-up.
 const HR_TABS = [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/payroll', 'Pay'], ['/exports', 'Exports'], ['/hr/access', 'Group set-up'], ['/hr/settings', 'Settings']];
-const HR_TAB_OF = { '/hr/checks': '/people', '/hr/forms': '/people', '/hr/pay': '/hr/payroll', '/hr/companies': '/hr/access' };
+const HR_TAB_OF = { '/hr/checks': '/people', '/hr/forms': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/hr/companies': '/hr/access' };
 // Group HR is not a manager role but still gets the HR hub, for every restaurant.
 const hrRestaurants = () => groupHrRestaurants();
 function hrTabs(active, rid) {
@@ -4561,7 +4564,7 @@ async function showHrPay(params) {
   const rates = await q(sb.from('pay_rates').select('id, restaurant_id, person_id, effective_from, hourly_rate, monthly_gross, set_by, set_at').in('restaurant_id', ids).eq('status', 'pending').order('set_at')).catch(() => []);
   const rnames = rates.length ? await inChunks([...new Set(rates.flatMap((r) => [r.person_id, r.set_by]).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []) : [];
   const rname = (id) => rnames.find((x) => x.id === id)?.full_name || nameOf(id);
-  view.innerHTML = `${hrHead('Pay', '/hr/pay', pick)}<p class="subtabs"><a href="#/hr/payroll?r=${encodeURIComponent(pick.rsel || '')}">${trText('Payroll')}</a> · <b>${trText('Pay items')}</b></p>
+  view.innerHTML = `${hrHead('Pay', '/hr/pay', pick)}<p class="subtabs"><a href="#/hr/payroll?r=${encodeURIComponent(pick.rsel || '')}">${trText('Payroll')}</a> · <b>${trText('Pay items')}</b>${docsHr() ? ` · <a href="#/hr/payslips?r=${encodeURIComponent(pick.rsel || '')}">${trText('Payslips')}</a>` : ''}</p>
     ${hrFilters('/hr/pay', pick, per)}
     <div class="kpis">${kinds.length ? kinds.map((k) => { const a = items.filter((i) => i.kind === k && i.status === 'approved');
       return `<div class="kpi"><span class="k">${PAY_KIND[k] || esc(k)}</span><span class="v">${rsd(sum(a, 'amount'))}</span><span class="d">${a.length} approved, RSD</span></div>`; }).join('')
@@ -4620,7 +4623,10 @@ async function payrollRows(restaurants, m0) {
       .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).gte('effective_date', addMonths(m0, -36))).catch(() => []),
     ...restaurants.map((r) => q(sb.rpc('payroll_month', { rid: r.id, month: m0 })).then((rows) => (rows || []).map((x) => ({ ...x, restaurant_id: r.id })))),
   ]);
+  const ids = [...new Set(per.flat().map((x) => x.person_id))];
+  const nos = ids.length ? await allRows(() => sb.from('people').select('id, payroll_no').in('id', ids).order('id')).catch(() => []) : [];
   return per.flat().map((x) => {
+    x.payroll_no = nos.find((n) => n.id === x.person_id)?.payroll_no || null;
     // Pay follows the person (one record, one employer): their items wherever they were asked for.
     const mine = items.filter((i) => i.person_id === x.person_id);
     // Gross pay = hours or salary + premiums + leave and sick pay (from the database) + bonuses; a settlement
@@ -4631,9 +4637,9 @@ async function payrollRows(restaurants, m0) {
     return { ...x, bonus, settle, minus, gross: (Number(x.cost) || 0) + bonus };
   });
 }
-const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Person code', 'Restaurant', 'Name', 'Contract type', 'Start date', 'Years of service', 'Hourly rate', 'Monthly gross', 'Hours', 'Night hours', 'Holiday hours',
+const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Contract type', 'Start date', 'Years of service', 'Hourly rate', 'Monthly gross', 'Hours', 'Night hours', 'Holiday hours',
   'Overtime hours', 'Hours not confirmed', 'Annual leave days', 'Paid leave days', 'Sick days', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days', 'Hours above part-time contract', 'Days over 12 h', 'Weeks over 48 h', 'Bonuses', 'Settlements', 'Advances, loans and deductions this month', 'Gross pay incl. bonuses (before contributions)', 'Hours worked in another restaurant'];
-const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.person_code || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
+const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.payroll_no || x.person_code || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
   x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, x.above_contract_hours || 0, x.long_days || 0, x.long_weeks || 0, Math.round(x.bonus), Math.round(x.settle), Math.round(x.minus), Math.round(x.gross), x.hours_elsewhere || 0];
 
 // ---- Payroll: one month, ready for the accountant
@@ -4643,6 +4649,7 @@ async function showHrPayroll(params) {
   // Payroll is done after the month ends, so last month opens first.
   const mParam = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') + '-01' : addMonths(today(), -1);
   const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
+  const adjP = Promise.all(pick.chosen.map((r) => q(sb.rpc('payroll_adjustments', { rid: r.id, month: m0 })).then((a) => (a || []).map((x) => ({ ...x, restaurant_id: r.id }))).catch(() => []))).then((a) => a.flat());
   const [allPay, gs, closes, recharge] = await Promise.all([payrollRows(pick.chosen, m0), q(sb.from('group_settings').select('employer_contrib_pct, payroll_cutoff_day')).catch(() => []),
     q(sb.from('payroll_closes').select('restaurant_id, month, closed_at').eq('month', m0)).catch(() => []), q(sb.rpc('cover_recharge', { month: m0 })).then((x) => x || []).catch(() => [])]);
   const contrib = Number(gs?.[0]?.employer_contrib_pct ?? 15.15);
@@ -4660,7 +4667,7 @@ async function showHrPayroll(params) {
   const noRate = rows.filter((x) => Number(x.hours) > 0 && x.hourly_rate == null && x.monthly_gross == null);
   const overLimit = rows.filter((x) => x.long_days || x.long_weeks);
   const prevM = addMonths(m0, -1), nextM = addMonths(m0, 1);
-  view.innerHTML = `${hrHead('Pay', '/hr/payroll', pick)}<p class="subtabs"><b>${trText('Payroll')}</b> · <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Pay items')}</a></p>
+  view.innerHTML = `${hrHead('Pay', '/hr/payroll', pick)}<p class="subtabs"><b>${trText('Payroll')}</b> · <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Pay items')}</a>${docsHr() ? ` · <a href="#/hr/payslips?r=${encodeURIComponent(pick.rsel || '')}">${trText('Payslips')}</a>` : ''}</p>
     ${hrFilters('/hr/payroll', pick, null, { periods: false })}
     <div class="row weeknav" style="margin:16px 0"><button id="pm-prev" aria-label="Month before">‹</button><b style="min-width:180px;text-align:center">${monthName(m0)}</b>
       <button id="pm-next" aria-label="Next month" ${nextM > monthStart(today()) ? 'disabled' : ''}>›</button>
@@ -4692,6 +4699,7 @@ async function showHrPayroll(params) {
         <td class="n">${rsd(sum(rows, 'bonus'))}</td><td class="n">${rsd(sum(rows, 'settle'))}</td><td class="n">${rsd(sum(rows, 'minus'))}</td><td class="n"><b>${rsd(gross)}</b></td></tr></tfoot></table></div>`
       : '<div class="card"><p style="margin:0">Nobody to pay in this month.</p></div>'}
     <p class="muted" style="font-size:13px">Gross pay = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums, 0.4% a year of service, leave and paid leave at the average day, sick pay at 65% (employer pays the first 30 days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").</p>
+    <div id="pm-adj"></div>
     <h2 style="margin-top:28px">Cover between restaurants</h2>
     ${recharge.length ? `<p class="muted" style="margin-top:0">Hours worked outside the home restaurant, costed at the person's own rate with premiums and employer contributions. The restaurant where they worked carries the cost; where the companies differ, the employer recharges it at month end.</p>
       <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th><th>Employer</th><th>Worked at</th><th>Company there</th><th class="n">Hours</th><th class="n">Cost, RSD</th><th>Recharge</th></tr></thead><tbody>
@@ -4716,7 +4724,104 @@ async function showHrPayroll(params) {
   const filt = () => { const w = fold($('#pm-find').value).split(' ').filter(Boolean);
     view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
   $('#pm-find').oninput = filt; if (find) filt();
-  $('#pm-csv').onclick = () => downloadCsv(`payroll-${m0.slice(0, 7)}${emp !== 'all' ? '-' + fold(employers.find(([id]) => id === emp)?.[1] || '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : pick.rsel === 'all' ? '' : '-' + fold(pick.rn(pick.rsel)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv`, PAYROLL_HEAD, rows.map((x) => payrollCsvRow(m0, pick.rn, x)));
+  const adj = await adjP;
+  if (adj.length && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Adjustments for')} ${monthName(addMonths(m0, -1))}</h2>
+    <p class="muted" style="margin-top:0">${esc(trText('Changes made after that month was closed for payroll. They are in this month\'s file, below the main rows, for the payroll provider to correct.'))}</p>
+    <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
+    ${adj.map((x) => `<tr><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>`;
+  const adjRows = () => {
+    if (!adj.length) return [];
+    const nos = Object.fromEntries(rows.map((x) => [x.person_id, x.payroll_no || x.person_code || '']));
+    return [[], [`${trText('Adjustments for')} ${addMonths(m0, -1).slice(0, 7)}`], ['For month', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours', 'Night hours', 'Holiday hours', 'Overtime hours', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid days', 'Gross cost (before contributions)'],
+      ...adj.map((x) => [x.for_month.slice(0, 7), nos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.unpaid_days, Number(x.cost)])];
+  };
+  $('#pm-csv').onclick = () => downloadCsv(`payroll-${m0.slice(0, 7)}${emp !== 'all' ? '-' + fold(employers.find(([id]) => id === emp)?.[1] || '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : pick.rsel === 'all' ? '' : '-' + fold(pick.rn(pick.rsel)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv`, PAYROLL_HEAD, [...rows.map((x) => payrollCsvRow(m0, pick.rn, x)), ...adjRows()]);
+}
+
+// ---- Payslips (HR phase 6): the payroll provider sends one PDF per person, named by the payroll number (šifra).
+// Group HR checks the match, then publishes: in the app for people who agreed, on paper for the rest and for leavers.
+const slipNo = (name) => (String(name).replace(/\.[^.]+$/, '').match(/[A-Za-z0-9-]+/) || [''])[0].toLowerCase();
+const noKey = (v) => String(v || '').toLowerCase().replace(/^0+(?=.)/, '');
+async function showHrPayslips(params) {
+  if (!hrGuard()) return;
+  const pick = hrPick(params);
+  const head = `${hrHead('Pay', '/hr/payslips', pick)}<p class="subtabs"><a href="#/hr/payroll?r=${encodeURIComponent(pick.rsel || '')}">${trText('Payroll')}</a> · <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Pay items')}</a> · <b>${trText('Payslips')}</b></p>`;
+  if (!docsHr()) { view.innerHTML = `${head}<div class="card"><p style="margin:0">${esc(trText('Only group HR publishes payslips, signed in with email and the second step.'))}</p></div>`; return; }
+  const m0 = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') + '-01' : addMonths(today(), -1);
+  const cos = await q(sb.from('companies').select('id, name').order('name')).catch(() => []);
+  const emp = cos.some((c) => c.id === params.get('e')) ? params.get('e') : cos[0]?.id;
+  const [people, slips] = await Promise.all([
+    emp ? allRows(() => sb.from('people').select('id, full_name, payroll_no, payslip_consent_at, end_date, agency, restaurant_id').eq('employer_id', emp).eq('is_system', false).order('full_name').order('id')).catch(() => []) : [],
+    allRows(() => sb.from('hr_documents').select('*').eq('kind', 'payslip').eq('pay_month', m0).order('uploaded_at').order('id')).catch(() => []),
+  ]);
+  const inMonth = (x) => !x.agency && (!x.end_date || x.end_date >= m0);
+  const noNo = people.filter((x) => inMonth(x) && !x.payroll_no);
+  const nameOf = Object.fromEntries(people.map((x) => [x.id, x.full_name]));
+  const mine = slips.filter((d) => nameOf[d.person_id]);
+  const paper = mine.filter((d) => d.delivery === 'paper');
+  const consented = people.filter((x) => inMonth(x) && x.payslip_consent_at).length;
+  view.innerHTML = `${head}
+    <p class="lead" style="max-width:64ch">${esc(trText('Ask the payroll provider for one PDF per person, with the payroll number (šifra) as the file name, e.g. 0042.pdf. Check the match below, then publish.'))}</p>
+    <div class="hrfilters">
+      ${cos.length > 1 ? `<div><label for="ps-e">${trText('Employer')}</label><select id="ps-e">${cos.map((c) => `<option value="${c.id}" ${c.id === emp ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
+      <div><label for="ps-m">${trText('Month')}</label><input type="month" id="ps-m" value="${m0.slice(0, 7)}" max="${today().slice(0, 7)}"></div>
+      <div><label for="ps-k">${trText('Kind')}</label><select id="ps-k">${Object.entries(SLIP_KIND).map(([k, t]) => `<option value="${k}">${esc(trText(t))}</option>`).join('')}</select></div>
+    </div>
+    <p class="muted" style="font-size:13px">${consented} ${trText('of')} ${people.filter(inMonth).length} ${trText('people agreed to payslips in the app; the others get paper.')}</p>
+    ${noNo.length ? `<div class="notice warn">${noNo.length} ${trText('people have no payroll number yet, so their payslips cannot be matched')}: ${noNo.slice(0, 12).map((x) => `<a href="#/person?id=${x.id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}${noNo.length > 12 ? ' …' : ''}</div>` : ''}
+    <div class="card"><label for="ps-f">${trText('Payslip PDFs (you can pick many at once)')}</label><input type="file" id="ps-f" accept="application/pdf,.pdf" multiple>
+      <div id="ps-prev"></div><p class="error" id="ps-msg" role="alert"></p></div>
+    <h2 style="margin-top:28px">${monthName(m0)}: ${mine.length} ${trText('payslips')}</h2>
+    ${mine.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Kind')}</th><th>${trText('Delivery')}</th><th></th></tr></thead><tbody>
+      ${mine.sort((a, b) => nameOf[a.person_id].localeCompare(nameOf[b.person_id])).map((d) => `<tr><td><a href="#/person?id=${d.person_id}" data-raw>${esc(nameOf[d.person_id])}</a></td><td>${esc(trText(SLIP_KIND[d.slip_kind] || ''))}</td>
+        <td>${d.delivery === 'app' ? (d.received_at ? `${trText('In the app, opened')} ${fullDate(d.received_at.slice(0, 10))}` : trText('In the app, not opened yet')) : d.paper_given_at ? `${trText('On paper, handed over')} ${fullDate(d.paper_given_at.slice(0, 10))}` : `<span class="warn">${trText('On paper, to hand over')}</span>`}</td>
+        <td class="noprint"><button type="button" class="link" data-open="${d.id}">${trText('Open')}</button>${d.delivery === 'paper' && !d.paper_given_at ? ` <button type="button" data-given="${d.id}">${trText('Handed over, signed')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${paper.some((d) => !d.paper_given_at) ? `<div class="row noprint" style="margin-top:12px"><button id="ps-print">${trText('Print the paper list to sign')}</button></div>` : ''}`
+      : `<p class="muted">${trText('No payslips for this month yet.')}</p>`}
+    <div id="ps-sign" class="printonly"></div>`;
+  const goP = (m, e) => go(`#/hr/payslips?r=${encodeURIComponent(pick.rsel || '')}&m=${m}${e ? '&e=' + e : ''}`);
+  $('#ps-m').onchange = (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) goP(e.target.value, emp); };
+  if ($('#ps-e')) $('#ps-e').onchange = (e) => goP(m0.slice(0, 7), e.target.value);
+  view.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openDoc(mine.find((d) => d.id === b.dataset.open)).catch(fail); });
+  view.querySelectorAll('[data-given]').forEach((b) => { b.onclick = async () => { b.disabled = true; try { await q(sb.rpc('payslip_paper_given', { doc: b.dataset.given })); render(); } catch (err) { fail(err); b.disabled = false; } }; });
+  if ($('#ps-print')) $('#ps-print').onclick = () => {
+    $('#ps-sign').innerHTML = `<h2>${trText('Payslips handed over on paper')}: ${monthName(m0)}</h2><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Kind')}</th><th>${trText('Date')}</th><th>${trText('Signature')}</th></tr></thead><tbody>
+      ${paper.filter((d) => !d.paper_given_at).map((d) => `<tr><td data-raw>${esc(nameOf[d.person_id])}</td><td>${esc(trText(SLIP_KIND[d.slip_kind] || ''))}</td><td style="min-width:90px"></td><td style="min-width:160px"></td></tr>`).join('')}</tbody></table>`;
+    document.body.classList.add('printing-only'); window.print(); setTimeout(() => document.body.classList.remove('printing-only'), 500);
+  };
+  let plan = [];
+  $('#ps-f').onchange = () => {
+    const files = [...$('#ps-f').files];
+    const byNo = new Map(people.filter((x) => x.payroll_no).map((x) => [noKey(x.payroll_no), x]));
+    const seen = new Set();
+    plan = files.map((f) => {
+      const no = slipNo(f.name), x = byNo.get(noKey(no));
+      let issue = !/\.pdf$/i.test(f.name) && f.type !== 'application/pdf' ? 'Not a PDF' : f.size > 10485760 ? 'Larger than 10 MB'
+        : !x ? 'No one with this payroll number' : x.agency ? 'Agency staff: no payslips here' : seen.has(x.id) ? 'Second file for the same person' : '';
+      if (x && !issue) seen.add(x.id);
+      const how = x && x.payslip_consent_at && (!x.end_date || x.end_date >= today()) ? 'app' : 'paper';
+      return { f, no, x, issue, how };
+    });
+    const ok = plan.filter((r) => !r.issue);
+    $('#ps-prev').innerHTML = plan.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>${trText('File')}</th><th>${trText('Person')}</th><th>${trText('Delivery')}</th></tr></thead><tbody>
+      ${plan.map((r) => `<tr><td data-raw>${esc(r.f.name)}</td><td>${r.x ? `<span data-raw>${esc(r.x.full_name)}</span>` : ''}${r.issue ? ` <span class="bad">${esc(trText(r.issue))}</span>` : ''}</td>
+        <td>${r.issue ? '' : r.how === 'app' ? trText('In the app') : `<span class="warn">${trText(r.x.end_date && r.x.end_date < today() ? 'On paper (has left)' : 'On paper (not agreed)')}</span>`}</td></tr>`).join('')}</tbody></table></div>
+      <div class="row end" style="margin-top:12px"><span class="muted">${ok.length} ${trText('of')} ${plan.length} ${trText('matched')}</span><button class="primary" id="ps-go" ${ok.length ? '' : 'disabled'}>${trText('Publish')} ${ok.length}</button></div>` : '';
+    if ($('#ps-go')) $('#ps-go').onclick = async (e) => {
+      const b = e.target; b.disabled = true; $('#ps-msg').textContent = '';
+      const kind = $('#ps-k').value; let n = 0;
+      try {
+        for (const r of ok) {
+          const path = `${r.x.id}/payslip-${Date.now()}${n}.pdf`;
+          const { error } = await sb.storage.from('hr-docs').upload(path, r.f, { upsert: false, contentType: 'application/pdf' });
+          if (error) throw new Error(`${r.f.name}: ${error.message}`);
+          await q(sb.rpc('add_payslip', { pid: r.x.id, p_month: m0, p_kind: kind, path, size_bytes: r.f.size }));
+          n += 1; b.textContent = `${trText('Publishing')} ${n}/${ok.length}`;
+        }
+        sessionStorage.setItem('flash', `${n} ${trText('payslips published')}`); render();
+      } catch (err) { $('#ps-msg').textContent = `${n ? `${n} ${trText('published')}; ` : ''}${plainError(err)}`; b.disabled = false; }
+    };
+  };
 }
 
 // ---- Companies: the employers (PIB, MB) and which restaurants belong to each. The owner opens new restaurants here.
@@ -5452,7 +5557,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/audits': showAudits, '/doc-dates': showDocDates, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/audits': showAudits, '/doc-dates': showDocDates, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);

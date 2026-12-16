@@ -772,3 +772,6 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 .auditem .more input[type=text] { flex: 1 1 220px; margin: 0; }
 .auditem .btn.photo { cursor: pointer; }
 .audscore .big { font-size: 22px; }
+/* HR phase 6: the paper payslip list prints on its own */
+.printonly { display: none; }
+@media print { body.printing-only #view > :not(.printonly) { display: none !important; } body.printing-only .printonly { display: block; } }
