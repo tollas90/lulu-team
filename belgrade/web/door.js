@@ -93,12 +93,13 @@ function applyTheme(th, name) {
 function signedOutPage(path, params) {
   setChrome(false);
   // A link to a page (e.g. from a message) opens that page after sign-in.
-  if (!['/', '/pick', '/login/staff', '/login/manager', '/privacy'].includes(path)) sessionStorage.setItem('after_login', location.hash);
+  if (!['/', '/pick', '/in', '/login/staff', '/login/manager', '/privacy'].includes(path)) sessionStorage.setItem('after_login', location.hash);
   applyTheme(LAF);
   if (path === '/privacy') { document.body.classList.remove('doors'); view.className = 'narrowpage'; return showPrivacy(false); }
   document.body.classList.add('doors');
   view.className = 'doors';
-  if (path === '/pick') return showDoor2(params);
+  if (path === '/pick') { sessionStorage.setItem('door_pick', '1'); return showDoor1(); }
+  if (path === '/in') return showDoor2(params);
   if (path === '/login/staff') return showStaffLogin(params);
   if (path === '/login/manager') return showManagerLogin('', params);
   return showDoor1();
@@ -136,53 +137,60 @@ async function showDoor1() {
     sessionStorage.setItem('doors_seen', '1'); go(`#/login/staff?r=${encodeURIComponent(localStorage.getItem('restaurant'))}`); return;
   }
   sessionStorage.setItem('doors_seen', '1');
-  // Opened from a restaurant's own address or QR code: door 2 is skipped.
-  let direct = null;
-  const slug = localStorage.getItem('door_slug');
-  if (slug) { try { direct = (await doors()).find((r) => r.slug === slug) || null; } catch (e) { console.error(e); } }
-  const to = (as) => direct ? `#/login/${as}?r=${encodeURIComponent(direct.code)}` : `#/pick?as=${as}`;
-  doorFrame(`<div class="sp">
-      <a class="half" href="${to('manager')}"><span class="word">Manager</span></a>
-      <a class="half" href="${to('staff')}"><span class="word">Team</span></a></div>
-    <a class="bar" href="#/login/manager?r=group"><span class="word" data-raw>Lafayette Group</span></a>`, { step: '1 / 3' });
-}
-async function showDoor2(params) {
-  const as = params?.get('as') === 'manager' ? 'manager' : 'staff';
   let list = [];
-  try { list = await doors(); } catch (e) { doorFrame(`<p class="error">${esc(plainError(e))}</p>`, { back: '#/' }); return; }
-  if (list.length === 1) { go(`#/login/${as}?r=${encodeURIComponent(list[0].code)}`); return; }
+  try { list = await doors(); } catch (e) { doorFrame(`<p class="error">${esc(plainError(e))}</p>`); return; }
+  // Opened from a restaurant's own address or QR code, or only one restaurant: straight to its door.
+  const slug = localStorage.getItem('door_slug');
+  const direct = (slug && list.find((r) => r.slug === slug)) || (list.length === 1 ? list[0] : null);
+  if (direct && !sessionStorage.getItem('door_pick')) { go(`#/in?r=${encodeURIComponent(direct.code)}`); return; }
+  sessionStorage.removeItem('door_pick');
   // The restaurant this phone used last comes first.
   const last = localStorage.getItem('restaurant');
   const sorted = [...list].sort((a, b) => (b.code === last) - (a.code === last));
-  if (sorted.length <= 6) {
-    doorFrame(`<div class="sp n${Math.min(sorted.length, 4)}">${sorted.map((r) => restHalf(r, `#/login/${as}?r=${encodeURIComponent(r.code)}`)).join('')}</div>`,
-      { back: '#/', step: '2 / 3' });
+  const group = '<a class="grp" href="#/login/manager?r=group"><span class="word" data-raw>Lafayette Group</span><span class="sub">Owners and HR</span><span aria-hidden="true">›</span></a>';
+  if (sorted.length <= 4) {
+    doorFrame(`<p class="ask">Where do you work?</p><div class="sp n${Math.min(sorted.length, 4)}">${sorted.map((r) => restHalf(r, `#/in?r=${encodeURIComponent(r.code)}`)).join('')}</div>${group}`, { step: '1 / 3' });
     return;
   }
-  // More than six: a searchable list (logo, name, where), last used first.
+  // Five or more: a searchable list (logo, name, where), last used first.
   const item = (r) => { const t = { ...LAF, ...(r.theme || {}) };
-    return `<a class="rli" href="#/login/${as}?r=${encodeURIComponent(r.code)}" data-q="${esc((r.name + ' ' + (r.location || '')).toLowerCase())}">
+    return `<a class="rli" href="#/in?r=${encodeURIComponent(r.code)}" data-q="${esc((r.name + ' ' + (r.location || '')).toLowerCase())}">
       <span class="rlogo ${t.tone}" style="background:${esc(t.header)}"><img src="${esc(t.logo)}" alt=""></span>
       <span class="t" data-raw><b>${esc(r.name)}</b><span class="muted">${esc(r.location || '')}</span></span><span class="chev">›</span></a>`; };
-  doorFrame(`<div class="rlist"><label for="rl-q" class="sr">Find your restaurant</label><input id="rl-q" type="search" placeholder="Find your restaurant" autocomplete="off">
-      <div class="rlitems">${sorted.map(item).join('')}</div><p class="muted rlnone" hidden>No restaurant with that name.</p></div>`, { back: '#/', step: '2 / 3' });
+  doorFrame(`<p class="ask">Where do you work?</p><div class="rlist"><label for="rl-q" class="sr">Find your restaurant</label><input id="rl-q" type="search" placeholder="Find your restaurant" autocomplete="off">
+      <div class="rlitems">${sorted.map(item).join('')}</div><p class="muted rlnone" hidden>No restaurant with that name.</p></div>${group}`, { step: '1 / 3' });
   const box = $('#rl-q');
   box.oninput = () => { const v = box.value.trim().toLowerCase(); let n = 0;
     view.querySelectorAll('.rli').forEach((a) => { const hit = !v || a.dataset.q.includes(v); a.hidden = !hit; n += hit; });
     $('.rlnone').hidden = n > 0; };
 }
+// Door 2: inside the restaurant's own colours. One big PIN button for the team, a smaller one for managers.
+async function showDoor2(params) {
+  const code = params?.get('r') || '';
+  let r = null;
+  try { r = await doorRestaurant(code); } catch (e) { console.error(e); }
+  if (!r || r.code === 'group') { sessionStorage.setItem('door_pick', '1'); go('#/'); return; }
+  const t = { ...LAF, ...(r.theme || {}) };
+  const many = (doorList || []).length > 1;
+  doorFrame(`<div class="rdoor ${t.tone}" style="background:${esc(t.header)};color:${esc(t.text)}">
+      <img src="${esc(t.logo)}" alt="${esc(r.name)}" class="hlogo ${t.tone}"><span class="loc" data-raw>${esc(r.location || '')}</span>
+      <span class="spacer"></span>
+      <a class="rbig" href="#/login/staff?r=${encodeURIComponent(r.code)}">Sign in with PIN</a>
+      <a class="rsmall" href="#/login/manager?r=${encodeURIComponent(r.code)}">Manager</a></div>`,
+    many ? { back: '#/pick', step: '2 / 3', backLabel: 'Other restaurant' } : { step: '2 / 3' });
+}
 // Door 3: the restaurant's half and the same sign-in half for every restaurant.
 function door3(r, form) {
   const t = { ...LAF, ...(r.theme || {}) };
   doorFrame(`<div class="sp">${restHalf(r)}<div class="half si" style="--accent:${esc(readableOnWhite(t.accent))}"><div class="in">${form}</div></div></div>`,
-    { back: r.code === 'group' ? '#/' : '#/pick?as=' + (form.includes('f-pin') ? 'staff' : 'manager'), step: '3 / 3', backLabel: r.code === 'group' ? 'Back' : 'Change restaurant' });
+    { back: r.code === 'group' ? '#/pick' : '#/in?r=' + encodeURIComponent(r.code), step: '3 / 3', backLabel: 'Back' });
 }
 
 async function showStaffLogin(params) {
   const code = params?.get('r') || localStorage.getItem('restaurant') || '';
   let r = null;
   try { r = await doorRestaurant(code); } catch (e) { console.error(e); }
-  if (!r || r.code === 'group') { go('#/pick?as=staff'); return; }
+  if (!r || r.code === 'group') { sessionStorage.setItem('door_pick', '1'); go('#/'); return; }
   door3(r, `<p class="ey">Team sign-in</p>
     <form id="f-pin" autocomplete="off">
       <div id="rwrap" hidden><select id="rest"><option value="${esc(r.code)}">${esc(r.name)}</option></select></div>
@@ -260,7 +268,7 @@ async function showManagerLogin(note = '', params = null) {
   const code = params?.get('r') || 'group';
   let r = null;
   try { r = await doorRestaurant(code); } catch (e) { console.error(e); }
-  if (!r) { go('#/pick?as=manager'); return; }
+  if (!r) { sessionStorage.setItem('door_pick', '1'); go('#/'); return; }
   door3(r, `<p class="ey">${r.code === 'group' ? 'Lafayette Group sign-in' : 'Manager sign-in'}</p>
     ${note ? `<div class="ok">${note}</div>` : ''}
     <form id="f-pw">
