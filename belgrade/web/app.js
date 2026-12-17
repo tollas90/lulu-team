@@ -4012,10 +4012,10 @@ async function workedOnLeaveInto(slot, p) {
         <button type="button" data-wol="${r.req}" data-d="${r.worked[0]}">${trText('Checked')}</button>`;
       else h += `<button type="button" data-wol="${r.req}" data-d="${r.worked[0]}">${trText('Take the worked days out of the leave')}</button>`;
     }
-    if (sick && r.can_end && r.end_date > today()) {
+    if (sick && r.can_end && r.end_date >= today()) {
       const last = yest < r.start_date ? r.start_date : yest;
       h += `<div class="row" style="gap:8px;align-items:end;margin-top:6px"><div><label for="ea-${r.req}">${trText('Back at work: last day of the absence')}</label>
-        <input id="ea-${r.req}" type="date" value="${last}" min="${r.start_date}" max="${addDays(r.end_date, -1)}"></div>
+        <input id="ea-${r.req}" type="date" value="${last}" min="${last}" max="${addDays(r.end_date, -1)}"></div>
         <button type="button" data-end="${r.req}">${trText('End it')}</button></div>`;
     }
     return h + '</div>';
@@ -6080,7 +6080,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 41;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 42;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

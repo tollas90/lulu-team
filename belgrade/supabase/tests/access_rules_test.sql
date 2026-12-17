@@ -2436,4 +2436,83 @@ select pg_temp.check(exists (select 1 from pg_proc where proname = 'ask_extra_ho
   'a cover shift alone does not open extra-hours asks');
 -- the test leaves no dated minimum-wage versions behind
 delete from public.rule_pack_versions where code = (select rule_pack from public.group_settings limit 1) and effective_from in ('2028-10-01', '2029-01-01');
+-- ---------------------------------------------------------------- panel round 9
+-- "Checked" on a sickness is stored: the card does not come back
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'sick', '2029-06-01', '2029-06-10', 'approved', 'r9 sick' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday)
+  select id, '10000000-0000-0000-0000-000000000099', '2029-06-05', '2029-06-05 09:00', '2029-06-05 13:00', 0, 4, 0, 0 from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select public.take_day_out_of_leave((select id from public.requests where note = 'r9 sick'), '2029-06-05');
+select pg_temp.check(not exists (select 1 from public.worked_on_leave('10000000-0000-0000-0000-000000000099') w where w.req = (select id from public.requests where note = 'r9 sick')),
+  'a checked sickness does not come back on the card');
+reset role;
+select pg_temp.check((select count(*) from public.audit_log where action = 'WORKED IN SICKNESS CHECKED' and row_id = (select id::text from public.requests where note = 'r9 sick')) = 1, 'checked once');
+-- hours already on a sick day can be corrected
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+update public.hours set end_at = '2029-06-05 12:00' where person_id = '10000000-0000-0000-0000-000000000099' and work_date = '2029-06-05';
+reset role;
+select pg_temp.check((select end_at = '2029-06-05 12:00' from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date = '2029-06-05'), 'hours on a sick day can be corrected');
+set session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date = '2029-06-05';
+delete from public.requests where note = 'r9 sick';
+-- ending a sickness early: only from yesterday on, maternity only by HR
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', k, (now() at time zone 'Europe/Belgrade')::date - 10 + o, (now() at time zone 'Europe/Belgrade')::date + 5 + o, 'approved', 'r9 ' || k
+    from public.restaurants, (values ('sick', 0), ('maternity', 200)) v(k, o) where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where note = 'r9 sick'), (now() at time zone 'Europe/Belgrade')::date - 5)$$, 'Choose a last day'),
+  'a manager cannot end a sickness back in the past');
+select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where note = 'r9 maternity'), (now() at time zone 'Europe/Belgrade')::date + 199)$$, 'HR ends a maternity'),
+  'a manager cannot end a maternity leave');
+select public.end_absence_early((select id from public.requests where note = 'r9 sick'), (now() at time zone 'Europe/Belgrade')::date - 1);
+reset role;
+select pg_temp.check((select end_date from public.requests where note like 'r9 sick%') = (now() at time zone 'Europe/Belgrade')::date - 1, 'a manager ends a sickness for someone back today');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'absence_ended'), 'the worker is told');
+set session_replication_role = replica;
+delete from public.requests where note like 'r9 %';
+delete from public.notifications where kind = 'absence_ended';
+set session_replication_role = origin;
+-- a correction of an approved annual leave is not counted twice against the balance
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-00000000000e', 'annual_leave', '2029-09-03', '2029-09-21', 'approved', 'r9 al' from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select public.correct_request((select id from public.requests where note = 'r9 al'), '2029-09-03', '2029-09-20', false, 'r9 test');
+reset role;
+select pg_temp.check((select end_date from public.requests where note like 'r9 al%') = '2029-09-20', 'a long leave can be shortened by one day');
+set session_replication_role = replica;
+delete from public.requests where note like 'r9 al%';
+set session_replication_role = origin;
+-- a cover restaurant's own shift does not open extra-hours asks
+set session_replication_role = replica;
+update public.people set week_hours = 20 where id = '10000000-0000-0000-0000-000000000099';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
+  select id, '10000000-0000-0000-0000-000000000099', current_date + 21, (current_date + 21) + time '10:00', (current_date + 21) + time '14:00', 'work' from public.restaurants where code = 'OTHER';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);
+select pg_temp.check(pg_temp.refused_with($$select public.ask_extra_hours('10000000-0000-0000-0000-000000000099', current_date + 21, 2, (select id from public.restaurants where code = 'OTHER'))$$, 'not lent'),
+  'a cover shift alone does not let a cover restaurant ask extra hours');
+reset role;
+set session_replication_role = replica;
+delete from public.shifts where person_id = '10000000-0000-0000-0000-000000000099' and work_date = current_date + 21;
+update public.people set week_hours = null where id = '10000000-0000-0000-0000-000000000099';
+set session_replication_role = origin;
+-- payroll close names who is still clocked in
+set session_replication_role = replica;
+insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m)
+  select id, '10000000-0000-0000-0000-00000000000e', date_trunc('month', current_date - interval '2 months')::date + 3,
+         date_trunc('month', current_date - interval '2 months') + interval '3 days 9 hours', 0 from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(pg_temp.refused_with($$select public.close_payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), (current_date - interval '2 months')::date)$$, 'Staff Two is still clocked in at'),
+  'payroll close names who is still clocked in');
+reset role;
+set session_replication_role = replica;
+delete from public.clock_entries where person_id = '10000000-0000-0000-0000-00000000000e' and out_at is null and work_date = date_trunc('month', current_date - interval '2 months')::date + 3;
+set session_replication_role = origin;
 \echo ALL TESTS PASSED
