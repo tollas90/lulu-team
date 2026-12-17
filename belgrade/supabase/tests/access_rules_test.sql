@@ -3156,4 +3156,67 @@ select pg_temp.check((select count(*) from information_schema.columns where tabl
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check((select count(*) from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01') where sick_fund_days is null or injury_days is null) = 0, 'corrections still work, with the RFZO and injury columns filled');
 reset role;
+-- ---------------------------------------------------------------- fresh board package G: easier for staff and GMs
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.shifts (id, restaurant_id, person_id, work_date, kind, start_at, end_at, break_min) values
+  ('50000000-0000-0000-0000-0000000000a1', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2035-03-06', 'work', '2035-03-06 10:00', '2035-03-06 18:00', 30);
+insert into public.open_shifts (id, restaurant_id, work_date, start_at, end_at, break_min, job_title, reason) values
+  ('50000000-0000-0000-0000-0000000000b1', (select id from public.restaurants where code = 'OTHER'), '2035-03-09', '2035-03-09 12:00', '2035-03-09 20:00', 30, 'Waiter', 'test');
+set session_replication_role = origin;
+-- G1 the colleague agreeing does not move the shift: the manager approves it
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, swap_person_id)
+select '20000000-0000-0000-0000-0000000000a1', restaurant_id, id, 'swap', '2035-03-06', '2035-03-06', '10000000-0000-0000-0000-00000000000b' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select public.agree_swap('20000000-0000-0000-0000-0000000000a1');
+reset role;
+select pg_temp.check((select status = 'pending' and swap_agreed_at is not null from public.requests where id = '20000000-0000-0000-0000-0000000000a1')
+                     and (select person_id = '10000000-0000-0000-0000-00000000000d' from public.shifts where id = '50000000-0000-0000-0000-0000000000a1'),
+  'a swap the colleague agreed to waits for the manager; the shift has not moved');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'swap_approve' and person_id = '10000000-0000-0000-0000-00000000000c' and ref = '20000000-0000-0000-0000-0000000000a1')
+                     and exists (select 1 from public.notifications where kind = 'swap_agreed' and person_id = '10000000-0000-0000-0000-00000000000d'),
+  'the GM is asked to approve and the asker hears the colleague said yes');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+update public.requests set status = 'approved' where id = '20000000-0000-0000-0000-0000000000a1';
+reset role;
+select pg_temp.check((select person_id = '10000000-0000-0000-0000-00000000000b' from public.shifts where id = '50000000-0000-0000-0000-0000000000a1')
+                     and exists (select 1 from public.notifications where kind = 'swap_done' and person_id = '10000000-0000-0000-0000-00000000000b'),
+  'the manager approving moves the shift and tells the colleague');
+-- G2 copying a week copies what it can and names what it skipped
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select added = 1 and jsonb_array_length(skipped) = 1 and skipped -> 0 ->> 'person_id' = '10000000-0000-0000-0000-00000000000e'
+  from public.copy_shifts(jsonb_build_array(
+    jsonb_build_object('restaurant_id', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'person_id', '10000000-0000-0000-0000-00000000000d', 'work_date', '2035-03-13', 'kind', 'work', 'start_at', '2035-03-13T10:00:00', 'end_at', '2035-03-13T18:00:00', 'break_min', 30),
+    jsonb_build_object('restaurant_id', (select id from public.restaurants where code = 'OTHER'), 'person_id', '10000000-0000-0000-0000-00000000000e', 'work_date', '2035-03-13', 'kind', 'work', 'start_at', '2035-03-13T10:00:00', 'end_at', '2035-03-13T18:00:00', 'break_min', 30)))),
+  'copy last week adds the allowed shift and lists the refused one');
+-- G3 borrowing from another restaurant: the other manager asks, the person's GM says yes, the shift is filled
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- Other Manager
+select pg_temp.check(exists (select 1 from public.cover_elsewhere('50000000-0000-0000-0000-0000000000b1') where person_id = '10000000-0000-0000-0000-00000000000d'),
+  'free people at the other restaurants are listed for an open shift');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused($$select public.cover_elsewhere('50000000-0000-0000-0000-0000000000b1')$$) or not exists (select 1 from public.cover_elsewhere('50000000-0000-0000-0000-0000000000b1')),
+  'staff see nobody to borrow');
+select pg_temp.check(pg_temp.refused($$select public.ask_borrow('50000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-00000000000d')$$), 'staff cannot ask to borrow');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);
+create temp table g_ask as select public.ask_borrow('50000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-00000000000d', 'Busy night') as id;
+select pg_temp.check(pg_temp.refused($$select public.ask_borrow('50000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-00000000000d')$$), 'the same ask is not sent twice');
+select pg_temp.check(pg_temp.refused($$select public.answer_borrow((select id from g_ask), true)$$), 'the asker cannot answer for the other restaurant');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- Bottega GM
+select pg_temp.check(exists (select 1 from public.borrow_inbox() where id = (select id from g_ask)), 'the person''s GM sees the ask');
+select pg_temp.check(public.answer_borrow((select id from g_ask), true) = 'yes', 'the GM lends the person');
+reset role;
+select pg_temp.check(exists (select 1 from public.shifts where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-03-09' and restaurant_id = (select id from public.restaurants where code = 'OTHER'))
+                     and (select filled_by = '10000000-0000-0000-0000-00000000000d' from public.open_shifts where id = '50000000-0000-0000-0000-0000000000b1')
+                     and exists (select 1 from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and restaurant_id = (select id from public.restaurants where code = 'OTHER') and valid_from = '2035-03-09' and valid_until = '2035-03-09'),
+  'the shift is filled and the loan is for that day only');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'borrow_answer' and person_id = '10000000-0000-0000-0000-00000000000f'), 'the asker hears yes');
+-- G4 audit checklists in both languages
+select pg_temp.check(not exists (select 1 from public.form_templates t, jsonb_array_elements(t.fields) f where t.kind = 'audit' and f ->> 'type' = 'check' and coalesce(f ->> 'label_sr', '') = ''),
+  'every audit item has a Serbian and an English label');
+select pg_temp.check((select f ->> 'label' = 'Work surfaces clean' and f ->> 'label_sr' = 'Higijena radnih površina' and f ->> 'section_en' = 'Hygiene'
+  from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_kitchen' and f ->> 'id' = 'k01'), 'k01 reads in both languages');
+reset role;
 \echo ALL TESTS PASSED
