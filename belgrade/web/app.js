@@ -3877,7 +3877,20 @@ async function showAuditForm(e) {
 // GMs and managers never see the files; a GM prints the "valid until" list.
 const DOC_KIND = { contract: 'Employment contract', annex: 'Contract annex', id_card: 'ID card or passport', bank: 'Bank account', certificate: 'Certificate', health: 'Health certificate', permit: 'Work or residence permit', cv: 'CV', other: 'Other', payslip: 'Payslip' };
 const docsHr = () => !!me?.strong && (me.is_group_hr || isOwner());
-async function openDoc(d) {
+// Every opening goes through open_document: it is logged and gives a 2-minute read grant (panel round 1).
+async function openDoc(d, pin = null) {
+  const r = await q(sb.rpc('open_document', { doc: d.id, pin }));
+  if (r === 'wrong') throw new Error(trText('Wrong PIN.'));
+  if (r === 'pin') {
+    askPinSign(d.title, d.kind === 'payslip' ? trText('Enter your PIN to open this payslip.') : trText('Enter your PIN to open your documents for the next 10 minutes.'), async (p) => {
+      if ((await q(sb.rpc('open_document', { doc: d.id, pin: p }))) !== 'ok') throw new Error(trText('Wrong PIN.'));
+      setTimeout(() => showDocFile(d).catch(fail), 0);   // after the PIN sheet has closed
+    });
+    return;
+  }
+  await showDocFile(d);
+}
+async function showDocFile(d) {
   const { data, error } = await sb.storage.from('hr-docs').download(d.file_path);
   if (error) throw new Error(`${trText('The document could not be opened')}: ${error.message}`);
   const url = URL.createObjectURL(data.type ? data : new Blob([data], { type: d.mime }));
@@ -3975,7 +3988,7 @@ async function myDocsInto(slot) {
   slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => {
     const d = all.find((x) => x.id === b.dataset.doc);
     if (d.kind !== 'payslip') { openDoc(d).catch(fail); return; }
-    askPinSign(d.title, trText('Enter your PIN to open this payslip.'), async (pin) => { if (!(await q(sb.rpc('open_payslip', { doc: d.id, pin })))) throw new Error(trText('Wrong PIN.')); await openDoc(d); });
+    openDoc(d).catch(fail);
   }; });
 }
 // My details: agree to get payslips and HR letters in the app (tap + PIN); otherwise they come on paper.
