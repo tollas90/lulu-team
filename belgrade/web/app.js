@@ -3617,7 +3617,8 @@ async function showRequests(params) {
     const t = today();
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="Record an absence"><h2 style="margin-top:0">Record an absence</h2>
       <label for="ab-p">Person</label><select id="ab-p" required><option value="">Choose…</option>${staff.filter((p) => !p.end_date || p.end_date >= t).map((p) => `<option value="${p.id}" data-r="${p.restaurant_id}">${esc(p.full_name)}${rname(p.restaurant_id)}</option>`).join('')}</select>
-      <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option><option value="maternity">Maternity leave</option></select>
+      <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option></select>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))}</p>
       <div class="two"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
       <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
@@ -3648,7 +3649,7 @@ async function showRequests(params) {
   // Opened from Today or the rota ("Record sickness"): the sheet opens at once with Sick chosen (board 3).
   if (params.get('absent')) {
     await $('#absent').onclick();
-    const k = params.get('absent'); if ($('#ab-k', sheet) && ['sick', 'paid_leave', 'unpaid_leave', 'maternity'].includes(k)) { $('#ab-k', sheet).value = k; $('#ab-k', sheet).onchange({ target: $('#ab-k', sheet) }); }
+    const k = params.get('absent'); if ($('#ab-k', sheet) && ['sick', 'paid_leave', 'unpaid_leave'].includes(k)) { $('#ab-k', sheet).value = k; $('#ab-k', sheet).onchange({ target: $('#ab-k', sheet) }); }
     const who = params.get('p'); if (who && $('#ab-p', sheet)?.querySelector(`option[value="${CSS.escape(who)}"]`)) $('#ab-p', sheet).value = who;
     const d = params.get('d'); if (isYmd(d)) { $('#ab-s', sheet).value = d; $('#ab-e', sheet).value = d; }
   }
@@ -3976,10 +3977,16 @@ async function workedOnLeaveInto(slot, p) {
     let h = `<div class="wol-r" style="margin:8px 0"><div>${esc(trText(REQ_LABEL[r.kind] || r.kind))} · ${dayLabel(r.start_date)} – ${dayLabel(r.end_date)}</div>`;
     if (r.worked?.length) {
       h += `<div class="muted" style="font-size:13px">${esc(trText('Worked on: {x}').replace('{x}', days))}</div>`;
-      if (!r.can_fix) h += `<div class="muted" style="font-size:13px">${esc(trText('HR or the GM of their restaurant fixes this.'))}</div>`;
+      if (!r.can_fix) h += `<div class="muted" style="font-size:13px">${esc(trText(r.kind === 'maternity' ? 'Group HR fixes this.' : 'Group HR fixes this: the week is locked or the month is closed.'))}</div>`;
       else if (sick) h += `<div class="muted" style="font-size:13px">${esc(trText('Those hours are paid as work. The sickness stays as one, so the employer\'s 30 days do not start again.'))}</div>
         <button type="button" data-wol="${r.req}" data-d="${r.worked[0]}">${trText('Checked')}</button>`;
       else h += `<button type="button" data-wol="${r.req}" data-d="${r.worked[0]}">${trText('Take the worked days out of the leave')}</button>`;
+    }
+    if (r.kind === 'maternity' && me.is_group_hr) {
+      h += `<div class="row" style="gap:8px;align-items:end;margin-top:6px"><div><label for="bd-${r.req}">${trText('Child\'s birth date')}</label>
+        <input id="bd-${r.req}" type="date" max="${today()}" min="${addDays(r.start_date, -14)}"></div>
+        <button type="button" data-bd="${r.req}">${trText('Save')}</button></div>
+        <p class="muted" style="font-size:13px;margin:2px 0 0">${esc(trText('The leave lasts at least until the child is 3 months old.'))}</p>`;
     }
     if (sick && r.can_end && r.end_date >= today()) {
       const last = yest < r.start_date ? r.start_date : yest;
@@ -3995,6 +4002,15 @@ async function workedOnLeaveInto(slot, p) {
   slot.querySelectorAll('[data-wol]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { await q(sb.rpc('take_day_out_of_leave', { req: b.dataset.wol, d: b.dataset.d })); await workedOnLeaveInto(slot, p); }
+    catch (err) { $('#wol-m', slot).textContent = plainError(err); b.disabled = false; }
+  }; });
+  const mat = rows.filter((r) => r.kind === 'maternity').map((r) => r.req);
+  if (mat.length && me.is_group_hr) q(sb.from('requests').select('id, child_birth_date').in('id', mat)).then((xs) => (xs || []).forEach((x) => { const i = $(`#bd-${x.id}`, slot); if (i && x.child_birth_date) i.value = x.child_birth_date; })).catch(() => {});
+  slot.querySelectorAll('[data-bd]').forEach((b) => { b.onclick = async () => {
+    const v = $(`#bd-${b.dataset.bd}`, slot).value;
+    if (!v) { $('#wol-m', slot).textContent = trText('Choose the birth date'); return; }
+    b.disabled = true;
+    try { await q(sb.rpc('set_child_birth_date', { req: b.dataset.bd, d: v })); b.disabled = false; $('#wol-m', slot).textContent = ''; b.textContent = trText('Saved'); }
     catch (err) { $('#wol-m', slot).textContent = plainError(err); b.disabled = false; }
   }; });
   slot.querySelectorAll('[data-end]').forEach((b) => { b.onclick = async () => {
@@ -6146,7 +6162,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 48;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 49;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
