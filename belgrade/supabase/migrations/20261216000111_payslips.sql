@@ -4,6 +4,9 @@
 -- * In the app only with the person's consent (tap + PIN); leavers and anyone without consent get paper, signed for.
 -- * The PIN is asked again before a payslip opens; the first opening is the "received" time.
 -- * Corrections after a month is closed go into the next month's export as an adjustments block.
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -13,8 +16,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000111 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 alter table public.people add column if not exists payroll_no text;
 alter table public.people add column if not exists payslip_consent_at timestamptz;

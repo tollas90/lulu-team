@@ -1,5 +1,7 @@
 -- Labour law switches (Zsolt, 16 Dec 2026): group HR turns each Serbian labour-law rule on or off on the HR hub's
 -- Settings tab. Off means the app stops blocking or warning on that rule; records are still kept. Every change is logged.
+begin;
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -10,7 +12,6 @@ do $guard$ declare newer boolean := false; begin
   end if;
 end $guard$;
 
-begin;
 create table if not exists public.law_switches (
   key text primary key check (key ~ '^[a-z0-9]{2,12}$'),
   is_on boolean not null default true,

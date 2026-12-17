@@ -5,6 +5,9 @@
 -- 4 Leave, holiday and sick pay: the higher of the 12-month average (with night and holiday premiums) and the base.
 -- 5 Deductions: a third of net pay (70% of gross as a safe stand-in), not a third of gross.
 -- 6 "Other labour costs" per restaurant and month (meal, transport, regres, agency invoices), spread over the days in labour %.
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -14,8 +17,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000113 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 CREATE OR REPLACE FUNCTION app.guard_pay_changes() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER

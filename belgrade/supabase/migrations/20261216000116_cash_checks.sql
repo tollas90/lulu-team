@@ -3,6 +3,9 @@
 -- 2 Card payments need the card terminal total.
 -- 3 Named witnesses and approvers confirm the close themselves (own PIN or 2-step session) from a To do;
 --   "Not me" warns the owners. Report shows the payments gap and waiting or refused confirmations.
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -12,8 +15,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000116 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 alter table public.daily_closes add column if not exists pay_gap_reason text;
 alter table public.daily_closes add column if not exists pay_gap numeric(14,2)
