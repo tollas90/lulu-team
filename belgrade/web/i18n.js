@@ -1227,6 +1227,8 @@ const SR = {
   'Choose a last day from {x} to {x}': 'Izaberite poslednji dan od {x} do {x}',
   'Someone else ends your own sickness': 'Tvoje bolovanje završava neko drugi',
   'A manager of their restaurant or HR ends a sickness': 'Bolovanje završava menadžer njihovog restorana ili HR',
+  'Choose a last day from {x} to {x}. For an earlier day, HR or the GM corrects the absence with a reason': 'Izaberite poslednji dan od {x} do {x}. Za raniji dan, HR ili GM ispravlja odsustvo uz razlog',
+  'HR ends a maternity leave': 'Porodiljsko odsustvo završava HR',
   'This month is already closed for payroll': 'Ovaj mesec je već zatvoren za obračun',
   'They have not chosen their own PIN yet. Unlock after they sign in and choose one': 'Još nisu izabrali svoj PIN. Otključaj kada se prijave i izaberu ga',
   'Only group HR unlocks documents': 'Dokumenta otključava samo grupni HR',
