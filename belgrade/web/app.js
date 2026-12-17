@@ -3875,11 +3875,11 @@ async function showAuditForm(e) {
   const sections = [...new Set(checks.map((f) => f.section))];
   const rname = (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name || '';
   const fixes = done ? await q(sb.from('audit_fixes').select('item_id, status, fix_note, fixed_at').eq('entry_id', e.id)).catch(() => []) : [];
-  const item = (f) => { const a = ans[f.id] || '', bad = a === 'partly' || a === 'no';
+  const item = (f) => { const a = ans[f.id] || '', bad = a === 'partly' || a === 'no' || (f.critical && a === 'na');
     return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(f.label)} <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}</div>
       <div class="seg aseg" role="radiogroup" aria-label="${esc(f.label)}">${AUD_ANS.map(([k, t]) => `<button type="button" role="radio" aria-checked="${a === k}" class="${a === k ? 'on' : ''}" data-a="${k}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
       <div class="more" ${bad || ans[f.id + '_note'] || ans[f.id + '_photo'] ? '' : 'hidden'}>
-        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText('What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
+        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText(f.critical ? 'What is wrong, or why it does not apply (needed for a critical item)' : 'What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
         <label class="btn photo">${trText(ans[f.id + '_photo'] ? 'Change photo' : 'Add photo')}<input type="file" accept="image/*" capture="environment" hidden data-photo></label>` : `<span data-raw>${esc(ans[f.id + '_note'] || '')}</span>`}
         ${ans[f.id + '_photo'] ? `<button type="button" class="link" data-ph="${esc(ans[f.id + '_photo'])}">${trText('See photo')}</button>` : ''}
         ${done && bad ? (() => { const x = fixes.find((y) => y.item_id === f.id); return x ? ` <span class="pill ${x.status === 'done' ? 'approved' : 'pending'}">${trText(x.status === 'done' ? 'Fixed' : 'To fix')}</span>` : ''; })() : ''}</div></div>`; };
@@ -3910,7 +3910,7 @@ async function showAuditForm(e) {
       ans[id] = b.dataset.a;
       row.querySelectorAll('[data-a]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
       row.className = `auditem a-${b.dataset.a}`;
-      $('.more', row).hidden = !['partly', 'no'].includes(b.dataset.a) && !ans[id + '_note'] && !ans[id + '_photo'];
+      $('.more', row).hidden = !['partly', 'no'].includes(b.dataset.a) && !(row.querySelector('.pill.declined') && b.dataset.a === 'na') && !ans[id + '_note'] && !ans[id + '_photo'];
       $('#ahead').innerHTML = head(); later();
     }; });
     const n = $('[data-note]', row); if (n) n.oninput = () => { if (n.value.trim()) ans[id + '_note'] = n.value.trim(); else delete ans[id + '_note']; later(); };
@@ -3988,6 +3988,8 @@ function hrExtrasInto(slot, p) {
       <p class="muted" style="font-size:13px">${esc(trText('For a rehire, a move to another company, or agency to employee. A new record starts; their sign-in moves to it and the old record keeps the history. Set pay and the starter list on the new record.'))}</p>
       <form id="f-rh"><div class="two"><div><label for="rh-r">${trText('Restaurant')}</label><select id="rh-r">${rs.map((r) => `<option value="${r.id}" ${r.id === p.restaurant_id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
         <div><label for="rh-s">${trText('First day')}</label><input id="rh-s" type="date" min="${addDays(p.end_date, 1)}" required></div></div>
+        <label for="rh-e">${trText('Employer')}</label><select id="rh-e"></select>
+        <p class="muted" style="font-size:13px;margin-top:2px">${esc(trText('A different employer needs a new privacy notice and new consent for payslips in the app; the person is asked again.'))}</p>
         <label class="check" for="rh-a"><input type="checkbox" id="rh-a"> <span>${trText('Agency staff')}</span></label>
         <p class="muted" style="font-size:13px">${esc(trText('Years of service, the PIN, documents and payslips move to the new record. Agency time does not count as service.'))}</p>
         <p class="error" id="rh-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Make the new start')}</button></div></form></details>` : ''}
@@ -3995,7 +3997,7 @@ function hrExtrasInto(slot, p) {
   // pending requests HR can approve late (locked week or closed month), and the extra hours they agreed to
   Promise.all([
     q(sb.from('requests').select('id, kind, start_date, end_date, note').eq('person_id', p.id).eq('status', 'pending').neq('kind', 'swap').order('start_date')).catch(() => []),
-    q(sb.from('extra_hours').select('week_start, hours, agreed_at, declined_at').eq('person_id', p.id).order('week_start', { ascending: false }).limit(20)).catch(() => []),
+    q(sb.from('extra_hours').select('id, week_start, hours, agreed_at, declined_at').eq('person_id', p.id).order('week_start', { ascending: false }).limit(20)).catch(() => []),
   ]).then(([pend, xh]) => {
     const box = $('#hrx-more', slot); if (!box) return;
     box.innerHTML = `${pend.length ? `<div class="card"><b>${trText('Waiting for approval')}</b> <span class="muted">${pend.length}</span>
@@ -4005,7 +4007,12 @@ function hrExtrasInto(slot, p) {
       <p class="error" id="hra-m" role="alert"></p></div>` : ''}
       ${xh.length ? `<details class="card fold"><summary>${trText('Extra hours agreed')} <span class="muted">${xh.filter((x) => x.agreed_at).length}</span></summary>
         <table class="board"><thead><tr><th>${trText('Week of')}</th><th class="n">${trText('Hours')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
-        ${xh.map((x) => `<tr><td>${dayLabel(x.week_start)}</td><td class="n">${x.hours}</td><td>${x.agreed_at ? `${trText('Agreed')} ${fullDate(x.agreed_at.slice(0, 10))}` : x.declined_at ? trText('Said no') : trText('Waiting')}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+        ${xh.map((x) => `<tr><td>${dayLabel(x.week_start)}</td><td class="n">${x.hours}</td><td>${x.agreed_at ? `${trText('Agreed')} ${fullDate(x.agreed_at.slice(0, 10))}` : x.declined_at ? trText('Said no') : `${trText('Waiting')} <button type="button" class="link" data-xw="${x.id}">${trText('Withdraw')}</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+    box.querySelectorAll('[data-xw]').forEach((b) => { b.onclick = async () => {
+      b.disabled = true;
+      try { await q(sb.rpc('withdraw_extra_hours', { xid: b.dataset.xw })); b.closest('td').textContent = trText('Withdrawn.'); }
+      catch (err) { fail(err); b.disabled = false; }
+    }; });
     box.querySelectorAll('[data-hra]').forEach((b) => { b.onclick = async () => {
       const note = box.querySelector(`[data-hrn="${b.dataset.hra}"]`).value.trim();
       if (!note) { $('#hra-m', box).textContent = trText('Add a note, e.g. the sick note number or why it is recorded late'); return; }
@@ -4025,10 +4032,14 @@ function hrExtrasInto(slot, p) {
     } catch (err) { $('#hx-m', slot).className = 'error'; $('#hx-m', slot).textContent = plainError(err); }
     b.disabled = false;
   };
+  if ($('#rh-e', slot)) q(sb.from('companies').select('id, name').order('name')).then((cs) => {
+    const el = $('#rh-e', slot); if (!el) return;
+    el.innerHTML = (cs || []).map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('') || `<option value="">${trText('The restaurant\'s company')}</option>`;
+  }).catch(() => {});
   if ($('#f-rh', slot)) $('#f-rh', slot).onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#rh-m', slot).textContent = '';
     try {
-      const nid = await q(sb.rpc('rehire_person', { old_id: p.id, new_rid: $('#rh-r', slot).value, new_start: $('#rh-s', slot).value, new_agency: $('#rh-a', slot).checked }));
+      const nid = await q(sb.rpc('rehire_person', { old_id: p.id, new_rid: $('#rh-r', slot).value, new_start: $('#rh-s', slot).value, new_agency: $('#rh-a', slot).checked, new_employer: $('#rh-e', slot).value || null }));
       go(`#/person?id=${nid}`);
     } catch (err) { $('#rh-m', slot).textContent = plainError(err); b.disabled = false; }
   };
@@ -4774,7 +4785,7 @@ async function showHrLeave(params) {
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote') ? (r.doctor_note ? ' · note in' : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
-        <td>${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isOwner()) ? `<a href="#/person?id=${r.person_id}#hrx-more">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isOwner()) ? `<a href="#/person?id=${r.person_id}">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
     <div class="row" style="margin-top:20px"><button id="hl-csv1">Download totals by person (CSV)</button><button id="hl-csv2">Download requests (CSV)</button>
       ${reqs.some((x) => x.status === 'pending' && isManagerOf(x.restaurant_id)) ? '<a class="btn" href="#/requests">Answer waiting requests</a>' : ''}</div>`;
@@ -5995,7 +6006,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 37;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 38;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

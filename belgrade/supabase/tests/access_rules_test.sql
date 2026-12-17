@@ -2242,11 +2242,50 @@ reset role;
 select set_config('t.xh_user', coalesce((select user_id::text from public.people where id = '10000000-0000-0000-0000-000000000099'), ''), false);
 -- critical items marked Not applicable need a note
 reset role;
-select pg_temp.check(exists (select 1 from pg_proc where proname = 'save_form' and prosrc like '%critical item marked Not applicable%'),
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'save_form' and prosrc like '%critical item marked Partly or Not applicable%'),
   'a critical N/A needs a note');
 -- the close's witness is checked only when named
 select pg_temp.check(exists (select 1 from pg_proc where proname = 'guard_closes' and prosrc like '%new.witness_id is distinct from old.witness_id%'),
   'a witness who leaves later does not freeze the close');
+-- ---------------------------------------------------------------- panel round 5
+-- HR approves a waiting request late, with a note
+reset role;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'sick', '2029-03-20', '2029-03-21', 'pending', 'flu' from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.hr_approve_request((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-20'), 'EB-77');
+reset role;
+select pg_temp.check((select status = 'approved' and note like '%HR: EB-77%' from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-20'),
+  'HR approves a waiting request late and the note is kept');
+-- the clock may finish a shift on a sick day; a manager may not add hours there
+set session_replication_role = replica;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday)
+  select id, '10000000-0000-0000-0000-000000000099', '2029-03-21', '2029-03-21 09:00', '2029-03-21 10:00', 0, 1, 0, 0 from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$update public.hours set end_at = '2029-03-21 12:00' where person_id = '10000000-0000-0000-0000-000000000099' and work_date = '2029-03-21'$$, 'approved leave'),
+  'a manager cannot extend hours on a sick day');
+select set_config('app.clocking', 'on', false);
+update public.hours set end_at = '2029-03-21 12:00' where person_id = '10000000-0000-0000-0000-000000000099' and work_date = '2029-03-21';
+select set_config('app.clocking', 'off', false);
+reset role;
+select pg_temp.check((select end_at = '2029-03-21 12:00' from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date = '2029-03-21'),
+  'the clock can still finish a shift on a sick day');
+set session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date = '2029-03-21';
+set session_replication_role = origin;
+-- a direct leave record over a worked day is refused
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', '2029-03-06', '2029-03-06', 'approved' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'worked on'),
+  'a manager cannot record leave over a worked day');
+reset role;
+-- a later rule change reaches a dated future version, which keeps its own minimum wage
+update public.rule_packs set rules = rules || '{"sick_pay_pct": 70}'::jsonb where code = (select rule_pack from public.group_settings limit 1);
+select pg_temp.check((app.rules_at(date '2029-02-01') ->> 'sick_pay_pct')::numeric = 70 and (app.rules_at(date '2029-02-01') ->> 'min_hourly_gross')::numeric = 530,
+  'a rule change carries into later dated versions');
+update public.rule_packs set rules = rules || '{"sick_pay_pct": 65}'::jsonb where code = (select rule_pack from public.group_settings limit 1);
+delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-20';
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date between '2029-03-07' and '2029-03-13';
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-09';
 delete from public.extra_hours where person_id = '10000000-0000-0000-0000-000000000099';
