@@ -2116,7 +2116,7 @@ async function showEnd(params) {
         ${signs.filter((x) => !x.answer).length ? `<span class="pill pending">${trText('Waiting for {n} to confirm').replace('{n}', esc(signs.filter((x) => !x.answer).map((x) => nameOf(x.person_id) || trText('someone')).join(', ')))}</span>` : ''}
         ${signs.filter((x) => x.answer === 'no').map((x) => `<span class="pill declined">${esc(nameOf(x.person_id) || trText('Someone'))}: ${trText('not me')}${x.note ? ` · ${esc(x.note)}` : ''}</span>`).join('')}
         ${filled.length ? `<span class="pill">${filled.length} ${filled.length === 1 ? 'note' : 'notes'}</span>` : ''}
-        ${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
+        ${c.terminal_file ? `<button class="link" id="tphoto" type="button">${trText('Card slip photo')}</button> ` : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
       <div class="kvs">
         ${money('Sales incl. VAT', c.net_sales)}${Number(c.vat_20) ? money('VAT 20%', c.vat_20) : ''}${Number(c.vat_10) ? money('VAT 10%', c.vat_10) : ''}
         ${money('Sales without VAT', exVat(c), 'tot')}
@@ -2293,6 +2293,20 @@ async function showEnd(params) {
   $('#e-d').onchange = (e) => { if (e.target.value) nav(e.target.value); };
   if ($('#e-r')) $('#e-r').onchange = (e) => nav(day, e.target.value);
   if ($('#edit')) $('#edit').onclick = () => nav(day, rid, '&edit=1');
+  const showPhoto = (file, title) => async (e) => {
+    e.target.disabled = true;
+    try {
+      const { data, error } = await sb.storage.from('z-reports').download(file);
+      if (error) throw error;
+      const url = URL.createObjectURL(data);
+      sheet.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2 style="margin-top:0">${esc(title)}</h2>
+        <img src="${url}" alt="${esc(title)} ${dayLabel(day)}" style="max-width:100%;display:block">
+        <div class="row end" style="margin-top:12px"><button type="button" id="z-c">${trText('Close')}</button></div></div>`;
+      sheet.hidden = false; $('#z-c', sheet).focus();
+      $('#z-c', sheet).onclick = () => { sheet.hidden = true; sheet.innerHTML = ''; URL.revokeObjectURL(url); e.target.focus(); };
+    } catch (err) { fail(err); } finally { e.target.disabled = false; }
+  };
+  if ($('#tphoto')) $('#tphoto').onclick = showPhoto(c.terminal_file, trText('Card slip photo'));
   if ($('#zphoto')) $('#zphoto').onclick = async (e) => {
     e.target.disabled = true;
     try {
@@ -2424,7 +2438,7 @@ async function showEnd(params) {
         if (val('#c-oth') > 0 && !$('#c-othn').value.trim()) flag('#c-othn', 'Say what the other payments are (transfer, voucher or invoice) and the reference.');
         if (val('#c-oth') > cashTol && !$('#c-wit').value) flag('#c-wit', 'Other payments above the cash tolerance need a witness who is not the closer.');
         const slip = $('#c-tf').files[0];
-        if (val('#c-card') > 0 && !slip && !c?.terminal_file) flag('#c-tf', 'Add a photo of the card terminal\'s end-of-day slip.');
+        if (val('#c-card') > 0 && !slip && !c?.terminal_file && (!c || Math.abs(val('#c-card') - Number(c.card_payments)) >= 0.005)) flag('#c-tf', 'Add a photo of the card terminal\'s end-of-day slip.');
         if (val('#c-card') > 0 && !termHas()) flag(terms.length ? termIds[0] : '#c-term', 'Enter the card terminal total: card payments are checked against it.');
         if (probs.length) {
           $(probs[0].id)?.focus();
@@ -2457,7 +2471,7 @@ async function showEnd(params) {
           if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
           if (!row.witness_id && c.witness_id) row.witness_id = c.witness_id;
           if (!row.pay_gap_reason && c.pay_gap_reason) row.pay_gap_reason = c.pay_gap_reason;
-          const free = new Set(['report_file', 'terminal_file', 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
+          const free = new Set([...(c.report_file ? [] : ['report_file']), ...(c.terminal_file ? [] : ['terminal_file']), 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
           const same = (a, b) => (a == null || a === '') && (b == null || b === '') ? true
             : typeof a === 'object' || typeof b === 'object' ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
             : Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' ? Math.abs(Number(a) - Number(b)) < 0.005 : String(a) === String(b);
@@ -2978,7 +2992,7 @@ async function showPerson(params) {
       <label for="pj">Position</label><input id="pj" list="pj-l" maxlength="60" value="${esc(p.job_title || '')}" placeholder="e.g. Waiter, Chef de partie">${positionList('pj-l')}
       <div class="two"><div><label for="pd">Department</label><select id="pd"><option value="">None</option>${depts.map((d) => `<option value="${d.id}" ${d.id === p.department_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
         <div><label for="pt">Contract</label><select ${hrOnly} id="pt">${Object.entries(CONTRACT_LABEL).map(([k, v]) => `<option value="${k}" ${k === (p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')) ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
-      ${hr ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
+      ${hr ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.length && !p.employer_id ? `<option value="" selected>${trText('Choose employer')}</option>` : ''}${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
       <div class="two"><div><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
         <div><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
       <div class="two"><div><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div></div></div>
@@ -3083,7 +3097,7 @@ async function showPerson(params) {
       email: $('#pe').value.trim() || null, phone: $('#pp').value.trim() || null };
     if (!hrOnly) Object.assign(row, { no_nights_until: $('#pnn').value || null, end_date: $('#px').value || null });
     if (!hrOnly) Object.assign(row, { contract_type: ct, employment_type: ['temporary', 'student', 'supplementary'].includes(ct) ? 'casual' : 'employee',
-      ...($('#pemp')?.value ? { employer_id: $('#pemp').value } : {}),
+      ...($('#pemp')?.value && $('#pemp').value !== (p.employer_id || '') ? { employer_id: $('#pemp').value } : {}),
       contract_end: $('#pce').value || null, probation_end: $('#ppe').value || null, date_of_birth: $('#pdob').value || null, start_date: $('#ps').value || null,
       annual_leave_days: $('#pl').value === '' ? null : Number($('#pl').value),
       week_hours: $('#pwh').value === '' || Number($('#pwh').value) >= 40 ? null : Number($('#pwh').value),
@@ -3759,9 +3773,10 @@ function auditScore(fields, ans) {
     if (a === 'yes') s.earned += f.points; else if (a === 'partly') s.earned += f.points / 2;
     if (a === 'no' && f.critical) s.crit = true;
   }
+  const failed = secs.some((s) => s.crit);
   secs.forEach((s) => { if (s.crit) s.earned = 0; });
   const e = secs.reduce((x, s) => x + s.earned, 0), m = secs.reduce((x, s) => x + s.max, 0);
-  return { secs, score: m ? Math.round(1000 * e / m) / 10 : null, answered: secs.reduce((x, s) => x + s.answered, 0), items: secs.reduce((x, s) => x + s.items, 0) };
+  return { secs, failed, score: m ? (failed ? 0 : Math.round(1000 * e / m) / 10) : null, answered: secs.reduce((x, s) => x + s.answered, 0), items: secs.reduce((x, s) => x + s.items, 0) };
 }
 const pctTxt = (v) => (v == null ? '–' : `${Number(v).toFixed(1).replace('.0', '')}%`);
 async function uploadAuditPhoto(rid, entry, item, file) {
@@ -3815,7 +3830,7 @@ async function showAudits(params) {
     ${hist.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Audit')}</th><th class="n">${trText('Score')}</th><th>${trText('By')}</th>${canVoid ? '<th></th>' : ''}</tr></thead><tbody>
       ${hist.map((h) => `<tr ${h.voided_at ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td><a href="#/form?id=${h.id}">${fullDate(belgradeTime(h.filled_at).slice(0, 10))}</a></td><td data-raw>${esc(auditTitle(h.form_templates))}${h.voided_at ? ` <span class="muted">(${trText('voided')}: <span data-raw>${esc(h.void_reason || '')}</span>)</span>` : ''}</td><td class="n ${h.score < 80 ? 'bad' : ''}">${pctTxt(h.score)}</td><td data-raw>${esc(h.filler?.full_name || '')}</td>${canVoid ? `<td>${h.voided_at ? '' : `<button class="link" data-void="${h.id}">${trText('Void')}</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}
-    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No on a critical item makes its section 0. Every Partly or No goes on Today until it is fixed.'))}</p>`;
+    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No on a critical item fails the whole audit (score 0), and a critical item marked N/A needs a note. Every Partly or No goes on Today until it is fixed.'))}</p>`;
   view.querySelectorAll('[data-start]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { const id = await q(sb.rpc('start_audit', { tkey: b.dataset.start, rid })); go(`#/form?id=${id}`); } catch (err) { fail(err); b.disabled = false; }
@@ -4158,10 +4173,10 @@ async function showExtra(params) {
       : `<div class="row" style="gap:8px;margin-top:12px"><button class="primary" id="xh-yes">${trText('Yes, I agree')}</button><button id="xh-no">${trText('No')}</button></div>`}`;
   if (x.agreed_at || x.declined_at) return;
   $('#xh-yes').onclick = () => askPinSign(trText('Extra hours?'), trText('Enter your PIN to agree.'), async (pin) => {
-    if (!(await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: true, pin })))) throw new Error(trText('Wrong PIN.'));
+    if (!(await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: true, pin, hrs: x.hours })))) throw new Error(trText('Wrong PIN.'));
     sessionStorage.setItem('flash', trText('Thank you. Agreed.')); render();
   });
-  $('#xh-no').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: false })); render(); } catch (err) { fail(err); e.target.disabled = false; } };
+  $('#xh-no').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: false, hrs: x.hours })); render(); } catch (err) { fail(err); e.target.disabled = false; } };
 }
 async function showDocDates(params) {
   view.className = 'narrowpage';
@@ -4638,12 +4653,12 @@ async function showHrSettings(params) {
     <p class="muted" style="margin-top:24px">${trText('Pay rates (night 26%, holiday 110%, overtime 26%, seniority 0.4% a year, sick pay 65%) are set in the rule pack, not switched here.')}</p>
     <p class="error" id="law-m" role="alert"></p>
     <h2 style="margin-top:28px">${trText('Minimum wage')}</h2>
-    <p class="muted" style="margin-top:-8px">${trText('Sick pay is never below the minimum wage (ZOR čl. 115). Enter the minimum GROSS pay for one hour from the government decision, and the month it starts. The payroll provider can confirm the figure.')}</p>
+    <p class="muted" style="margin-top:-8px">${trText('Sick pay is never below the minimum wage (ZOR čl. 115). The government decision gives the NET hourly minimum. Ask the payroll provider for its GROSS equivalent and enter that, with the month it starts. A rate already set for a later month stays.')}</p>
     <div id="mw-now" class="muted"></div>
     ${canSwitch ? `<form id="f-mw" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label for="mw-a">${trText('RSD gross an hour')}</label><input id="mw-a" type="number" min="1" max="5000" step="0.01" required style="max-width:140px"></div>
       <div><label for="mw-m">${trText('From month')}</label><input id="mw-m" type="month" required value="${today().slice(0, 7)}"></div><button type="submit">${trText('Save')}</button></form>
       <p class="error" id="mw-msg" role="alert"></p>` : ''}`;
-  q(sb.rpc('min_wage_now')).then((r) => { const el = $('#mw-now'); if (el) el.textContent = r?.amount ? `${trText('Now')}: ${rsd(r.amount)} RSD` : trText('Not set yet: the sick-pay floor is off.'); }).catch(() => {});
+  q(sb.rpc('min_wage_now')).then((r) => { const el = $('#mw-now'); if (el) el.textContent = (r?.amount ? `${trText('Now')}: ${rsd(r.amount)} RSD` : trText('Not set yet: the sick-pay floor is off.')) + (r?.later || []).map((x) => ` · ${trText('from')} ${fullDate(x.from)}: ${rsd(x.amount)} RSD`).join(''); }).catch(() => {});
   if ($('#f-mw')) $('#f-mw').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#mw-msg').textContent = '';
     try { await q(sb.rpc('set_min_wage', { amount: Number($('#mw-a').value), from_month: `${$('#mw-m').value}-01` })); showHrSettings(params); }
@@ -4757,9 +4772,9 @@ async function showHrLeave(params) {
     <h2>Requests in this period <span class="muted" style="font-weight:300">${list.length}</span></h2>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.map((r) => `<tr><td data-raw>${esc(nameOf(r.person_id))}</td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote') ? (r.doctor_note ? ' · note in' : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
+      ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote') ? (r.doctor_note ? ' · note in' : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
-        <td>${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isOwner()) ? `<a href="#/person?id=${r.person_id}#hrx-more">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
     <div class="row" style="margin-top:20px"><button id="hl-csv1">Download totals by person (CSV)</button><button id="hl-csv2">Download requests (CSV)</button>
       ${reqs.some((x) => x.status === 'pending' && isManagerOf(x.restaurant_id)) ? '<a class="btn" href="#/requests">Answer waiting requests</a>' : ''}</div>`;
@@ -5486,16 +5501,9 @@ async function showCCLabour(params) {
     const w = monday(h.work_date); x.weeks[w] = (x.weeks[w] || 0) + (Number(h.hours) || 0);
   }
   for (const x of Object.values(per)) x.ot = Object.values(x.weeks).reduce((a, v) => a + Math.max(0, v - 40), 0);
-  let rate = () => null;
-  if (st.seesPay) {
-    const ids = Object.keys(per);
-    const rr = await inChunks(ids, (c) => sb.from('pay_rates').select('person_id, effective_from, hourly_rate, monthly_gross').in('person_id', c).eq('status', 'approved').lte('effective_from', st.to).order('effective_from', { ascending: false })).catch(() => []);
-    rate = (pid) => { const r = rr.find((x) => x.person_id === pid); return r ? { h: r.hourly_rate != null ? Number(r.hourly_rate) : r.monthly_gross != null ? Number(r.monthly_gross) / 173.33 : null, salaried: r.monthly_gross != null } : null; };
-  }
-  // Premiums only: hourly staff are already paid their base hours, so overtime adds 26%; salaried staff get the overtime hour itself too.
-  const prem = Object.values(per).map((x) => { const r = rate(x.pid); return { ...x, cost: r?.h == null ? null : r.h * (x.night * 0.26 + x.hol * 1.10 + x.ot * (r.salaried ? 1.26 : 0.26)) }; })
-    .filter((x) => x.ot + x.night + x.hol > 0 && (!st.only || x.ot > 0))
-    .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || (b.ot + b.night + b.hol) - (a.ot + a.night + a.hol));
+  // Hours only: the cost of these premiums is priced once, by the database, in labour and payroll (rate on the day, seniority, part-time rules).
+  const prem = Object.values(per).filter((x) => x.ot + x.night + x.hol > 0 && (!st.only || x.ot > 0))
+    .sort((a, b) => b.ot - a.ot || (b.ot + b.night + b.hol) - (a.ot + a.night + a.hol));
   const weeks = [...new Set(hdF.map((h) => monday(h.work_date)))].sort();
   const wkRows = weeks.map((w) => { const rs = hdF.filter((h) => monday(h.work_date) === w);
     const ot = Object.values(per).reduce((a, x) => a + Math.max(0, (x.weeks[w] || 0) - 40), 0);
@@ -5523,10 +5531,10 @@ async function showCCLabour(params) {
         <td class="n">${(() => { const d = sum(rvaShown, 'actual') - sum(rvaShown, 'planned'); return `${d >= 0 ? '+' : '−'}${n2(Math.abs(d))}`; })()}</td><td class="n">${sum(rvaShown, 'noShow') || ''}</td><td class="n">${sum(rvaShown, 'unplanned') || ''}</td></tr></tfoot></table></div>`
       : `<div class="${st.only ? 'ok' : 'card'}">${st.only ? 'Rota and hours worked match within 10% everywhere.' : 'No rota or hours in this period.'}</div>`}
     <h2>Overtime and premiums</h2>
-    <p class="muted" style="margin-top:-8px">Overtime is over 40 hours in a Monday-to-Sunday week (weeks cut by the period count only their days inside it). Confirmed hours only. Premium cost: night 26%, public holiday 110% and overtime 26% of the hourly rate (salaried staff 126%, as the overtime hour is not in their salary)${st.seesPay ? '' : '; cost is shown only to those who see pay'}.</p>
-    ${prem.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Department</th><th class="n">Hours</th><th class="n">Overtime</th><th class="n">Night</th><th class="n">Holiday</th>${st.seesPay ? '<th class="n">Premium cost, RSD</th>' : ''}</tr></thead><tbody>
+    <p class="muted" style="margin-top:-8px">Overtime is over 40 hours in a Monday-to-Sunday week (weeks cut by the period count only their days inside it). Confirmed hours only. Their cost (night, holiday, overtime and part-time premiums at the rate on the day) is inside the labour figures and payroll.</p>
+    ${prem.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Department</th><th class="n">Hours</th><th class="n">Overtime</th><th class="n">Night</th><th class="n">Holiday</th></tr></thead><tbody>
       ${prem.slice(0, 25).map((x) => `<tr><td data-raw>${esc(pers(x.pid).full_name || '')}</td>${st.chosen.length > 1 ? `<td>${esc(st.rn(x.rid))}</td>` : ''}<td>${esc(dName(pers(x.pid).department_id))}</td><td class="n">${n2(x.hours)}</td>
-        <td class="n ${x.ot > 0 ? 'bad' : ''}">${x.ot ? n2(x.ot) : ''}</td><td class="n">${x.night ? n2(x.night) : ''}</td><td class="n">${x.hol ? n2(x.hol) : ''}</td>${st.seesPay ? `<td class="n">${x.cost == null ? '<span class="muted">no rate</span>' : rsd(x.cost)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+        <td class="n ${x.ot > 0 ? 'bad' : ''}">${x.ot ? n2(x.ot) : ''}</td><td class="n">${x.night ? n2(x.night) : ''}</td><td class="n">${x.hol ? n2(x.hol) : ''}</td></tr>`).join('')}</tbody></table></div>
       ${prem.length > 25 ? `<p class="muted">The 25 highest of ${prem.length}.</p>` : ''}`
       : `<div class="${st.only ? 'ok' : 'card'}">${st.only ? 'No overtime in this period.' : 'No overtime, night or holiday hours in this period.'}</div>`}
     ${wkRows.length > 1 ? `<h3>By week</h3><div class="grid-wrap"><table class="board"><thead><tr><th>Week of</th><th class="n">Hours</th><th class="n">Overtime</th><th class="n">Night</th><th class="n">Holiday</th></tr></thead><tbody>
@@ -5987,7 +5995,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 36;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 37;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

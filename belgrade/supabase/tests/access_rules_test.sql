@@ -9,7 +9,7 @@ insert into public.restaurants (code, name) values ('OTHER', 'Other restaurant')
 update public.restaurants set active = false where code = 'MIYA-GAL' or kind = 'head_office';   -- the older tests count two restaurants; Miya is tested at the end
 
 -- older close tests do not photograph the terminal slip: a test-only trigger fills it in (dropped for the slip test)
-create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, 'test/slip.jpg'); return new; end $$;
+create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, new.restaurant_id::text || '/slip.jpg'); return new; end $$;
 create trigger aa_test_slip before insert or update on public.daily_closes for each row execute function pg_temp.test_slip();
 alter table auth.users disable trigger only_known_emails;   -- fixture users are made before their people rows
 insert into auth.users (id, email) values
@@ -2097,6 +2097,9 @@ select pg_temp.check(exists (select 1 from public.role_assignments where person_
   'a new start gets a staff role at the new restaurant (round 3)');
 select pg_temp.check((select previous_id from public.people where id = current_setting('t.new_e')::uuid) = '10000000-0000-0000-0000-00000000000e',
   'the new record points to the old one');
+select pg_temp.check((select docs_locked from public.people where id = current_setting('t.new_e')::uuid)
+                     = (select docs_locked from public.people where id = '10000000-0000-0000-0000-00000000000e'),
+  'a new start keeps the documents as locked or unlocked as they were (round 4)');
 update public.hr_documents set person_id = '10000000-0000-0000-0000-00000000000e' where person_id = current_setting('t.new_e')::uuid;
 update public.staff_pins set person_id = '10000000-0000-0000-0000-00000000000e' where person_id = current_setting('t.new_e')::uuid;
 update public.role_assignments set valid_until = null where person_id = '10000000-0000-0000-0000-00000000000e';
@@ -2163,11 +2166,10 @@ select pg_temp.check((select round(sum(cost)) from app.hour_rows(array[(select i
   'an hourly part-timer gets the premium on the 10 h above a 20 h contract');
 set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
-select pg_temp.check(pg_temp.refused_with($$select public.hr_record_absence('10000000-0000-0000-0000-000000000099', 'sick', '2029-03-08', '2029-03-09', 'EB-9')$$, 'worked hours'),
-  'a late sickness over worked days is refused');
+select pg_temp.check(pg_temp.refused_with($$select public.hr_record_absence('10000000-0000-0000-0000-000000000099', 'annual_leave', '2029-03-08', '2029-03-09', 'late form')$$, 'worked on'),
+  'late leave over worked days is refused (round 4: sickness may cover a day they went home sick)');
+select public.hr_record_absence('10000000-0000-0000-0000-000000000099', 'sick', '2029-03-09', '2029-03-09', 'EB-9');
 reset role;
-insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
-  select id, '10000000-0000-0000-0000-000000000099', 'sick', '2029-03-09', '2029-03-09', 'approved' from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check(not exists (select 1 from app.absence_cost(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2029-03-09', date '2029-03-09')
                                  where person_id = '10000000-0000-0000-0000-000000000099'),
   'an absence on a worked day is not paid a second time');
@@ -2202,6 +2204,50 @@ select public.set_min_wage(530, date '2029-01-01');
 reset role;
 select pg_temp.check((app.rules_at(date '2029-02-01') ->> 'min_hourly_gross')::numeric = 530 and app.rules_at(date '2028-12-01') ->> 'min_hourly_gross' is null,
   'the minimum wage is dated');
+-- ---------------------------------------------------------------- panel round 4
+-- setting the minimum wage from an earlier month keeps a later month's own rate
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.set_min_wage(560, date '2028-10-01');
+reset role;
+select pg_temp.check((app.rules_at(date '2028-11-01') ->> 'min_hourly_gross')::numeric = 560 and (app.rules_at(date '2029-02-01') ->> 'min_hourly_gross')::numeric = 530,
+  'an earlier minimum wage does not overwrite a later one');
+-- the hourly part-timer's leave average includes the +26% band above the contract
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
+  select id, '10000000-0000-0000-0000-000000000099', 'paid_leave', '2029-03-13', '2029-03-13', 'approved', 'wedding' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select round(cost) from app.absence_cost(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2029-03-13', date '2029-03-13')
+                      where person_id = '10000000-0000-0000-0000-000000000099')
+                     >= round((6 + 2 * 0.26) * 500),
+  'the leave day of an hourly part-timer includes their regular hours above the contract');
+-- no hours on a day of approved leave; a sick note may start on a day they worked
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
+  select id, '10000000-0000-0000-0000-000000000099', '2029-03-13', '2029-03-13 09:00', '2029-03-13 12:00' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'approved leave'),
+  'hours cannot be added on a day of approved leave');
+-- leave cannot be approved over a worked day
+reset role;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', '2029-03-07', '2029-03-07', 'pending' from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$update public.requests set status = 'approved' where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-07'$$, 'worked on'),
+  'leave over a day already worked cannot be approved');
+-- extra hours: more can be agreed on top of an agreement, up to full time; the answer is for the hours shown
+reset role;
+update public.extra_hours set agreed_at = now() where person_id = '10000000-0000-0000-0000-000000000099' and declined_at is null;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select set_config('t.xh2', public.ask_extra_hours('10000000-0000-0000-0000-000000000099', current_date + 14, 4)::text, false);
+select pg_temp.check(pg_temp.refused_with($$select public.ask_extra_hours('10000000-0000-0000-0000-000000000099', current_date + 14, 13)$$, 'at most'),
+  'contract plus all agreed extra hours stay within full time');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000099', false);
+reset role;
+select set_config('t.xh_user', coalesce((select user_id::text from public.people where id = '10000000-0000-0000-0000-000000000099'), ''), false);
+-- critical items marked Not applicable need a note
+reset role;
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'save_form' and prosrc like '%critical item marked Not applicable%'),
+  'a critical N/A needs a note');
+-- the close's witness is checked only when named
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'guard_closes' and prosrc like '%new.witness_id is distinct from old.witness_id%'),
+  'a witness who leaves later does not freeze the close');
+delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date between '2029-03-07' and '2029-03-13';
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-09';
 delete from public.extra_hours where person_id = '10000000-0000-0000-0000-000000000099';
 set session_replication_role = replica;
