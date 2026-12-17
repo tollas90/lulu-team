@@ -1077,6 +1077,7 @@ const SR = {
   'This confirmation is not for you': 'Ova potvrda nije za vas',
   'You already answered this': 'Već ste odgovorili',
   'Say what is wrong': 'Napiši šta nije u redu',
+  'This document is not there': 'Ovog dokumenta nema',
   'This month is already closed for payroll': 'Ovaj mesec je već zatvoren za obračun',
   'They have not chosen their own PIN yet. Unlock after they sign in and choose one': 'Još nisu izabrali svoj PIN. Otključaj kada se prijave i izaberu ga',
   'Only group HR unlocks documents': 'Dokumenta otključava samo grupni HR',
@@ -2194,6 +2195,7 @@ const SR = {
   'Approved voids and comps': 'Odobrio/la storna i gratis',
   'Approved paid-outs': 'Odobrio/la isplate iz kase',
   'Approved a change to the figures': 'Odobrio/la izmenu cifara',
+  'Enter your PIN to open your documents for the next 10 minutes.': 'Unesi PIN da otvoriš svoja dokumenta na narednih 10 minuta.',
   // HR phase 4: audits
   'Fix 1 thing from audits': 'Popravi 1 stavku iz kontrola',
   'N/A': 'N/P',

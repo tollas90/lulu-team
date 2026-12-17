@@ -1822,6 +1822,18 @@ select pg_temp.check(((public.my_documents_state()) ->> 'payslips')::int = 1, 'M
 select pg_temp.check(not public.open_payslip((select id from public.hr_documents where kind = 'payslip'), '000000'), 'a payslip opens only with the PIN');
 select public.open_payslip((select id from public.hr_documents where kind = 'payslip'), '482916');
 select pg_temp.check((select received_at is not null from public.hr_documents where kind = 'payslip'), 'opening it records when it was received');
+-- round 1: every file opening goes through open_document, which logs it and gives a short read grant
+select pg_temp.check((select count(*) from public.doc_reads where reader_uid = auth.uid() and until > now()) = 1, 'opening a payslip gives a short read grant');
+select pg_temp.check(public.open_document((select id from public.hr_documents where kind = 'payslip'), null) = 'pin', 'a payslip asks for the PIN every time');
+select pg_temp.check(public.open_document((select id from public.hr_documents where kind = 'payslip'), '000000') = 'wrong', 'a wrong PIN opens nothing');
+select pg_temp.check(public.open_document((select id from public.hr_documents where kind = 'payslip'), '482916') = 'ok', 'the right PIN opens it');
+select set_config('t.slip', (select id::text from public.hr_documents where kind = 'payslip'), false);
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(public.open_document(current_setting('t.slip')::uuid) = 'ok', 'group HR opens a document without a PIN');
+select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
+select pg_temp.check((select count(*) from public.doc_reads where as_hr) = 1, 'the person sees that HR opened their document');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- another staff member
 select pg_temp.check(pg_temp.refused_with($$select public.open_payslip((select id from public.hr_documents where file_path like '%payslip-2.pdf'), null)$$, 'not there'), 'nobody else opens it');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -1995,4 +2007,16 @@ update public.rule_packs set rules = current_setting('t.rules')::jsonb where cod
 delete from public.payroll_snapshots where month = date '2026-10-01';
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'sick' and start_date = '2026-10-05';
 delete from public.pay_rates where person_id = '10000000-0000-0000-0000-000000000099' and effective_from = '2026-09-01';
+-- round 1: leavers keep their sign-in for 90 days after the last day, then they are no longer on the staff list
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+select set_config('t.e_start', (select start_date::text from public.people where id = '10000000-0000-0000-0000-00000000000e'), false);
+select set_config('t.e_prob', coalesce((select probation_end::text from public.people where id = '10000000-0000-0000-0000-00000000000e'), ''), false);
+update public.people set start_date = least(start_date, current_date - 120), probation_end = null, end_date = current_date - 10 where id = '10000000-0000-0000-0000-00000000000e';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);
+select pg_temp.check(app.me() = '10000000-0000-0000-0000-00000000000e', 'a leaver can still sign in for 90 days');
+reset role; select set_config('request.jwt.claim.sub', '', false); update public.people set end_date = current_date - 91 where id = '10000000-0000-0000-0000-00000000000e';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);
+select pg_temp.check(app.me() is null, 'after 90 days a leaver is no longer on the staff list');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.people set end_date = null, start_date = current_setting('t.e_start')::date, probation_end = nullif(current_setting('t.e_prob'), '')::date where id = '10000000-0000-0000-0000-00000000000e';
 \echo ALL TESTS PASSED
