@@ -9,7 +9,7 @@ insert into public.restaurants (code, name) values ('OTHER', 'Other restaurant')
 update public.restaurants set active = false where code = 'MIYA-GAL' or kind = 'head_office';   -- the older tests count two restaurants; Miya is tested at the end
 
 -- older close tests do not photograph the terminal slip: a test-only trigger fills it in (dropped for the slip test)
-create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, new.restaurant_id::text || '/slip.jpg'); return new; end $$;
+create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, new.restaurant_id::text || '/slip.jpg'); new.report_file := coalesce(new.report_file, case when new.z_number is not null then new.restaurant_id::text || '/z.jpg' end); return new; end $$;
 create trigger aa_test_slip before insert or update on public.daily_closes for each row execute function pg_temp.test_slip();
 alter table auth.users disable trigger only_known_emails;   -- fixture users are made before their people rows
 insert into auth.users (id, email) values
@@ -245,8 +245,10 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (res
   select id, '2027-03-01', 250000, 80, 4000, 3000, 40000, 40000, app.me(), 'Z-1' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'who approved'),
   'voids and comps over the limit need an approver and a reason');
 -- float and paid-outs: 40,000 POS cash - 2,000 paid out - 1,000 card tips paid in cash = 37,000 expected; counted 42,000 with a 5,000 float
-select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, tips_paid_cash, card_tips, closed_by, z_number, other_payments, other_payments_note, witness_id)
-  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 1000, 1000, app.me(), 'Z-2', 210000, 'test transfer', '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'money_ok'),
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, tips_paid_cash, card_tips, closed_by, z_number,
+                                 terminals, card_payments, other_payments, other_payments_note, witness_id)
+  select id, '2027-03-02', 250000, 80, 40000, 42000, 5000, 2000, 1000, 1000, app.me(), 'Z-2',
+         '[{"name": "Bar", "amount": 60000}, {"name": "Floor", "amount": 41000}]', 100000, 110000, 'test transfer', '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'money_ok'),
   'paid-outs need a reason');
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, paid_out_reason, tips_paid_cash, card_tips, closed_by, z_number,
                                  vat_20, vat_10, terminals, card_payments, other_payments, other_payments_note, witness_id)
@@ -674,6 +676,9 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.people (restauran
 reset role;
 insert into public.people (id, restaurant_id, full_name, email)
 select '10000000-0000-0000-0000-000000000099', restaurant_id, 'Temp Worker', null from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR confirms the starter
+update public.people set hr_pending = false where id = '10000000-0000-0000-0000-000000000099';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
 select restaurant_id, '10000000-0000-0000-0000-000000000099', date '2027-02-10', '2027-02-10 10:00', '2027-02-10 18:00', 0, 'rota'
 from public.people where id = '10000000-0000-0000-0000-00000000000d';
@@ -2196,8 +2201,8 @@ reset role;
 -- card payments need the terminal slip photo
 drop trigger aa_test_slip on public.daily_closes;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, card_payments, card_terminal)
-  select id, '2031-03-03', 70000, 10, 20000, 25000, null, app.me(), 'Z-33', 50000, 50000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'slip'),
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, report_file, card_payments, card_terminal)
+  select id, '2031-03-03', 70000, 10, 20000, 25000, null, app.me(), 'Z-33', id::text || '/z.jpg', 50000, 50000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'slip'),
   'card payments need a photo of the terminal slip');
 reset role;
 -- the minimum wage is set in the app, dated, and lifts a salaried sick day
@@ -2896,4 +2901,62 @@ select app.trim_api_use();
 select pg_temp.check((select count(*) from app.api_use) = 0, 'old counts are removed');
 select set_config('request.method', '', false);
 select set_config('request.headers', '', false);
+-- ---------------------------------------------------------------- fresh board package A: hours and cash that can't be bent
+reset role;
+select pg_temp.check(not exists (select 1 from pg_trigger where tgname = 'zy_auto_confirm'), 'hours are never confirmed automatically');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, clock_in, clock_out)
+  select restaurant_id, id, date '2031-05-05', '2031-05-05 10:00', '2031-05-05 18:00', 0, 'clock', '2031-05-05 10:00', '2031-05-05 18:00' from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'only by the clock'),
+  'nobody can type hours that look like they came from the clock');
+select pg_temp.check(pg_temp.refused_with($$insert into public.shifts (restaurant_id, person_id, work_date, kind)
+  select restaurant_id, id, date '2031-05-06', 'sick' from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'as an absence'),
+  'sickness cannot be put on the rota as a shift');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number)
+  select id, '2031-05-07', 50000, 10, 50000, 55000, null, app.me(), 'Z-77' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'photo of the Z report'),
+  'a close with sales always needs the Z report photo');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, report_file, card_tips)
+  select id, '2031-05-07', 50000, 10, 50000, 55000, null, app.me(), 'Z-77', id::text || '/z.jpg', 2000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'more than the card payments'),
+  'card tips cannot be more than the card payments');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($$select public.set_clock_photo(id, true) from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only the GM or HR'),
+  'staff cannot switch clock-in photos on or off');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select public.set_clock_photo(id, true) from public.restaurants where code = 'BOTTEGA-GAL';
+reset role;
+select pg_temp.check((select clock_photo from public.restaurants where code = 'BOTTEGA-GAL'), 'the GM can ask for a photo at clock-in');
+update public.restaurants set clock_photo = false where code = 'BOTTEGA-GAL';
+-- the card slip is checked by someone other than the closer
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- the manager closes 8 May
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, report_file, card_payments, card_terminal, terminal_file)
+  select id, '2031-05-08', 50000, 10, 20000, 25000, null, app.me(), 'Z-78', id::text || '/z8.jpg', 30000, 30000, id::text || '/slip8.jpg' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(pg_temp.refused_with($$select public.check_close_slip(id, true) from public.daily_closes where business_date = '2031-05-08'$$, 'other than the closer'),
+  'the closer cannot check their own card slip');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.check_close_slip(id, false) from public.daily_closes where business_date = '2031-05-08'$$, 'does not match'),
+  'a slip that does not match needs a note');
+select public.check_close_slip(id, false, 'slip says 98,000') from public.daily_closes where business_date = '2031-05-08';
+reset role;
+select pg_temp.check((select slip_ok = false and slip_checked_by = '10000000-0000-0000-0000-00000000000c' from public.daily_closes where business_date = '2031-05-08'), 'the slip check is recorded');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'slip_mismatch'), 'owners are told when the slip does not match');
+set role authenticated;
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set slip_ok = true where business_date = '2031-05-08'$$, 'Slip checked'),
+  'the slip check cannot be typed over the close');
+reset role;
+-- forgot to clock out: the staff member says when they left, the manager is told, the hours wait to be confirmed
+insert into public.clock_entries (id, restaurant_id, person_id, work_date, in_at, in_distance_m)
+select '20000000-0000-0000-0000-0000000000a1', restaurant_id, id, ((now() - interval '60 hours') at time zone 'Europe/Belgrade')::date, now() - interval '60 hours', 5
+from public.people where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- someone else
+select pg_temp.check(pg_temp.refused_with($$select public.forgot_clock_out('20000000-0000-0000-0000-0000000000a1', (now() at time zone 'Europe/Belgrade')::timestamp - interval '1 hour')$$, 'not yours'),
+  'only the person themselves says when they left');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused_with($$select public.forgot_clock_out('20000000-0000-0000-0000-0000000000a1', (now() at time zone 'Europe/Belgrade')::timestamp - interval '20 hours')$$, 'at most 16 hours'),
+  'a forgotten clock-out cannot make a shift longer than 16 hours');
+select pg_temp.check((public.forgot_clock_out('20000000-0000-0000-0000-0000000000a1', (now() at time zone 'Europe/Belgrade')::timestamp - interval '54 hours'))->>'status' = 'out', 'a forgotten clock-out can be told afterwards');
+reset role;
+select pg_temp.check((select out_told and closed_by = '10000000-0000-0000-0000-00000000000d' from public.clock_entries where id = '20000000-0000-0000-0000-0000000000a1'), 'the clock-out is marked as told, not clocked');
+select pg_temp.check((select h.confirmed_by is null and h.note like 'Forgot to clock out%' from public.hours h join public.clock_entries c on c.hours_id = h.id where c.id = '20000000-0000-0000-0000-0000000000a1'),
+  'the hours wait for the manager and say why');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'forgot_out' and ref = '20000000-0000-0000-0000-0000000000a1'), 'the managers are told');
 \echo ALL TESTS PASSED
