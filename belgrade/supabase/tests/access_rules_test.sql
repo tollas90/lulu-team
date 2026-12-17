@@ -2643,6 +2643,46 @@ set session_replication_role = replica;
 delete from public.requests where note in ('r11 maternity', 'r11 prefill');
 set session_replication_role = origin;
 
+-- ---------------------------------------------------------------- panel round 11, part 2
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, decided_by)
+  select id, '10000000-0000-0000-0000-000000000099', 'maternity', (now() at time zone 'Europe/Belgrade')::date + 400, (now() at time zone 'Europe/Belgrade')::date + 765, 'approved', '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Group HR records a maternity'),
+  'only group HR records a maternity leave');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(pg_temp.refused_with($$select public.hr_record_absence('10000000-0000-0000-0000-000000000099', 'maternity', (now() at time zone 'Europe/Belgrade')::date - 170, (now() at time zone 'Europe/Belgrade')::date - 120, 'r11b short')$$, 'lasts at least until the child is 3 months'),
+  'a maternity leave shorter than 3 months after the birth cannot be recorded');
+select public.hr_record_absence('10000000-0000-0000-0000-000000000099', 'maternity', (now() at time zone 'Europe/Belgrade')::date - 170, (now() at time zone 'Europe/Belgrade')::date + 10, 'r11b maternity');
+select pg_temp.check(pg_temp.refused_with($$select public.set_child_birth_date((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'maternity' and start_date = (now() at time zone 'Europe/Belgrade')::date - 170), (now() at time zone 'Europe/Belgrade')::date + 1)$$, 'not in the future'),
+  'the birth date is not in the future');
+select public.set_child_birth_date((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'maternity' and start_date = (now() at time zone 'Europe/Belgrade')::date - 170), (now() at time zone 'Europe/Belgrade')::date - 160);
+select pg_temp.check(pg_temp.refused_with($$select public.correct_request((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'maternity' and start_date = (now() at time zone 'Europe/Belgrade')::date - 170), (now() at time zone 'Europe/Belgrade')::date - 170, (now() at time zone 'Europe/Belgrade')::date - 80, false, 'back to work early')$$, 'lasts at least until the child is 3 months'),
+  'the 3-month floor counts from the birth date');
+do $do$ begin update public.requests set child_birth_date = (now() at time zone 'Europe/Belgrade')::date - 150 where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'maternity' and start_date = (now() at time zone 'Europe/Belgrade')::date - 170; exception when others then null; end $do$;   -- refused or no rows: the birth date only changes through set_child_birth_date
+reset role;
+select pg_temp.check((select child_birth_date = (now() at time zone 'Europe/Belgrade')::date - 160 from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'maternity' and start_date = (now() at time zone 'Europe/Belgrade')::date - 170), 'the birth date is stored');
+set session_replication_role = replica;
+delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'maternity' and start_date = (now() at time zone 'Europe/Belgrade')::date - 170;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note, doctor_note)
+  select id, '10000000-0000-0000-0000-000000000099', 'sick', (now() at time zone 'Europe/Belgrade')::date - 10, (now() at time zone 'Europe/Belgrade')::date + 5, 'approved', 'r11b sick', true from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, clock_in, clock_out, calc_hours, calc_night, calc_holiday)
+  select id, '10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date - 5, (now() at time zone 'Europe/Belgrade')::date - 5 + time '16:00', (now() at time zone 'Europe/Belgrade')::date - 5 + time '23:00', 90,
+         (now() at time zone 'Europe/Belgrade')::date - 5 + time '16:00', (now() at time zone 'Europe/Belgrade')::date - 5 + time '23:00', 5.5, 0, 0 from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$update public.hours set end_at = end_at - interval '90 minutes', break_min = 0 where person_id = '10000000-0000-0000-0000-000000000099' and work_date = (now() at time zone 'Europe/Belgrade')::date - 5$$, 'approved leave'),
+  'the break is not cut on a sick day, even at equal pay');
+select pg_temp.check(pg_temp.refused_with($$select public.correct_request((select id from public.requests where note = 'r11b sick'), (now() at time zone 'Europe/Belgrade')::date - 10, (now() at time zone 'Europe/Belgrade')::date - 10, false, 'ok')$$, 'shortened only with the reason'),
+  'a sickness with a doctor''s note is not cut short with a one-word reason');
+select public.correct_request((select id from public.requests where note = 'r11b sick'), (now() at time zone 'Europe/Belgrade')::date - 10, (now() at time zone 'Europe/Belgrade')::date - 6, false, 'doctor closed the sick note on day -6');
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where person_id = '10000000-0000-0000-0000-000000000010' and kind = 'absence_corrected' and ref like '%:hr:%'),
+  'group HR is told when a certified sickness is shortened');
+set session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date = (now() at time zone 'Europe/Belgrade')::date - 5;
+delete from public.requests where note like 'r11b %';
+delete from public.notifications where kind = 'absence_corrected';
+set session_replication_role = origin;
+
 -- ---------------------------------------------------------------- copy protection 3: limits on unusual use
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
