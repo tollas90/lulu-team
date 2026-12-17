@@ -10,6 +10,16 @@
 -- 8 A finished audit cannot be changed; start a new one.
 -- 9 Other labour costs: group HR or the owner only, and not for a closed month.
 -- 10 Group HR may record sickness or leave into a closed month; it reaches the next file as a correction.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000115'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000115 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 CREATE OR REPLACE FUNCTION app.absence_cost(rids uuid[], d_from date, d_to date) RETURNS TABLE(restaurant_id uuid, person_id uuid, day date, kind text, cost numeric)

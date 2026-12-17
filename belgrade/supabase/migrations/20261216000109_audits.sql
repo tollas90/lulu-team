@@ -5,6 +5,16 @@
 -- * Every Partly or No becomes a fix on Today for the restaurant's managers until someone marks it fixed.
 -- * Scores feed Ranking. Photos are optional: fail and fix photos kept 3 years, pass photos 90 days.
 -- * Two weeks side by side with Bitreport (decision 8). No cross-site audits (decision 9).
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000109'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000109 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 -- Forms are written only through the functions below (default privileges had granted more).

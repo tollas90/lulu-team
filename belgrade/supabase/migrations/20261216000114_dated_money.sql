@@ -3,6 +3,16 @@
 -- 2 Where a person belongs has dates: a move costs days before it to the old restaurant and employer, days after to the new.
 -- 3 Corrections after a close are a ledger: every earlier closed month (6 back) is compared, each correction is reported
 --   once, frozen in the file of the month that reported it, with the employer, so each company's file carries only its own.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000114'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000114 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 -- 1 dated rules

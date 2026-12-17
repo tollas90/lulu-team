@@ -2,6 +2,16 @@
 -- 1 adding a person, 2 shift lead PIN privacy, 3 provisional labour %, 4 cash edits after the close,
 -- 5 sickness by managers, 6 correcting an absence, 7 pay items in a closed month, 8 loans,
 -- 9 payroll close when the month ends on a Monday or Tuesday, 10 head office is not a restaurant.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000102'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000102 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 -- 1. The person form sends contracted hours, off-rota and employer: let it, the guards decide who may.

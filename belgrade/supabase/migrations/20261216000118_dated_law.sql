@@ -1,6 +1,16 @@
 -- Panel of 300, round 1 database H1: a rule change or a law switch made "corrections" for months already closed.
 -- Law switches now have dates like the rules (a change counts from this month), and the sick pay factor and the
 -- 30-day sick rule in payroll read the rules and switches in force on the day.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000118'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000118 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 create table if not exists public.law_switch_history (
