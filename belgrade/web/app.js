@@ -3322,23 +3322,28 @@ const canCorrectAt = (rid) => !!me?.strong && (groupHrRestaurants().some((r) => 
 // A last day shortens or cancels leave that runs past it: show what first, ask a reason where the law needs one (round 13).
 // Moving the last day later or clearing it puts them back.
 async function confirmLastDay(p, d) {
-  const hits = d ? (await q(sb.rpc('last_day_preview', { pid: p.id, d }))) || [] : [];
-  if (!hits.length) { await q(sb.rpc('set_last_day', { pid: p.id, d, p_reason: null })); return true; }
-  const needs = hits.some((h) => h.needs_reason), mat = hits.some((h) => h.hr_only);
+  const [hits, rule] = await Promise.all([d ? q(sb.rpc('last_day_preview', { pid: p.id, d })) : Promise.resolve([]), q(sb.rpc('last_day_rule', { pid: p.id, d }))]);
+  const list = hits || [];
+  if (!list.length && !rule.reason && !rule.back) { await q(sb.rpc('set_last_day', { pid: p.id, d, p_reason: null })); return true; }
+  const blocked = rule.hr_only && !me.is_group_hr;
+  const why = rule.closed ? `${trText('This changes the closed payroll for')} ${rule.closed}. ${trText('Why? It goes to the payroll provider as a correction.')}`
+    : rule.maternity ? trText('Maternity leave: who asked to end employment, and when (resignation or agreement, ZOR art. 187)')
+    : trText('Why employment ends during a sickness with a doctor\'s note');
   return new Promise((resolve) => {
-    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Last day'))}"><h2 style="margin-top:0">${esc(trText('Last day'))}: ${fullDate(d)}</h2>
-      <p>${trText('These run past the last day. They will be shortened or cancelled, and the person is told. If the last day changes again, they come back.')}</p>
-      <ul>${hits.map((h) => `<li>${trText(REQ_LABEL[h.kind] || h.kind)} ${fullDate(h.start_date)} – ${fullDate(h.end_date)}${h.status === 'pending' ? ` (${trText('waiting')})` : ''}: <b>${trText(h.action === 'cancel' ? 'cancelled' : 'ends on the last day')}</b></li>`).join('')}</ul>
-      ${needs ? `<label for="ld-w">${trText(mat ? 'Maternity leave: who asked to end employment, and when (resignation or agreement, ZOR art. 187)' : 'Why employment ends during a sickness with a doctor\'s note')}</label>
-        <input id="ld-w" required minlength="10" maxlength="300">` : ''}
+    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Last day'))}"><h2 style="margin-top:0">${esc(trText('Last day'))}: ${d ? fullDate(d) : trText('none')}</h2>
+      ${list.length ? `<p>${trText('These run past the last day. They will be shortened or cancelled, and the person is told. If the last day changes again, they come back.')}</p>
+      <ul>${list.map((h) => `<li>${trText(REQ_LABEL[h.kind] || h.kind)} ${fullDate(h.start_date)} – ${fullDate(h.end_date)}${h.status === 'pending' ? ` (${trText('waiting')})` : ''}: <b>${trText(h.action === 'cancel' ? 'cancelled' : 'ends on the last day')}</b></li>`).join('')}</ul>` : ''}
+      ${rule.back ? `<p>${trText('Leave and absences cut by the old last day come back, where nothing else has been booked on those days since.')}</p>` : ''}
+      ${blocked ? `<div class="notice" role="status">${trText('Group HR changes this last day: it touches a maternity leave or a closed payroll month.')}</div>`
+        : rule.reason ? `<label for="ld-w">${esc(why)}</label><input id="ld-w" required minlength="10" maxlength="300">` : ''}
       <p class="error" id="ld-m" role="alert"></p>
-      <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">${trText('Back')}</button><button class="primary" type="submit">${trText('Save the last day')}</button></div></form>`;
+      <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">${trText('Back')}</button>${blocked ? '' : `<button class="primary" type="submit">${trText('Save the last day')}</button>`}</div></form>`;
     sheet.hidden = false;
     const close = (ok) => { sheet.hidden = true; sheet.innerHTML = ''; resolve(ok); };
     $('#no', sheet).onclick = () => close(false);
     sheet.onclick = (e) => { if (e.target === sheet) close(false); };
     $('form', sheet).onsubmit = async (e) => {
-      e.preventDefault(); const b = $('button[type=submit]', sheet); b.disabled = true;
+      e.preventDefault(); const b = $('button[type=submit]', sheet); if (!b) return; b.disabled = true;
       try { await q(sb.rpc('set_last_day', { pid: p.id, d, p_reason: $('#ld-w', sheet)?.value.trim() || null })); close(true); }
       catch (err) { $('#ld-m', sheet).textContent = plainError(err); b.disabled = false; }
     };
@@ -5269,7 +5274,7 @@ async function showHrPayroll(params) {
       ms.map((r) => r.child_birth_date).filter(Boolean)[0] || ''];
   };
   if ($('#pm-adjcsv')) $('#pm-adjcsv').onclick = () => downloadCsv(`payroll-corrections-${m0.slice(0, 7)}.csv`,
-    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours', 'Night hours', 'Holiday hours', 'Overtime hours', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid or maternity days', 'Of which maternity: calendar days', 'Child\'s birth date', 'Gross cost (before contributions)'],
+    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours', 'Night hours', 'Holiday hours', 'Overtime hours', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid or maternity days', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions)'],
     adj.map((x) => [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([id]) => id === x.employer_id)?.[1] || '', adjNos[x.person_id] || x.person_id.slice(0, 8).toUpperCase(), pick.rn(x.restaurant_id), x.full_name, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.unpaid_days, ...matOf(x), Number(x.cost)]));
   if ($('#pm-csv')) $('#pm-csv').onclick = () => downloadCsv(`payroll-${openHere.length ? 'PREVIEW-' : ''}${m0.slice(0, 7)}${emp !== 'all' ? '-' + fold(employers.find(([id]) => id === emp)?.[1] || '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : pick.rsel === 'all' ? '' : '-' + fold(pick.rn(pick.rsel)).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.csv`, PAYROLL_HEAD, rows.map((x) => payrollCsvRow(m0, pick.rn, x)));
 }
@@ -6242,7 +6247,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 51;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 52;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

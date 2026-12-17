@@ -619,6 +619,8 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);
 select pg_temp.check((select count(*) from public.restaurants) = 0, 'a leaver sees nothing after their last day');
 reset role;
+select set_config('request.jwt.claim.sub', '', false);
+update public.people set end_date = null where id = '10000000-0000-0000-0000-00000000000e';   -- back at work for the tests below
 
 -- ---------------------------------------------------------------- bug hunt fixes (15 Dec 2026)
 set role authenticated;
@@ -699,6 +701,8 @@ update public.people set start_date = '2026-11-01' where id = '10000000-0000-000
 select pg_temp.check(public.leave_left('10000000-0000-0000-0000-000000000099', 2026) = 4, 'a November starter gets 2/12 of the year''s leave');
 update public.people set start_date = '2025-01-01', end_date = '2027-03-31' where id = '10000000-0000-0000-0000-000000000099';
 select pg_temp.check(public.leave_left('10000000-0000-0000-0000-000000000099', 2027) = 5, 'a leaver on 31 March gets 3/12 of the year''s leave');
+select set_config('request.jwt.claim.sub', '', false);
+update public.people set end_date = null where id = '10000000-0000-0000-0000-000000000099';   -- not leaving, for the tests below
 -- a manager past their last day has no manager access
 select set_config('request.jwt.claim.sub', '', false);
 update public.people set end_date = current_date - 1 where id = '10000000-0000-0000-0000-00000000000b';
@@ -2718,7 +2722,7 @@ insert into public.requests (restaurant_id, person_id, kind, start_date, end_dat
   select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date + 320, (now() at time zone 'Europe/Belgrade')::date + 325, 'approved', 'r12 later' from public.restaurants where code = 'BOTTEGA-GAL';
 set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select pg_temp.check(pg_temp.refused_with($$update public.people set end_date = (now() at time zone 'Europe/Belgrade')::date + 10 where id = '10000000-0000-0000-0000-000000000099'$$, 'Only group HR sets a last day during it'),
+select pg_temp.check(pg_temp.refused_with($$update public.people set end_date = (now() at time zone 'Europe/Belgrade')::date + 10 where id = '10000000-0000-0000-0000-000000000099'$$, 'Only group HR changes it'),
   'a GM cannot set a last day during maternity leave');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 select pg_temp.check(pg_temp.refused_with($$update public.people set end_date = (now() at time zone 'Europe/Belgrade')::date + 10 where id = '10000000-0000-0000-0000-000000000099'$$, 'resigns or agrees'),
@@ -2749,7 +2753,7 @@ set role authenticated; select set_config('request.jwt.claim.sub', '00000000-000
 select pg_temp.check((select count(*) from public.last_day_preview('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 10) where hr_only and needs_reason) = 1
   and (select count(*) from public.last_day_preview('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 10) where action = 'cancel') = 1, 'the preview lists what a last day would cut and cancel');
 select public.set_last_day('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 10, 'Mutual agreement signed 15.12');
-select public.set_last_day('10000000-0000-0000-0000-000000000099', null, null);
+select public.set_last_day('10000000-0000-0000-0000-000000000099', null, 'Agreement withdrawn on 16.12');
 reset role;
 select pg_temp.check((select end_date = (now() at time zone 'Europe/Belgrade')::date + 300 and note = 'r13 mat' from public.requests where note like 'r13 mat%'), 'clearing the last day puts the maternity leave back');
 select pg_temp.check((select status = 'approved' and note = 'r13 later' from public.requests where note like 'r13 later%'), 'clearing the last day brings the cancelled leave back');
@@ -2774,19 +2778,49 @@ insert into public.requests (restaurant_id, person_id, kind, start_date, end_dat
   select id, '10000000-0000-0000-0000-000000000099', 'sick', '2025-03-10', '2025-03-20', 'approved', 'r13 sick', false from public.restaurants where code = 'BOTTEGA-GAL';
 set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
-select pg_temp.check(pg_temp.refused_with($$select public.set_last_day('10000000-0000-0000-0000-000000000099', '2025-03-12', 'late notice from the GM')$$, 'is closed'),
-  'a last day cannot change an absence in a closed payroll month');
+select pg_temp.check(pg_temp.refused_with($$select public.set_last_day('10000000-0000-0000-0000-000000000099', '2025-03-12', null)$$, 'Write why'),
+  'group HR needs a reason for a last day in a closed payroll month');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.set_last_day('10000000-0000-0000-0000-000000000099', '2025-03-12', 'late notice from the GM')$$, 'Group HR changes it'),
+  'a GM cannot set a last day in a closed payroll month');
+select pg_temp.check(pg_temp.refused_with($$select public.set_sick_details((select id from public.requests where note = 'r13 sick'), true, true, 'Doctor confirmed injury at work on the 11th')$$, 'Group HR changes it'),
+  'a GM cannot change a sickness in a closed payroll month');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 select pg_temp.check(pg_temp.refused_with($$select public.set_sick_details((select id from public.requests where note = 'r13 sick'), true, true, 'short')$$, '10 characters'),
   'changing sickness details needs a reason');
 select public.set_sick_details((select id from public.requests where note = 'r13 sick'), true, true, 'Doctor confirmed injury at work on the 11th');
 reset role;
-select pg_temp.check((select doctor_note and at_work from public.requests where note like 'r13 sick%'), 'GM corrects the doctor''s note and injury at work with a reason');
+select pg_temp.check((select count(*) from public.notifications where person_id = '10000000-0000-0000-0000-000000000099' and title_en = 'Your sickness was corrected') = 1, 'the employee is told the sickness was corrected');
+select pg_temp.check((select doctor_note and at_work from public.requests where note like 'r13 sick%'), 'group HR corrects the doctor''s note and injury at work in a closed month, with a reason');
 set session_replication_role = replica;
 delete from public.requests where note like 'r13 %';
 delete from public.payroll_closes where month = '2025-03-01';
 update public.people set end_date = null where id = '10000000-0000-0000-0000-000000000099';
 delete from app.last_day_cuts;
+delete from public.notifications where kind = 'absence_corrected';
+set session_replication_role = origin;
+
+-- ---------------------------------------------------------------- panel round 14
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date + 200, (now() at time zone 'Europe/Belgrade')::date + 210, 'approved', 'r14 a' from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.set_last_day('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 100, null);
+select pg_temp.check(pg_temp.refused_with($$select public.hr_record_absence('10000000-0000-0000-0000-000000000099', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date + 150, (now() at time zone 'Europe/Belgrade')::date + 151, 'r14 late', null, null)$$, 'Their last day is'),
+  'no absence can be booked after the last day');
+reset role;
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date + 205, (now() at time zone 'Europe/Belgrade')::date + 206, 'approved', 'r14 b' from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.set_last_day('10000000-0000-0000-0000-000000000099', null, null);
+reset role;
+select pg_temp.check((select status = 'cancelled' from public.requests where note like 'r14 a%'), 'leave is not put back over leave booked since (no day paid twice)');
+select pg_temp.check((select count(*) from public.notifications where person_id = '10000000-0000-0000-0000-000000000099' and body_en like '%could not come back%') = 1, 'the person is told what could not come back');
+set session_replication_role = replica;
+delete from public.requests where note like 'r14 %';
 delete from public.notifications where kind = 'absence_corrected';
 set session_replication_role = origin;
 
