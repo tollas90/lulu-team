@@ -6195,7 +6195,7 @@ async function renderOnce() {
     const { path, params } = route();
     if (!session) { me = null; signedOutPage(path, params); return; }
     // Signed in on a sign-in address (the door was still showing): start on Today.
-    if (path === '/pick' || path.startsWith('/login/')) { go('#/'); return; }
+    if (path === '/pick' || path === '/in' || path.startsWith('/login/')) { go('#/'); return; }
     document.body.classList.remove('doors');
     sessionStorage.removeItem('door_note');
     if (!me) await loadMe();
@@ -6363,7 +6363,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 56;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 57;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
