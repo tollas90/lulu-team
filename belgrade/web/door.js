@@ -321,8 +321,11 @@ function openApp() {
     console.error(e);
     let status = 0;
     try { status = (await fetch('/app.js', { method: 'HEAD', cache: 'no-store' })).status; } catch (_) { /* offline */ }
-    if (status === 401 || status === 403) {
-      // The server did not accept the sign-in (ended or withdrawn): back to the door.
+    // Refused by our server: sign out only when Supabase also says the sign-in has ended (a fault on our side never signs anyone out).
+    let ended = false;
+    if (status === 401 || status === 403) { try { const u = await sb.auth.getUser(); ended = u.error ? [400, 401, 403].includes(u.error.status) : !u.data?.user; } catch (_) { ended = false; } }
+    if (ended) {
+      // The sign-in has ended or was withdrawn: back to the door.
       await sb.auth.signOut({ scope: 'local' }).catch(() => {});
       keepCookie(null);
       appLoading = null;
