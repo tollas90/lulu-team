@@ -2619,6 +2619,30 @@ select pg_temp.check((select invited >= 5 and answered = 5 and closed from publi
 reset role;
 select set_config('request.jwt.claims', '', false);
 
+-- ---------------------------------------------------------------- panel round 11
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, note, checked_days)
+  select id, app.me(), 'annual_leave', '2028-03-06', '2028-03-10', 'r11 prefill', '{2028-03-06,2028-03-07,2028-03-08,2028-03-09,2028-03-10}'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+reset role;
+select pg_temp.check((select checked_days = '{}' from public.requests where note = 'r11 prefill'), 'checked days cannot be filled in when asking for leave');
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'maternity', (now() at time zone 'Europe/Belgrade')::date - 6, (now() at time zone 'Europe/Belgrade')::date + 120, 'approved', 'r11 maternity'
+    from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.take_day_out_of_leave((select id from public.requests where note = 'r11 maternity'), (now() at time zone 'Europe/Belgrade')::date - 5)$$, 'Group HR handles work during a maternity'),
+  'a GM cannot mark work during maternity as checked');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused_with($$select public.take_day_out_of_leave((select id from public.requests where note = 'r11 maternity'), (now() at time zone 'Europe/Belgrade')::date + 5)$$, 'There are no worked hours'),
+  'a planned day with no hours cannot be taken out');
+reset role;
+set session_replication_role = replica;
+delete from public.requests where note in ('r11 maternity', 'r11 prefill');
+set session_replication_role = origin;
+
 -- ---------------------------------------------------------------- copy protection 3: limits on unusual use
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
