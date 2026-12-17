@@ -3092,7 +3092,7 @@ async function showPerson(params) {
     ${missingStart.length ? `<div class="notice" role="status"><b>Cannot work yet</b><ul style="margin:6px 0">${missingStart.map((t) => `<li>${t}</li>`).join('')}</ul>Until this is done, nobody can put them on the rota and they cannot clock in.
       ${hr ? '<button type="button" class="link" id="allow-start">Allow work now, with a reason</button>' : 'HR can allow it with a reason.'}</div>` : ''}
     ${p.start_override ? `<p class="muted" style="font-size:13px">Allowed to work before the starter checks: ${esc(p.start_override)}</p>` : ''}
-    ${!isNew ? '<div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
+    ${!isNew ? '<div id="wol-slot"></div><div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
     <details class="card fold" ${missingStart.length ? 'open' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
       <form id="f-chk"><div class="list checks">${listItems.concat(extraItems).map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
         <div class="t"><b>${label}</b>${help ? `<span class="muted">${help}</span>` : ''}</div>
@@ -3280,6 +3280,7 @@ async function showPerson(params) {
     catch (err) { $('#rmsg').textContent = plainError(err); b.disabled = false; }
   }; });
   if ($('#transfer')) $('#transfer').onclick = () => transferSheet(p, companies);
+  if ($('#wol-slot')) workedOnLeaveInto($('#wol-slot'), p).catch(() => {});
   if ($('#docs-slot')) personDocsInto($('#docs-slot'), p).catch(() => {});
   if ($('#hrx-slot')) hrExtrasInto($('#hrx-slot'), p);
   if ($('#allow-start')) $('#allow-start').onclick = () => askReason('Allow work before the checks', 'Reason (kept in the audit trail)', async (why) => {
@@ -3785,7 +3786,7 @@ function auditScore(fields, ans) {
     if (a) s.answered++;
     if (a !== 'na') s.max += f.points;
     if (a === 'yes') s.earned += f.points; else if (a === 'partly') s.earned += f.points / 2;
-    if (a === 'no' && f.critical) s.crit = true;
+    if ((a === 'no' || a === 'partly') && f.critical) s.crit = true;
   }
   const failed = secs.some((s) => s.crit);
   secs.forEach((s) => { if (s.crit) s.earned = 0; });
@@ -3844,7 +3845,7 @@ async function showAudits(params) {
     ${hist.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Audit')}</th><th class="n">${trText('Score')}</th><th>${trText('By')}</th>${canVoid ? '<th></th>' : ''}</tr></thead><tbody>
       ${hist.map((h) => `<tr ${h.voided_at ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td><a href="#/form?id=${h.id}">${fullDate(belgradeTime(h.filled_at).slice(0, 10))}</a></td><td data-raw>${esc(auditTitle(h.form_templates))}${h.voided_at ? ` <span class="muted">(${trText('voided')}: <span data-raw>${esc(h.void_reason || '')}</span>)</span>` : ''}</td><td class="n ${h.score < 80 ? 'bad' : ''}">${pctTxt(h.score)}</td><td data-raw>${esc(h.filler?.full_name || '')}</td>${canVoid ? `<td>${h.voided_at ? '' : `<button class="link" data-void="${h.id}">${trText('Void')}</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}
-    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No or Partly on a critical item fails the whole audit (score 0), and a critical item marked Partly or N/A needs a note. Mark at most half the items N/A. Every Partly or No goes on Today until it is fixed.'))}</p>`;
+    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No or Partly on a critical item fails the whole audit (score 0) and needs a note; a critical item cannot be N/A. Mark at most half the items N/A. Every Partly or No goes on Today until it is fixed.'))}</p>`;
   view.querySelectorAll('[data-start]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { const id = await q(sb.rpc('start_audit', { tkey: b.dataset.start, rid })); go(`#/form?id=${id}`); } catch (err) { fail(err); b.disabled = false; }
@@ -3891,9 +3892,9 @@ async function showAuditForm(e) {
   const fixes = done ? await q(sb.from('audit_fixes').select('item_id, status, fix_note, fixed_at').eq('entry_id', e.id)).catch(() => []) : [];
   const item = (f) => { const a = ans[f.id] || '', bad = a === 'partly' || a === 'no' || (f.critical && a === 'na');
     return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(f.label)} <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}</div>
-      <div class="seg aseg" role="radiogroup" aria-label="${esc(f.label)}">${AUD_ANS.map(([k, t]) => `<button type="button" role="radio" aria-checked="${a === k}" class="${a === k ? 'on' : ''}" data-a="${k}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
+      <div class="seg aseg" role="radiogroup" aria-label="${esc(f.label)}">${AUD_ANS.filter(([k]) => !(f.critical && k === 'na') || a === 'na').map(([k, t]) => `<button type="button" role="radio" aria-checked="${a === k}" class="${a === k ? 'on' : ''}" data-a="${k}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
       <div class="more" ${bad || ans[f.id + '_note'] || ans[f.id + '_photo'] ? '' : 'hidden'}>
-        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText(f.critical ? 'What is wrong, or why it does not apply (needed for a critical item)' : 'What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
+        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText(f.critical ? 'What is wrong (needed for a critical item)' : 'What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
         <label class="btn photo">${trText(ans[f.id + '_photo'] ? 'Change photo' : 'Add photo')}<input type="file" accept="image/*" capture="environment" hidden data-photo></label>` : `<span data-raw>${esc(ans[f.id + '_note'] || '')}</span>`}
         ${ans[f.id + '_photo'] ? `<button type="button" class="link" data-ph="${esc(ans[f.id + '_photo'])}">${trText('See photo')}</button>` : ''}
         ${done && bad ? (() => { const x = fixes.find((y) => y.item_id === f.id); return x ? ` <span class="pill ${x.status === 'done' ? 'approved' : 'pending'}">${trText(x.status === 'done' ? 'Fixed' : 'To fix')}</span>` : ''; })() : ''}</div></div>`; };
@@ -3987,6 +3988,28 @@ const slipNote = (d) => (d.kind !== 'payslip' ? '' : d.delivery === 'paper' ? ` 
 const docRow = (d, canEdit) => `<div class="card item"><div class="t"><b data-raw>${esc(d.title)}</b><span class="muted">${esc(trText(DOC_KIND[d.kind] || d.kind))}${slipNote(d)} · ${trText('added')} ${dayLabel(d.uploaded_at.slice(0, 10))}${d.valid_until ? ` · <span class="${d.valid_until < today() ? 'bad' : d.valid_until <= addDays(today(), 30) ? 'warn' : ''}">${trText('valid until')} ${fullDate(d.valid_until)}</span>` : ''}</span></div>
   <button type="button" data-doc="${d.id}">${trText('Open')}</button>${canEdit ? ` <button type="button" class="link" data-docrm="${d.id}">${trText('Remove')}</button>` : ''}</div>`;
 // Group HR (or the owner): sickness or leave recorded late, also into a locked week or a closed month, and a new start.
+// Hours worked on a day of approved leave: HR or the GM takes the day out of the leave so it does not count against it.
+async function workedOnLeaveInto(slot, p) {
+  const from = addDays(today(), -92);
+  const reqs = await q(sb.from('requests').select('id, kind, start_date, end_date').eq('person_id', p.id).eq('status', 'approved')
+    .in('kind', ['annual_leave', 'paid_leave', 'unpaid_leave', 'maternity', 'sick']).gte('end_date', from)).catch(() => []);
+  if (!reqs?.length) return;
+  const hrs = await q(sb.from('hours').select('work_date').eq('person_id', p.id).eq('no_show', false).gte('work_date', from)).catch(() => []);
+  const days = new Set((hrs || []).map((h) => h.work_date));
+  const hits = [];
+  reqs.forEach((r) => { for (let d = r.start_date; d <= r.end_date; d = addDays(d, 1)) if (days.has(d) && !(r.kind === 'sick' && d === r.start_date)) hits.push({ r, d }); });
+  if (!hits.length) return;
+  slot.innerHTML = `<div class="card"><b>${trText('Worked on a day of leave')}</b>
+    <p class="muted" style="font-size:13px;margin:4px 0 8px">${esc(trText('Take the day out of the leave so it does not count against their leave. HR or the GM can do this.'))}</p>
+    ${hits.map(({ r, d }) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0"><span>${esc(trText(REQ_LABEL[r.kind] || r.kind))} · ${dayLabel(d)}</span>
+      <button type="button" data-wol="${r.id}" data-d="${d}">${trText('Take this day out of the leave')}</button></div>`).join('')}
+    <p class="error" id="wol-m" role="alert"></p></div>`;
+  slot.querySelectorAll('[data-wol]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { await q(sb.rpc('take_day_out_of_leave', { req: b.dataset.wol, d: b.dataset.d })); b.closest('.row').innerHTML = `<span class="ok">${trText('Done.')}</span>`; }
+    catch (err) { $('#wol-m', slot).textContent = plainError(err); b.disabled = false; }
+  }; });
+}
 function hrExtrasInto(slot, p) {
   if (!(me.strong && (me.is_group_hr || isOwner())) || !p?.id) { slot.remove(); return; }
   const left = p.end_date && p.end_date < today();
@@ -4206,7 +4229,7 @@ async function showExtra(params) {
       <p class="muted" style="margin:0">${trText('Hours above your contract are paid with the 26% premium. You can say no.')}</p></div>
     ${x.agreed_at ? `<div class="ok">${trText('You agreed.')}</div>` : x.withdrawn_at ? `<div class="notice">${trText('The restaurant withdrew this ask. Nothing to answer.')}</div>` : x.declined_at ? `<div class="notice">${trText('You said no.')}</div>`
       : `<div class="row" style="gap:8px;margin-top:12px"><button class="primary" id="xh-yes">${trText('Yes, I agree')}</button><button id="xh-no">${trText('No')}</button></div>`}`;
-  q(sb.from('restaurants').select('name').eq('id', x.restaurant_id)).then((r) => { if (r?.[0] && $('#xh-who')) $('#xh-who').textContent = `${trText('Asking restaurant')}: ${r[0].name}`; }).catch(() => {});
+  q(sb.rpc('extra_hours_restaurant', { xid: x.id })).then((n) => { if (n && $('#xh-who')) $('#xh-who').textContent = `${trText('Asking restaurant')}: ${n}`; }).catch(() => {});
   if (x.agreed_at || x.declined_at) return;
   $('#xh-yes').onclick = () => askPinSign(trText('Extra hours?'), trText('Enter your PIN to agree.'), async (pin) => {
     if (!(await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: true, pin, hrs: x.hours })))) throw new Error(trText('Wrong PIN.'));
@@ -6031,7 +6054,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 39;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 40;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
