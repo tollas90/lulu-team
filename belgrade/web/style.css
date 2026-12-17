@@ -834,3 +834,10 @@ details.todo-fold[open] > summary::after { content: "\2212"; }
   .rcard{padding:14px}
   .rcard .rsales{font-size:19px}
 }
+/* survey results: one card per group on phones, the table on wider screens (round 16) */
+.svcards { display: none; }
+.svcards .card { margin-bottom: 10px; }
+table.svq { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.svq td { padding: 6px 0; border-top: 1px solid var(--line, #e6e1d8); vertical-align: top; }
+table.svq td:last-child { text-align: right; padding-left: 12px; font-weight: 600; white-space: nowrap; }
+@media (max-width: 720px) { .svcards { display: block; } .svtable { display: none; } }
