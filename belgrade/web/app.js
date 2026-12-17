@@ -803,6 +803,7 @@ async function showToday() {
   const where = currentRestaurant()?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
+  const ownerP = (isOwner() || me.is_ceo) && managed.length ? ownerAttention(managed).catch((e) => { console.error(e); return ''; }) : Promise.resolve('');
   const [mine, todo, st, glance, news, swaps] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : hrOnly ? managerTodo(hrRestaurants(), true) : null,
@@ -870,6 +871,7 @@ async function showToday() {
   } else {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><div class="row"><h1 style="margin:0">Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1><span class="spacer"></span>
         <a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a></div>
+      ${await ownerP}
       ${swapHtml}
       ${todo.html}
       ${newsHtml}
@@ -1020,6 +1022,54 @@ function bindShiftLead() {
 }
 
 // What a manager should do next, newest problems first. Each line opens the exact screen.
+// Owners (Zsolt 17 Dec): one daily list of what needs an owner's attention, across every restaurant. Each line opens the page to act on.
+async function ownerAttention(managed) {
+  const bd = businessDay(), y = addDays(bd, -1), ids = managed.map((r) => r.id);
+  const rname = (id) => esc(managed.find((r) => r.id === id)?.name || '');
+  const [yrep, rates, items, scores, fixes, alerts, wage, pclosed] = await Promise.all([
+    q(sb.rpc('report', { d_from: y, d_to: y, only_rid: null })).catch(() => []),
+    q(sb.from('pay_rates').select('person_id, set_by').eq('status', 'pending')).catch(() => []),
+    q(sb.from('pay_changes').select('person_id, requested_by').eq('status', 'pending')).catch(() => []),
+    q(sb.rpc('audit_scores', { d_from: addDays(bd, -30), d_to: bd })).catch(() => []),
+    q(sb.from('audit_fixes').select('restaurant_id, created_at').in('restaurant_id', ids).eq('status', 'open').lt('created_at', addDays(bd, -7))).catch(() => []),
+    q(sb.rpc('hr_alerts')).catch(() => []),
+    q(sb.rpc('min_wage_now')).catch(() => null),
+    q(sb.from('payroll_closes').select('restaurant_id, month').eq('month', addDays(bd.slice(0, 8) + '01', -1).slice(0, 8) + '01')).catch(() => []),
+  ]);
+  const out = [];
+  const add = (href, title, sub, bad = false) => out.push({ bad, h: `<a class="card item todo ${bad ? 'bad' : ''}" href="${href}"><div class="t"><b>${title}</b><span class="muted">${sub}</span></div>${bad ? `<span class="pill declined">${trText('Urgent')}</span>` : ''}<span class="chev">›</span></a>` });
+  // Money first: yesterday's close, cash and sign-offs, sales against budget, labour.
+  for (const r of managed) {
+    if (r.kind === 'head_office') continue;
+    const x = (yrep || []).find((z) => z.restaurant_id === r.id && z.business_date === y);
+    if (!x || !x.closed) { add(`#/close?r=${r.id}&d=${y}`, `${rname(r.id)}: ${trText('yesterday is not closed')}`, trText('No end-of-day close for yesterday'), true); continue; }
+    if (Number(x.signoffs_refused)) add(`#/cc/cash?r=${r.id}`, `${rname(r.id)}: ${trText('a close was refused by the witness or approver')}`, trText('Check the cash with the GM'), true);
+    if (Math.abs(Number(x.cash_diff) || 0) >= 1000 && !x.diff_reason) add(`#/cc/cash?r=${r.id}`, `${rname(r.id)}: ${trText('cash difference {x} RSD').replace('{x}', rsd(x.cash_diff))}`, trText('No reason given'), true);
+    if (Number(x.pay_gap) && !x.pay_gap_reason) add(`#/cc/cash?r=${r.id}`, `${rname(r.id)}: ${trText('payments do not match the Z report')}`, `${rsd(x.pay_gap)} RSD`, true);
+    const b = Number(x.budget_sales);
+    if (b && Number(x.net_sales) < b * 0.9) add(`#/cc?r=${r.id}`, `${rname(r.id)}: ${trText('sales {p}% below budget').replace('{p}', Math.round((1 - Number(x.net_sales) / b) * 100))}`, `${rsd(x.net_sales)} / ${rsd(b)} RSD`);
+    if (x.labour_pct != null && x.labour_target != null && Number(x.labour_pct) > Number(x.labour_target) + 2) add(`#/cc/labour?r=${r.id}`, `${rname(r.id)}: ${trText('labour {p}% of sales').replace('{p}', Number(x.labour_pct).toFixed(1))}`, trText('Target {p}%').replace('{p}', Number(x.labour_target).toFixed(1)));
+  }
+  // Decisions only an owner or group HR takes.
+  const myRates = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id).length;
+  if (myRates) add('#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'), true);
+  const myItems = (items || []).filter((r) => r.requested_by !== me.person_id && r.person_id !== me.person_id).length;
+  if (myItems) add('#/hr/pay', myItems === 1 ? trText('1 advance or deduction waits for approval') : trText('{n} advances or deductions wait for approval').replace('{n}', myItems), trText('Approve or reject'));
+  const day = Number(bd.slice(8, 10));
+  const open = managed.filter((r) => r.kind !== 'head_office' && !(pclosed || []).some((c) => c.restaurant_id === r.id));
+  if (day >= 5 && open.length) add('#/hr/payroll', trText('Last month\'s payroll is not closed'), open.map((r) => rname(r.id)).join(', '), day >= 10);
+  if (wage && wage.amount == null) add('#/hr/settings', trText('The minimum hourly wage is not set'), trText('Payroll cannot check pay against the legal minimum'));
+  // Standards: weak audits and fixes left open.
+  for (const a of scores || []) if (ids.includes(a.restaurant_id) && a.last_score != null && Number(a.last_score) < 80)
+    add(`#/audits?r=${a.restaurant_id}`, `${rname(a.restaurant_id)}: ${esc(a.title || a.key)} ${Math.round(Number(a.last_score))}%`, Number(a.last_score) === 0 ? trText('A critical item failed') : trText('Last audit below 80%'), Number(a.last_score) < 60);
+  for (const id of ids) { const n = (fixes || []).filter((f) => f.restaurant_id === id).length; if (n) add(`#/audits?r=${id}`, `${rname(id)}: ${n === 1 ? trText('1 audit fix open over a week') : trText('{n} audit fixes open over a week').replace('{n}', n)}`, trText('Ask the GM'), n >= 5); }
+  // People: only what can stop someone working or costs a deadline.
+  const serious = (alerts || []).filter((a) => /has expired|decide now|Cannot work yet/.test(a.what));
+  if (serious.length) add('#/?hr=all', serious.length === 1 ? trText('1 people issue needs a decision') : trText('{n} people issues need a decision').replace('{n}', serious.length), [...new Set(serious.map((a) => a.what.replace(/:.*/, '')))].slice(0, 3).map(trText).join(' · '), true);
+  const urgent = out.filter((o) => o.bad).length;
+  return `<section aria-labelledby="h-owner"><h2 id="h-owner">${trText('Needs your attention')} <span class="muted" style="font-size:15px">${out.length ? `${out.length}${urgent ? `, <span class="bad">${trText('{n} urgent').replace('{n}', urgent)}</span>` : ''}` : ''}</span></h2>
+    ${out.length ? `<div class="list">${out.sort((a, b) => b.bad - a.bad).map((o) => o.h).join('')}</div>` : `<div class="ok">${trText('Nothing needs you today.')}</div>`}</section>`;
+}
 // The folded To do on Today remembers, on this device, whether the manager left it open.
 document.addEventListener('toggle', (e) => { if (e.target?.id === 'todo-fold') localStorage.setItem('todo-open', e.target.open ? '1' : '0'); }, true);
 async function managerTodo(managed, hrOnly = false) {
@@ -1788,6 +1838,8 @@ async function showCC(params) {
   if (!ccRestaurants().length) { return noAccess(); }
   const st = await ccState(params);
   const { mine, p, rsel, from, to, pFrom, pTo, vsLabel } = st;
+  // Owners land here: what needs them today comes first (Zsolt 17 Dec).
+  const ownerP = (isOwner() || me.is_ceo) && rsel === 'all' ? ownerAttention(mine).catch((e) => { console.error(e); return ''; }) : Promise.resolve('');
   const lastMon = addDays(monday(businessDay()), -7);
   const [allNow, allPrev, pending, adopt, deptNow, deptPrev, wk] = await Promise.all([
     reportRows(from, to),
@@ -1858,6 +1910,7 @@ async function showCC(params) {
 
   view.innerHTML = `<p class="eyebrow">${inGroup ? 'Lafayette Group' : esc(currentRestaurant()?.name || '')}</p>
     <h1>${esc(rsel === 'all' ? (mine.length > 1 ? 'All restaurants' : mine[0].name) : mine.find((r) => r.id === rsel)?.name)}</h1>
+    ${await ownerP}
     ${ccBar('/cc', st, { dept: true })}
     <p class="muted" style="margin:0 0 16px;font-size:13px">From End of day and confirmed hours${seesPay ? `; labour cost includes salaries, night, holiday and overtime premiums and employer contributions` : ``}.</p>
     <div class="kpis">${kpis}</div>
@@ -6088,7 +6141,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 44;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 45;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
