@@ -514,6 +514,8 @@ document.addEventListener('focusout', (e) => {
 
 // ------------------------------------------------------------------ clock in and out
 const timeBG = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Belgrade' });
+const toLocalInput = (iso) => new Date(iso).toLocaleString('sv-SE', { timeZone: 'Europe/Belgrade' }).replace(' ', 'T').slice(0, 16);
+const isoBG = (iso) => toLocalInput(iso).slice(0, 10);
 function getPosition() {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) { reject(new Error('This phone cannot share its location. Ask your manager.')); return; }
@@ -538,21 +540,59 @@ function clockHtml(st, rid) {
     : `<p class="muted">Clocking in opens once your GM sets the restaurant's location.</p>`;
   const status = open ? `<p class="clockstate"><span class="dot"></span>Clocked in since <b>${timeBG(open.in_at)}</b></p>`
     : st.today.length ? `<p class="clockstate muted">Today: ${st.today.map((t) => `${timeBG(t.in_at)}–${t.out_at ? timeBG(t.out_at) : 'now'}`).join(', ')}</p>` : '';
-  return `<div class="clock">${status}${picker}${btn}<p class="error" id="c-msg" role="alert"></p>
+  // fresh board A: a clock-in left open (over 16 h, or over 10 h and still open) can be closed by the person, saying when they left
+  const left = st.stale || (open && Date.now() - new Date(open.in_at).getTime() > 10 * 36e5 ? open : null);
+  const leftMax = nowBG().replace(' ', 'T').slice(0, 16);
+  const forgot = left ? `<div class="notice forgotout"><b>${trText('Did you forget to clock out?')}</b>
+    <p style="margin:4px 0 8px">${trText('You clocked in at {r} on {d} at {t}.').replace('{r}', esc(left.restaurant || '')).replace('{d}', dayLabel(isoBG(left.in_at))).replace('{t}', timeBG(left.in_at))} ${trText('Tell us when you left. Your manager checks it.')}</p>
+    <label for="c-left">${trText('When did you leave?')}</label><input type="datetime-local" id="c-left" data-entry="${left.id}" min="${toLocalInput(left.in_at)}" max="${leftMax}" value="${toLocalInput(new Date(Math.min(Date.now(), new Date(left.in_at).getTime() + 8 * 36e5)).toISOString())}">
+    <div class="row end" style="margin-top:8px"><button type="button" class="primary" id="c-forgot">${trText('Save the time I left')}</button></div>
+    <p class="error" id="c-fmsg" role="alert"></p></div>` : '';
+  const photoNote = !open && place.photo ? `<p class="fine">${trText('This restaurant asks for a photo of you at clock-in. Your camera opens when you tap Clock in.')}</p><input type="file" id="c-photo" accept="image/*" capture="user" hidden>` : '';
+  return `<div class="clock">${forgot}${status}${picker}${btn}${photoNote}<p class="error" id="c-msg" role="alert"></p>
     <p class="fine">${place.anywhere && !open ? 'Test mode: clocking works from anywhere. ' : !open ? `Works within ${place.radius} m of ${esc(place.name)}. ` : ''}Only your distance is kept, never where you are. The time comes from our server.</p></div>`;
 }
 function bindClock(st) {
   const places = st.restaurants || [];
+  if ($('#c-forgot')) $('#c-forgot').onclick = async (e) => {
+    const inp = $('#c-left'); e.target.disabled = true; $('#c-fmsg').textContent = '';
+    try {
+      if (!inp.value) throw new Error(trText('When did you leave?'));
+      await q(sb.rpc('forgot_clock_out', { entry: inp.dataset.entry, out_local: `${inp.value.slice(0, 16)}:00` }));
+      sessionStorage.setItem('flash', trText('Saved. Your manager checks the time and confirms the hours.')); render();
+    } catch (err) { $('#c-fmsg').textContent = plainError(err); e.target.disabled = false; }
+  };
   const b = $('#c-go'); if (!b) return;
   const open = st.open;
+  let photo = null;
+  const askPhoto = () => new Promise((resolve, reject) => {
+    const inp = $('#c-photo') || Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', capture: 'user' });
+    inp.value = '';
+    inp.onchange = () => (inp.files[0] ? resolve(inp.files[0]) : reject(new Error(trText('Take a photo to clock in.'))));
+    inp.click();
+  });
+  const uploadClockPhoto = async (rid, file) => {
+    if (file.size > 25e6) throw new Error('That photo is too large. Take it again with the camera.');
+    const blob = await shrinkImage(file, 800).catch(() => { throw new Error('This file is not a photo the app can read. Take the photo with the camera.'); });
+    const path = `${rid}/${me.person_id}/${Date.now()}.jpg`;
+    const { error } = await sb.storage.from('clock-photos').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
+    if (error) throw new Error(`The photo could not be saved: ${error.message}`);
+    return path;
+  };
   b.onclick = async () => {
     const rid = open?.restaurant_id || $('#c-r')?.value || (places.find((r) => r.id === currentRestaurant()?.id) || places.find((r) => r.id === me.restaurant_id) || places[0]).id;
     const place = places.find((r) => r.id === rid) || places[0];
-    b.disabled = true; $('#c-msg').textContent = ''; b.textContent = 'Checking your location…';
+    b.disabled = true; $('#c-msg').textContent = '';
     try {
+      if (!open && place.photo && !photo) { b.textContent = trText('Taking the photo…'); photo = await uploadClockPhoto(rid, await askPhoto()); }
+      b.textContent = 'Checking your location…';
       let c = { latitude: null, longitude: null, accuracy: null };
       try { c = (await getPosition()).coords; } catch (geoErr) { if (!place.anywhere) throw geoErr; }
-      const r = await q(sb.rpc('clock', { rid, act: open ? 'out' : 'in', lat: c.latitude, lng: c.longitude, acc: c.accuracy }));
+      let r = await q(sb.rpc('clock', { rid, act: open ? 'out' : 'in', lat: c.latitude, lng: c.longitude, acc: c.accuracy, ...(photo ? { photo } : {}) }));
+      if (r.status === 'photo_needed') {   // the GM switched photos on since the page loaded
+        photo = await uploadClockPhoto(rid, await askPhoto());
+        r = await q(sb.rpc('clock', { rid, act: 'in', lat: c.latitude, lng: c.longitude, acc: c.accuracy, photo }));
+      }
       const msg = {
         too_far: `You are about ${r.distance_m} m away. Clocking works within ${r.radius_m} m of the restaurant.`,
         weak_signal: `Your location is too rough right now (about ${r.accuracy_m} m). Step near a window or the entrance and try again.`,
@@ -1025,6 +1065,7 @@ async function ownerAttention(managed) {
     q(sb.from('payroll_closes').select('restaurant_id, month').eq('month', addDays(bd.slice(0, 8) + '01', -1).slice(0, 8) + '01')).catch(() => []),
     q(sb.from('group_settings').select('cash_tolerance')).catch(() => []),
   ]);
+  const slips = await q(sb.rpc('slips_to_check')).catch(() => []);
   const tol = Number(gs?.[0]?.cash_tolerance ?? 300) || 300;
   const out = [];
   const add = (href, title, sub, bad = false) => out.push({ bad, h: `<a class="card item todo ${bad ? 'bad' : ''}" href="${href}"><div class="t"><b>${title}</b><span class="muted">${sub}</span></div>${bad ? `<span class="pill declined">${trText('Urgent')}</span>` : ''}<span class="chev">›</span></a>` });
@@ -1041,6 +1082,8 @@ async function ownerAttention(managed) {
     if (b && Number(x.net_sales) < b * 0.9) add(`#/cc?r=${r.id}`, `${rname(r.id)}: ${trText('sales {p}% below budget').replace('{p}', Math.round((1 - Number(x.net_sales) / b) * 100))}`, `${rsd(x.net_sales)} / ${rsd(b)} RSD`);
     if (x.labour_pct != null && x.labour_target != null && Number(x.labour_pct) > Number(x.labour_target) + 2) add(`#/cc/labour?r=${r.id}`, `${rname(r.id)}: ${trText('labour {p}% of sales').replace('{p}', Number(x.labour_pct).toFixed(1))}`, trText('Target {p}%').replace('{p}', Number(x.labour_target).toFixed(1)));
   }
+  // Card slips nobody compared with the typed total for over two days (fresh board A).
+  for (const id of ids) { const old = (slips || []).filter((x) => x.restaurant_id === id && x.business_date < addDays(bd, -1)); if (old.length) add(`#/end?r=${id}&d=${old[0].business_date}`, `${rname(id)}: ${old.length === 1 ? trText('1 card slip not checked') : trText('{n} card slips not checked').replace('{n}', old.length)}`, trText('A manager or the witness compares the slip photo with the typed total'), old.length >= 3); }
   // Decisions only an owner or group HR takes.
   const myRates = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id).length;
   if (myRates) add('#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'), true);
@@ -1102,6 +1145,10 @@ async function managerTodo(managed, hrOnly = false) {
     const [id, d] = k.split('|');
     line(`#/end?r=${id}&d=${d}&at=hours`, `${rn(id)}Confirm hours for ${dayLabel(d)}`, `${n} ${n === 1 ? 'person' : 'people'} to check`, `${n} to check`);
   });
+  // Card slips to compare with the typed terminal total: someone other than the closer (fresh board A).
+  const slips = hrOnly ? [] : await q(sb.rpc('slips_to_check')).catch(() => []);
+  for (const x of (slips || []).filter((z) => z.can_check && ids.includes(z.restaurant_id)).slice(0, 5))
+    line(`#/end?r=${x.restaurant_id}&d=${x.business_date}`, `${rn(x.restaurant_id)}${trText('Check the card slip')}: ${dayLabel(x.business_date)}`, `${trText('Closed by')} ${esc(x.closer || '')} · ${rsd(x.card_terminal)} RSD`, trText('To check'));
   // Shifts freed by approved leave in the next two weeks: someone has to cover them.
   const openS = hrOnly ? [] : await q(sb.from('open_shifts').select('restaurant_id, work_date').in('restaurant_id', ids).is('filled_at', null)
     .gte('work_date', bd).lte('work_date', addDays(bd, 13)).order('work_date')).catch(() => []);
@@ -1643,7 +1690,8 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
   let kind = existing?.kind || 'work';
   sheet.innerHTML = `<div class="card" role="dialog" aria-label="Edit shift">
     <div class="row"><strong>${esc(name)}</strong><span class="spacer"></span><span class="muted">${dayLabel(day)}</span></div>
-    <div class="kinds">${Object.entries(KIND_LABEL).map(([k, t]) => `<button type="button" data-k="${k}" aria-pressed="${k === kind}" class="${k === kind ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="kinds">${Object.entries(KIND_LABEL).filter(([k]) => k === 'work' || k === 'off' || k === kind).map(([k, t]) => `<button type="button" data-k="${k}" aria-pressed="${k === kind}" class="${k === kind ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <p class="fine" style="margin:4px 0 8px"><a href="#/requests?absent=sick&p=${encodeURIComponent(pid || '')}&d=${day}">${trText('Record sickness or leave')} ›</a> ${trText('Absences are recorded in Requests, so they are paid and counted.')}</p>
     <div id="times">
       ${presets.length ? `<div class="presets" role="group" aria-label="Usual shifts">${presets.map((x, i) => `<button type="button" class="chipbtn" data-pre="${i}">${x.s}–${x.e}${x.b ? ` <small>${x.b}′</small>` : ''}</button>`).join('')}</div>` : ''}
       <div class="two"><div><label for="s">Start</label>${timeField('id="s"', hhmm(existing?.start_at) || '09:00')}</div>
@@ -2137,7 +2185,8 @@ async function showEnd(params) {
     q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note, clock_in, rota_start, early_ok').eq('restaurant_id', rid).eq('work_date', day))
       .catch(() => q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note').eq('restaurant_id', rid).eq('work_date', day))),
     q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
-    q(sb.from('clock_entries').select('id, person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', day).order('in_at')).catch(() => []),
+    q(sb.from('clock_entries').select('id, person_id, in_at, out_at, in_photo, in_distance_m, in_accuracy_m, out_told').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))
+      .catch(() => q(sb.from('clock_entries').select('id, person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))).catch(() => []),
     q(sb.from('restaurants').select('card_terminals, standard_float').eq('id', rid)).catch(() => []),
     q(sb.from('group_settings').select('void_approval_limit, paid_out_limit, cash_tolerance')).catch(() => q(sb.from('group_settings').select('void_approval_limit, paid_out_limit')).catch(() => [])),
     q(sb.from('rota_weeks').select('status').eq('restaurant_id', rid).eq('week_start', monday(day))).catch(() => []),
@@ -2188,7 +2237,9 @@ async function showEnd(params) {
         ${signs.filter((x) => !x.answer).length ? `<span class="pill pending">${trText('Waiting for {n} to confirm').replace('{n}', esc(signs.filter((x) => !x.answer).map((x) => nameOf(x.person_id) || trText('someone')).join(', ')))}</span>` : ''}
         ${signs.filter((x) => x.answer === 'no').map((x) => `<span class="pill declined">${esc(nameOf(x.person_id) || trText('Someone'))}: ${trText('not me')}${x.note ? ` · ${esc(x.note)}` : ''}</span>`).join('')}
         ${filled.length ? `<span class="pill">${filled.length} ${filled.length === 1 ? 'note' : 'notes'}</span>` : ''}
-        ${c.terminal_file ? `<button class="link" id="tphoto" type="button">${trText('Card slip photo')}</button> ` : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
+        ${c.terminal_file ? `<button class="link" id="tphoto" type="button">${trText('Card slip photo')}</button> ` : ''}
+        ${Number(c.card_payments) > 0 && c.terminal_file ? (c.slip_checked_at ? (c.slip_ok ? `<span class="pill approved">${trText('Slip checked')}</span>` : `<span class="pill declined">${trText('Slip does not match')}${c.slip_note ? ` · ${esc(c.slip_note)}` : ''}</span>`)
+          : c.closed_by !== me.person_id && (!viewOnly || c.witness_id === me.person_id) ? `<button class="link" id="slipchk" type="button">${trText('Check the card slip')}</button> ` : `<span class="pill pending">${trText('Slip not checked yet')}</span> `) : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
       <div class="kvs">
         ${money('Sales incl. VAT', c.net_sales)}${Number(c.vat_20) ? money('VAT 20%', c.vat_20) : ''}${Number(c.vat_10) ? money('VAT 10%', c.vat_10) : ''}
         ${money('Sales without VAT', exVat(c), 'tot')}
@@ -2326,7 +2377,13 @@ async function showEnd(params) {
       <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : '<span class="pill pending">To check</span>'}
         <button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button></td></tr>`;
   }).join('');
-  const stillIn = clocks.filter((x) => !x.out_at && !rows.some((h) => h.person_id === x.person_id));
+  const stillIn = clocks.filter((x) => !x.out_at);
+  // fresh board A: what the manager should look at before confirming: photos, a told clock-out, a location too exact to be real
+  const clockNotes = clocks.filter((x) => x.in_photo || x.out_told || (x.in_distance_m != null && x.in_distance_m <= 1 && x.in_accuracy_m != null && x.in_accuracy_m <= 5));
+  const clockNotesHtml = clockNotes.length ? `<div class="notice"><b>${trText('Check before confirming')}</b><ul style="margin:6px 0 0 18px;padding:0">${clockNotes.map((x) => `<li>${esc(nameOf(x.person_id))} ${timeBG(x.in_at)}:
+    ${x.in_photo ? `<button class="link cphoto" type="button" data-f="${esc(x.in_photo)}" data-n="${esc(nameOf(x.person_id))}">${trText('Clock-in photo')}</button>` : ''}
+    ${x.out_told ? `<span class="pill pending">${trText('Forgot to clock out: told the time afterwards')}</span>` : ''}
+    ${x.in_distance_m != null && x.in_distance_m <= 1 && x.in_accuracy_m != null && x.in_accuracy_m <= 5 ? `<span class="pill pending">${trText('Location exactly on the spot: check it was really them')}</span>` : ''}</li>`).join('')}</ul></div>` : '';
   const useAll = rows.some((h) => { const ck = clockOf(h.person_id); return ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at)); });
 
   view.className = '';
@@ -2351,6 +2408,7 @@ async function showEnd(params) {
         <div class="kpi"><span class="k">To pay</span><span class="v" id="paytot-h">${total.toFixed(1)} h</span></div></div>` : ''}
       <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
+      ${clockNotesHtml}
       ${stillIn.length ? `<div class="notice">Still clocked in: ${stillIn.map((x) => `${esc(nameOf(x.person_id))} since ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
       ${notIn.length ? `<div class="notice row">${notIn.length} ${notIn.length === 1 ? 'person was' : 'people were'} on the rota with no hours yet.<span class="spacer"></span><button id="fill">Fill from the rota</button></div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
@@ -2365,10 +2423,10 @@ async function showEnd(params) {
   $('#e-d').onchange = (e) => { if (e.target.value) nav(e.target.value); };
   if ($('#e-r')) $('#e-r').onchange = (e) => nav(day, e.target.value);
   if ($('#edit')) $('#edit').onclick = () => nav(day, rid, '&edit=1');
-  const showPhoto = (file, title) => async (e) => {
+  const showPhoto = (file, title, bucket = 'z-reports') => async (e) => {
     e.target.disabled = true;
     try {
-      const { data, error } = await sb.storage.from('z-reports').download(file);
+      const { data, error } = await sb.storage.from(bucket).download(file);
       if (error) throw error;
       const url = URL.createObjectURL(data);
       sheet.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2 style="margin-top:0">${esc(title)}</h2>
@@ -2379,6 +2437,31 @@ async function showEnd(params) {
     } catch (err) { fail(err); } finally { e.target.disabled = false; }
   };
   if ($('#tphoto')) $('#tphoto').onclick = showPhoto(c.terminal_file, trText('Card slip photo'));
+  view.querySelectorAll('.cphoto').forEach((b) => { b.onclick = showPhoto(b.dataset.f, `${b.dataset.n}: ${trText('Clock-in photo')}`, 'clock-photos'); });
+  // A second person compares the card slip photo with the typed terminal total (fresh board A).
+  if ($('#slipchk')) $('#slipchk').onclick = async (e) => {
+    e.target.disabled = true;
+    let url = '';
+    try { const { data } = await sb.storage.from('z-reports').download(c.terminal_file); if (data) url = URL.createObjectURL(data); } catch (err) { console.error(err); }
+    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${trText('Check the card slip')}"><h2 style="margin-top:0">${trText('Check the card slip')}</h2>
+      <p>${trText('Typed terminal total')}: <b>${rsd(c.card_terminal)} RSD</b>. ${trText('Does the slip photo show the same total?')}</p>
+      ${url ? `<img src="${url}" alt="${trText('Card slip photo')}" style="max-width:100%;display:block;margin-bottom:12px">` : `<p class="muted">${trText('The photo could not be loaded.')}</p>`}
+      <label for="sl-n">${trText('If it does not match: what does the slip show?')}</label><input id="sl-n" maxlength="300">
+      <p class="error" id="sl-m" role="alert"></p>
+      <div class="row end sheetfoot"><button type="button" id="sl-c">${trText('Cancel')}</button><button type="button" id="sl-no">${trText('Does not match')}</button><button class="primary" type="submit">${trText('Matches')}</button></div></form>`;
+    sheet.hidden = false;
+    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; if (url) URL.revokeObjectURL(url); e.target.disabled = false; };
+    $('#sl-c', sheet).onclick = close;
+    const send = async (ok) => {
+      const note = $('#sl-n', sheet).value.trim();
+      if (!ok && !note) { $('#sl-m', sheet).textContent = trText('Say what does not match'); $('#sl-n', sheet).focus(); return; }
+      try { await q(sb.rpc('check_close_slip', { cid: c.id, ok, note_text: note || null })); close();
+        sessionStorage.setItem('flash', ok ? trText('Card slip checked.') : trText('Card slip marked as not matching. The owners are told.')); render(); }
+      catch (err) { $('#sl-m', sheet).textContent = plainError(err); }
+    };
+    $('#sl-no', sheet).onclick = () => send(false);
+    $('form', sheet).onsubmit = (ev) => { ev.preventDefault(); send(true); };
+  };
   if ($('#zphoto')) $('#zphoto').onclick = async (e) => {
     e.target.disabled = true;
     try {
@@ -2429,6 +2512,8 @@ async function showEnd(params) {
     $('#f-close').addEventListener('input', () => { typed = true; });
     const val = (id) => parseMoney($(id).value);
     const has = (id) => $(id).value.trim() !== '';
+    // a float other than the usual one is counted with a witness too (fresh board A)
+    const floatOff = () => stdFloat != null && has('#c-float') && Math.abs(val('#c-float') - stdFloat) >= 0.005;
     const termIds = terms.map((_, i) => `#t-${i}`);
     const termHas = () => (terms.length ? termIds.some(has) : has('#c-term'));
     const termTotal = () => (terms.length ? termIds.reduce((a2, id) => a2 + (has(id) ? val(id) : 0), 0) : val('#c-term'));
@@ -2443,7 +2528,7 @@ async function showEnd(params) {
       $('#gapbox').hidden = !gshow;
       $('#gaptxt').textContent = gshow ? (gapv > 0 ? trText('Payments are {n} RSD below the Z sales. Give a reason and a witness.') : trText('Payments are {n} RSD above the Z sales. Give a reason and a witness.')).replace('{n}', rsd(Math.abs(gapv))) : '';
       $('#othbox').hidden = !(val('#c-oth') > 0);
-      $('#diffbox').hidden = !(show || gshow || val('#c-oth') > cashTol);
+      $('#diffbox').hidden = !(show || gshow || val('#c-oth') > cashTol || floatOff());
       $('#c-why-wrap').hidden = !show;
       const bad = ['#c-cnt', '#c-exp', '#c-float', '#c-paid', '#c-tpaid', '#c-card', '#c-oth', '#c-sales'].some((id) => $(id) && has(id) && !Number.isFinite(val(id)));
       $('#difftxt').textContent = show && !bad ? (d > 0 ? `Cash is over by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.` : `Cash is short by ${rsd(Math.abs(d))} RSD. Give a reason and a witness.`) : '';
@@ -2500,6 +2585,7 @@ async function showEnd(params) {
         if (!$('#floatbox').hidden && !$('#c-fwhy').value.trim()) flag('#c-fwhy', 'Say why the float is different from usual.');
         if (!$('#pobox').hidden && !$('#c-pap').value) flag('#c-pap', `Paid-outs over ${rsd(paidLimit)} RSD need the name of a second person who approved them.`);
         if (val('#c-tpaid') > val('#c-ktip')) flag('#c-tpaid', 'Card tips paid from the till can\'t be more than the card tips.');
+        if (val('#c-ktip') > val('#c-card')) flag('#c-ktip', 'Card tips can\'t be more than the card payments.');
         const gap = !$('#gapbox').hidden;
         const diff = !$('#diffbox').hidden && !$('#c-why-wrap').hidden, cdiff = !$('#cardbox').hidden, vbox = !$('#voidbox').hidden;
         if (vbox && (!$('#c-vap').value || !$('#c-vwhy').value.trim())) flag(!$('#c-vap').value ? '#c-vap' : '#c-vwhy', `Voids and comps over ${rsd(voidLimit)} RSD need who approved them and why.`);
@@ -2509,6 +2595,7 @@ async function showEnd(params) {
         if (gap && !diff && !$('#c-wit').value) flag('#c-wit', 'Payments that do not match the Z sales need a witness.');
         if (val('#c-oth') > 0 && !$('#c-othn').value.trim()) flag('#c-othn', 'Say what the other payments are (transfer, voucher or invoice) and the reference.');
         if (val('#c-oth') > cashTol && !$('#c-wit').value) flag('#c-wit', 'Other payments above the cash tolerance need a witness who is not the closer.');
+        if (floatOff() && !$('#c-wit').value) flag('#c-wit', 'A float other than usual needs a witness who is not the closer.');
         const slip = $('#c-tf').files[0];
         if (val('#c-card') > 0 && !slip && !c?.terminal_file && (!c || Math.abs(val('#c-card') - Number(c.card_payments)) >= 0.005)) flag('#c-tf', 'Add a photo of the card terminal\'s end-of-day slip.');
         if (val('#c-card') > 0 && !termHas()) flag(terms.length ? termIds[0] : '#c-term', 'Enter the card terminal total: card payments are checked against it.');
@@ -2532,7 +2619,7 @@ async function showEnd(params) {
           card_terminal: termHas() ? termTotal() : null, card_diff_reason: cdiff ? $('#c-cwhy').value.trim() : null,
           void_approver_id: vbox ? $('#c-vap').value : null, void_reason: vbox ? $('#c-vwhy').value.trim() : null,
           cash_tips: val('#c-ctip'), card_tips: val('#c-ktip'),
-          diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff || gap || val('#c-oth') > cashTol ? $('#c-wit').value : null,
+          diff_reason: diff ? $('#c-why').value.trim() : null, witness_id: diff || gap || val('#c-oth') > cashTol || floatOff() ? $('#c-wit').value : null,
           other_payments_note: val('#c-oth') > 0 ? $('#c-othn').value.trim() : null,
           pay_gap_reason: gap ? $('#c-gwhy').value.trim() : null };
         // One note box (decision 6): an incident goes where reporting reads incidents, anything else to the GM's notes.
@@ -6095,7 +6182,7 @@ async function showSettings() {
   const cur = currentRestaurant();
   const rid = pageRestaurant(mine, cur?.id);
   if (!rid) return noAccessPage('Restaurant settings are for the GM, group HR and owners.');
-  const place = await q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float').eq('id', rid)).then((r) => r[0] || null);
+  const place = await q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float, clock_photo').eq('id', rid)).then((r) => r[0] || null);
   if (!place) return gonePage('This restaurant is not available', 'It may have been closed in the app.');
   view.className = 'narrowpage';
   view.innerHTML = `<p class="eyebrow"><a href="#/staff">Team</a></p><h1>Settings</h1>
@@ -6105,6 +6192,10 @@ async function showSettings() {
       ${place.clock_anywhere ? '<div class="notice">Test mode is on: staff can clock in from anywhere. It is switched off before the pilot.</div>' : ''}
       <label for="c-rad">Radius, metres</label><input id="c-rad" type="number" min="20" max="500" step="5" value="${place.clock_radius_m ?? 50}" style="max-width:160px">
       <div class="row" style="margin-top:12px"><button id="c-set">Save location from this phone</button></div><p class="error" id="c-smsg" role="alert"></p></details>
+    <details class="card fold"><summary>${trText('Photo at clock-in')} <span class="muted">${trText(place.clock_photo ? 'On' : 'Not used')}</span></summary>
+      <p class="muted">${trText('When on, staff take a selfie as they clock in. You see it on End of day before you confirm the hours. Photos are kept for checking hours only.')}</p>
+      <label class="check"><input type="checkbox" id="cp-on" ${place.clock_photo ? 'checked' : ''}> ${trText('Ask for a photo at clock-in')}</label>
+      <p class="error" id="cp-msg" role="alert"></p></details>
       <details class="card fold"><summary>Card terminals <span class="muted">${(place.card_terminals || []).length ? esc(place.card_terminals.join(', ')) : 'One total'}</span></summary>
         <p class="muted">Name each terminal as it is labelled, one per line. End of day then asks for each batch total.</p>
         <label for="t-names">Terminals</label><textarea id="t-names" rows="3" placeholder="Bar&#10;Floor&#10;Terrace">${esc((place.card_terminals || []).join('\n'))}</textarea>
@@ -6113,6 +6204,12 @@ async function showSettings() {
         <p class="muted">The cash left in the till every night. End of day fills it in, and asks for a reason when it is different.</p>
         <label for="f-std">Usual float, RSD</label><input id="f-std" inputmode="numeric" value="${place.standard_float != null ? Math.round(place.standard_float) : ''}" style="max-width:200px">
         <div class="row" style="margin-top:12px"><button id="f-save">Save float</button></div><p class="error" id="f-msg" role="alert"></p></details>`;
+  if ($('#cp-on')) $('#cp-on').onchange = async (e) => {
+    e.target.disabled = true;
+    try { const on = await q(sb.rpc('set_clock_photo', { rid, on_off: e.target.checked }));
+      sessionStorage.setItem('flash', trText(on ? 'Staff now take a photo at clock-in.' : 'No photo at clock-in.')); render(); }
+    catch (err) { $('#cp-msg').textContent = plainError(err); e.target.checked = !e.target.checked; e.target.disabled = false; }
+  };
   if ($('#t-save')) $('#t-save').onclick = async (e) => {
     e.target.disabled = true;
     try {
@@ -6363,7 +6460,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 57;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 58;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
