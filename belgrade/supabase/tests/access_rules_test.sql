@@ -2618,4 +2618,56 @@ select pg_temp.check((select jsonb_array_length(r->'groups'->1->'comments') = 1 
 select pg_temp.check((select invited >= 5 and answered = 5 and closed from public.survey_list() where id = (select id from t_sv)), 'survey list shows how many answered');
 reset role;
 select set_config('request.jwt.claims', '', false);
+
+-- ---------------------------------------------------------------- panel round 11
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, note, checked_days)
+  select id, app.me(), 'annual_leave', '2028-03-06', '2028-03-10', 'r11 prefill', '{2028-03-06,2028-03-07,2028-03-08,2028-03-09,2028-03-10}'
+  from public.restaurants where code = 'BOTTEGA-GAL';
+reset role;
+select pg_temp.check((select checked_days = '{}' from public.requests where note = 'r11 prefill'), 'checked days cannot be filled in when asking for leave');
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'maternity', (now() at time zone 'Europe/Belgrade')::date - 6, (now() at time zone 'Europe/Belgrade')::date + 120, 'approved', 'r11 maternity'
+    from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.take_day_out_of_leave((select id from public.requests where note = 'r11 maternity'), (now() at time zone 'Europe/Belgrade')::date - 5)$$, 'Group HR handles work during a maternity'),
+  'a GM cannot mark work during maternity as checked');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused_with($$select public.take_day_out_of_leave((select id from public.requests where note = 'r11 maternity'), (now() at time zone 'Europe/Belgrade')::date + 5)$$, 'There are no worked hours'),
+  'a planned day with no hours cannot be taken out');
+reset role;
+set session_replication_role = replica;
+delete from public.requests where note in ('r11 maternity', 'r11 prefill');
+set session_replication_role = origin;
+
+-- ---------------------------------------------------------------- copy protection 3: limits on unusual use
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select set_config('request.method', 'GET', false);
+select guard.api_check() from generate_series(1, 5);
+select set_config('request.method', 'POST', false);
+select guard.api_check() from generate_series(1, 300);
+select pg_temp.check(pg_temp.refused_with($$select guard.api_check()$$, 'Too many requests'), 'call 301 in a minute is refused');
+select set_config('request.jwt.claim.sub', '', false);
+select set_config('request.headers', '{"x-forwarded-for": "203.0.113.9, 10.0.0.1"}', false);
+set role anon;
+select guard.api_check() from generate_series(1, 120);
+select pg_temp.check(pg_temp.refused_with($$select guard.api_check()$$, 'Too many requests'), 'without a sign-in, call 121 from one address is refused');
+select set_config('request.jwt.claims', '{"role": "service_role"}', false);
+select guard.api_check() from generate_series(1, 200);
+select set_config('request.jwt.claims', '', false);
+reset role;
+select pg_temp.check((select count(*) from app.api_use where who = 'ip:203.0.113.9') = 1 and (select n from app.api_use where who = 'ip:203.0.113.9') = 120, 'counted by address, reads and server calls not counted');
+select pg_temp.check((select n from app.api_use where who = '00000000-0000-0000-0000-00000000000d') = 300, 'reads (GET) are not counted');
+select pg_temp.check((select count(*) from public.notifications n join public.role_assignments ra on ra.person_id = n.person_id and ra.role::text = 'owner'
+  where n.kind = 'unusual_use' and n.body_en like '% made 300 requests%') >= 1, 'owners are told who reached the limit');
+select pg_temp.check((select count(*) from public.notifications where kind = 'unusual_use' and body_en like 'someone who is not signed in (address 203.0.113.9)%') >= 1, 'owners are told the address when nobody is signed in');
+update app.api_use set minute = minute - interval '3 hours';
+select app.trim_api_use();
+select pg_temp.check((select count(*) from app.api_use) = 0, 'old counts are removed');
+select set_config('request.method', '', false);
+select set_config('request.headers', '', false);
 \echo ALL TESTS PASSED

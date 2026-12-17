@@ -1247,6 +1247,7 @@ const SR = {
   'Keep the comment under 600 characters': 'Komentar neka bude kraći od 600 znakova',
   'You have already answered this survey': 'Već ste odgovorili na ovu anketu',
   'Only owners and group HR can see staff surveys': 'Samo vlasnici i HR grupe vide ankete zaposlenih',
+  'Too many requests. Wait a minute, then try again.': 'Previše zahteva. Sačekajte minut, pa pokušajte ponovo.',
   'This month is already closed for payroll': 'Ovaj mesec je već zatvoren za obračun',
   'They have not chosen their own PIN yet. Unlock after they sign in and choose one': 'Još nisu izabrali svoj PIN. Otključaj kada se prijave i izaberu ga',
   'Only group HR unlocks documents': 'Dokumenta otključava samo grupni HR',
