@@ -4,7 +4,7 @@
 // Everything a person can see or change is decided by the database's access rules;
 // these pages only show what the database returns.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { startI18n, tr as trText } from './i18n.js';
+import { startI18n, tr as trText, lang as uiLang } from './i18n.js';
 startI18n();
 
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
@@ -848,7 +848,7 @@ function wireNews() {
 }
 const LIGHT = { red: 'Red', amber: 'Amber', green: 'Green', grey: 'No data' };
 const lightDot = (c) => `<span class="tl ${c}" role="img" aria-label="${esc(trText(LIGHT[c]))}"></span>`;
-async function ownerBrief(rests) {
+async function ownerBrief(rests, mode = 'today') {
   const bd = businessDay(), y = addDays(bd, -1), ids = rests.map((r) => r.id);
   const [rows, notes, scores, alerts, sick] = await Promise.all([
     q(sb.rpc('report', { d_from: addDays(y, -56), d_to: y, only_rid: null })).catch(() => []),
@@ -921,6 +921,40 @@ async function ownerBrief(rests) {
   const NOTE = [['note_incidents', 'Incidents'], ['note_service', 'Service and guests'], ['note_kitchen', 'Kitchen'], ['note_staff', 'Staff'], ['note_maintenance', 'Maintenance']];
   const noteHtml = (notes || []).flatMap((n) => NOTE.filter(([k]) => (n[k] || '').trim()).map(([k, t]) => `<div class="card"><p class="muted" style="margin:0 0 4px" data-raw>${esc(rests.find((r) => r.id === n.restaurant_id)?.name || '')} · ${trText(t)}</p><p style="margin:0;white-space:pre-wrap" data-raw>${esc(n[k])}</p></div>`)).join('');
   const reds = lines.filter((l) => l.light === 'red').length, ambers = lines.filter((l) => l.light === 'amber').length, greens = lines.filter((l) => l.light === 'green').length;
+  if (mode === 'today') {
+    // Today (Zsolt 17 Dec, "looks like a spreadsheet"): the group's numbers big on top, then one card per restaurant
+    // with its light and why; the full table is in Reporting.
+    const closed = lines.filter((l) => l.x?.closed);
+    const cov = closed.reduce((a, l) => a + (Number(l.x.covers) || 0), 0);
+    const labS = closed.filter((l) => l.x.labour_pct != null).reduce((a, l) => a + Number(l.x.net_sales || 0), 0);
+    const lab = labS ? closed.filter((l) => l.x.labour_pct != null).reduce((a, l) => a + Number(l.x.labour_pct) * Number(l.x.net_sales || 0), 0) / labS : null;
+    const tgtS = closed.filter((l) => l.x.labour_target != null).reduce((a, l) => a + Number(l.x.net_sales || 0), 0);
+    const tgt = tgtS ? closed.filter((l) => l.x.labour_target != null).reduce((a, l) => a + Number(l.x.labour_target) * Number(l.x.net_sales || 0), 0) / tgtS : null;
+    const vB = totB ? pct(totS, totB) : null, vW = totLw ? pct(totS, totLw) : null;
+    const cls = (v) => (v == null ? '' : v >= 0 ? 'good' : v < -5 ? 'bad' : '');
+    const hero = `<div class="kpis hero">
+      <div class="kpi"><span class="k">${trText('Sales')}</span><span class="v">${rsd(totS)} <small>RSD</small></span>
+        <span class="d">${vB != null ? `<span class="${cls(vB)}">${sgn(vB)} ${trText('vs budget')}</span>` : ''}${vB != null && vW != null ? ' · ' : ''}${vW != null ? `<span class="${cls(vW)}">${sgn(vW)} ${trText('vs last week')}</span>` : ''}${vB == null && vW == null ? '&nbsp;' : ''}</span></div>
+      <div class="kpi"><span class="k">${trText('Covers')}</span><span class="v">${cov ? rsd(cov) : '–'}</span><span class="d">${cov ? `${trText('avg spend')} ${rsd(totS / cov)} RSD` : '&nbsp;'}</span></div>
+      <div class="kpi"><span class="k">${trText('Labour')}</span><span class="v ${lab != null && tgt != null && lab > tgt + 2 ? 'bad' : ''}">${lab != null ? lab.toFixed(1) + '%' : '–'}</span><span class="d">${tgt != null ? `${trText('target')} ${tgt.toFixed(0)}%` : trText('of sales')}</span></div>
+      <div class="kpi"><span class="k">${trText('Restaurants')}</span><span class="v lights">${lightDot('green')}${greens} ${lightDot('amber')}${ambers} ${lightDot('red')}${reds}</span>
+        <span class="d">${reds + ambers ? (reds + ambers === 1 ? trText('1 needs a look') : trText('{n} need a look').replace('{n}', reds + ambers)) : trText('All on track')}</span></div></div>`;
+    const ord = { red: 0, amber: 1, grey: 2, green: 3 };
+    const cards = [...lines].sort((a, b) => ord[a.light] - ord[b.light] || a.r.name.localeCompare(b.r.name)).map(({ r, x, parts, light }) => {
+      const why = PART.filter(([k]) => ['red', 'amber'].includes(parts[k][0])).map(([k, t]) => `<a href="${href(r, x)[k]}" class="${parts[k][0]}">${lightDot(parts[k][0])} <b>${trText(t)}</b> <span data-raw>${esc(parts[k][1])}</span></a>`).join('');
+      const vb = x?.closed && Number(x.budget_sales) ? pct(Number(x.net_sales), Number(x.budget_sales)) : null;
+      return `<div class="card rcard l-${light}"><div class="rhead"><span class="rname" data-raw>${lightDot(light)} ${esc(r.name)}</span><span class="spacer"></span>
+          <a class="rsales" href="${href(r, x).sales}">${x?.closed ? `${rsd(x.net_sales)} <small>RSD</small>` : `<span class="bad">${trText('Not closed')}</span>`}</a></div>
+        ${x?.closed ? `<div class="muted rsub">${x.covers ?? '–'} ${trText('covers')} · ${trText('avg spend')} ${rsd(x.avg_spend)}${vb != null ? ` · <span class="${cls(vb)}">${sgn(vb)} ${trText('vs budget')}</span>` : ''}</div>` : ''}
+        ${why ? `<div class="rwhy">${why}</div>` : `<p class="rok">${trText('All on track')}</p>`}
+        <div class="rchips">${PART.map(([k, t]) => `<a href="${href(r, x)[k]}" title="${esc(parts[k][1])}">${lightDot(parts[k][0])} ${trText(t)}</a>`).join('')}</div></div>`;
+    }).join('');
+    return `<section aria-labelledby="h-brief" class="brief brief2"><h2 id="h-brief">${trText('Yesterday')} <span class="muted" style="font-size:15px;font-weight:400">${dayLabel(y)}</span></h2>
+      ${hero}<div class="rcards">${cards}</div>
+      <p class="muted" style="font-size:13px;margin-top:8px">${trText('Tap a line to open it.')} <a href="#/cc">${trText('Full table in Reporting')} ›</a></p>
+      ${noteHtml ? `<details class="todo-fold"><summary><h3 style="margin:8px 0">${trText('Last night\'s notes')}</h3></summary><div class="list">${noteHtml}</div></details>` : ''}
+    </section>`;
+  }
   return `<section aria-labelledby="h-brief" class="brief"><h2 id="h-brief">${trText('Morning brief')} <span class="muted" style="font-size:15px;font-weight:400">${dayLabel(y)}</span></h2>
     <p style="margin:0 0 10px">${lightDot('green')} ${greens} &nbsp; ${lightDot('amber')} ${ambers} &nbsp; ${lightDot('red')} ${reds}
       &nbsp;·&nbsp; ${trText('Sales')} <b>${rsd(totS)}</b> RSD${totB ? ` (${sgn(pct(totS, totB))} ${trText('vs budget')})` : ''}${totLw ? ` · ${sgn(pct(totS, totLw))} ${trText('vs last week')}` : ''}</p>
@@ -1856,6 +1890,7 @@ async function showCC(params) {
       ${boardRows.length > 1 ? `<tfoot><tr class="total"><td>Total</td><td class="n">${rsd(t.sales)}</td><td class="n">${(() => { const dd = delta(t.sales, tp.sales); return dd == null ? '–' : (dd > 0 ? '+' : '') + dd.toFixed(1) + '%'; })()}</td><td class="n">${bud ? rsd(bud) : '–'}</td><td class="n">${bud ? pct(100 * budSales / bud, 0) : '–'}</td><td class="n">${ly ? `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%` : '–'}</td>
         <td class="n">${rsd(t.covers)}</td><td class="n">${rsd(t.covers ? t.sales / t.covers : null)}</td>${seesPay ? `<td class="n">${pct(t.labourPct)}</td><td class="n">${LABOUR_TARGET}%</td>` : ''}<td class="n"></td><td class="n">${boardRows.reduce((x, { a }) => x + (a.missing || 0), 0) || ''}</td><td class="n"></td></tr></tfoot>` : ''}</table></div>
     <p class="muted" style="font-size:13px">${trText('Sales without VAT, in RSD')}, ${esc(trText(st.label).toLowerCase())}. ${trText('Tap a column heading to sort.')}</p>
+    <div id="cc-brief"></div>
     <h2>What needs a look</h2>
     <div class="list" id="insights">${insights(now, prev, t, tp, mine, pending, seesPay).filter((i) => !st.only || ['bad', 'warn'].includes(i.level)).map((i) =>
       `<div class="insight lv-${i.level}"><span class="tag">${i.tag}</span><span>${i.text}</span></div>`).join('') || '<div class="ok">Nothing unusual in this period.</div>'}</div>
@@ -1869,6 +1904,9 @@ async function showCC(params) {
     <p class="muted" style="margin-top:24px">${trText('Every file for this view is under')} <a href="${ccHash('/exports', st)}">${trText('Exports')}</a>${hrRestaurants().length ? `; ${trText('payroll is in')} <a href="#/hr/payroll">HR › Payroll</a>` : ''}.</p>`;
 
   bindCcBar('/cc', st);
+  // owners and the CEO: yesterday's traffic lights per restaurant, as a table (moved here from Today)
+  if ((isOwner() || me.is_ceo) && $('#cc-brief')) ownerBrief((me.restaurants || []).filter((r) => r.kind !== 'head_office'), 'table')
+    .then((h) => { if ($('#cc-brief')) $('#cc-brief').innerHTML = h; }).catch((e) => console.error(e));
   if ($('#tbl')) $('#tbl').onclick = (e) => {
     const show = $('#daytable').hidden; $('#daytable').hidden = !show; $('#chart').hidden = show;
     e.target.textContent = show ? 'Show as chart' : 'Show as table';
@@ -4319,13 +4357,13 @@ async function showExtra(params) {
   $('#xh-no').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: false, hrs: x.hours })); render(); } catch (err) { fail(err); e.target.disabled = false; } };
 }
 // ------------------------------------------------------------------ anonymous staff surveys
-// Owners or group HR send 5 questions to a restaurant, a department or everyone. Answers keep only the
-// restaurant and department, never the person or the time. Results show after closing, for groups of 5 or more.
-const SURVEY_Q = [['manager', 'My manager supports me and treats me fairly'], ['team', 'I enjoy working with my team'],
-  ['workload', 'My workload and hours are manageable'], ['training', 'I get the training I need to do my job well'],
-  ['recommend', 'I would recommend working here to a friend']];
+// Owners or group HR pick questions from a standard bank (or write their own) and send them to a restaurant, a
+// department or everyone. Answers keep only the restaurant and department, never the person or the time.
+// Results show after closing, for groups of 5 or more. Question types: scale 1-5, nps 0-10 (eNPS), text.
+const qText = (x) => esc(uiLang() === 'sr' ? (x.sr || x.en) : x.en);
 const canSurvey = () => !!me?.strong && (isOwner() || !!me.is_ceo || !!me.is_group_hr);
-const surveyCards = (list) => list.map((s) => `<a class="card item todo" href="#/survey?id=${s.id}"><div class="t"><b>${trText('Anonymous survey')}</b><span class="muted" data-raw>${esc(s.title)} · ${trText('Open until')} ${fullDate(s.closes_on)}</span></div><span class="pill">${trText('2 minutes')}</span><span class="chev">›</span></a>`).join('');
+const svMinutes = (n) => Math.max(1, Math.ceil((n || 5) / 4));
+const surveyCards = (list) => list.map((s) => `<a class="card item todo" href="#/survey?id=${s.id}"><div class="t"><b>${trText('Anonymous survey')}</b><span class="muted" data-raw>${esc(s.title)} · ${trText('Open until')} ${fullDate(s.closes_on)}</span></div><span class="pill">${svMinutes(s.n_questions)} ${trText('min')}</span><span class="chev">›</span></a>`).join('');
 const mySurveys = () => (me?.person_id && !me.head_office ? q(sb.rpc('my_surveys')).then((r) => r || []).catch(() => []) : Promise.resolve([]));
 async function showSurvey(params) {
   view.className = 'narrowpage';
@@ -4334,13 +4372,18 @@ async function showSurvey(params) {
   const s = list.find((x) => x.id === sid);
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Anonymous survey')}</h1>`;
   if (!s) { view.innerHTML = `${head}<div class="card"><p style="margin:0">${trText('Nothing to answer: you already answered, the survey has closed, or it was not sent to you.')}</p></div>`; return; }
+  const qs = (await q(sb.rpc('survey_form', { sid })).catch(() => null)) || [];
   const ans = {};
+  const scale = (x) => {
+    const nps = x.type === 'nps', vals = nps ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3, 4, 5];
+    return `<div class="seg scale${nps ? ' nps' : ''}" role="radiogroup" aria-label="${qText(x)}">${vals.map((n) => `<button type="button" role="radio" aria-checked="false" data-q="${x.k}" data-v="${n}">${n}</button>`).join('')}</div>
+      <div class="scale-ends"><span>${trText(nps ? 'Not at all likely' : 'Disagree')}</span><span>${trText(nps ? 'Extremely likely' : 'Agree')}</span></div>`;
+  };
   view.innerHTML = `${head}<p class="muted" data-raw>${esc(s.title)} · ${trText('Open until')} ${fullDate(s.closes_on)}</p>
     <div class="notice">${trText('Your name is not saved with your answers. Owners and HR only see averages of 5 or more people, after the survey closes.')}</div>
     <form id="sv" class="card">
-      <p class="muted" style="margin:0 0 8px">${trText('1 = not at all, 5 = completely')}</p>
-      ${SURVEY_Q.map(([k, t]) => `<fieldset style="border:0;padding:0;margin:0 0 14px"><legend style="margin-bottom:6px"><b>${trText(t)}</b></legend>
-        <div class="seg scale" role="radiogroup" aria-label="${esc(trText(t))}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" aria-checked="false" data-q="${k}" data-v="${n}">${n}</button>`).join('')}</div></fieldset>`).join('')}
+      ${qs.map((x, i) => `<fieldset style="border:0;padding:0;margin:0 0 18px"><legend style="margin-bottom:6px"><b><span class="muted">${i + 1}.</span> <span data-raw>${qText(x)}</span></b>${x.type === 'text' ? ` <span class="muted">(${trText('optional')})</span>` : ''}</legend>
+        ${x.type === 'text' ? `<textarea data-t="${x.k}" maxlength="600" rows="3" aria-label="${qText(x)}"></textarea>` : scale(x)}</fieldset>`).join('')}
       <label for="sv-c">${trText('Anything else? (optional)')}</label>
       <textarea id="sv-c" maxlength="600" rows="4"></textarea>
       <p class="muted" style="font-size:13px">${trText('Please do not write names, yours or anyone else\'s: a comment can give away who wrote it.')}</p>
@@ -4352,7 +4395,9 @@ async function showSurvey(params) {
   }; });
   $('#sv').onsubmit = async (e) => {
     e.preventDefault();
-    if (SURVEY_Q.some(([k]) => !ans[k])) { $('#sv-msg').textContent = trText('Answer all five questions with 1 to 5'); return; }
+    const miss = qs.findIndex((x) => x.type !== 'text' && ans[x.k] == null);
+    if (miss >= 0) { $('#sv-msg').textContent = `${trText('Answer every question that has numbers')} (${miss + 1})`; view.querySelectorAll('#sv fieldset')[miss]?.scrollIntoView({ block: 'center' }); return; }
+    view.querySelectorAll('#sv [data-t]').forEach((t) => { if (t.value.trim()) ans[t.dataset.t] = t.value.trim(); });
     const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
     try { await q(sb.rpc('answer_survey', { sid, a: ans, p_comment: $('#sv-c').value })); sessionStorage.setItem('flash', trText('Sent. Thank you.')); go('#/'); }
     catch (err) { fail(err); btn.disabled = false; }
@@ -4370,33 +4415,67 @@ async function showHrSurveys(params) {
     const s = list.find((x) => x.id === sid);
     if (!s) { view.innerHTML = `<p class="eyebrow">HR</p><h1>${trText('Staff surveys')}</h1>${back}<div class="card"><p style="margin:0">${trText('This survey is not there any more')}</p></div>`; return; }
     const r = (await q(sb.rpc('survey_results', { sid }))) || { groups: [], answered: 0, invited: 0, open: true };
-    const head = (g) => `<th data-raw>${esc(g.level === 'all' ? trText('Everyone') : g.level === 'department' ? '· ' + g.name : trText(g.name))}</th>`;
-    const cell = (v) => `<td class="${v < 3 ? 'bad' : v >= 4 ? 'ok' : ''}">${v}</td>`;
+    const qs = r.questions || [];
+    const nums = qs.filter((x) => x.type !== 'text'), texts = qs.filter((x) => x.type === 'text');
+    const gname = (g) => esc(g.level === 'all' ? trText('Everyone') : g.level === 'department' ? '· ' + g.name : trText(g.name));
+    const cell = (x, v) => (v == null ? '<td>–</td>' : x.type === 'nps'
+      ? `<td class="${v < 0 ? 'bad' : v >= 30 ? 'ok' : ''}">${v > 0 ? '+' : ''}${v}</td>`
+      : `<td class="${v < 3 ? 'bad' : v >= 4 ? 'ok' : ''}">${v}</td>`);
     const groups = r.groups || [];
     view.innerHTML = `<p class="eyebrow">HR · ${esc(rn(s.restaurant_id))}</p><h1 data-raw>${esc(s.title)}</h1>${back}
       <p class="muted">${trText('Answered')}: <b>${r.answered}</b> / ${r.invited} · ${s.closed ? trText('Closed') : `${trText('Open until')} ${fullDate(s.closes_on)}`}</p>
       ${r.open ? `<div class="notice">${trText('Results show once the survey closes, so nobody can be spotted by watching answers come in.')}</div>
-        <button id="sv-close">${trText('Close it now')}</button>`
+        <button id="sv-close">${trText('Close it now')}</button>
+        <h2>${trText('Questions')}</h2><ol>${qs.map((x) => `<li data-raw>${qText(x)}</li>`).join('')}</ol>`
       : r.too_few ? `<div class="notice">${trText('Fewer than 5 people answered, so results are not shown: they would not stay anonymous.')}</div>`
-      : `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Group')}</th><th>${trText('Answers')}</th>${SURVEY_Q.map(([, t]) => `<th>${trText(t)}</th>`).join('')}</tr></thead><tbody>
-        ${groups.map((g) => `<tr>${head(g)}<td>${g.n}</td>${SURVEY_Q.map(([k]) => cell(g[k])).join('')}</tr>`).join('')}</tbody></table></div>
-        <p class="muted" style="font-size:13px">${trText('Averages from 1 to 5. Groups under 5 answers are merged into their restaurant, so no small group can be worked out.')}</p>
-        ${groups.filter((g) => g.comments?.length).map((g) => `<h2 data-raw>${esc(trText(g.name))} · ${trText('Comments')}</h2><div class="list">${g.comments.map((c) => `<div class="card"><p style="margin:0;white-space:pre-wrap" data-raw>${esc(c)}</p></div>`).join('')}</div>`).join('')}`}`;
+      : `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Question')}</th>${groups.map((g) => `<th data-raw>${gname(g)}<br><span class="muted">${g.n}</span></th>`).join('')}</tr></thead><tbody>
+        ${nums.map((x) => `<tr><td data-raw>${qText(x)}${x.type === 'nps' ? ' <span class="muted">(eNPS)</span>' : ''}</td>${groups.map((g) => cell(x, g.scores?.[x.k])).join('')}</tr>`).join('')}</tbody></table></div>
+        <p class="muted" style="font-size:13px">${trText('Averages from 1 (disagree) to 5 (agree). eNPS runs from -100 to +100: the share who would recommend working here (9-10) minus those who would not (0-6). Groups under 5 answers are merged into their restaurant, so no small group can be worked out.')}</p>
+        ${groups.filter((g) => g.level === 'restaurant').map((g) => {
+          const blocks = texts.map((x) => (g.texts?.[x.k]?.length ? `<h3 data-raw>${qText(x)}</h3><div class="list">${g.texts[x.k].map((c) => `<div class="card"><p style="margin:0;white-space:pre-wrap" data-raw>${esc(c)}</p></div>`).join('')}</div>` : '')).join('')
+            + (g.comments?.length ? `<h3>${trText('Comments')}</h3><div class="list">${g.comments.map((c) => `<div class="card"><p style="margin:0;white-space:pre-wrap" data-raw>${esc(c)}</p></div>`).join('')}</div>` : '');
+          return blocks ? `<h2 data-raw>${esc(trText(g.name))}</h2>${blocks}` : '';
+        }).join('')}`}`;
     if ($('#sv-close')) $('#sv-close').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('close_survey', { sid })); render(); } catch (err) { fail(err); e.target.disabled = false; } };
     return;
   }
+  const bank = (await q(sb.rpc('survey_bank')).catch(() => null)) || [];
+  const themes = [...new Set(bank.map((x) => x.theme))];
   view.innerHTML = `<p class="eyebrow">HR</p><h1>${trText('Staff surveys')}</h1>${back}
-    <p class="muted">${trText('5 questions, answered anonymously. Only owners and group HR see results, after closing, for groups of 5 or more.')}</p>
+    <p class="muted">${trText('Answered anonymously. Only owners and group HR see results, after closing, for groups of 5 or more.')}</p>
     <form id="sv-new" class="card"><b>${trText('Send a new survey')}</b>
       <label for="sv-t">${trText('Name')}</label><input id="sv-t" maxlength="80" required placeholder="${esc(trText('Team mood, December'))}">
-      <label for="sv-r">${trText('Who gets it')}</label><select id="sv-r"><option value="">${trText('All restaurants')}</option>${rests.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
-      <label for="sv-d">${trText('Department')}</label><select id="sv-d" disabled><option value="">${trText('All departments')}</option></select>
+      <div class="two"><div><label for="sv-r">${trText('Who gets it')}</label><select id="sv-r"><option value="">${trText('All restaurants')}</option>${rests.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
+      <div><label for="sv-d">${trText('Department')}</label><select id="sv-d" disabled><option value="">${trText('All departments')}</option></select></div></div>
       <label for="sv-e">${trText('Closes on')}</label><input id="sv-e" type="date" value="${addDays(today(), 7)}" min="${today()}" max="${addDays(today(), 60)}" required>
-      <button class="primary" type="submit">${trText('Send')}</button><p id="sv-msg" role="status"></p></form>
+      <h3 style="margin-bottom:4px">${trText('Questions')} <span class="muted" id="sv-n"></span></h3>
+      <p class="muted" style="margin-top:0;font-size:13px">${trText('Standard staff engagement questions, picked for restaurants. The ticked ones are a good start: about 10 questions take 3 minutes.')}</p>
+      <div class="sv-bank">${themes.map((t) => `<fieldset><legend>${trText(t)}</legend>${bank.filter((x) => x.theme === t).map((x) => `<label class="check"><input type="checkbox" data-k="${x.k}" ${x.on ? 'checked' : ''}> <span data-raw>${qText(x)}</span>${x.type === 'nps' ? ' <span class="muted">(0–10, eNPS)</span>' : x.type === 'text' ? ` <span class="muted">(${trText('in words')})</span>` : ''}</label>`).join('')}</fieldset>`).join('')}</div>
+      <fieldset style="border:0;padding:0;margin:0"><legend><b>${trText('Your own questions')}</b></legend><div id="sv-own"></div>
+        <button type="button" class="link" id="sv-add">+ ${trText('Add a question')}</button></fieldset>
+      <button class="primary" type="submit" style="margin-top:12px">${trText('Send')}</button><p id="sv-msg" role="status"></p></form>
     <h2>${trText('Surveys')}</h2>
     ${list.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Who gets it')}</th><th>${trText('Closes on')}</th><th>${trText('Answered')}</th></tr></thead><tbody>
       ${list.map((s) => `<tr><td><a href="#/hr/surveys?id=${s.id}" data-raw>${esc(s.title)}</a></td><td data-raw>${esc(rn(s.restaurant_id))}</td><td>${s.closed ? trText('Closed') : fullDate(s.closes_on)}</td><td>${s.answered} / ${s.invited}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}`;
+  const count = () => {
+    const n = view.querySelectorAll('#sv-new [data-k]:checked').length + [...view.querySelectorAll('#sv-own .sv-own')].filter((r) => $('[data-en]', r).value.trim()).length;
+    $('#sv-n').textContent = `· ${n} · ${trText('about')} ${svMinutes(n)} ${trText('min')}`;
+  };
+  view.querySelectorAll('#sv-new [data-k]').forEach((c) => { c.onchange = count; });
+  let own = 0;
+  $('#sv-add').onclick = () => {
+    own++;
+    const row = document.createElement('div'); row.className = 'sv-own';
+    row.innerHTML = `<div class="wide"><label for="sv-oe${own}">${trText('Question')}</label><input id="sv-oe${own}" data-en maxlength="200" placeholder="${esc(trText('e.g. The new kitchen layout works well.'))}"></div>
+      <div><label for="sv-os${own}">${trText('Serbian (optional)')}</label><input id="sv-os${own}" data-sr maxlength="200"></div>
+      <div><label for="sv-ot${own}">${trText('Answer')}</label><select id="sv-ot${own}" data-type><option value="scale">${trText('1 to 5')}</option><option value="text">${trText('In words')}</option></select></div>
+      <button type="button" class="link" data-rm aria-label="${esc(trText('Remove'))}">${trText('Remove')}</button>`;
+    $('#sv-own').append(row);
+    $('[data-en]', row).oninput = count; $('[data-rm]', row).onclick = () => { row.remove(); count(); };
+    $('[data-en]', row).focus(); count();
+  };
+  count();
   $('#sv-r').onchange = async () => {
     const rid = $('#sv-r').value, d = $('#sv-d');
     d.innerHTML = `<option value="">${trText('All departments')}</option>`; d.disabled = !rid;
@@ -4406,8 +4485,11 @@ async function showHrSurveys(params) {
   };
   $('#sv-new').onsubmit = async (e) => {
     e.preventDefault(); const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+    const qs = [...view.querySelectorAll('#sv-new [data-k]:checked')].map((c) => ({ k: c.dataset.k }))
+      .concat([...view.querySelectorAll('#sv-own .sv-own')].filter((r) => $('[data-en]', r).value.trim())
+        .map((r) => ({ en: $('[data-en]', r).value.trim(), sr: $('[data-sr]', r).value.trim(), type: $('[data-type]', r).value })));
     try {
-      const id = await q(sb.rpc('create_survey', { p_title: $('#sv-t').value, rid: $('#sv-r').value || null, did: $('#sv-d').value || null, p_closes: $('#sv-e').value }));
+      const id = await q(sb.rpc('create_survey', { p_title: $('#sv-t').value, rid: $('#sv-r').value || null, did: $('#sv-d').value || null, p_closes: $('#sv-e').value, p_questions: qs }));
       sessionStorage.setItem('flash', trText('Sent. Everyone it went to has a message.')); go(`#/hr/surveys?id=${id}`);
     } catch (err) { fail(err); btn.disabled = false; }
   };
@@ -6250,7 +6332,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 53;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 54;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

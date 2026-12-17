@@ -795,3 +795,42 @@ details.todo-fold[open] > summary::after { content: "\2212"; }
 .seg.scale button{border-right:1px solid var(--black);border-bottom:0;padding:8px 0}
 .seg.scale button:last-child{border-right:0}
 .brief td a{color:inherit}
+/* eNPS 0-10: one row on desktop, 6 + 5 on a phone */
+.seg.scale.nps{grid-template-columns:repeat(11,1fr)}
+@media (max-width: 640px) {
+  .seg.scale.nps{grid-template-columns:repeat(6,1fr)}
+  .seg.scale.nps button{border-bottom:1px solid var(--black)}
+  .seg.scale.nps button:nth-child(6){border-right:0}
+}
+.scale-ends{display:flex;justify-content:space-between;font-size:12px;color:var(--muted,#666);margin-top:4px}
+.sv-bank fieldset{border:0;padding:0;margin:0 0 12px}
+.sv-bank legend{font-weight:600;margin-bottom:4px}
+.sv-own{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:end;margin-top:8px}
+@media (max-width: 640px) { .sv-own{grid-template-columns:1fr 1fr} .sv-own .wide{grid-column:1/-1} }
+/* Owners' Today (Zsolt 17 Dec): headline numbers, then one card per restaurant */
+.brief2 .kpis.hero{margin-bottom:16px}
+.brief2 .kpis.hero .v small{font-size:14px;color:var(--muted);letter-spacing:.04em}
+.brief2 .kpis.hero .v.lights{display:flex;gap:6px;align-items:center;font-size:24px}
+.brief2 .kpis.hero .v.lights .tl{width:13px;height:13px;margin-left:6px}
+.brief2 .kpis.hero .v.lights .tl:first-child{margin-left:0}
+.rcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
+.rcard{border-left:4px solid #b9b4ae;padding:16px 18px;display:flex;flex-direction:column;gap:6px;margin:0}
+.rcard.l-red{border-left-color:#d2362b}.rcard.l-amber{border-left-color:#e59b00}.rcard.l-green{border-left-color:#2f9a57}
+.rcard .rhead{display:flex;align-items:baseline;gap:8px}
+.rcard .rname{font-size:18px;font-weight:500}
+.rcard .rsales{font-size:22px;font-weight:300;color:inherit;text-decoration:none;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rcard .rsales small{font-size:12px;color:var(--muted)}
+.rcard .rsub{font-size:13px}
+.rcard .rwhy{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.rcard .rwhy a{display:flex;gap:8px;align-items:baseline;color:inherit;text-decoration:none;font-size:14px;padding:6px 10px;background:#fbf3e4}
+.rcard .rwhy a.red{background:#fbe9e7}
+.rcard .rwhy a .tl{margin-top:3px}
+.rcard .rok{margin:4px 0 0;font-size:14px;color:var(--good)}
+.rcard .rchips{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;padding-top:10px;border-top:1px solid #ece8e1}
+.rcard .rchips a{display:inline-flex;gap:6px;align-items:center;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-decoration:none;min-height:28px}
+@media (max-width:640px){
+  .rcards{grid-template-columns:1fr}
+  .brief2 .kpis.hero .v{font-size:22px}
+  .rcard{padding:14px}
+  .rcard .rsales{font-size:19px}
+}
