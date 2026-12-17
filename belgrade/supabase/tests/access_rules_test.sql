@@ -2591,22 +2591,27 @@ select pg_temp.check(pg_temp.refused($$select * from public.survey_done$$), 'nob
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 select pg_temp.check(pg_temp.refused_with($$select public.create_survey('Team mood', (select id from public.restaurants where code = 'OTHER'), null, current_date + 7)$$, 'Fewer than 5'),
   'a survey to fewer than 5 people is refused');
-create temp table t_sv as select public.create_survey('Team mood', (select id from public.restaurants where code = 'BOTTEGA-GAL'), null, current_date + 7) id;
+select pg_temp.check(pg_temp.refused_with($$select public.create_survey('Team mood', null, null, current_date + 7, '[{"k":"nope"}]')$$, 'not in the list'), 'only questions from the list or written out');
+select pg_temp.check(pg_temp.refused_with($$select public.create_survey('Team mood', null, null, current_date + 7, '[{"k":"better"}]')$$, 'answered with a number'), 'a survey needs a question with numbers');
+select pg_temp.check(jsonb_array_length(public.survey_bank()) >= 20, 'owners see the question bank');
+create temp table t_sv as select public.create_survey('Team mood', (select id from public.restaurants where code = 'BOTTEGA-GAL'), null, current_date + 7,
+  '[{"k":"manager"},{"k":"team"},{"k":"workload"},{"k":"training"},{"k":"enps"},{"en":"What should we add to the staff meal?","type":"text"}]') id;
 grant select on t_sv to authenticated;
 select pg_temp.check((select (survey_results((select id from t_sv))->>'open')::boolean), 'results stay hidden while the survey is open');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
-select pg_temp.check((select count(*) from public.my_surveys()) = 1, 'staff sees the survey on Today');
-select pg_temp.check(pg_temp.refused_with($$select public.answer_survey((select id from t_sv), '{"manager":4,"team":5,"workload":3}', null)$$, 'all five'), 'every question needs an answer');
-select public.answer_survey((select id from t_sv), '{"manager":4,"team":5,"workload":3,"training":4,"recommend":5}', 'More training please');
+select pg_temp.check((select count(*) from public.my_surveys() where n_questions = 6) = 1, 'staff sees the survey on Today');
+select pg_temp.check(jsonb_array_length(public.survey_form((select id from t_sv))) = 6 and public.survey_form((select id from t_sv))->5->>'k' = 'c1', 'staff gets the questions, own ones included');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_survey((select id from t_sv), '{"manager":4,"team":5,"workload":3}', null)$$, 'Answer every question'), 'every question needs an answer');
+select public.answer_survey((select id from t_sv), '{"manager":4,"team":5,"workload":3,"training":4,"enps":5,"c1":"More salad"}', 'More training please');
 select pg_temp.check((select count(*) from public.my_surveys()) = 0, 'answered surveys leave Today');
-select pg_temp.check(pg_temp.refused_with($$select public.answer_survey((select id from t_sv), '{"manager":1,"team":1,"workload":1,"training":1,"recommend":1}', null)$$, 'already answered'), 'one answer per person');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_survey((select id from t_sv), '{"manager":1,"team":1,"workload":1,"training":1,"enps":1}', null)$$, 'already answered'), 'one answer per person');
 select pg_temp.check(pg_temp.refused_with($$select public.survey_results((select id from t_sv))$$, 'Only owners and group HR'), 'staff cannot see results');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
-select public.answer_survey((select id from t_sv), '{"manager":2,"team":3,"workload":2,"training":3,"recommend":2}', null);
+select public.answer_survey((select id from t_sv), '{"manager":2,"team":3,"workload":2,"training":3,"enps":2}', null);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-select public.answer_survey((select id from t_sv), '{"manager":3,"team":4,"workload":3,"training":4,"recommend":4}', null);
+select public.answer_survey((select id from t_sv), '{"manager":3,"team":4,"workload":3,"training":4,"enps":4}', null);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select public.answer_survey((select id from t_sv), '{"manager":5,"team":4,"workload":4,"training":5,"recommend":5}', null);
+select public.answer_survey((select id from t_sv), '{"manager":5,"team":4,"workload":4,"training":5,"enps":5}', null);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 select public.close_survey((select id from t_sv));
 select pg_temp.check((select (survey_results((select id from t_sv))->>'too_few')::boolean), '4 answers: no results, to keep them anonymous');
@@ -2614,11 +2619,12 @@ reset role;
 update public.surveys set closed_at = null where id = (select id from t_sv);
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
-select public.answer_survey((select id from t_sv), '{"manager":4,"team":4,"workload":4,"training":4,"recommend":4}', null);
+select public.answer_survey((select id from t_sv), '{"manager":4,"team":4,"workload":4,"training":4,"enps":4}', null);
 select public.close_survey((select id from t_sv));
-select pg_temp.check((select (r->'groups'->0->>'n')::int = 5 and (r->'groups'->0->>'manager')::numeric = 3.6 from (select survey_results((select id from t_sv)) r) x),
+select pg_temp.check((select (r->'groups'->0->>'n')::int = 5 and (r->'groups'->0->'scores'->>'manager')::numeric = 3.6 and (r->'groups'->0->'scores'->>'enps')::numeric = -100 from (select survey_results((select id from t_sv)) r) x),
   '5 answers: everyone averages are shown');
 select pg_temp.check((select jsonb_array_length(r->'groups'->1->'comments') = 1 from (select survey_results((select id from t_sv)) r) x), 'comments show per restaurant');
+select pg_temp.check((select r->'groups'->1->'texts'->'c1' = '["More salad"]' from (select survey_results((select id from t_sv)) r) x), 'written answers show per restaurant');
 select pg_temp.check((select invited >= 5 and answered = 5 and closed from public.survey_list() where id = (select id from t_sv)), 'survey list shows how many answered');
 reset role;
 select set_config('request.jwt.claims', '', false);
