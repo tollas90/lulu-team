@@ -3231,5 +3231,10 @@ update public.people set gender = 'f' where id = (select person_id from public.l
 select pg_temp.check((select app.leave_letter_data(request_id) ->> 'gender' = 'f' from public.leave_letters order by issued_at desc limit 1)
                      is not false, 'new leave letters carry the wording form');
 select pg_temp.check(pg_temp.refused($$update public.people set gender = 'x' where id = '10000000-0000-0000-0000-00000000000d'$$), 'only m or f');
+-- Round 2 hotfix: locking a week for the payroll close works when the week row is new (signed-in user)
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(not pg_temp.refused($$select app.lock_week((select id from public.restaurants where code = 'OTHER'), date '2030-01-07' - 7 * 52 * 6)$$),
+  'the payroll close can lock a week that has no row yet');
+select set_config('request.jwt.claim.sub', '', false);
 reset role;
 \echo ALL TESTS PASSED
