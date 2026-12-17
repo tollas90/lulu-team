@@ -660,9 +660,9 @@ form.addg input { width: 190px; }
 
 /* Door 2 with more than six restaurants: a searchable list */
 .ask { text-align: center; margin: 0; font-size: 14px; letter-spacing: .08em; color: #5f605b; }
-.grp { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px; min-height: 52px; text-decoration: none; color: #5f605b; }
-.grp .word { font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: #1f2421; }
-.grp .sub { font-size: 12px; } .grp:hover .word { text-decoration: underline; }
+.ndgrp { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px; min-height: 52px; text-decoration: none; color: #5f605b; }
+.ndgrp .word { font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: #1f2421; }
+.ndgrp .sub { font-size: 12px; } .ndgrp:hover .word { text-decoration: underline; }
 .rdoor { flex: 1; min-height: 460px; border-radius: 4px; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 56px 28px 28px; }
 .rdoor.light { box-shadow: inset 0 0 0 1px #e3ded5; }
 .rdoor .loc { font-size: 13px; letter-spacing: .12em; opacity: .85; }
