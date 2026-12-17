@@ -2771,7 +2771,11 @@ function walk(root) {
   for (const c of root.childNodes) walk(c);
 }
 
+let i18nStarted = false;
 export function startI18n() {
+  // door.js starts it, then app.js asks again: once is enough.
+  if (i18nStarted) return;
+  i18nStarted = true;
   const sr = lang() === 'sr';
   document.documentElement.lang = sr ? 'sr-Latn' : 'en-GB';
   // The switch, top right on every page.
