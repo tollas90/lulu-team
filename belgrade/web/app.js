@@ -68,7 +68,7 @@ const shiftHours = (s) => s.kind !== 'work' ? 0
   : ((tsMs(s.end_at) - tsMs(s.start_at)) / 60000 - (s.break_min || 0)) / 60;
 // With the access presets loaded, the pages follow them; otherwise (older database) the levels as before.
 const canAt = (rid, area, lvl = 1) => ((me?.acc?.[rid] || {})[area] || 0) >= lvl;
-const isManagerOf = (rid) => me?.acc ? !!me.strong && (canAt(rid, 'rota_edit') || canAt(rid, 'hours', 2) || canAt(rid, 'end_of_day', 2)) : !!me?.strong && me.roles.some((r) => MANAGER_ROLES.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
+const isManagerOf = (rid) => isHeadOffice(rid) ? false : me?.acc ? !!me.strong && (canAt(rid, 'rota_edit') || canAt(rid, 'hours', 2) || canAt(rid, 'end_of_day', 2)) : !!me?.strong && me.roles.some((r) => MANAGER_ROLES.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
 const managedRestaurants = () => (me?.restaurants || []).filter((r) => isManagerOf(r.id));
 // Board 3, decision 7: group HR opens the rota, hours and End of day of every restaurant, read only.
 const hrViewRestaurants = () => (me?.strong && me.is_group_hr && !isOwner() ? (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !isManagerOf(r.id)) : []);
@@ -194,7 +194,9 @@ function applyTheme(th, name) {
 function currentRestaurant() {
   const list = me?.restaurants || [];
   const code = localStorage.getItem('restaurant');
-  return list.find((r) => r.code === code) || list.find((r) => r.id === me?.restaurant_id) || list[0] || null;
+  // Head office is not a restaurant: never the one a page opens on while a real restaurant is there.
+  const real = list.filter((r) => r.kind !== 'head_office');
+  return real.find((r) => r.code === code) || real.find((r) => r.id === me?.restaurant_id) || real[0] || list[0] || null;
 }
 function setCurrentRestaurant(r) { if (r) localStorage.setItem('restaurant', r.code); }
 // The restaurant a page opens on: the one in the address (which then becomes the current one, header included),
@@ -621,7 +623,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -642,7 +644,7 @@ function renderNav(path) {
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/doc-dates?r=${currentRestaurant().id}" class="${path === '/doc-dates' ? 'on' : ''}">${trText('Documents: valid until')}</a>` : ''}
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/settings" class="${path === '/settings' ? 'on' : ''}">Restaurant settings</a>` : ''}
     ${!inGroup && groupPages().length && mainPages() !== HR_MAIN ? `<div class="group" data-raw>Lafayette Group</div>${groupPages().map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}` : ''}
-    ${(inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup) ? `<div class="group">${inGroup ? 'Restaurants' : 'Switch restaurant'}</div>${(me.restaurants || []).filter((r) => inGroup || r.code !== currentRestaurant()?.code).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`).join('')}` : ''}
+    ${(inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup) ? `<div class="group">${inGroup ? 'Restaurants' : 'Switch restaurant'}</div>${(me.restaurants || []).filter((r) => r.kind !== 'head_office' && (inGroup || r.code !== currentRestaurant()?.code)).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`).join('')}` : ''}
     <div class="group" data-raw>${esc(me.full_name)}</div>
     <a href="#/me" class="${['/me', '/security', '/privacy'].includes(here) ? 'on' : ''}">My account</a>
     ${mgr && me.restaurant_id && !me.head_office ? `<a href="#/leave" class="${here === '/leave' ? 'on' : ''}">My days off and leave</a>` : ''}
@@ -804,6 +806,7 @@ async function showToday() {
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   const ownerP = (isOwner() || me.is_ceo) && managed.length ? ownerAttention(managed).catch((e) => { console.error(e); return ''; }) : Promise.resolve('');
+  const surveysP = mySurveys();
   const [mine, todo, st, glance, news, swaps] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : hrOnly ? managerTodo(hrRestaurants(), true) : null,
@@ -816,6 +819,8 @@ async function showToday() {
       .then(async (rs) => { if (!rs.length) return rs; const ps = await q(sb.from('colleagues').select('id, full_name').in('id', rs.map((r) => r.person_id))).catch(() => []);
         return rs.map((r) => ({ ...r, who: ps.find((x) => x.id === r.person_id)?.full_name || trText('A colleague') })); }).catch(() => []) : [],
   ]);
+  const svList = await surveysP;
+  const surveyHtml = svList.length ? `<section aria-labelledby="h-sv"><h2 id="h-sv">${trText('Your view counts')}</h2><div class="list">${surveyCards(svList)}</div></section>` : '';
   const swapHtml = swaps.filter((r) => !r.swap_agreed_at).length ? `<section aria-labelledby="h-swap"><h2 id="h-swap">${trText('Asked of you')}</h2><div class="list">${swaps.filter((r) => !r.swap_agreed_at).map((r) => swapCard(r, r.who)).join('')}</div></section>` : '';
   // Notifications: offered once on Today (with the iPhone steps), not buried in My details.
   const pushOffer = me.person_id && 'Notification' in window && Notification.permission === 'default' && !localStorage.getItem('push_offer_seen')
@@ -849,6 +854,7 @@ async function showToday() {
   if (hrOnly) {
     view.innerHTML = `<p class="eyebrow">${esc(where || 'HR')} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
       ${newsHtml}
+      ${surveyHtml}
       ${todayCard ? `<h2>My shift</h2>${todayCard}` : ''}
       ${todo.html}
       <div class="goto"><h2>Go to</h2>${tiles(HR_MAIN.slice(1))}</div>`;
@@ -859,6 +865,7 @@ async function showToday() {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
       ${swapHtml}
       ${staffAsks}
+      ${surveyHtml}
       ${todayCard}
       ${lead}
       ${newsHtml}
@@ -870,10 +877,11 @@ async function showToday() {
       : '<div class="notice">Your profile is not linked to a restaurant yet. Ask HR to add you to one.</div>'}`;
   } else {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><div class="row"><h1 style="margin:0">Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1><span class="spacer"></span>
-        <a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a></div>
+        ${isOwner() || me.is_ceo ? '' : `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>`}</div>
       ${await ownerP}
       ${swapHtml}
       ${todo.html}
+      ${surveyHtml}
       ${newsHtml}
       ${todayCard ? `<h2>My shift</h2>${todayCard}` : ''}
       ${glance}
@@ -2761,7 +2769,7 @@ async function showPeople(params) {
       ${mine.length > 1 ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
       <span class="spacer"></span>${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button></div>
     ${hrTabs('/people', rid)}
-    ${hrRestaurants().length ? `<p class="subtabs"><a href="#/hr/checks${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Needs action: contracts, probation and health certificates')} ›</a> · <a href="#/hr/forms${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Manager feedback')} ›</a></p>` : ''}
+    ${hrRestaurants().length ? `<p class="subtabs"><a href="#/hr/checks${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Needs action: contracts, probation and health certificates')} ›</a> · <a href="#/hr/forms${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Manager feedback')} ›</a>${canSurvey() ? ` · <a href="#/hr/surveys">${trText('Staff surveys')} ›</a>` : ''}</p>` : ''}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
     ${(() => { const waiting = list.filter((p) => p.hr_pending); const canDo = me.strong && (me.is_group_hr || isOwner());
@@ -4324,6 +4332,100 @@ async function showExtra(params) {
   });
   $('#xh-no').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: false, hrs: x.hours })); render(); } catch (err) { fail(err); e.target.disabled = false; } };
 }
+// ------------------------------------------------------------------ anonymous staff surveys
+// Owners or group HR send 5 questions to a restaurant, a department or everyone. Answers keep only the
+// restaurant and department, never the person or the time. Results show after closing, for groups of 5 or more.
+const SURVEY_Q = [['manager', 'My manager supports me and treats me fairly'], ['team', 'I enjoy working with my team'],
+  ['workload', 'My workload and hours are manageable'], ['training', 'I get the training I need to do my job well'],
+  ['recommend', 'I would recommend working here to a friend']];
+const canSurvey = () => !!me?.strong && (isOwner() || !!me.is_ceo || !!me.is_group_hr);
+const surveyCards = (list) => list.map((s) => `<a class="card item todo" href="#/survey?id=${s.id}"><div class="t"><b>${trText('Anonymous survey')}</b><span class="muted" data-raw>${esc(s.title)} · ${trText('Open until')} ${fullDate(s.closes_on)}</span></div><span class="pill">${trText('2 minutes')}</span><span class="chev">›</span></a>`).join('');
+const mySurveys = () => (me?.person_id && !me.head_office ? q(sb.rpc('my_surveys')).then((r) => r || []).catch(() => []) : Promise.resolve([]));
+async function showSurvey(params) {
+  view.className = 'narrowpage';
+  const sid = params.get('id') || '';
+  const list = await mySurveys();
+  const s = list.find((x) => x.id === sid);
+  const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Anonymous survey')}</h1>`;
+  if (!s) { view.innerHTML = `${head}<div class="card"><p style="margin:0">${trText('Nothing to answer: you already answered, the survey has closed, or it was not sent to you.')}</p></div>`; return; }
+  const ans = {};
+  view.innerHTML = `${head}<p class="muted" data-raw>${esc(s.title)} · ${trText('Open until')} ${fullDate(s.closes_on)}</p>
+    <div class="notice">${trText('Your name is not saved with your answers. Owners and HR only see averages of 5 or more people, after the survey closes.')}</div>
+    <form id="sv" class="card">
+      <p class="muted" style="margin:0 0 8px">${trText('1 = not at all, 5 = completely')}</p>
+      ${SURVEY_Q.map(([k, t]) => `<fieldset style="border:0;padding:0;margin:0 0 14px"><legend style="margin-bottom:6px"><b>${trText(t)}</b></legend>
+        <div class="seg" role="radiogroup" aria-label="${esc(trText(t))}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" aria-checked="false" data-q="${k}" data-v="${n}">${n}</button>`).join('')}</div></fieldset>`).join('')}
+      <label for="sv-c">${trText('Anything else? (optional)')}</label>
+      <textarea id="sv-c" maxlength="600" rows="4"></textarea>
+      <p class="muted" style="font-size:13px">${trText('Please do not write names, yours or anyone else\'s: a comment can give away who wrote it.')}</p>
+      <button class="primary" type="submit">${trText('Send my answers')}</button><p id="sv-msg" role="status"></p>
+    </form>`;
+  view.querySelectorAll('#sv [data-q]').forEach((b) => { b.onclick = () => {
+    ans[b.dataset.q] = Number(b.dataset.v);
+    b.parentElement.querySelectorAll('button').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+  }; });
+  $('#sv').onsubmit = async (e) => {
+    e.preventDefault();
+    if (SURVEY_Q.some(([k]) => !ans[k])) { $('#sv-msg').textContent = trText('Answer all five questions with 1 to 5'); return; }
+    const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+    try { await q(sb.rpc('answer_survey', { sid, a: ans, p_comment: $('#sv-c').value })); sessionStorage.setItem('flash', trText('Sent. Thank you.')); go('#/'); }
+    catch (err) { fail(err); btn.disabled = false; }
+  };
+}
+async function showHrSurveys(params) {
+  view.className = '';
+  if (!canSurvey()) return noAccess();
+  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
+  const rn = (id) => (id ? rests.find((r) => r.id === id)?.name || '' : trText('All restaurants'));
+  const sid = params.get('id');
+  const back = `<p class="subtabs"><a href="#/people">‹ ${trText('All people')}</a>${sid ? ` · <a href="#/hr/surveys">${trText('All surveys')}</a>` : ''}</p>`;
+  const list = (await q(sb.rpc('survey_list'))) || [];
+  if (sid) {
+    const s = list.find((x) => x.id === sid);
+    if (!s) { view.innerHTML = `<p class="eyebrow">HR</p><h1>${trText('Staff surveys')}</h1>${back}<div class="card"><p style="margin:0">${trText('This survey is not there any more')}</p></div>`; return; }
+    const r = (await q(sb.rpc('survey_results', { sid }))) || { groups: [], answered: 0, invited: 0, open: true };
+    const head = (g) => `<th data-raw>${esc(g.level === 'all' ? trText('Everyone') : g.level === 'department' ? '· ' + g.name : trText(g.name))}</th>`;
+    const cell = (v) => `<td class="${v < 3 ? 'bad' : v >= 4 ? 'ok' : ''}">${v}</td>`;
+    const groups = r.groups || [];
+    view.innerHTML = `<p class="eyebrow">HR · ${esc(rn(s.restaurant_id))}</p><h1 data-raw>${esc(s.title)}</h1>${back}
+      <p class="muted">${trText('Answered')}: <b>${r.answered}</b> / ${r.invited} · ${s.closed ? trText('Closed') : `${trText('Open until')} ${fullDate(s.closes_on)}`}</p>
+      ${r.open ? `<div class="notice">${trText('Results show once the survey closes, so nobody can be spotted by watching answers come in.')}</div>
+        <button id="sv-close">${trText('Close it now')}</button>`
+      : r.too_few ? `<div class="notice">${trText('Fewer than 5 people answered, so results are not shown: they would not stay anonymous.')}</div>`
+      : `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Group')}</th><th>${trText('Answers')}</th>${SURVEY_Q.map(([, t]) => `<th>${trText(t)}</th>`).join('')}</tr></thead><tbody>
+        ${groups.map((g) => `<tr>${head(g)}<td>${g.n}</td>${SURVEY_Q.map(([k]) => cell(g[k])).join('')}</tr>`).join('')}</tbody></table></div>
+        <p class="muted" style="font-size:13px">${trText('Averages from 1 to 5. Groups under 5 answers are merged into their restaurant, so no small group can be worked out.')}</p>
+        ${groups.filter((g) => g.comments?.length).map((g) => `<h2 data-raw>${esc(trText(g.name))} · ${trText('Comments')}</h2><div class="list">${g.comments.map((c) => `<div class="card"><p style="margin:0;white-space:pre-wrap" data-raw>${esc(c)}</p></div>`).join('')}</div>`).join('')}`}`;
+    if ($('#sv-close')) $('#sv-close').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('close_survey', { sid })); render(); } catch (err) { fail(err); e.target.disabled = false; } };
+    return;
+  }
+  view.innerHTML = `<p class="eyebrow">HR</p><h1>${trText('Staff surveys')}</h1>${back}
+    <p class="muted">${trText('5 questions, answered anonymously. Only owners and group HR see results, after closing, for groups of 5 or more.')}</p>
+    <form id="sv-new" class="card"><b>${trText('Send a new survey')}</b>
+      <label for="sv-t">${trText('Name')}</label><input id="sv-t" maxlength="80" required placeholder="${esc(trText('Team mood, December'))}">
+      <label for="sv-r">${trText('Who gets it')}</label><select id="sv-r"><option value="">${trText('All restaurants')}</option>${rests.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
+      <label for="sv-d">${trText('Department')}</label><select id="sv-d" disabled><option value="">${trText('All departments')}</option></select>
+      <label for="sv-e">${trText('Closes on')}</label><input id="sv-e" type="date" value="${addDays(today(), 7)}" min="${today()}" max="${addDays(today(), 60)}" required>
+      <button class="primary" type="submit">${trText('Send')}</button><p id="sv-msg" role="status"></p></form>
+    <h2>${trText('Surveys')}</h2>
+    ${list.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Who gets it')}</th><th>${trText('Closes on')}</th><th>${trText('Answered')}</th></tr></thead><tbody>
+      ${list.map((s) => `<tr><td><a href="#/hr/surveys?id=${s.id}" data-raw>${esc(s.title)}</a></td><td data-raw>${esc(rn(s.restaurant_id))}</td><td>${s.closed ? trText('Closed') : fullDate(s.closes_on)}</td><td>${s.answered} / ${s.invited}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}`;
+  $('#sv-r').onchange = async () => {
+    const rid = $('#sv-r').value, d = $('#sv-d');
+    d.innerHTML = `<option value="">${trText('All departments')}</option>`; d.disabled = !rid;
+    if (!rid) return;
+    const ds = await q(sb.from('departments').select('id, name, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')).catch(() => []);
+    d.innerHTML += ds.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+  };
+  $('#sv-new').onsubmit = async (e) => {
+    e.preventDefault(); const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      const id = await q(sb.rpc('create_survey', { p_title: $('#sv-t').value, rid: $('#sv-r').value || null, did: $('#sv-d').value || null, p_closes: $('#sv-e').value }));
+      sessionStorage.setItem('flash', trText('Sent. Everyone it went to has a message.')); go(`#/hr/surveys?id=${id}`);
+    } catch (err) { fail(err); btn.disabled = false; }
+  };
+}
 async function showDocDates(params) {
   view.className = 'narrowpage';
   const mine = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && isHrOf(r.id));
@@ -4459,7 +4561,7 @@ async function showMe() {
       <button type="button" id="me-pick">${photo ? 'Change photo' : 'Add a photo'}</button><input type="file" id="me-file" accept="image/*" hidden>
       ${photo ? ' <button type="button" class="link" id="me-rm">Remove</button>' : ''}</div>
     </div>
-    <div id="mydocs"></div><div id="mypc"></div>
+    <div id="mysv"></div>    <div id="mydocs"></div><div id="mypc"></div>
     <form id="f-me" class="card">
       <label for="me-ph">Phone number</label><input id="me-ph" type="tel" inputmode="tel" autocomplete="tel" value="${esc(p.phone || '')}" placeholder="+381 64 123 4567">
       <label for="me-em">Email</label><input id="me-em" type="email" autocomplete="email" value="${esc(p.email && !/\.invalid$/.test(p.email) ? p.email : '')}" ${signsInWithEmail ? 'readonly' : ''}>
@@ -4471,6 +4573,7 @@ async function showMe() {
       <div id="push-st"></div></div>
     <div class="list" style="margin-top:16px">${me.strong ? `<a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a>` : ''}
       <a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></div>`;
+  mySurveys().then((l) => { if (l.length && $('#mysv')) $('#mysv').innerHTML = `<div class="list" style="margin-bottom:16px">${surveyCards(l)}</div>`; });
   pushCard().then(() => { if (sessionStorage.getItem('push_now')) { sessionStorage.removeItem('push_now'); const b = $('#me-push'); b?.scrollIntoView({ block: 'center' }); b?.classList.add('hl'); } });
   const msg = (t) => { $('#me-msg').textContent = t; };
   $('#f-me').onsubmit = async (e) => {
@@ -4577,7 +4680,7 @@ function render() {
 // GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
 // Five tabs (decision 3). Contracts and checks open from People; Pay items from Pay; Companies from Group set-up.
 const HR_TABS = [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/payroll', 'Pay'], ['/exports', 'Exports'], ['/hr/access', 'Group set-up'], ['/hr/settings', 'Settings']];
-const HR_TAB_OF = { '/hr/checks': '/people', '/hr/forms': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/hr/companies': '/hr/access' };
+const HR_TAB_OF = { '/hr/checks': '/people', '/hr/surveys': '/people', '/hr/forms': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/hr/companies': '/hr/access' };
 // Group HR is not a manager role but still gets the HR hub, for every restaurant.
 const hrRestaurants = () => groupHrRestaurants();
 function hrTabs(active, rid) {
@@ -6018,7 +6121,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -6141,7 +6244,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 45;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 46;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
