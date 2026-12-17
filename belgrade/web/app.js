@@ -2039,6 +2039,7 @@ function adoptionBlock(rows) {
 
 // CSV for Excel and the accountant: UTF-8 with a byte-order mark so č, ć, đ, š, ž open correctly.
 function downloadCsv(name, head, rows) {
+  sb.rpc('log_export', { file: String(name).slice(0, 200), n: rows.length }).then(() => {}, () => {});   // who downloaded what (package C)
   // Real numbers go out as they are; any text that a spreadsheet could run as a formula gets a leading ' (OWASP list incl. tab and CR).
   const cell = (v) => { if (v == null) return ''; if (typeof v === 'number') return String(v); const t = String(v);
     if (/^-?\d+(\.\d+)?$/.test(t) && !/^0\d/.test(t)) return t;
@@ -4359,7 +4360,7 @@ async function personDocsInto(slot, p) {
   slot.innerHTML = `<details class="card fold" ${docs.length ? '' : 'open'}><summary>${trText('Documents')} <span class="muted">${docs.length}</span></summary>
     <p class="muted" style="font-size:13px">${esc(trText('Only group HR and the person see these. The person opens them on their own phone, with their PIN.'))}</p>
     <form id="f-pno" class="row" style="gap:8px;align-items:flex-end;margin-bottom:6px"><div><label for="pno">${trText('Payroll number (šifra)')}</label><input id="pno" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,19}" value="${esc(p.payroll_no || '')}" style="max-width:160px"></div><button type="submit">${trText('Save')}</button></form>
-    <p class="muted" style="font-size:13px;margin-top:0">${p.payslip_consent_at ? `${trText('Payslips in the app: agreed on')} ${fullDate(p.payslip_consent_at.slice(0, 10))}` : trText('Payslips on paper: has not agreed to payslips in the app yet.')}</p>
+    <p class="muted" style="font-size:13px;margin-top:0">${p.payslip_consent_at ? `${trText('Payslips in the app: agreed on')} ${fullDate(p.payslip_consent_at.slice(0, 10))} <button type="button" class="link" id="pc-paper">${trText('Back to paper')}</button>` : trText('Payslips on paper: has not agreed to payslips in the app yet.')}</p>
     ${p.docs_locked ? `<div class="notice warn" style="margin:6px 0">${trText('Documents and payslips are locked because the PIN was set by someone else. Make a code and give it to them in person, after checking their ID. They enter it with their own PIN.')} <button type="button" id="docs-unlock">${trText('Make an unlock code')}</button> <b id="docs-code" data-raw></b></div>` : ''}
     <p class="error" id="pnomsg" role="alert"></p>
     ${docs.length ? `<div class="list">${docs.map((d) => docRow(d, true)).join('')}</div>` : ''}
@@ -4369,6 +4370,12 @@ async function personDocsInto(slot, p) {
       <label for="dt">${trText('Title')}</label><input id="dt" maxlength="120" required placeholder="${esc(trText('e.g. Employment contract 2026'))}">
       <label for="df">${trText('File (PDF or photo, up to 10 MB)')}</label><input id="df" type="file" accept="application/pdf,image/jpeg,image/png" required>
       <p class="error" id="dmsg" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Add document')}</button></div></form></details>`;
+  if ($('#pc-paper', slot)) $('#pc-paper', slot).onclick = async (e) => {
+    if (!confirm(trText('This person gets payslips and HR letters on paper from now on. Go ahead?'))) return;
+    e.target.disabled = true;
+    try { await q(sb.rpc('withdraw_payslip_consent', { pid: p.id })); sessionStorage.setItem('flash', trText('Payslips go on paper from now on.')); render(); }
+    catch (err) { $('#pnomsg').textContent = plainError(err); e.target.disabled = false; }
+  };
   slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(all.find((d) => d.id === b.dataset.doc)).catch(fail); });
   if ($('#docs-unlock', slot)) $('#docs-unlock', slot).onclick = async (ev) => {
     ev.target.disabled = true;
@@ -4445,7 +4452,19 @@ async function myDocsInto(slot) {
 // My details: agree to get payslips and HR letters in the app (tap + PIN); otherwise they come on paper.
 async function myPayslipConsentInto(slot) {
   const st = await q(sb.rpc('my_documents_state')).catch(() => null);
-  if (!st || st.agency || st.consent || me.agency) { slot.remove(); return; }
+  if (!st || st.agency || me.agency) { slot.remove(); return; }
+  if (st.consent) {
+    slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b>
+      <p class="muted" style="margin:6px 0 10px">${esc(trText('You agreed to get your payslips and HR letters in the app. You can go back to paper at any time.'))}</p>
+      <button type="button" id="pc-no">${trText('Back to paper')}</button><p class="error" id="pc-m" role="alert"></p></div>`;
+    $('#pc-no', slot).onclick = async (e) => {
+      if (!confirm(trText('Get your payslips and HR letters on paper from now on?'))) return;
+      e.target.disabled = true;
+      try { await q(sb.rpc('withdraw_payslip_consent', { pid: me.person_id })); sessionStorage.setItem('flash', trText('From now on you get payslips on paper.')); render(); }
+      catch (err) { $('#pc-m', slot).textContent = plainError(err); e.target.disabled = false; }
+    };
+    return;
+  }
   slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b>
     <p style="margin:6px 0 4px">${esc(trText('I agree to receive my payslips and HR letters electronically in this app, instead of on paper. I can ask HR for paper at any time.'))}</p>
     <p class="muted" lang="sr" style="font-size:13px;margin:0 0 10px">Saglasan/na sam da obračun zarade i akta poslodavca primam elektronski u ovoj aplikaciji umesto u papirnom obliku. U svakom trenutku mogu tražiti papirni primerak od službe za ljudske resurse.</p>
@@ -4898,42 +4917,72 @@ async function showMe() {
 }
 
 // ------------------------------------------------------------------ privacy notice and my data
-const PRIVACY_TEXT = `<p>Your employer keeps what it needs to run your work and pay you: your name, contact details, contract, pay rates, rota, the hours you worked, clock-in times with only the distance from the restaurant (never where you are), leave and absences, and the starter and leaver checks.</p>
-  <p><b>Who sees it.</b> You see your own record. Your managers see the people in their restaurant; only the GM and HR see pay. Colleagues see only your name and department.</p>
-  <p><b>Why.</b> To meet the employment contract and the law (Zakon o radu, Zakon o zaštiti podataka o ličnosti), including payroll and records the law requires us to keep.</p>
-  <p><b>How long.</b> While you work here and for as long as the law requires after you leave. After that your name and details are removed and only the anonymous hours and money stay for the accounts. Every change is logged: HR, pay and end-of-day changes are kept for 5 years, rota and clock changes for 12 months.</p>
-  <p><b>Your rights.</b> You can see and download your data, ask for a correction, and complain to the Commissioner for Information of Public Importance and Personal Data Protection (Poverenik). Ask HR for anything else.</p>`;
-// Serbian is the legal text (decision 7); the English one above follows it.
-const PRIVACY_TEXT_SR = `<p>Vaš poslodavac čuva ono što mu je potrebno da organizuje vaš rad i da vam isplati zaradu: ime i prezime, kontakt podatke, ugovor, zaradu, raspored, odrađene sate, vreme prijave na posao samo sa udaljenošću od restorana (nikada gde se nalazite), odmore i odsustva, i provere pri zaposlenju i odlasku.</p>
-  <p><b>Ko vidi podatke.</b> Vi vidite svoje podatke. Vaši rukovodioci vide zaposlene u svom restoranu; zaradu vide samo generalni menadžer i kadrovska služba. Kolege vide samo vaše ime i odeljenje.</p>
-  <p><b>Zašto.</b> Radi izvršenja ugovora o radu i ispunjenja zakonskih obaveza (Zakon o radu, Zakon o zaštiti podataka o ličnosti), uključujući obračun zarade i evidencije koje smo dužni da vodimo.</p>
-  <p><b>Koliko dugo.</b> Dok radite kod nas i onoliko koliko zakon zahteva posle odlaska. Posle toga se vaše ime i podaci brišu, a ostaju samo anonimni sati i iznosi za knjigovodstvo. Svaka izmena se beleži: izmene kadrovskih podataka, zarade i dnevnih zaključaka čuvaju se 5 godina, izmene rasporeda i prijava 12 meseci.</p>
-  <p><b>Vaša prava.</b> Možete da vidite i preuzmete svoje podatke, da tražite ispravku i da podnesete pritužbu Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti. Za sve ostalo obratite se kadrovskoj službi.</p>`;
-function showPrivacyFirst() {
+// Wording 2 (fresh board, package C). Serbian is the legal text; English follows it. Tamara checks both before go-live.
+// n = privacy_notice(): the employer company, the restaurant and whether it takes clock-in photos.
+function privacyCo(n, sr) {
+  const c = n?.company;
+  if (!c?.name) return sr ? 'poslodavac naveden u vašem ugovoru o radu' : 'the employer named in your employment contract';
+  return `${esc(c.name)}${c.address ? `, ${esc(c.address)}` : ''}${c.pib ? `, PIB ${esc(c.pib)}` : ''}${c.mb ? `, MB ${esc(c.mb)}` : ''}`;
+}
+function privacyHtml(n, sr) {
+  const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
+  if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o vašim podacima obratite se kadrovskoj službi grupe.</p>
+  <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodate, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), vaš PIN (samo šifrovan) i evidenciju ko je i kada otvorio vaše dokumente.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Vide ih samo vaši rukovodioci u meri potrebnoj za raspored i kadrovska služba; obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; vaš pristanak za prijem obračuna zarade u aplikaciji, koji možete povući u svakom trenutku (tada ih dobijate na papiru).</p>
+  <p><b>Ko vidi podatke.</b> Vi vidite svoje podatke. Rukovodioci vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, kadrovska služba, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, vaše ime, odeljenje i radno mesto. Dokumente i obračune zarade vide samo kadrovska služba i vi.</p>
+  <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts i jsDelivr (slova i programske biblioteke, dok ih ne prebacimo na naš server).</p>
+  <p><b>Koliko dugo.</b> Obračuni zarade, ugovori i rešenja: 10 godina. Sati i prijave na posao: 5 godina. Evidencija izmena zarade, sati i PIN-a: 3 godine. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Posle 10 godina vaše ime se uklanja, a ostaju samo anonimni iznosi za knjigovodstvo.</p>
+  <p><b>Vaša prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obratite se kadrovskoj službi.</p>`;
+  return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
+  <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents and when.</p>
+  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Only your managers, as far as the rota needs, and HR see them; notifications about sick and maternity leave do not say why.</p>
+  <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
+  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you.</p>
+  <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts and jsDelivr (fonts and code libraries, until we move them to our own server).</p>
+  <p><b>How long.</b> Payslips, contracts and leave decisions: 10 years. Hours and clock-ins: 5 years. The log of changes to pay, hours and PINs: 3 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. After 10 years your name is removed and only anonymous amounts stay for the accounts.</p>
+  <p><b>Your rights.</b> Access and download your data (button below), correction, erasure, restriction, objection, portability, withdrawing consent without affecting what was done before, and a complaint to the Commissioner for Information of Public Importance and Personal Data Protection (www.poverenik.rs). Ask HR to use any of them.</p>`;
+}
+const PRIVACY_WORDING = 2;
+async function showPrivacyFirst() {
   const pin = !hasManagerRole();
+  const n = await q(sb.rpc('privacy_notice')).catch(() => null);
   view.className = 'narrowpage';
-  view.innerHTML = `<h1>Obaveštenje o obradi podataka o ličnosti</h1><div lang="sr" data-raw>${PRIVACY_TEXT_SR}</div>
-    <details class="card fold" lang="en"><summary>${esc(trText('English translation'))}</summary>${PRIVACY_TEXT}</details>
+  view.innerHTML = `<h1>Obaveštenje o obradi podataka o ličnosti</h1>
+    ${n?.seen_at ? `<div class="notice" role="status">${esc(trText('We updated how we explain your data. Please read it and confirm again.'))}</div>` : ''}
+    <div lang="sr" data-raw>${privacyHtml(n, true)}</div>
+    <details class="card fold" lang="en"><summary>${esc(trText('English translation'))}</summary><div data-raw>${privacyHtml(n, false)}</div></details>
     <form id="pv-f" class="card" style="margin-top:16px"><p style="margin-top:0"><b>${esc(trText('I have read how my data is used.'))}</b></p>
       ${pin ? `<label for="pv-pin">${esc(trText('Your PIN'))}</label><input id="pv-pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required autocomplete="off">` : ''}
       <p class="error" id="pv-m" role="alert"></p>
       <div class="row end"><button class="primary" type="submit">${esc(trText('Confirm'))}</button></div></form>`;
   $('#pv-f').onsubmit = async (e) => {
     e.preventDefault(); const b = $('#pv-f button[type=submit]'); b.disabled = true; $('#pv-m').textContent = '';
-    try { if (!(await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null })))) throw new Error(trText('Wrong PIN.')); me.privacy_seen = true; $('#burger').hidden = false; render(); }
+    try { if (!(await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null, wording: PRIVACY_WORDING })))) throw new Error(trText('Wrong PIN.')); me.privacy_seen = true; $('#burger').hidden = false; render(); }
     catch (err) { $('#pv-m').textContent = plainError(err); b.disabled = false; }
   };
 }
 async function showPrivacy(signedIn = true) {
   view.className = 'narrowpage';
-  view.innerHTML = `<p class="eyebrow">${signedIn ? '' : '<a href="#/">Sign in</a>'}</p><h1>Your data</h1>${PRIVACY_TEXT}
-    ${signedIn ? `<div class="row" style="margin-top:16px"><button class="primary" id="mydata">Download my data</button></div><p class="error" id="md-m" role="alert"></p>` : ''}`;
+  const n = signedIn ? await q(sb.rpc('privacy_notice')).catch(() => null) : null;
+  const sr = srLang();
+  view.innerHTML = `<p class="eyebrow">${signedIn ? '' : '<a href="#/">Sign in</a>'}</p><h1>${esc(trText('Your data'))}</h1>
+    <div lang="${sr ? 'sr' : 'en'}" data-raw>${privacyHtml(n, sr)}</div>
+    ${signedIn ? `<div class="row" style="margin-top:16px"><button class="primary" id="mydata">${esc(trText('Download my data'))}</button></div><p class="error" id="md-m" role="alert"></p>
+    <details class="card fold" id="dr-f" style="margin-top:16px"><summary>${esc(trText('Who opened my documents'))}</summary><div id="dr-l" class="muted">${esc(trText('Loading…'))}</div></details>` : ''}`;
   if (!signedIn) return;
+  $('#dr-f').ontoggle = async () => {
+    if (!$('#dr-f').open || $('#dr-f').dataset.done) return; $('#dr-f').dataset.done = '1';
+    const l = await q(sb.rpc('my_doc_reads')).catch(() => null);
+    $('#dr-l').innerHTML = !l ? esc(trText('Could not load the list.')) : !l.length ? esc(trText('Nobody has opened your documents yet.'))
+      : `<div class="list">${l.map((r) => `<div class="item"><div class="t"><b data-raw>${esc(r.title || '')}</b><span class="muted">${fullDate(String(r.opened_at).slice(0, 10))} ${String(new Date(r.opened_at).toTimeString()).slice(0, 5)} · <span data-raw>${esc(r.by_name || '')}</span>${r.as_hr ? ` (${esc(trText('HR'))})` : ''}</span></div></div>`).join('')}</div>`;
+  };
   $('#mydata').onclick = async (e) => {
     e.target.disabled = true;
     try {
-      const data = await q(sb.rpc('my_data'));
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      const [data, more] = await Promise.all([q(sb.rpc('my_data')), q(sb.rpc('my_data_more'))]);
+      const all = { ...(data || {}), ...(more || {}) };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(all, null, 2)], { type: 'application/json' }));
       const a = Object.assign(document.createElement('a'), { href: url, download: `my-data-${today()}.json` });
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
       e.target.disabled = false;
@@ -5191,7 +5240,20 @@ async function showHrSettings(params) {
     <div id="mw-now" class="muted"></div>
     ${canSwitch ? `<form id="f-mw" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label for="mw-a">${trText('RSD gross an hour')}</label><input id="mw-a" type="number" min="1" max="5000" step="0.01" required style="max-width:140px"></div>
       <div><label for="mw-m">${trText('From month')}</label><input id="mw-m" type="month" required value="${today().slice(0, 7)}"></div><button type="submit">${trText('Save')}</button></form>
-      <p class="error" id="mw-msg" role="alert"></p>` : ''}`;
+      <p class="error" id="mw-msg" role="alert"></p>` : ''}
+    ${me.is_owner ? `<h2 style="margin-top:28px">${trText('Leavers\' data')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('One year after someone leaves, their contact details, photos, ID copies and sign-in are deleted. After 10 years their name goes too. This runs by itself on the 1st of each month.')}</p>
+    <div id="lv-due" class="muted">${trText('Loading…')}</div><p class="error" id="lv-m" role="alert"></p>` : ''}`;
+  if (me.is_owner) q(sb.rpc('leavers_due')).then((l) => { const el = $('#lv-due'); if (!el) return;
+    el.innerHTML = !l?.length ? esc(trText('Nobody is due now.')) : `<div class="list">${l.map((x) => `<div class="card item"><div class="t"><b data-raw>${esc(x.full_name)}</b><span class="muted">${trText('Left')} ${fullDate(x.end_date)} · ${x.step === 'name' ? trText('name and details removed') : trText('contacts, photos and ID copies removed')}${x.files ? ` · ${x.files} ${trText('files')}` : ''}</span></div></div>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><button type="button" id="lv-run">${trText('Remove now')}</button></div>`;
+    if ($('#lv-run')) $('#lv-run').onclick = async (e) => {
+      if (!confirm(trText('Delete this data now? It cannot be undone.'))) return;
+      e.target.disabled = true;
+      try { await q(sb.rpc('run_leaver_cleanup')); sessionStorage.setItem('flash', trText('Leavers\' data removed.')); render(); }
+      catch (err) { $('#lv-m').textContent = plainError(err); e.target.disabled = false; }
+    };
+  }).catch((err) => { const el = $('#lv-due'); if (el) el.textContent = plainError(err); });
   q(sb.rpc('min_wage_now')).then((r) => { const el = $('#mw-now'); if (el) el.textContent = (r?.amount ? `${trText('Now')}: ${rsd(r.amount)} RSD` : trText('Not set yet: the sick-pay floor is off.')) + (r?.later || []).map((x) => ` · ${trText('from')} ${fullDate(x.from)}: ${rsd(x.amount)} RSD`).join(''); }).catch(() => {});
   if ($('#f-mw')) $('#f-mw').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#mw-msg').textContent = '';
@@ -6559,7 +6621,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 59;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 61;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

@@ -299,15 +299,35 @@ async function showManagerLogin(note = '', params = null) {
 
 
 // ------------------------------------------------------------------ privacy notice and my data
-const PRIVACY_TEXT = `<p>Your employer keeps what it needs to run your work and pay you: your name, contact details, contract, pay rates, rota, the hours you worked, clock-in times with only the distance from the restaurant (never where you are), leave and absences, and the starter and leaver checks.</p>
-  <p><b>Who sees it.</b> You see your own record. Your managers see the people in their restaurant; only the GM and HR see pay. Colleagues see only your name and department.</p>
-  <p><b>Why.</b> To meet the employment contract and the law (Zakon o radu, Zakon o zaštiti podataka o ličnosti), including payroll and records the law requires us to keep.</p>
-  <p><b>How long.</b> While you work here and for as long as the law requires after you leave. After that your name and details are removed and only the anonymous hours and money stay for the accounts. Every change is logged: HR, pay and end-of-day changes are kept for 5 years, rota and clock changes for 12 months.</p>
-  <p><b>Your rights.</b> You can see and download your data, ask for a correction, and complain to the Commissioner for Information of Public Importance and Personal Data Protection (Poverenik). Ask HR for anything else.</p>`;
-
+// Same text as the app's privacy page (wording 2), without the employer's name: that is filled in after sign-in.
+function privacyCo(n, sr) {
+  const c = n?.company;
+  if (!c?.name) return sr ? 'poslodavac naveden u vašem ugovoru o radu' : 'the employer named in your employment contract';
+  return `${esc(c.name)}${c.address ? `, ${esc(c.address)}` : ''}${c.pib ? `, PIB ${esc(c.pib)}` : ''}${c.mb ? `, MB ${esc(c.mb)}` : ''}`;
+}
+function privacyHtml(n, sr) {
+  const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
+  if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o vašim podacima obratite se kadrovskoj službi grupe.</p>
+  <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodate, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), vaš PIN (samo šifrovan) i evidenciju ko je i kada otvorio vaše dokumente.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Vide ih samo vaši rukovodioci u meri potrebnoj za raspored i kadrovska služba; obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; vaš pristanak za prijem obračuna zarade u aplikaciji, koji možete povući u svakom trenutku (tada ih dobijate na papiru).</p>
+  <p><b>Ko vidi podatke.</b> Vi vidite svoje podatke. Rukovodioci vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, kadrovska služba, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, vaše ime, odeljenje i radno mesto. Dokumente i obračune zarade vide samo kadrovska služba i vi.</p>
+  <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts i jsDelivr (slova i programske biblioteke, dok ih ne prebacimo na naš server).</p>
+  <p><b>Koliko dugo.</b> Obračuni zarade, ugovori i rešenja: 10 godina. Sati i prijave na posao: 5 godina. Evidencija izmena zarade, sati i PIN-a: 3 godine. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Posle 10 godina vaše ime se uklanja, a ostaju samo anonimni iznosi za knjigovodstvo.</p>
+  <p><b>Vaša prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obratite se kadrovskoj službi.</p>`;
+  return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
+  <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents and when.</p>
+  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Only your managers, as far as the rota needs, and HR see them; notifications about sick and maternity leave do not say why.</p>
+  <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
+  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you.</p>
+  <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts and jsDelivr (fonts and code libraries, until we move them to our own server).</p>
+  <p><b>How long.</b> Payslips, contracts and leave decisions: 10 years. Hours and clock-ins: 5 years. The log of changes to pay, hours and PINs: 3 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. After 10 years your name is removed and only anonymous amounts stay for the accounts.</p>
+  <p><b>Your rights.</b> Access and download your data (button below), correction, erasure, restriction, objection, portability, withdrawing consent without affecting what was done before, and a complaint to the Commissioner for Information of Public Importance and Personal Data Protection (www.poverenik.rs). Ask HR to use any of them.</p>`;
+}
 function showPrivacy() {
+  const sr = (localStorage.getItem('lang') || 'sr') === 'sr';
   view.className = 'narrowpage';
-  view.innerHTML = `<p class="eyebrow"><a href="#/">Sign in</a></p><h1>Your data</h1>${PRIVACY_TEXT}`;
+  view.innerHTML = `<p class="eyebrow"><a href="#/">${sr ? 'Prijava' : 'Sign in'}</a></p><h1>${sr ? 'Vaši podaci' : 'Your data'}</h1><div lang="${sr ? 'sr' : 'en'}" data-raw>${privacyHtml(null, sr).replace(/ \((dugme ispod|button below)\)/, '')}</div>`;
 }
 
 // ------------------------------------------------------------------ the app itself, for signed-in people
