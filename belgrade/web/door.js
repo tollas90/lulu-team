@@ -147,7 +147,7 @@ async function showDoor1() {
   // The restaurant this phone used last comes first.
   const last = localStorage.getItem('restaurant');
   const sorted = [...list].sort((a, b) => (b.code === last) - (a.code === last));
-  const group = '<a class="grp" href="#/login/manager?r=group"><span class="word" data-raw>Lafayette Group</span><span class="sub">Owners and HR</span><span aria-hidden="true">›</span></a>';
+  const group = '<a class="ndgrp" href="#/login/manager?r=group"><span class="word" data-raw>Lafayette Group</span><span class="sub">Owners and HR</span><span aria-hidden="true">›</span></a>';
   if (sorted.length <= 4) {
     doorFrame(`<p class="ask">Where do you work?</p><div class="sp n${Math.min(sorted.length, 4)}">${sorted.map((r) => restHalf(r, `#/in?r=${encodeURIComponent(r.code)}`)).join('')}</div>${group}`, { step: '1 / 3' });
     return;
