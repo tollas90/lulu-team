@@ -461,6 +461,7 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .letter h2 { letter-spacing: .08em; margin: 28px 0 20px; }
 .letter h3 { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; margin: 24px 0 8px; }
 .letter .sign { display: flex; justify-content: space-between; gap: 24px; margin-top: 48px; }
+@media (max-width: 600px) { .letter .sign { flex-direction: column; gap: 32px; } }
 .list.checks .item.chk { flex-wrap: wrap; }
 @media print {
   header, #tabs, #drawer, .noprint, #flash { display: none !important; }

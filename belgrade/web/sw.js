@@ -2,8 +2,8 @@
 // background (stale-while-revalidate), so weak wifi never shows a white screen. A new version of this file brings a fresh copy.
 // Data (Supabase) is never cached: clock-ins, closes and hours always need the server.
 // app.js is not in the install list: the server gives it only to signed-in people, so it is kept once it has loaded.
-const CACHE = 'team-shell-v64';
-const SHELL = ['/', '/index.html', '/door.js', '/i18n.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
+const CACHE = 'team-shell-v65';
+const SHELL = ['/', '/index.html', '/door.js', '/vendor/supabase-js-2.120.0.js', '/i18n.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
@@ -13,7 +13,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   const own = url.origin === self.location.origin;
-  const lib = url.hostname === 'cdn.jsdelivr.net' || url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+  const lib = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (!own && !lib) return;
   const fresh = fetch(req).then((res) => {
     if (res.ok && (own || res.type === 'cors')) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }

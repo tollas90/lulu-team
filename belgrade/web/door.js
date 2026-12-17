@@ -12,7 +12,7 @@ const noConnection = () => { view.innerHTML = '<div class="narrow" style="margin
 
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
 let lib = null;
-try { lib = window.__MOCK_SB__ ? null : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm'); }
+try { lib = window.__MOCK_SB__ ? null : await import('/vendor/supabase-js-2.120.0.js'); }
 catch (e) { noConnection(); throw e; }
 // On poor mall wifi a request that hangs would block every later screen: give up after 15 seconds.
 function timedFetch(url, opts = {}) {
