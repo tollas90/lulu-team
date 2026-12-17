@@ -1,8 +1,9 @@
 // Offline shell (board 3, decision 15): the app's own files open at once from the phone's copy and are refreshed in the
 // background (stale-while-revalidate), so weak wifi never shows a white screen. A new version of this file brings a fresh copy.
 // Data (Supabase) is never cached: clock-ins, closes and hours always need the server.
-const CACHE = 'team-shell-v47';
-const SHELL = ['/', '/index.html', '/app.js', '/i18n.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
+// app.js is not in the install list: the server gives it only to signed-in people, so it is kept once it has loaded.
+const CACHE = 'team-shell-v48';
+const SHELL = ['/', '/index.html', '/door.js', '/i18n.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

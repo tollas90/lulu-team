@@ -9,6 +9,8 @@
 /sw.js
   Cache-Control: no-cache
 /app.js
+  Cache-Control: private, no-cache
+/door.js
   Cache-Control: no-cache
 /i18n.js
   Cache-Control: no-cache
