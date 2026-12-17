@@ -782,3 +782,7 @@ details.todo-fold > summary::-webkit-details-marker { display: none; }
 details.todo-fold > summary h2 { margin-bottom: 8px; }
 details.todo-fold > summary::after { content: "+"; margin-left: auto; font-weight: 300; font-size: 22px; padding-left: 12px; }
 details.todo-fold[open] > summary::after { content: "\2212"; }
+/* owners' morning brief: traffic lights, always with words beside them */
+.light{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;background:#b9b4ae}
+.light.red{background:#d2362b}.light.amber{background:#e59b00}.light.green{background:#2f9a57}
+.brief td a{color:inherit}
