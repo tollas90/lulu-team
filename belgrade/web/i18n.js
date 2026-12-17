@@ -29,7 +29,7 @@ const SR = {
   'Sick leave approved': 'Bolovanje odobreno',
   'Leave approved': 'Odsustvo odobreno',
   'Cover {n} shift freed by leave': 'Pokrij {n} smenu oslobođenu odsustvom',
-  'Cover {n} shifts freed by leave': 'Pokrij {n} smene oslobođene odsustvom',
+  'Cover {n} shifts freed by leave': 'Pokrij {n|smenu oslobođenu|smene oslobođene|smena oslobođenih} odsustvom',
   'First one {d}': 'Prva: {d}',
   'To cover': 'Za pokrivanje',
   'New for you': 'Novo za tebe',
@@ -3174,6 +3174,8 @@ export function srPlural(v, one, few, many) {
   return many;
 }
 
+const RE_PL = /\{n\|([^|}]*)\|([^|}]*)\|([^|}]*)\}/g;
+const RE_PW = /([−-]?\d[\d.,]*) \{p:([^|}]*)\|([^|}]*)\|([^|}]*)\}/g;
 const cache = new Map();
 export function tr(text) {
   if (lang() !== 'sr' || !text) return text;
@@ -3182,8 +3184,9 @@ export function tr(text) {
   const lead = text.match(/^\s*/)[0], tail = text.match(/\s*$/)[0];
   let core = text.trim().replace(/\s+/g, ' ');
   let out = null;
-  // 1 exact
-  if (SR[core] != null) out = SR[core];
+  // 1 exact. A plural word waits for its number: {n|dan|dana|dana} becomes "{n} {p:dan|dana|dana}", so a caller's
+  // .replace('{n}', 3) still works and the walker (or the line below) picks the form once the number is there.
+  if (SR[core] != null) out = SR[core].replace(RE_PL, (_, a, b, c) => `{n} {p:${a}|${b}|${c}}`);
   // 2 dates and numbers as placeholders
   if (out == null) {
     const dates = [], nums = [];
@@ -3206,7 +3209,7 @@ export function tr(text) {
     }
   }
   if (out == null) out = srDates(core);
-  out = out.replace(RE_NUM, srNum);
+  out = out.replace(RE_NUM, srNum).replace(RE_PW, (_, n, a, b, c) => `${n} ${srPlural(n.replace(/\./g, '').replace(',', '.'), a, b, c)}`);
   const res = lead + out + tail;
   if (cache.size >= 5000) cache.delete(cache.keys().next().value);
   cache.set(text, res);

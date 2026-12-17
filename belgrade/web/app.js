@@ -4932,12 +4932,13 @@ async function showLetter(params) {
   const duzan = gf('dužan', 'dužna', 'dužan/na'), podneo = gf('podneo', 'podnela', 'podneo/la'), primio = gf('primio', 'primila', 'primio/la');
   const zIns = gf('zaposlenim', 'zaposlenom', 'zaposlenim/om'), zDatL = zDat.toLowerCase();
   const kind = d.kind || 'annual_leave', paid = kind === 'paid_leave';
-  const why = d.reason ? `, radi: <b>${esc(d.reason)}</b>` : '';
+  const LETTER_WHY = { 'Your wedding': 'zaključenja braka', 'Birth of your child': 'rođenja deteta', 'Death in the family': 'smrti člana uže porodice', 'Moving house': 'selidbe', 'Blood donation': 'dobrovoljnog davanja krvi', Other: 'drugih ličnih razloga' };
+  const why = d.reason ? `, radi: <b>${esc(LETTER_WHY[d.reason] || srLabel(d.reason))}</b>` : '';
   const other = kind === 'annual_leave' ? null : {
     law: paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
     title: paid ? 'REŠENJE<br>o korišćenju plaćenog odsustva' : 'REŠENJE<br>o neplaćenom odsustvu',
-    body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : (Number(d.days) === 1 ? 'kalendarski dan' : 'kalendarskih dana')}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b>.</p>
-      <p>2. ${paid ? 'Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.' : 'Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).'}</p>
+    body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : (Number(d.days) === 1 ? 'kalendarski dan' : 'kalendarskih dana')}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
+      <p>2. ${paid ? `Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.` : `Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).`}</p>
       <h3>Obrazloženje</h3>
       <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
     en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)}. 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
@@ -6849,7 +6850,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 65;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 66;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
