@@ -3998,7 +3998,7 @@ const docRow = (d, canEdit) => `<div class="card item"><div class="t"><b data-ra
 // Hours worked on a day of approved leave: HR or the GM takes the day out of the leave so it does not count against it.
 async function workedOnLeaveInto(slot, p) {
   // Worked days inside an approved leave (hours at every restaurant), and sickness that a manager can end early.
-  const rows = await q(sb.rpc('worked_on_leave', { pid: p.id })).catch(() => []);
+  const rows = (await q(sb.rpc('worked_on_leave', { pid: p.id })).catch(() => []) || []).filter((r) => r.worked?.length || (r.can_end && r.end_date >= today()));
   if (!rows?.length) { slot.innerHTML = ''; return; }
   const yest = addDays(today(), -1);
   const item = (r) => {
@@ -4015,7 +4015,7 @@ async function workedOnLeaveInto(slot, p) {
     if (sick && r.can_end && r.end_date >= today()) {
       const last = yest < r.start_date ? r.start_date : yest;
       h += `<div class="row" style="gap:8px;align-items:end;margin-top:6px"><div><label for="ea-${r.req}">${trText('Back at work: last day of the absence')}</label>
-        <input id="ea-${r.req}" type="date" value="${last}" min="${last}" max="${addDays(r.end_date, -1)}"></div>
+        <input id="ea-${r.req}" type="date" value="${last}" min="${last}" max="${addDays(r.end_date, -1) < today() ? addDays(r.end_date, -1) : today()}"></div>
         <button type="button" data-end="${r.req}">${trText('End it')}</button></div>`;
     }
     return h + '</div>';
@@ -6080,7 +6080,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 42;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 43;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
