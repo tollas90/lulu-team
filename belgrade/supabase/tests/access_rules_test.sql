@@ -2289,10 +2289,14 @@ update public.rule_packs set rules = rules || '{"sick_pay_pct": 65}'::jsonb wher
 -- the real clock finishes a shift on a day that became leave (clock-out writes a new hours row); managers are told
 reset role;
 set session_replication_role = replica;
+create temp table r6_moved_h as select id from public.hours
+ where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 1;
+create temp table r6_moved_c as select id from public.clock_entries
+ where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 1;
 update public.hours set work_date = work_date - 2, start_at = start_at - interval '2 days', end_at = end_at - interval '2 days'
- where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 1;
+ where id in (select id from r6_moved_h);
 update public.clock_entries set work_date = work_date - 2, in_at = in_at - interval '2 days', out_at = out_at - interval '2 days'
- where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 1;
+ where id in (select id from r6_moved_c);
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
   select id, '10000000-0000-0000-0000-00000000000d', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date, (now() at time zone 'Europe/Belgrade')::date, 'approved', 'r6 test'
     from public.restaurants where code = 'BOTTEGA-GAL';
@@ -2313,9 +2317,9 @@ delete from public.clock_entries where person_id = '10000000-0000-0000-0000-0000
 delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and note = 'r6 test';
 delete from public.notifications where kind = 'worked_on_leave' and ref like '10000000-0000-0000-0000-00000000000d:%';
 update public.hours set work_date = work_date + 2, start_at = start_at + interval '2 days', end_at = end_at + interval '2 days'
- where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 3;
+ where id in (select id from r6_moved_h);
 update public.clock_entries set work_date = work_date + 2, in_at = in_at + interval '2 days', out_at = out_at + interval '2 days'
- where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 3;
+ where id in (select id from r6_moved_c);
 set session_replication_role = origin;
 -- the minimum wage in force this month survives a rule change (the version row is put back afterwards)
 create temp table r6_keep as select * from public.rule_pack_versions
@@ -2385,4 +2389,51 @@ delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099
 delete from public.pay_rates where person_id = '10000000-0000-0000-0000-000000000099' and effective_from = '2029-01-01';
 update public.people set week_hours = null where id = '10000000-0000-0000-0000-000000000099';
 set session_replication_role = origin;
+-- ---------------------------------------------------------------- panel round 8
+-- two worked days in one leave come out in one tap
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', '2029-04-02', '2029-04-06', 'approved', 'r8 test' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday)
+  select id, '10000000-0000-0000-0000-000000000099', x::date, x + interval '9 hours', x + interval '13 hours', 0, 4, 0, 0
+    from public.restaurants, (values (timestamp '2029-04-03'), (timestamp '2029-04-05')) v(x) where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(public.take_day_out_of_leave((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-04-02'), '2029-04-05') = 'split',
+  'r8: take worked days out');
+reset role;
+select pg_temp.check((select string_agg(start_date || '..' || end_date, ',' order by start_date) from public.requests
+                      where person_id = '10000000-0000-0000-0000-000000000099' and status = 'approved' and start_date between '2029-04-01' and '2029-04-30')
+                     = '2029-04-02..2029-04-02,2029-04-04..2029-04-04,2029-04-06..2029-04-06', 'two worked days come out of one leave in one tap');
+set session_replication_role = replica;
+delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date between '2029-04-01' and '2029-04-30';
+delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date between '2029-04-01' and '2029-04-30';
+-- a sickness with a worked day stays whole (the employer's 30 days do not restart); a manager ends it when they are back
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note, doctor_note)
+  select id, '10000000-0000-0000-0000-000000000099', 'sick', '2029-05-01', '2029-05-10', 'approved', 'r8 sick', true from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday)
+  select id, '10000000-0000-0000-0000-000000000099', '2029-05-05', '2029-05-05 09:00', '2029-05-05 13:00', 0, 4, 0, 0 from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(public.take_day_out_of_leave((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and note = 'r8 sick'), '2029-05-05') = 'kept',
+  'r8: sickness kept');
+reset role;
+select pg_temp.check((select count(*) = 1 and min(end_date) = '2029-05-10' from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'sick'
+                      and status = 'approved' and start_date between '2029-05-01' and '2029-05-31'), 'a worked day does not split a sickness');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select public.end_absence_early((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and note = 'r8 sick'), '2029-05-06');
+reset role;
+select pg_temp.check((select end_date from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and note like 'r8 sick%') = '2029-05-06',
+  'a manager ends a sickness early');
+set session_replication_role = replica;
+delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date between '2029-05-01' and '2029-05-31';
+delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date between '2029-05-01' and '2029-05-31';
+delete from public.notifications where kind in ('worked_on_leave', 'absence_ended') and (ref like '10000000-0000-0000-0000-000000000099:%' or url like '%10000000-0000-0000-0000-000000000099');
+set session_replication_role = origin;
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'check_annual_leave' and prosrc like '%add it back%'), 'a corrected leave is not counted twice');
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'close_payroll_month' and prosrc like '%is still clocked in at %'), 'payroll close names who is clocked in');
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'ask_extra_hours' and prosrc like '%are not lent to it%' and prosrc not like '%public.shifts s where s.person_id = pid and s.restaurant_id = asker%'),
+  'a cover shift alone does not open extra-hours asks');
+-- the test leaves no dated minimum-wage versions behind
+delete from public.rule_pack_versions where code = (select rule_pack from public.group_settings limit 1) and effective_from in ('2028-10-01', '2029-01-01');
 \echo ALL TESTS PASSED

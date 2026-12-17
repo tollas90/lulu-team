@@ -1075,6 +1075,13 @@ async function managerTodo(managed, hrOnly = false) {
     const when = a.due == null ? 'Missing' : a.days < 0 ? `${-a.days} ${a.days === -1 ? 'day' : 'days'} ago` : a.days === 0 ? 'Today' : `In ${a.days} ${a.days === 1 ? 'day' : 'days'}`;
     line(`#/person?id=${a.person_id}`, `${rn(a.restaurant_id)}${esc(a.what)}: ${esc(a.full_name)}`, a.due ? dayLabel(a.due) : 'Add it on their starter list', when, a.due == null || a.days <= 7 ? 'bad' : '');
   });
+  // Leaves with days worked in them, for whoever can fix them (hours at any restaurant count).
+  const wol = await q(sb.rpc('worked_on_leave_list')).catch(() => []);
+  for (const w of wol || []) {
+    if (w.person_id === me.person_id) continue;
+    line(`#/person?id=${w.person_id}`, `${rn(w.restaurant_id)}${esc(trText('Worked during leave'))}: ${esc(w.full_name)}`,
+      w.days > 1 ? `${dayLabel(w.first_day)} +${w.days - 1}` : dayLabel(w.first_day), trText('To fix'), '');
+  }
   // HR phase 3: starter checks and monthly HR feedback due in the next 3 days (or late).
   const forms = hrOnly ? [] : await q(sb.rpc('forms_due')).catch(() => 0).then(() => q(sb.from('form_entries')
     .select('id, restaurant_id, person_id, stage, due_on, form_templates(title), people!form_entries_person_id_fkey(full_name)')
@@ -3990,23 +3997,42 @@ const docRow = (d, canEdit) => `<div class="card item"><div class="t"><b data-ra
 // Group HR (or the owner): sickness or leave recorded late, also into a locked week or a closed month, and a new start.
 // Hours worked on a day of approved leave: HR or the GM takes the day out of the leave so it does not count against it.
 async function workedOnLeaveInto(slot, p) {
-  const from = addDays(today(), -92);
-  const reqs = await q(sb.from('requests').select('id, kind, start_date, end_date').eq('person_id', p.id).eq('status', 'approved')
-    .in('kind', ['annual_leave', 'paid_leave', 'unpaid_leave', 'maternity', 'sick']).gte('end_date', from)).catch(() => []);
-  if (!reqs?.length) return;
-  const hrs = await q(sb.from('hours').select('work_date').eq('person_id', p.id).eq('no_show', false).gte('work_date', from)).catch(() => []);
-  const days = new Set((hrs || []).map((h) => h.work_date));
-  const hits = [];
-  reqs.forEach((r) => { for (let d = r.start_date; d <= r.end_date; d = addDays(d, 1)) if (days.has(d) && !(r.kind === 'sick' && d === r.start_date)) hits.push({ r, d }); });
-  if (!hits.length) return;
-  slot.innerHTML = `<div class="card"><b>${trText('Worked on a day of leave')}</b>
-    <p class="muted" style="font-size:13px;margin:4px 0 8px">${esc(trText('Take the day out of the leave so it does not count against their leave. HR or the GM can do this.'))}</p>
-    ${hits.map(({ r, d }) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0"><span>${esc(trText(REQ_LABEL[r.kind] || r.kind))} · ${dayLabel(d)}</span>
-      <button type="button" data-wol="${r.id}" data-d="${d}">${trText('Take this day out of the leave')}</button></div>`).join('')}
-    <p class="error" id="wol-m" role="alert"></p></div>`;
+  // Worked days inside an approved leave (hours at every restaurant), and sickness that a manager can end early.
+  const rows = await q(sb.rpc('worked_on_leave', { pid: p.id })).catch(() => []);
+  if (!rows?.length) { slot.innerHTML = ''; return; }
+  const yest = addDays(today(), -1);
+  const item = (r) => {
+    const sick = r.kind === 'sick' || r.kind === 'maternity';
+    const days = (r.worked || []).map((d) => dayLabel(d)).join(', ');
+    let h = `<div class="wol-r" style="margin:8px 0"><div>${esc(trText(REQ_LABEL[r.kind] || r.kind))} · ${dayLabel(r.start_date)} – ${dayLabel(r.end_date)}</div>`;
+    if (r.worked?.length) {
+      h += `<div class="muted" style="font-size:13px">${esc(trText('Worked on: {x}').replace('{x}', days))}</div>`;
+      if (!r.can_fix) h += `<div class="muted" style="font-size:13px">${esc(trText('HR or the GM of their restaurant fixes this.'))}</div>`;
+      else if (sick) h += `<div class="muted" style="font-size:13px">${esc(trText('Those hours are paid as work. The sickness stays as one, so the employer\'s 30 days do not start again.'))}</div>
+        <button type="button" data-wol="${r.req}" data-d="${r.worked[0]}">${trText('Checked')}</button>`;
+      else h += `<button type="button" data-wol="${r.req}" data-d="${r.worked[0]}">${trText('Take the worked days out of the leave')}</button>`;
+    }
+    if (sick && r.can_end && r.end_date > today()) {
+      const last = yest < r.start_date ? r.start_date : yest;
+      h += `<div class="row" style="gap:8px;align-items:end;margin-top:6px"><div><label for="ea-${r.req}">${trText('Back at work: last day of the absence')}</label>
+        <input id="ea-${r.req}" type="date" value="${last}" min="${r.start_date}" max="${addDays(r.end_date, -1)}"></div>
+        <button type="button" data-end="${r.req}">${trText('End it')}</button></div>`;
+    }
+    return h + '</div>';
+  };
+  slot.innerHTML = `<div class="card"><b>${trText('Leave and sickness to check')}</b>
+    <p class="muted" style="font-size:13px;margin:4px 0 8px">${esc(trText('Worked days are taken out of a leave so they do not count against it. A sickness is ended when they are back.'))}</p>
+    ${rows.map(item).join('')}<p class="error" id="wol-m" role="alert"></p></div>`;
   slot.querySelectorAll('[data-wol]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
-    try { await q(sb.rpc('take_day_out_of_leave', { req: b.dataset.wol, d: b.dataset.d })); b.closest('.row').innerHTML = `<span class="ok">${trText('Done.')}</span>`; }
+    try { await q(sb.rpc('take_day_out_of_leave', { req: b.dataset.wol, d: b.dataset.d })); await workedOnLeaveInto(slot, p); }
+    catch (err) { $('#wol-m', slot).textContent = plainError(err); b.disabled = false; }
+  }; });
+  slot.querySelectorAll('[data-end]').forEach((b) => { b.onclick = async () => {
+    const v = $(`#ea-${b.dataset.end}`, slot).value;
+    if (!v) return;
+    b.disabled = true;
+    try { await q(sb.rpc('end_absence_early', { req: b.dataset.end, last_day: v })); sessionStorage.setItem('flash', trText('Ended. They can clock in again.')); render(); }
     catch (err) { $('#wol-m', slot).textContent = plainError(err); b.disabled = false; }
   }; });
 }
@@ -6054,7 +6080,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 40;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 41;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
