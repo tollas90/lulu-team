@@ -609,7 +609,7 @@ async function showToday() {
   const managed = managedRestaurants();
   const hrOnly = !managed.length && hrRestaurants().length > 0;   // Group HR without a manager role
   const hasShifts = !!me.restaurant_id && !me.head_office;   // head office: no clock-in, rota or hours
-  const where = currentRestaurant()?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
+  const where = currentRestaurant()?.name || (managed.length > 1 ? trText('All restaurants') : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   const surveysP = mySurveys();
@@ -1899,7 +1899,7 @@ async function showCC(params) {
   }).sort((x, y) => y.a.sales - x.a.sales);
 
   view.innerHTML = `<p class="eyebrow">${inGroup ? 'Lafayette Group' : esc(currentRestaurant()?.name || '')}</p>
-    <h1>${esc(rsel === 'all' ? (mine.length > 1 ? 'All restaurants' : mine[0].name) : mine.find((r) => r.id === rsel)?.name)}</h1>
+    <h1>${esc(rsel === 'all' ? (mine.length > 1 ? trText('All restaurants') : mine[0].name) : mine.find((r) => r.id === rsel)?.name)}</h1>
     ${ccBar('/cc', st, { dept: true })}
     <p class="muted" style="margin:0 0 16px;font-size:13px">From End of day and confirmed hours${seesPay ? `; labour cost includes salaries, night, holiday and overtime premiums and employer contributions` : ``}.</p>
     <div class="kpis">${kpis}</div>
@@ -2066,7 +2066,7 @@ function salesChart(days) {
   const bars = days.map((d, i) => {
     const x = padL + i * bw + gap / 2, w = bw - gap, h = Math.max(0, y(0) - y(d.sales));
     const path = h ? `M${x},${y(0)} V${y(d.sales)} H${x + w} V${y(0)} Z` : '';
-    const tip = `${dayLabel(d.date)}: ${rsd(d.sales)} RSD${d.closed < d.n ? ` (${d.n - d.closed} not closed)` : ''}${d.hasCost && d.sales ? `, labour ${pct(100 * d.cost / d.sales)}` : ''}`;
+    const tip = `${dayLabel(d.date)}: ${rsd(d.sales)} RSD${d.closed < d.n ? ` (${d.n - d.closed} not closed)` : ''}${d.hasCost && d.sales ? `, ${trText('labour')} ${pct(100 * d.cost / d.sales)}` : ''}`;
     return `<g class="bar${d.closed < d.n ? ' open' : ''}"><rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padT - padB}" class="hit"><title>${tip}</title></rect>
       ${path ? `<path d="${path}"><title>${tip}</title></path>` : `<text x="${x + w / 2}" y="${y(0) - 6}" class="ax" text-anchor="middle">–</text>`}
       ${i % every === 0 ? `<text x="${x + w / 2}" y="${H - 8}" class="ax" text-anchor="middle">${parseYmd(d.date).getDate()}</text>` : ''}</g>`;
@@ -2351,7 +2351,7 @@ async function showEnd(params) {
         <div class="kpi"><span class="k">To pay</span><span class="v" id="paytot-h">${total.toFixed(1)} h</span></div></div>` : ''}
       <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
-      ${stillIn.length ? `<div class="notice">Still clocked in: ${stillIn.map((x) => `${esc(nameOf(x.person_id))} since ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. Their hours appear when they clock out${day < businessDay() ? ', or when you clock them out here' : ''}.</div>` : ''}
+      ${stillIn.length ? `<div class="notice">Still clocked in: ${stillIn.map((x) => `${esc(nameOf(x.person_id))} since ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
       ${notIn.length ? `<div class="notice row">${notIn.length} ${notIn.length === 1 ? 'person was' : 'people were'} on the rota with no hours yet.<span class="spacer"></span><button id="fill">Fill from the rota</button></div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
@@ -3080,7 +3080,7 @@ async function showPerson(params) {
       <fieldset class="wdays" ${ho ? 'hidden' : ''}><legend>Usual working days</legend>${WEEKDAY_SHORT.map(([n, l]) => `<label class="check"><input type="checkbox" name="wd" value="${n}" ${hrOnly} ${(p.work_days || [1, 2, 3, 4, 5]).includes(n) ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
       <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="poff" ${hrOnly} ${p.off_rota ? 'checked' : ''}> Back office: never on a rota</label>
       <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="pag" ${hrOnly} ${p.agency ? 'checked' : ''}> Agency or student service: works here, employed by them (no contract checks, no HR documents or payslips here)</label>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">Leave, sick and paid days count on these days. ${hrOnly ? 'Contract, dates, leave days and working days are changed by HR or the GM.' : ''}</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${trText('Leave, sick and paid days count on these days.')} ${hrOnly ? trText('Contract, dates, leave days and working days are changed by HR or the GM.') : ''}</p>
       <label for="px">Last day (when someone leaves)</label><input ${hrOnly} id="px" type="date" value="${p.end_date || ''}">
       ${hrOnly ? '<p class="muted" style="font-size:13px;margin:4px 0 0">HR sets the last day. Tell HR when someone is leaving.</p>' : ''}
       <p class="error" id="msg"></p>
@@ -5312,7 +5312,7 @@ async function showHrPayroll(params) {
     ${m0 === monthStart(today()) ? '<div class="notice">This month is not over yet: figures will still change.</div>' : ''}
     ${closedHere.length ? `<div class="notice">Payroll closed for ${closedHere.map((r) => esc(r.name)).join(', ')} on ${closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]}. Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.</div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
-    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: ${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}.</div>` : ''}
+    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
     ${overLimit.length ? `<div class="notice warn">${trText('Over the legal limits (more than 12 h on a day or 48 h in a week):')} ${overLimit.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
     ${(() => { const ne = allPay.filter((x) => !x.employer_id); return ne.length ? `<div class="notice warn">${trText('No employer set, so they are in no payroll file:')} ${ne.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''; })()}
     ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
@@ -5595,7 +5595,7 @@ async function showExports(params) {
   ];
   const card = ([k, t, d]) => `<div class="card item"><div class="t"><b>${t}</b><span class="muted">${d}</span></div><button data-x="${k}">Download CSV</button></div>`;
   const tabs = hub === 'hr' ? hrTabs('/exports', rsel) : `<nav class="hrtabs" aria-label="Reporting">${CC_TABS.map(([h, t]) => `<a href="#${h}"${h === '/exports' ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
-  view.innerHTML = `<p class="eyebrow">${inGroup ? 'Lafayette Group · ' : ''}${esc(rsel === 'all' ? 'All restaurants' : pick.rn(rsel))}</p><h1>Exports</h1>${tabs}
+  view.innerHTML = `<p class="eyebrow">${inGroup ? 'Lafayette Group · ' : ''}${esc(rsel === 'all' ? trText('All restaurants') : pick.rn(rsel))}</p><h1>Exports</h1>${tabs}
     ${hrFilters('/exports', pick, per)}
     ${hrIds.length ? `<h2>${trText('For the accountant')}</h2><div class="list"><a class="card item todo" href="#/hr/payroll?r=${encodeURIComponent(rsel)}"><div class="t"><b>${trText('Payroll')}</b><span class="muted">${trText('The payroll file is on the Payroll tab, next to the month it belongs to.')}</span></div><span class="chev">›</span></a></div>` : ''}
     ${repIds.length ? `<h2>${trText('Reporting')}</h2><div class="list">${REPORTING.map(card).join('')}</div>` : ''}
@@ -5767,7 +5767,7 @@ function bindCcBar(path, st) {
   $('#cb-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
   view.querySelectorAll('[data-rmv]').forEach((b) => { b.onclick = () => { const v = savedViews(); v.splice(Number(b.dataset.rmv), 1); localStorage.setItem('cc_views', JSON.stringify(v)); render(); }; });
 }
-const ccHead = (st, title) => `<p class="eyebrow">${inGroup ? 'Lafayette Group · ' : ''}${esc(st.rsel === 'all' ? (st.mine.length > 1 ? 'All restaurants' : st.mine[0]?.name || '') : st.rn(st.rsel))}</p><h1>${title}</h1>`;
+const ccHead = (st, title) => `<p class="eyebrow">${inGroup ? 'Lafayette Group · ' : ''}${esc(st.rsel === 'all' ? (st.mine.length > 1 ? trText('All restaurants') : st.mine[0]?.name || '') : st.rn(st.rsel))}</p><h1>${title}</h1>`;
 const flagCell = (bad, text) => `<td class="n ${bad ? 'bad' : ''}">${text}</td>`;
 const scoreBar = (v) => v == null ? '–' : `<span class="dbar score"><i style="width:${clamp(v).toFixed(0)}%"></i></span> ${Math.round(v)}`;
 async function ccPeople(ids) {
@@ -5830,7 +5830,7 @@ async function showCCRank(params) {
         <td class="n ${x.issues ? 'bad' : ''}">${x.cl ? `${x.cl - x.issues}/${x.cl}` : '–'}</td><td class="n ${x.due && x.onTime < x.due ? 'warn' : ''}">${x.due ? `${x.onTime}/${x.due}` : '–'}</td>
         <td class="n ${x.s.audit != null && x.s.audit < 80 ? 'bad' : ''}">${x.s.audit != null ? pctTxt(x.s.audit) : '–'}</td><td class="n">${rsd(x.a.sales)}</td><td class="n ${x.growth == null ? '' : x.growth >= 0 ? 'good' : 'bad'}">${x.growth == null ? '–' : (x.growth >= 0 ? '+' : '') + x.growth.toFixed(1) + '%'}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="ok">No restaurant scores under 70.</div>'}
-    <p class="muted" style="font-size:13px">The score is the average of four parts, each out of 100 (five where the restaurant does audits in the app: the average audit score): sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on ${st.vsLabel}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within 500 RSD), and days closed by 11:00 the next morning. Under 70 is flagged.${st.seesPay ? '' : ' Labour cost is only in the score for those who see pay.'}</p>`;
+    <p class="muted" style="font-size:13px">${trText("The score is the average of four parts, each out of 100 (five where the restaurant does audits in the app: the average audit score): sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on {x}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within 500 RSD), and days closed by 11:00 the next morning. Under 70 is flagged.").replace('{x}', trText(st.vsLabel))}${st.seesPay ? '' : ` ${trText('Labour cost is only in the score for those who see pay.')}`}</p>`;
   bindCcBar('/cc/rank', st);
 }
 
@@ -5897,7 +5897,7 @@ async function showCCLabour(params) {
         <td class="n">${(() => { const d = sum(rvaShown, 'actual') - sum(rvaShown, 'planned'); return `${d >= 0 ? '+' : '−'}${n2(Math.abs(d))}`; })()}</td><td class="n">${sum(rvaShown, 'noShow') || ''}</td><td class="n">${sum(rvaShown, 'unplanned') || ''}</td></tr></tfoot></table></div>`
       : `<div class="${st.only ? 'ok' : 'card'}">${st.only ? 'Rota and hours worked match within 10% everywhere.' : 'No rota or hours in this period.'}</div>`}
     <h2>Overtime and premiums</h2>
-    <p class="muted" style="margin-top:-8px">Overtime is over 40 hours in a Monday-to-Sunday week (weeks cut by the period count only their days inside it). Confirmed hours only. Their cost (night, holiday, overtime and part-time premiums at the rate on the day) is inside the labour figures and payroll.</p>
+    <p class="muted" style="margin-top:-8px">${trText('Overtime is over 40 hours in a Monday-to-Sunday week (weeks cut by the period count only their days inside it).')} ${trText('Confirmed hours only.')} ${trText('Their cost (night, holiday, overtime and part-time premiums at the rate on the day) is inside the labour figures and payroll.')}</p>
     ${prem.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Department</th><th class="n">Hours</th><th class="n">Overtime</th><th class="n">Night</th><th class="n">Holiday</th></tr></thead><tbody>
       ${prem.slice(0, 25).map((x) => `<tr><td data-raw>${esc(pers(x.pid).full_name || '')}</td>${st.chosen.length > 1 ? `<td>${esc(st.rn(x.rid))}</td>` : ''}<td>${esc(dName(pers(x.pid).department_id))}</td><td class="n">${n2(x.hours)}</td>
         <td class="n ${x.ot > 0 ? 'bad' : ''}">${x.ot ? n2(x.ot) : ''}</td><td class="n">${x.night ? n2(x.night) : ''}</td><td class="n">${x.hol ? n2(x.hol) : ''}</td></tr>`).join('')}</tbody></table></div>
@@ -6007,7 +6007,7 @@ async function showCCCash(params) {
     <div class="kpis">${[['Days closed', t.n, ''], ['Days with a difference', t.days, t.n ? `${Math.round(100 * t.days / t.n)}% of closes` : ''], ['Cash over and short', sgn(t.net), `RSD net; ${rsd(t.abs)} either way`], ['Card differences', rsd(t.card), 'RSD either way'],
       ['Paid-outs', rsd(sum(closes, 'paid_outs')), `RSD; ${closes.filter((c) => Number(c.paid_outs) > poLimit).length} over ${rsd(poLimit)}`], ['Card tips paid from the till', rsd(sum(closes, 'tips_paid_cash')), 'RSD']]
       .map(([k, v, d]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('')}</div>
-    <p class="muted" style="font-size:13px">A difference is ${LIMIT} RSD or more in cash or on the card terminals against the POS, or payments more than ${rsd(gapTol)} RSD away from the Z sales. A closer is flagged with 3 or more such days, or a difference on 30% of their closes.</p>
+    <p class="muted" style="font-size:13px">${trText('A difference is {a} RSD or more in cash or on the card terminals against the POS, or payments more than {b} RSD away from the Z sales.').replace('{a}', rsd(LIMIT)).replace('{b}', rsd(gapTol))} ${trText('A closer is flagged with 3 or more such days, or a difference on 30% of their closes.')}</p>
     ${perR.length > 1 ? `<h2>By restaurant</h2><div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">Closes</th><th class="n">Days with a difference</th><th class="n">Cash net, RSD</th><th class="n">Cash either way</th><th class="n">Cards either way</th></tr></thead><tbody>
       ${perR.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${x.n}</td><td class="n ${x.days ? 'bad' : ''}">${x.days}</td><td class="n">${sgn(x.net)}</td><td class="n">${rsd(x.abs)}</td><td class="n">${rsd(x.card)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <h2>By who closed</h2>
@@ -6363,7 +6363,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 55;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 56;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
