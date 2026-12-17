@@ -598,10 +598,11 @@ const MANAGER_MAIN = [
 ];
 // Lafayette Group level: reporting and the HR hub for every restaurant, with restaurant selectors.
 const GROUP_MAIN = [
+  ['/g/today', 'Today', 'Today', 'check', 'Morning brief and what needs you'],
   ['/cc', 'Reporting', 'Reporting', 'chart', 'Sales, labour, cash and team across the restaurants'],
   ['/people', 'HR', 'HR', 'people', 'People, contracts, leave, pay items, payroll and exports'],
 ];
-const groupPages = () => GROUP_MAIN.filter(([h]) => h === '/cc' ? reportRestaurants().length : groupHrRestaurants().length);
+const groupPages = () => GROUP_MAIN.filter(([h]) => h === '/g/today' ? (isOwner() || !!me?.is_ceo || groupHrRestaurants().length > 0) : h === '/cc' ? reportRestaurants().length : groupHrRestaurants().length);
 const STAFF_MAIN = [
   ['/', 'Today', 'Today', 'cal', 'Your shifts and clock in'],
   ['/team', 'Team rota', 'Rota', 'grid', 'Who works when this week'],
@@ -623,7 +624,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -805,7 +806,6 @@ async function showToday() {
   const where = currentRestaurant()?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  const ownerP = (isOwner() || me.is_ceo) && managed.length ? ownerAttention(managed).catch((e) => { console.error(e); return ''; }) : Promise.resolve('');
   const surveysP = mySurveys();
   const [mine, todo, st, glance, news, swaps] = await Promise.all([
     hasShifts ? myShifts() : null,
@@ -878,7 +878,6 @@ async function showToday() {
   } else {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><div class="row"><h1 style="margin:0">Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1><span class="spacer"></span>
         ${isOwner() || me.is_ceo ? '' : `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>`}</div>
-      ${await ownerP}
       ${swapHtml}
       ${todo.html}
       ${surveyHtml}
@@ -1031,6 +1030,103 @@ function bindShiftLead() {
 
 // What a manager should do next, newest problems first. Each line opens the exact screen.
 // Owners (Zsolt 17 Dec): one daily list of what needs an owner's attention, across every restaurant. Each line opens the page to act on.
+// Owners' morning brief (Zsolt 17 Dec): one row per restaurant for yesterday, a traffic light from 5 parts
+// (sales, labour, cash and controls, audits, people) with the reason shown, compared with budget and the same
+// weekday last week. Controls are flagged against the restaurant's own last 8 weeks. Owners and the CEO only.
+const LIGHT = { red: 'Red', amber: 'Amber', green: 'Green', grey: 'No data' };
+const lightDot = (c) => `<span class="light ${c}" role="img" aria-label="${esc(trText(LIGHT[c]))}"></span>`;
+async function ownerBrief(rests) {
+  const bd = businessDay(), y = addDays(bd, -1), ids = rests.map((r) => r.id);
+  const [rows, notes, scores, alerts, sick] = await Promise.all([
+    q(sb.rpc('report', { d_from: addDays(y, -56), d_to: y, only_rid: null })).catch(() => []),
+    q(sb.from('daily_closes').select('restaurant_id, note_service, note_kitchen, note_staff, note_maintenance, note_incidents').in('restaurant_id', ids).eq('business_date', y)).catch(() => []),
+    q(sb.rpc('audit_scores', { d_from: addDays(bd, -30), d_to: bd })).catch(() => []),
+    q(sb.rpc('hr_alerts')).catch(() => []),
+    q(sb.from('requests').select('restaurant_id').in('restaurant_id', ids).eq('kind', 'sick').eq('status', 'approved').lte('start_date', bd).gte('end_date', bd)).catch(() => []),
+  ]);
+  const pct = (a, b) => (b ? Math.round((a / b - 1) * 100) : null);
+  const sgn = (n) => (n == null ? '' : `${n > 0 ? '+' : ''}${n}%`);
+  const worst = (cs) => ['red', 'amber', 'green'].find((c) => cs.includes(c)) || 'grey';
+  let totS = 0, totB = 0, totLw = 0;
+  const lines = rests.map((r) => {
+    const mine = (rows || []).filter((x) => x.restaurant_id === r.id);
+    const x = mine.find((z) => z.business_date === y);
+    const lw = mine.find((z) => z.business_date === addDays(y, -7));
+    const parts = {};
+    // 1 sales
+    if (!x || !x.closed) parts.sales = ['red', trText('yesterday is not closed')];
+    else {
+      const vb = pct(Number(x.net_sales), Number(x.budget_sales)), vw = lw?.closed ? pct(Number(x.net_sales), Number(lw.net_sales)) : null;
+      const v = vb ?? vw;
+      parts.sales = [v == null ? 'grey' : v < (vb != null ? -15 : -20) ? 'red' : v < (vb != null ? -5 : -10) ? 'amber' : 'green',
+        [vb != null && `${sgn(vb)} ${trText('vs budget')}`, vw != null && `${sgn(vw)} ${trText('vs last week')}`].filter(Boolean).join(' · ') || trText('No budget')];
+      totS += Number(x.net_sales) || 0; totB += Number(x.budget_sales) || 0; totLw += lw?.closed ? Number(lw.net_sales) || 0 : 0;
+    }
+    // 2 labour
+    if (x?.closed && x.labour_pct != null && x.labour_target != null) {
+      const l = Number(x.labour_pct), t = Number(x.labour_target);
+      parts.labour = [l > t + 5 ? 'red' : l > t + 2 ? 'amber' : 'green', `${l.toFixed(1)}% (${trText('target')} ${t.toFixed(0)}%)`];
+    } else parts.labour = ['grey', x?.closed && x.labour_pct != null ? `${Number(x.labour_pct).toFixed(1)}%` : '–'];
+    // 3 cash and controls: voids, comps and discounts against this restaurant's own last 8 weeks
+    if (x?.closed) {
+      const ratio = (z) => (Number(z.net_sales) > 0 ? (Number(z.voids_comps || 0) + Number(z.discounts || 0)) / Number(z.net_sales) : null);
+      const hist = mine.filter((z) => z.closed && z.business_date < y).map(ratio).filter((v) => v != null);
+      const now = ratio(x), mean = hist.reduce((a, b) => a + b, 0) / (hist.length || 1);
+      const sd = Math.sqrt(hist.reduce((a, b) => a + (b - mean) ** 2, 0) / (hist.length || 1));
+      const why = [];
+      let c = 'green';
+      if (Number(x.signoffs_refused)) { c = 'red'; why.push(trText('close refused')); }
+      if (Math.abs(Number(x.cash_diff) || 0) >= 1000 && !x.diff_reason) { c = 'red'; why.push(`${trText('cash')} ${rsd(x.cash_diff)} RSD`); }
+      if (Number(x.pay_gap) && !x.pay_gap_reason) { c = 'red'; why.push(trText('payments ≠ Z report')); }
+      if (now != null && hist.length >= 10 && now - mean > 0.01 && now > mean + 2 * sd) {
+        if (c !== 'red') c = now > mean + 3 * sd ? 'red' : 'amber';
+        why.push(`${trText('voids and discounts')} ${(now * 100).toFixed(1)}% (${trText('normal')} ${(mean * 100).toFixed(1)}%)`);
+      }
+      parts.cash = [c, why.join(' · ') || (now != null ? `${trText('voids and discounts')} ${(now * 100).toFixed(1)}%` : trText('OK'))];
+    } else parts.cash = ['grey', '–'];
+    // 4 audits
+    const au = (scores || []).filter((a) => a.restaurant_id === r.id && a.last_score != null);
+    if (au.length) { const lo = Math.min(...au.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'red' : lo < 80 ? 'amber' : 'green', `${Math.round(lo)}%`]; }
+    else parts.audit = ['grey', trText('No audit in 30 days')];
+    // 5 people
+    const ser = (alerts || []).filter((a) => a.restaurant_id === r.id && /has expired|decide now|Cannot work yet/.test(a.what)).length;
+    const sk = (sick || []).filter((s) => s.restaurant_id === r.id).length;
+    parts.people = [ser ? 'red' : sk ? 'amber' : 'green', [ser && (ser === 1 ? trText('1 issue to decide') : trText('{n} issues to decide').replace('{n}', ser)), sk && `${sk} ${trText('off sick today')}`].filter(Boolean).join(' · ') || trText('OK')];
+    const light = worst(Object.values(parts).map((p) => p[0]));
+    return { r, x, parts, light };
+  });
+  const cell = (p, href) => `<td class="wrap">${lightDot(p[0])} <a href="${href}" data-raw>${esc(p[1])}</a></td>`;
+  const rowsHtml = lines.map(({ r, x, parts, light }) => `<tr><td data-raw>${lightDot(light)} <b>${esc(r.name)}</b></td>
+    <td>${x?.closed ? `${rsd(x.net_sales)}` : '–'}</td><td>${x?.closed ? `${x.covers ?? '–'} · ${rsd(x.avg_spend)}` : '–'}</td>
+    ${cell(parts.sales, x?.closed ? `#/cc?r=${r.id}` : `#/close?r=${r.id}&d=${y}`)}${cell(parts.labour, `#/cc/labour?r=${r.id}`)}${cell(parts.cash, `#/cc/cash?r=${r.id}`)}${cell(parts.audit, `#/audits?r=${r.id}`)}${cell(parts.people, '#/?hr=all')}</tr>`).join('');
+  const NOTE = [['note_incidents', 'Incidents'], ['note_service', 'Service and guests'], ['note_kitchen', 'Kitchen'], ['note_staff', 'Staff'], ['note_maintenance', 'Maintenance']];
+  const noteHtml = (notes || []).flatMap((n) => NOTE.filter(([k]) => (n[k] || '').trim()).map(([k, t]) => `<div class="card"><p class="muted" style="margin:0 0 4px" data-raw>${esc(rests.find((r) => r.id === n.restaurant_id)?.name || '')} · ${trText(t)}</p><p style="margin:0;white-space:pre-wrap" data-raw>${esc(n[k])}</p></div>`)).join('');
+  const reds = lines.filter((l) => l.light === 'red').length, ambers = lines.filter((l) => l.light === 'amber').length, greens = lines.filter((l) => l.light === 'green').length;
+  return `<section aria-labelledby="h-brief" class="brief"><h2 id="h-brief">${trText('Morning brief')} <span class="muted" style="font-size:15px;font-weight:400">${dayLabel(y)}</span></h2>
+    <p style="margin:0 0 10px">${lightDot('green')} ${greens} &nbsp; ${lightDot('amber')} ${ambers} &nbsp; ${lightDot('red')} ${reds}
+      &nbsp;·&nbsp; ${trText('Sales')} <b>${rsd(totS)}</b> RSD${totB ? ` (${sgn(pct(totS, totB))} ${trText('vs budget')})` : ''}${totLw ? ` · ${sgn(pct(totS, totLw))} ${trText('vs last week')}` : ''}</p>
+    <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th>${trText('Sales')}</th><th>${trText('Covers · avg spend')}</th><th>${trText('Against plan')}</th><th>${trText('Labour')}</th><th>${trText('Cash and controls')}</th><th>${trText('Audits')}</th><th>${trText('People')}</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
+    ${noteHtml ? `<details class="todo-fold"><summary><h3 style="margin:8px 0">${trText('Last night\'s notes')}</h3></summary><div class="list">${noteHtml}</div></details>` : ''}
+  </section>`;
+}
+// Lafayette Group > Today (Zsolt 17 Dec): opens first for owners, CEO and group HR. Owners and the CEO get the
+// morning brief; everyone here gets what needs them and any survey sent to them.
+async function showGroupToday() {
+  if (!groupPages().some(([h]) => h === '/g/today')) return noAccess();
+  view.className = '';
+  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
+  const all = ccRestaurants().length ? (me.restaurants || []) : rests;
+  const ownerish = isOwner() || !!me.is_ceo;
+  const dateLine = parseYmd(businessDay()).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const [brief, attention, svs] = await Promise.all([
+    ownerish ? ownerBrief(rests).catch((e) => { console.error(e); return ''; }) : '',
+    ownerAttention(all).catch((e) => { console.error(e); return ''; }),
+    mySurveys()]);
+  view.innerHTML = `<p class="eyebrow">Lafayette Group · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
+    ${svs.length ? `<div class="list" style="margin-bottom:16px">${surveyCards(svs)}</div>` : ''}
+    ${brief}
+    ${attention}`;
+}
 async function ownerAttention(managed) {
   const bd = businessDay(), y = addDays(bd, -1), ids = managed.map((r) => r.id);
   const rname = (id) => esc(managed.find((r) => r.id === id)?.name || '');
@@ -1846,8 +1942,7 @@ async function showCC(params) {
   if (!ccRestaurants().length) { return noAccess(); }
   const st = await ccState(params);
   const { mine, p, rsel, from, to, pFrom, pTo, vsLabel } = st;
-  // Owners land here: what needs them today comes first (Zsolt 17 Dec).
-  const ownerP = (isOwner() || me.is_ceo) && rsel === 'all' ? ownerAttention(mine).catch((e) => { console.error(e); return ''; }) : Promise.resolve('');
+
   const lastMon = addDays(monday(businessDay()), -7);
   const [allNow, allPrev, pending, adopt, deptNow, deptPrev, wk] = await Promise.all([
     reportRows(from, to),
@@ -1918,7 +2013,6 @@ async function showCC(params) {
 
   view.innerHTML = `<p class="eyebrow">${inGroup ? 'Lafayette Group' : esc(currentRestaurant()?.name || '')}</p>
     <h1>${esc(rsel === 'all' ? (mine.length > 1 ? 'All restaurants' : mine[0].name) : mine.find((r) => r.id === rsel)?.name)}</h1>
-    ${await ownerP}
     ${ccBar('/cc', st, { dept: true })}
     <p class="muted" style="margin:0 0 16px;font-size:13px">From End of day and confirmed hours${seesPay ? `; labour cost includes salaries, night, holiday and overtime premiums and employer contributions` : ``}.</p>
     <div class="kpis">${kpis}</div>
@@ -6104,9 +6198,9 @@ async function renderOnce() {
     const landsOnGroup = me.strong && me.roles.some((r) => ['owner', 'ceo', 'group_hr'].includes(r.role) && r.restaurant_id === null);
     if (!sessionStorage.getItem('landed')) {
       sessionStorage.setItem('landed', '1');
-      if (landsOnGroup && path === '/') { const lastP = localStorage.getItem('last_place'); go(lastP && lastP !== '#/' ? lastP : '#/g'); return; }
+      if (landsOnGroup && path === '/') { go('#/g/today'); return; }   // Zsolt 17 Dec: group Today opens first
     }
-    if (path === '/g') { go(reportRestaurants().length ? '#/cc' : groupHrRestaurants().length ? '#/people' : '#/'); return; }
+    if (path === '/g') { go(groupPages().some(([h]) => h === '/g/today') ? '#/g/today' : reportRestaurants().length ? '#/cc' : groupHrRestaurants().length ? '#/people' : '#/'); return; }
     // Account pages (my details, security, your data) stay in the group frame for group users: the frame never flips.
     inGroup = (GROUP_PATHS.test(path) || (landsOnGroup && ['/me', '/security', '/privacy'].includes(path))) && isGroupUser();
     document.body.classList.toggle('grp', inGroup);
@@ -6120,7 +6214,7 @@ async function renderOnce() {
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
-      '/cc': showCC, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
+      '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
       '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
@@ -6244,7 +6338,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 46;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 47;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
