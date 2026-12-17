@@ -619,6 +619,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 // Restaurants whose people you can open: the ones you manage, and every one where you are HR.
 // All HR data lives at group level now; restaurants keep only the Team page (PINs and clock times).
 const peopleRestaurants = () => groupHrRestaurants();
+const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
 const SECTION_OF = { '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
@@ -644,7 +645,7 @@ function renderNav(path) {
     ${(inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup) ? `<div class="group">${inGroup ? 'Restaurants' : 'Switch restaurant'}</div>${(me.restaurants || []).filter((r) => inGroup || r.code !== currentRestaurant()?.code).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`).join('')}` : ''}
     <div class="group" data-raw>${esc(me.full_name)}</div>
     <a href="#/me" class="${['/me', '/security', '/privacy'].includes(here) ? 'on' : ''}">My account</a>
-    ${mgr && me.restaurant_id ? `<a href="#/leave" class="${here === '/leave' ? 'on' : ''}">My days off and leave</a>` : ''}
+    ${mgr && me.restaurant_id && !me.head_office ? `<a href="#/leave" class="${here === '/leave' ? 'on' : ''}">My days off and leave</a>` : ''}
     <button class="dl" id="d-signout">Sign out</button></nav>`;
   const d = $('#drawer');
   d.onclick = (e) => { if (e.target === d || e.target.closest('a') || e.target.closest('.close')) closeDrawer(); };
@@ -798,7 +799,7 @@ async function showToday() {
   const t = businessDay();
   const managed = managedRestaurants();
   const hrOnly = !managed.length && hrRestaurants().length > 0;   // Group HR without a manager role
-  const hasShifts = !!me.restaurant_id;
+  const hasShifts = !!me.restaurant_id && !me.head_office;   // head office: no clock-in, rota or hours
   const where = currentRestaurant()?.name || (managed.length > 1 ? 'All restaurants' : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -864,6 +865,7 @@ async function showToday() {
       ${mine ? `<h2>Coming up</h2>${mine.upcoming}
       <a class="card item linkcard" href="#/leave"><div class="t"><b>Days off and leave</b><span class="muted">${mine.left ?? '–'} annual leave days left this year</span></div><span class="chev">›</span></a>
       <a class="card item linkcard" href="#/me"><div class="t"><b>My details</b><span class="muted">Photo, phone number and email</span></div><span class="chev">›</span></a>`
+      : me.head_office ? `<div class="notice">${trText('You are recorded at head office: there is no clock-in, rota, leave or pay here.')}</div>`
       : '<div class="notice">Your profile is not linked to a restaurant yet. Ask HR to add you to one.</div>'}`;
   } else {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><div class="row"><h1 style="margin:0">Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1><span class="spacer"></span>
@@ -1018,6 +1020,8 @@ function bindShiftLead() {
 }
 
 // What a manager should do next, newest problems first. Each line opens the exact screen.
+// The folded To do on Today remembers, on this device, whether the manager left it open.
+document.addEventListener('toggle', (e) => { if (e.target?.id === 'todo-fold') localStorage.setItem('todo-open', e.target.open ? '1' : '0'); }, true);
 async function managerTodo(managed, hrOnly = false) {
   const bd = businessDay(), ids = managed.map((r) => r.id), y = addDays(bd, -1), nextWeek = addDays(monday(bd), 7);
   const multi = ids.length > 1;
@@ -1120,10 +1124,11 @@ async function managerTodo(managed, hrOnly = false) {
   const reqHtml = shown.length ? `<div class="asks reqs"><h3 style="margin:0 0 8px">${reqs.length} ${reqs.length === 1 ? 'request' : 'requests'} for days off and leave waiting</h3><div class="list">${shown.map((r) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
     `${(() => { const n = Math.round((parseYmd(r.start_date) - parseYmd(bd)) / 864e5); return n < 0 ? '' : `<b>${n === 0 ? trText('Starts today') : n === 1 ? trText('Starts tomorrow') : trText('In {n} days').replace('{n}', n)}</b>`; })()}${(() => { const o = reqs.filter((x) => x.id !== r.id && x.restaurant_id === r.restaurant_id && x.start_date <= r.end_date && x.end_date >= r.start_date).length; return o ? `${trText('{n} more asked off then').replace('{n}', o)}. ` : ''; })()}<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `)).join('')}</div>
     <p style="margin:8px 0 0"><a href="#/requests">${reqs.length > shown.length ? `All ${reqs.length} requests` : 'All requests and past decisions'}</a></p></div>` : '';
-  // To do comes first on Today and is never folded: the heading says how many things and how many are urgent.
+  // To do comes first on Today, folded (Zsolt 17 Dec): the heading says how many things and how many are urgent; it opens with a tap
+  // and stays as the manager left it on this device.
   const urgent = lines.filter((l) => l.includes('todo bad')).length, n = lines.length + reqs.length;
-  const html = lines.length || reqHtml ? `<section class="todo-now" aria-labelledby="h-todo"><h2 id="h-todo">To do <span class="muted" style="font-size:15px">${n} ${n === 1 ? 'thing' : 'things'}${urgent ? `, <span class="bad">${urgent} urgent</span>` : ''}</span></h2>
-      ${reqHtml}${lines.length ? `<div class="list"${reqHtml ? ' style="margin-top:12px"' : ''}>${lines.join('')}</div>` : ''}</section>`
+  const html = lines.length || reqHtml ? `<details class="todo-now todo-fold" id="todo-fold" ${localStorage.getItem('todo-open') === '1' ? 'open' : ''}><summary><h2 id="h-todo">To do <span class="muted" style="font-size:15px">${n} ${n === 1 ? 'thing' : 'things'}${urgent ? `, <span class="bad">${urgent} urgent</span>` : ''}</span></h2></summary>
+      ${reqHtml}${lines.length ? `<div class="list"${reqHtml ? ' style="margin-top:12px"' : ''}>${lines.join('')}</div>` : ''}</details>`
     : `<h2>To do</h2><div class="ok">All done. Nothing is waiting for you.</div>${hrOnly ? '' : '<p style="margin:8px 0 0"><a href="#/requests">Past requests and decisions</a></p>'}`;
   return { html };
 }
@@ -2956,6 +2961,7 @@ async function showPerson(params) {
   const rid = p.restaurant_id;
   if (!rid || !(isManagerOf(rid) || isHrOf(rid))) { return noAccess(); }
   const hr = isHrOf(rid);
+  const ho = isHeadOffice(rid);   // head office: name, position, contact and dates only
   const yr = Number(today().slice(0, 4));
   const [depts, roles, pins, rates, checks, items, carry, left, companies, gset] = await Promise.all([
     q(sb.from('departments').select('id, name').eq('restaurant_id', rid).order('sort_order')),
@@ -2974,7 +2980,7 @@ async function showPerson(params) {
   const groupHr = !!me.is_group_hr || isOwner();
   // Decision 13: a new starter works only once the contract is signed and CROSO is done (or HR allowed it with a reason).
   const checksFrom = gset[0]?.starter_checks_from || '2026-12-01';
-  const missingStart = !isNew && p.start_date && p.start_date >= checksFrom && !p.start_override
+  const missingStart = !isNew && !ho && p.start_date && p.start_date >= checksFrom && !p.start_override
     ? [['contract_signed', 'Contract not signed'], ['croso_registered', 'CROSO registration not done']].filter(([k]) => !checks.some((c) => c.item === k && c.done_on)).map(([, t]) => t) : [];
   const elsewhere = roles.filter((r) => r.restaurant_id && r.restaurant_id !== rid);
   // Someone who already signs in gets a new PIN from HR only (a manager-set PIN would let them see that person's data).
@@ -3012,22 +3018,22 @@ async function showPerson(params) {
       <p class="muted" style="font-size:13px;margin:4px 0 0">Staff type this name to sign in, so write it as they will.</p>
       <label for="pj">Position</label><input id="pj" list="pj-l" maxlength="60" value="${esc(p.job_title || '')}" placeholder="e.g. Waiter, Chef de partie">${positionList('pj-l')}
       <div class="two"><div><label for="pd">Department</label><select id="pd"><option value="">None</option>${depts.map((d) => `<option value="${d.id}" ${d.id === p.department_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
-        <div><label for="pt">Contract</label><select ${hrOnly} id="pt">${Object.entries(CONTRACT_LABEL).map(([k, v]) => `<option value="${k}" ${k === (p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')) ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
-      ${hr ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.length && !p.employer_id ? `<option value="" selected>${trText('Choose employer')}</option>` : ''}${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
-      <div class="two"><div><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
-        <div><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
-      <div class="two"><div><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div></div></div>
+        <div ${ho ? 'hidden' : ''}><label for="pt">Contract</label><select ${hrOnly} id="pt">${Object.entries(CONTRACT_LABEL).map(([k, v]) => `<option value="${k}" ${k === (p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')) ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+      ${hr && !ho ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.length && !p.employer_id ? `<option value="" selected>${trText('Choose employer')}</option>` : ''}${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
+      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
+        <div ${ho ? 'hidden' : ''}><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
+      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div></div></div>
       ${over24 ? '<div class="notice" role="status">This fixed-term contract runs past 24 months from the start date. Over 24 months it usually becomes permanent (Art. 37): check with HR or the lawyer.</div>' : ''}
-      <div class="two"><div><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
-        <div><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${p.no_nights_until || ''}"></div></div>
+      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
+        <div ${ho ? 'hidden' : ''}><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${p.no_nights_until || ''}"></div></div>
       <p class="muted" style="font-size:13px;margin:4px 0 0">Date of birth flags under-18s on the rota. "No nights or overtime" is for pregnancy or a doctor's advice: the rota warns until that day.</p>
       <div class="two"><div><label for="pe">Email</label><input id="pe" type="email" value="${esc(p.email || '')}"></div>
         <div><label for="pp">Phone</label><input id="pp" type="tel" value="${esc(p.phone || '')}"></div></div>
       <div class="two"><div><label for="ps">Start date</label><input ${hrOnly} id="ps" type="date" value="${p.start_date || ''}"></div>
-        <div><label for="pl">Leave days a year</label><input ${hrOnly} id="pl" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Legal minimum" value="${p.annual_leave_days ?? ''}"></div></div>
-      <fieldset class="wdays"><legend>Usual working days</legend>${WEEKDAY_SHORT.map(([n, l]) => `<label class="check"><input type="checkbox" name="wd" value="${n}" ${hrOnly} ${(p.work_days || [1, 2, 3, 4, 5]).includes(n) ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
-      <label class="check"><input type="checkbox" id="poff" ${hrOnly} ${p.off_rota ? 'checked' : ''}> Back office: never on a rota</label>
-      <label class="check"><input type="checkbox" id="pag" ${hrOnly} ${p.agency ? 'checked' : ''}> Agency or student service: works here, employed by them (no contract checks, no HR documents or payslips here)</label>
+        <div ${ho ? 'hidden' : ''}><label for="pl">Leave days a year</label><input ${hrOnly} id="pl" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Legal minimum" value="${p.annual_leave_days ?? ''}"></div></div>
+      <fieldset class="wdays" ${ho ? 'hidden' : ''}><legend>Usual working days</legend>${WEEKDAY_SHORT.map(([n, l]) => `<label class="check"><input type="checkbox" name="wd" value="${n}" ${hrOnly} ${(p.work_days || [1, 2, 3, 4, 5]).includes(n) ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
+      <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="poff" ${hrOnly} ${p.off_rota ? 'checked' : ''}> Back office: never on a rota</label>
+      <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="pag" ${hrOnly} ${p.agency ? 'checked' : ''}> Agency or student service: works here, employed by them (no contract checks, no HR documents or payslips here)</label>
       <p class="muted" style="font-size:13px;margin:4px 0 0">Leave, sick and paid days count on these days. ${hrOnly ? 'Contract, dates, leave days and working days are changed by HR or the GM.' : ''}</p>
       <label for="px">Last day (when someone leaves)</label><input ${hrOnly} id="px" type="date" value="${p.end_date || ''}">
       ${hrOnly ? '<p class="muted" style="font-size:13px;margin:4px 0 0">HR sets the last day. Tell HR when someone is leaving.</p>' : ''}
@@ -3044,7 +3050,7 @@ async function showPerson(params) {
       <p class="muted" style="font-size:13px">Tell the person their PIN face to face. It works once, within 7 days: at their first sign-in they choose their own, so nobody else knows it.${p.user_id ? ' A reset signs them out on every phone.' : ''}</p>`
       : '<p class="muted" style="font-size:13px">This person already signs in. If they forgot their PIN, HR sets a new one.</p>'}`}
       <p class="error" id="pinmsg"></p></details>
-    ${hr && p.id !== me.person_id ? `<details class="card fold"><summary>Leave <span class="muted">${left != null ? `${Number(left)} days left in ${yr}` : ''}</span></summary>
+    ${hr && !ho && p.id !== me.person_id ? `<details class="card fold"><summary>Leave <span class="muted">${left != null ? `${Number(left)} days left in ${yr}` : ''}</span></summary>
       <p class="muted" style="margin-top:0">Days carried over from ${yr - 1} can only be used until the end of June ${yr}. From 2028 the app works them out; for ${yr <= 2027 ? yr : 'an earlier year'} enter the opening balance here.</p>
       <form id="f-carry" class="row"><div><label for="cy">Days carried into ${yr}</label><input id="cy" type="number" inputmode="decimal" min="0" max="40" step="0.5" value="${carry[0]?.carry_days ?? ''}" placeholder="${yr <= 2027 ? '0' : 'Worked out'}" style="max-width:140px"></div>
         <button type="submit" style="align-self:flex-end">Save</button></form><p class="error" id="cymsg" role="alert"></p></details>` : ''}
@@ -3070,7 +3076,7 @@ async function showPerson(params) {
         <p class="muted" style="font-size:13px">For cover, an acting manager or someone shared between restaurants. Hours there are costed to that restaurant at their own rate; pay stays with their employer.</p>` : ''}
       ${groupHr && p.id !== me.person_id ? '<div class="row" style="margin-top:14px"><button type="button" id="transfer">Transfer to another restaurant</button></div>' : ''}
       <p class="error" id="rmsg"></p></details>
-    <details class="card fold"><summary>Pay <span class="muted">${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month' : rsd(rate.hourly_rate) + ' RSD an hour'}` : 'No rate yet'}</span></summary>
+    <details class="card fold" ${ho ? 'hidden' : ''}><summary>Pay <span class="muted">${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month' : rsd(rate.hourly_rate) + ' RSD an hour'}` : 'No rate yet'}</span></summary>
       <p>${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month gross, ' : ''}${rsd(rate.hourly_rate)} RSD an hour, from ${dayLabel(rate.effective_from)}.` : 'No pay rate yet.'}${nextRate ? ` <span class="muted">Changes on ${dayLabel(nextRate.effective_from)}.</span>` : ''}</p>
       ${ratePending.map((r) => `<div class="card item"><div class="t"><b>Waiting for group HR: ${r.monthly_gross ? rsd(r.monthly_gross) + ' RSD a month' : rsd(r.hourly_rate) + ' RSD an hour'}</b>
         <span class="muted">From ${dayLabel(r.effective_from)}</span></div>
@@ -3081,7 +3087,7 @@ async function showPerson(params) {
         <p class="muted" style="font-size:13px">${groupHr ? 'A rate you set applies at once.' : 'Group HR approves the new rate before it counts.'} One rate per person: it applies wherever they work.</p>
         <div class="row end" style="margin-top:12px"><button type="submit">${groupHr ? 'Save rate' : 'Ask for this rate'}</button></div></form>
       <p class="error" id="paymsg"></p></details>
-    <details class="card fold"><summary>Advances and deductions <span class="muted">${items.filter((i) => i.status === 'pending').length ? items.filter((i) => i.status === 'pending').length + ' waiting' : items.length ? items.length + ' recorded' : 'None'}</span></summary>
+    <details class="card fold" ${ho ? 'hidden' : ''}><summary>Advances and deductions <span class="muted">${items.filter((i) => i.status === 'pending').length ? items.filter((i) => i.status === 'pending').length + ' waiting' : items.length ? items.length + ' recorded' : 'None'}</span></summary>
       ${items.length ? `<div class="list">${items.map((i) => `<div class="card item"><div class="t"><b>${PAY_KIND[i.kind] || esc(i.kind)} · ${rsd(i.amount)} RSD</b>
         <span class="muted">From ${dayLabel(i.effective_date)}${i.monthly_installment ? `, ${rsd(i.monthly_installment)} RSD a month` : ''}${i.decision_ref ? `. Decision ${esc(i.decision_ref)}` : ''}${i.consent ? '. Signed consent' : ''}${i.note ? `. ${esc(i.note)}` : ''}</span></div>
         ${i.status === 'pending' && groupHr && i.requested_by !== me.person_id && p.id !== me.person_id ? `<button data-prej="${i.id}">Reject</button><button class="primary" data-pok="${i.id}">Approve</button>`
@@ -3099,8 +3105,9 @@ async function showPerson(params) {
     ${missingStart.length ? `<div class="notice" role="status"><b>Cannot work yet</b><ul style="margin:6px 0">${missingStart.map((t) => `<li>${t}</li>`).join('')}</ul>Until this is done, nobody can put them on the rota and they cannot clock in.
       ${hr ? '<button type="button" class="link" id="allow-start">Allow work now, with a reason</button>' : 'HR can allow it with a reason.'}</div>` : ''}
     ${p.start_override ? `<p class="muted" style="font-size:13px">Allowed to work before the starter checks: ${esc(p.start_override)}</p>` : ''}
-    ${!isNew ? '<div id="wol-slot"></div><div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
-    <details class="card fold" ${missingStart.length ? 'open' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
+    ${!isNew && !ho ? '<div id="wol-slot"></div><div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
+    ${ho ? `<div class="notice" role="status">${trText('Head office: no contract, pay, rota, leave or HR files are kept for this person.')}</div>` : ''}
+    <details class="card fold" ${missingStart.length ? 'open' : ''} ${ho ? 'hidden' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
       <form id="f-chk"><div class="list checks">${listItems.concat(extraItems).map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
         <div class="t"><b>${label}</b>${help ? `<span class="muted">${help}</span>` : ''}</div>
         ${EXPIRY_CHECKS.includes(k) ? `<div class="dates2"><label><span class="muted">Done on</span><input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px"></label>
@@ -3124,7 +3131,7 @@ async function showPerson(params) {
       week_hours: $('#pwh').value === '' || Number($('#pwh').value) >= 40 ? null : Number($('#pwh').value),
       work_days: [...view.querySelectorAll('input[name=wd]:checked')].map((x) => Number(x.value)), off_rota: !!$('#poff')?.checked, agency: !!$('#pag')?.checked });
     try {
-      if (!hrOnly) {
+      if (!hrOnly && !ho) {
         if (['fixed_term', 'temporary'].includes(ct) && !row.contract_end) throw new Error('A fixed-term or temporary contract needs the date it ends');
         if (row.annual_leave_days != null && row.annual_leave_days < 20) throw new Error('Annual leave is at least 20 working days a year (Art. 69)');
         if (row.probation_end && row.start_date && row.probation_end > plusMonths(row.start_date, 6)) throw new Error('Probation is at most 6 months (Art. 36)');
@@ -3477,6 +3484,7 @@ async function showTeamRota(params) {
 
 async function showLeave() {
   view.className = 'narrowpage';
+  if (me.head_office) { return gonePage('No leave at head office', 'Head office has no contracts, leave or pay in the app.', ['#/', 'Today']); }
   const yr = new Date().getFullYear();
   const t = today();
   const [left, mine, askedOfMe, myShiftsAhead, allMates] = await Promise.all([
@@ -4168,7 +4176,7 @@ async function personDocsInto(slot, p) {
 }
 // My account: my own documents, only on my own phone and after my PIN.
 async function myDocsInto(slot) {
-  if (me.agency) { slot.remove(); return; }
+  if (me.agency || me.head_office) { slot.remove(); return; }
   const st = await q(sb.rpc('my_documents_state')).catch(() => null);
   if (!st || (!st.count && !st.hr_locked)) { slot.remove(); return; }
   const mineOk = hasManagerRole() || ownPhone();
@@ -5130,7 +5138,7 @@ async function showHrPayslips(params) {
     emp ? allRows(() => sb.from('people').select('id, full_name, payroll_no, payslip_consent_at, end_date, agency, restaurant_id, docs_locked').eq('employer_id', emp).eq('is_system', false).order('full_name').order('id')).catch(() => []) : [],
     allRows(() => sb.from('hr_documents').select('*').eq('kind', 'payslip').eq('pay_month', m0).order('uploaded_at').order('id')).catch(() => []),
   ]);
-  const inMonth = (x) => !x.agency && (!x.end_date || x.end_date >= m0);
+  const inMonth = (x) => !x.agency && !isHeadOffice(x.restaurant_id) && (!x.end_date || x.end_date >= m0);   // head office: no payslips
   const noNo = people.filter((x) => inMonth(x) && !x.payroll_no);
   const nameOf = Object.fromEntries(people.map((x) => [x.id, x.full_name]));
   const mine = slips.filter((d) => nameOf[d.person_id]);
@@ -6080,7 +6088,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 43;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 44;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

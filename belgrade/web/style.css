@@ -775,3 +775,10 @@ a.btn.primary { background: var(--accent); color: #fff; border-color: var(--acce
 /* HR phase 6: the paper payslip list prints on its own */
 .printonly { display: none; }
 @media print { body.printing-only #view > :not(.printonly) { display: none !important; } body.printing-only .printonly { display: block; } }
+
+/* To do on Today folds (Zsolt 17 Dec): the heading with its count is the tap target. */
+details.todo-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; }
+details.todo-fold > summary::-webkit-details-marker { display: none; }
+details.todo-fold > summary h2 { margin-bottom: 8px; }
+details.todo-fold > summary::after { content: "+"; margin-left: auto; font-weight: 300; font-size: 22px; padding-left: 12px; }
+details.todo-fold[open] > summary::after { content: "\2212"; }

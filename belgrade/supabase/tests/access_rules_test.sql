@@ -2549,4 +2549,29 @@ delete from public.requests where note like 'r10 %';
 delete from public.notifications where kind = 'absence_corrected';
 set session_replication_role = origin;
 select pg_temp.check(exists (select 1 from pg_trigger where tgname = 'guard_hours_delete'), 'hours in a locked week or closed month cannot be deleted');
+-- ---------------------------------------------------------------- head office is not a restaurant
+select set_config('request.jwt.claim.sub', '', false);
+insert into public.people (id, restaurant_id, full_name, week_hours, annual_leave_days, probation_end)
+  select '10000000-0000-0000-0000-0000000000a1', id, 'Office Person', 20, 25, current_date + 30 from public.restaurants where code = 'LAF-HO';
+select pg_temp.check((select off_rota and week_hours is null and annual_leave_days is null and probation_end is null from public.people where id = '10000000-0000-0000-0000-0000000000a1'),
+  'a head office person has no contract hours, leave days or probation and is never on a rota');
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday)
+  select id, '10000000-0000-0000-0000-0000000000a1', current_date - 1, current_date - 1 + time '09:00', current_date - 1 + time '17:00', 0, 8, 0, 0 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Head office is not a restaurant'),
+  'no hours for a head office person');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_rates (person_id, restaurant_id, hourly_rate, effective_from)
+  select '10000000-0000-0000-0000-0000000000a1', id, 500, current_date from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Head office is not a restaurant'),
+  'no pay rate for a head office person');
+select pg_temp.check(pg_temp.refused_with($$insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m)
+  select id, '10000000-0000-0000-0000-00000000000d', current_date, now(), 0 from public.restaurants where code = 'LAF-HO'$$, 'Head office is not a restaurant'),
+  'nobody clocks in at head office');
+set session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
+  select id, '10000000-0000-0000-0000-00000000000e', current_date + 30, (current_date + 30) + time '10:00', (current_date + 30) + time '14:00', 'work' from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+select pg_temp.check(pg_temp.refused_with($$update public.people set restaurant_id = (select id from public.restaurants where code = 'LAF-HO') where id = '10000000-0000-0000-0000-00000000000e'$$, 'shifts to come'),
+  'someone with shifts to come is not moved to head office');
+set session_replication_role = replica;
+delete from public.shifts where person_id = '10000000-0000-0000-0000-00000000000e' and work_date = current_date + 30;
+delete from public.people where id = '10000000-0000-0000-0000-0000000000a1';
+set session_replication_role = origin;
 \echo ALL TESTS PASSED
