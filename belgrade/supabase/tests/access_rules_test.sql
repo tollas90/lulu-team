@@ -3121,4 +3121,39 @@ select pg_temp.check((public.db_usage() ->> 'db_mb')::numeric > 0, 'owners see t
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check(pg_temp.refused($$select public.db_usage()$$), 'a GM does not');
 reset role;
+-- ---------------------------------------------------------------- fresh board package D: payroll file
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+-- a public holiday on a work day, not worked, shows as its own line; days worked and contract hours are there
+insert into public.public_holidays (country, day, name) select country, date '2034-03-15', 'Test holiday' from public.restaurants where code = 'BOTTEGA-GAL' on conflict do nothing;
+set session_replication_role = replica;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, confirmed_at) values
+  ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000b', '2034-03-14', '2034-03-14 10:00', '2034-03-14 18:00', 0, 'rota', '10000000-0000-0000-0000-00000000000c', now()),
+  ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000b', '2034-03-16', '2034-03-16 10:00', '2034-03-16 18:00', 0, 'rota', '10000000-0000-0000-0000-00000000000c', now());
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- Bottega GM
+select pg_temp.check((select x.days_worked = 2 and x.holiday_off_days = 0
+                      from public.payroll_extras((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01') x where x.person_id = '10000000-0000-0000-0000-00000000000b') is true
+                     and (select x.holiday_off_days = 1 and x.holiday_off_hours > 0
+                      from public.payroll_extras((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01') x where x.person_id = '10000000-0000-0000-0000-00000000000d') is true,
+  'the payroll extras show days worked and the public holiday not worked');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_extras((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01')$$, 'Only the GM or HR'), 'staff cannot read the payroll extras');
+-- leaving payouts and allowances are their own pay items and count in labour
+reset role;
+create temp table lb1 as select coalesce(sum(cost), 0) as c from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-05-01', '2034-05-31');
+set session_replication_role = replica;
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, status, requested_by, decided_by, decided_at)
+select restaurant_id, id, k, 10000, '2034-05-10', 'approved', '10000000-0000-0000-0000-00000000000c', '10000000-0000-0000-0000-00000000000a', now()
+from public.people, unnest(array['severance', 'unused_leave', 'allowance']) k where id = '10000000-0000-0000-0000-00000000000b';
+set session_replication_role = origin;
+select pg_temp.check((select round(coalesce(sum(cost), 0) - (select c from lb1)) from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-05-01', '2034-05-31'))
+  = round(30000 * (1 + (select employer_contrib_pct from public.group_settings) / 100)), 'severance, unused leave pay and allowances count in labour');
+select pg_temp.check(pg_temp.refused($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by) select restaurant_id, id, 'gift', 1, '2034-05-10', id from public.people where id = '10000000-0000-0000-0000-00000000000b'$$), 'an unknown pay item kind is refused');
+-- corrections carry RFZO and injury days
+select pg_temp.check((select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'payroll_adjustments_sent' and column_name in ('sick_fund_days', 'injury_days')) = 2, 'sent corrections keep RFZO and injury days');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select count(*) from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01') where sick_fund_days is null or injury_days is null) = 0, 'corrections still work, with the RFZO and injury columns filled');
+reset role;
 \echo ALL TESTS PASSED
