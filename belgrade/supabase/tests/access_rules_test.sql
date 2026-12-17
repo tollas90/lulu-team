@@ -3063,4 +3063,62 @@ select pg_temp.check(not exists (select 1 from public.export_log), 'staff cannot
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 select pg_temp.check(exists (select 1 from public.export_log where file = 'staff-test.csv'), 'owners see every CSV download');
 reset role;
+-- ---------------------------------------------------------------- fresh board packages E and F
+reset role;
+select set_config('request.jwt.claim.sub', '', false);
+-- E1: a few closes before the month do not phase the budget: it is spread evenly until there is enough history
+set session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, closed_by)
+select r.id, d, 500000, 100, '10000000-0000-0000-0000-00000000000c' from public.restaurants r, (values (date '2031-02-21'), (date '2031-02-22'), (date '2031-02-24')) v(d) where r.code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget, labour_target_pct)
+select id, '2031-03-01', 3100000, 28 from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check((select min(budget_sales) = 100000 and max(budget_sales) = 100000 from public.report('2031-03-01', '2031-03-31', (select id from public.restaurants where code = 'BOTTEGA-GAL'))),
+  'with only 3 closes before the month, the budget is spread evenly (no weekday gets 0)');
+-- E2: an approved bonus counts in labour, with contributions, in the month it is dated
+reset role;
+create temp table lb0 as select coalesce(sum(cost), 0) as c from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2032-05-01', '2032-05-31');
+set session_replication_role = replica;
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, status, requested_by, decided_by, decided_at)
+select restaurant_id, id, 'bonus', 100000, '2032-05-20', 'approved', '10000000-0000-0000-0000-00000000000c', '10000000-0000-0000-0000-00000000000a', now()
+from public.people where id = '10000000-0000-0000-0000-00000000000b';
+set session_replication_role = origin;
+select pg_temp.check((select round(coalesce(sum(cost), 0) - (select c from lb0)) from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2032-05-01', '2032-05-31'))
+  = round(100000 * (1 + (select employer_contrib_pct from public.group_settings) / 100)), 'a 100,000 bonus adds 100,000 plus contributions to that month''s labour');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check((select (b ->> 'bonuses')::numeric = 100000 and abs((b ->> 'total')::numeric - (select sum(labour_cost) from public.report('2032-05-01', '2032-05-31', (select id from public.restaurants where code = 'BOTTEGA-GAL')))) <= 31
+                      from public.labour_bridge((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2032-05-01') b),
+  'the bridge shows the bonus and adds up to labour in Reporting');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(pg_temp.refused($$select public.labour_bridge((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2032-05-01')$$), 'staff cannot see the bridge');
+-- F2: the serious list only has what stops someone working
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check(not exists (select 1 from public.hr_alerts_serious() where what !~ '(has expired|decide now|Cannot work yet)'), 'serious alerts only');
+-- F3: confirm a day's hours in one step, all or nothing
+reset role;
+set session_replication_role = replica;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source) values
+  ('40000000-0000-0000-0000-0000000000f1', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000b', '2033-02-07', '2033-02-07 10:00', '2033-02-07 18:00', 30, 'rota'),
+  ('40000000-0000-0000-0000-0000000000f2', (select id from public.restaurants where code = 'OTHER'), '10000000-0000-0000-0000-00000000000e', '2033-02-07', '2033-02-07 10:00', '2033-02-07 18:00', 30, 'rota');
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- Bottega GM
+select pg_temp.check(pg_temp.refused($$select public.confirm_hours('[{"id": "40000000-0000-0000-0000-0000000000f1", "start_at": "2033-02-07T10:00:00", "end_at": "2033-02-07T17:00:00", "break_min": 30, "source": "changed"}, {"id": "40000000-0000-0000-0000-0000000000f2"}]'::jsonb)$$),
+  'a row the manager cannot confirm stops the whole day');
+reset role;
+select pg_temp.check((select confirmed_by is null and end_at = '2033-02-07 18:00' from public.hours where id = '40000000-0000-0000-0000-0000000000f1'), 'and nothing was saved');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(public.confirm_hours('[{"id": "40000000-0000-0000-0000-0000000000f1", "start_at": "2033-02-07T10:00:00", "end_at": "2033-02-07T17:00:00", "break_min": 30, "source": "changed"}]'::jsonb) = 1, 'the GM confirms the day in one step');
+reset role;
+select pg_temp.check((select confirmed_by = '10000000-0000-0000-0000-00000000000c' and end_at = '2033-02-07 17:00' and source = 'changed' from public.hours where id = '40000000-0000-0000-0000-0000000000f1'), 'with the changed times and who confirmed');
+-- F4: old read notifications go; owners see the database size
+insert into public.notifications (person_id, kind, title_en, body_en, title_sr, body_sr, read_at) values ('10000000-0000-0000-0000-00000000000d', 'test', 'r', 'r', 'r', 'r', now() - interval '100 days');
+select app.trim_notifications();
+select pg_temp.check(not exists (select 1 from public.notifications where kind = 'test' and read_at < now() - interval '90 days'), 'notifications read 90 days ago are deleted');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check((public.db_usage() ->> 'db_mb')::numeric > 0, 'owners see the database size');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused($$select public.db_usage()$$), 'a GM does not');
+reset role;
 \echo ALL TESTS PASSED

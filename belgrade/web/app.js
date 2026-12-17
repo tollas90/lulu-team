@@ -4,7 +4,7 @@
 // Everything a person can see or change is decided by the database's access rules;
 // these pages only show what the database returns.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { startI18n, tr as trText, lang as uiLang } from './i18n.js';
+import { startI18n, tr as trText, lang as uiLang, srNums } from './i18n.js';
 startI18n();
 
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
@@ -905,17 +905,26 @@ function cashChecks(x, tol) {
   one(x.pay_gap, 'payments ≠ Z report', x.pay_gap_reason);
   return out;
 }
+// What stops someone working, for owners' Today: one call shared by the brief and the attention list (fresh board F).
+let seriousP = null;
+function seriousAlerts() {
+  if (!seriousP || Date.now() - seriousP.t > 30000) seriousP = { t: Date.now(), p: q(sb.rpc('hr_alerts_serious')).catch(() => []) };
+  return seriousP.p;
+}
 async function ownerBrief(rests, mode = 'today') {
   const bd = businessDay(), y = addDays(bd, -1), ids = rests.map((r) => r.id);
   const [rows, notes, scores, alerts, sick, gs] = await Promise.all([
-    q(sb.rpc('report', { d_from: addDays(y, -56), d_to: y, only_rid: null })).catch(() => []),
+    q(sb.rpc('report', { d_from: addDays(y, -56), d_to: y, only_rid: null })).catch((e) => { console.error(e); return null; }),
     q(sb.from('daily_closes').select('restaurant_id, note_service, note_kitchen, note_staff, note_maintenance, note_incidents').in('restaurant_id', ids).eq('business_date', y)).catch(() => []),
     q(sb.rpc('audit_scores', { d_from: addDays(bd, -30), d_to: bd })).catch(() => []),
-    q(sb.rpc('hr_alerts')).catch(() => []),
+    seriousAlerts(),
     q(sb.from('requests').select('restaurant_id').in('restaurant_id', ids).eq('kind', 'sick').eq('status', 'approved').lte('start_date', bd).gte('end_date', bd)).catch(() => []),
     q(sb.from('group_settings').select('cash_tolerance')).catch(() => []),
   ]);
   const tol = Number(gs?.[0]?.cash_tolerance ?? 300) || 300;
+  // The figures did not load (time-out, connection): say so, never "not closed" (fresh board E/F).
+  if (rows == null) return `<section aria-labelledby="h-brief" class="brief brief2"><h2 id="h-brief">${trText('Yesterday')} <span class="muted" style="font-size:15px;font-weight:400">${dayLabel(y)}</span></h2>
+      <div class="notice" role="alert">${trText('The figures could not load. Try again in a minute.')} <button type="button" class="link" onclick="location.reload()">${trText('Try again')}</button></div></section>`;
   const pct = (a, b) => (b ? Math.round((a / b - 1) * 100) : null);
   const sgn = (n) => (n == null ? '' : `${n > 0 ? '+' : ''}${n}%`);
   const worst = (cs) => ['red', 'amber', 'green'].find((c) => cs.includes(c)) || 'grey';
@@ -942,7 +951,9 @@ async function ownerBrief(rests, mode = 'today') {
     // 2 labour
     // people with no pay rate cost 0 in labour: the figure is too low, so it is never green (round 16)
     const noRate = Number(x?.missing_rates) || 0, prov = Number(x?.unconfirmed_hours) > 0 ? ` (${trText('provisional')})` : '';
-    if (x?.closed && x.labour_pct != null && x.labour_target != null) {
+    // closed with no hours: labour is only salaries, so it looks cheap; never green (fresh board E)
+    if (x?.closed && !(Number(x.hours) > 0)) parts.labour = ['amber', trText('hours missing for this day')];
+    else if (x?.closed && x.labour_pct != null && x.labour_target != null) {
       const l = Number(x.labour_pct), t = Number(x.labour_target);
       const c = l > t + 5 ? 'red' : l > t + 2 || noRate ? 'amber' : 'green';
       parts.labour = [c, `${l.toFixed(1)}% (${trText('target')} ${t.toFixed(0)}%)${prov}${noRate ? ` · ${noRate === 1 ? trText('1 person without a pay rate') : trText('{n} people without a pay rate').replace('{n}', noRate)}` : ''}`];
@@ -974,7 +985,7 @@ async function ownerBrief(rests, mode = 'today') {
     const light = worst(Object.values(parts).map((p) => p[0]));
     return { r, x, parts, light };
   });
-  const cell = (p, href) => `<td class="wrap">${lightDot(p[0])} <a href="${href}" data-raw>${esc(p[1])}</a></td>`;
+  const cell = (p, href) => `<td class="wrap">${lightDot(p[0])} <a href="${href}" data-raw>${esc(srNums(p[1]))}</a></td>`;
   const href = (r, x) => ({ sales: x?.closed ? `#/cc?r=${r.id}` : `#/close?r=${r.id}&d=${y}`, labour: `#/cc/labour?r=${r.id}`, cash: `#/cc/cash?r=${r.id}`, audit: `#/audits?r=${r.id}`, people: '#/?hr=all' });
   const PART = [['sales', 'Against plan'], ['labour', 'Labour'], ['cash', 'Cash and controls'], ['audit', 'Audits'], ['people', 'People']];
   const salesTxt = (x) => (x?.closed ? `<b>${rsd(x.net_sales)}</b> RSD<br><span class="muted">${x.covers ?? '–'} ${trText('covers')} · ${rsd(x.avg_spend)}</span>` : '–');
@@ -983,7 +994,7 @@ async function ownerBrief(rests, mode = 'today') {
   // Phones: one card per restaurant, every light with its reason on its own line (Zsolt 17 Dec: no sideways scrolling).
   const cardsHtml = lines.map(({ r, x, parts, light }) => `<div class="card briefcard"><div class="row" style="align-items:baseline"><span data-raw>${lightDot(light)} <b>${esc(r.name)}</b></span><span class="spacer"></span><span>${x?.closed ? `<b>${rsd(x.net_sales)}</b> RSD` : '–'}</span></div>
     ${x?.closed ? `<div class="muted" style="font-size:13px;margin:2px 0 6px">${x.covers ?? '–'} ${trText('covers')} · ${trText('avg spend')} ${rsd(x.avg_spend)}</div>` : ''}
-    ${PART.map(([k, t]) => `<a class="bline" href="${href(r, x)[k]}">${lightDot(parts[k][0])}<span><span class="muted">${trText(t)}</span> <span data-raw>${esc(parts[k][1])}</span></span></a>`).join('')}</div>`).join('');
+    ${PART.map(([k, t]) => `<a class="bline" href="${href(r, x)[k]}">${lightDot(parts[k][0])}<span><span class="muted">${trText(t)}</span> <span data-raw>${esc(srNums(parts[k][1]))}</span></span></a>`).join('')}</div>`).join('');
   const NOTE = [['note_incidents', 'Incidents'], ['note_service', 'Service and guests'], ['note_kitchen', 'Kitchen'], ['note_staff', 'Staff'], ['note_maintenance', 'Maintenance']];
   const noteHtml = (notes || []).flatMap((n) => NOTE.filter(([k]) => (n[k] || '').trim()).map(([k, t]) => `<div class="card"><p class="muted" style="margin:0 0 4px" data-raw>${esc(rests.find((r) => r.id === n.restaurant_id)?.name || '')} · ${trText(t)}</p><p style="margin:0;white-space:pre-wrap" data-raw>${esc(n[k])}</p></div>`)).join('');
   const reds = lines.filter((l) => l.light === 'red').length, ambers = lines.filter((l) => l.light === 'amber').length, greens = lines.filter((l) => l.light === 'green').length;
@@ -1010,13 +1021,13 @@ async function ownerBrief(rests, mode = 'today') {
         <span class="d">${reds + ambers ? (reds + ambers === 1 ? trText('1 needs a look') : trText('{n} need a look').replace('{n}', reds + ambers)) : trText('All on track')}</span></div></div>`;
     const ord = { red: 0, amber: 1, grey: 2, green: 3 };
     const cards = [...lines].sort((a, b) => ord[a.light] - ord[b.light] || a.r.name.localeCompare(b.r.name)).map(({ r, x, parts, light }) => {
-      const why = PART.filter(([k]) => ['red', 'amber'].includes(parts[k][0])).map(([k, t]) => `<a href="${href(r, x)[k]}" class="${parts[k][0]}">${lightDot(parts[k][0])} <b>${trText(t)}</b> <span data-raw>${esc(parts[k][1])}</span></a>`).join('');
+      const why = PART.filter(([k]) => ['red', 'amber'].includes(parts[k][0])).map(([k, t]) => `<a href="${href(r, x)[k]}" class="${parts[k][0]}">${lightDot(parts[k][0])} <b>${trText(t)}</b> <span data-raw>${esc(srNums(parts[k][1]))}</span></a>`).join('');
       const vb = x?.closed && Number(x.budget_sales) ? pct(Number(x.net_sales), Number(x.budget_sales)) : null;
       return `<div class="card rcard l-${light}"><div class="rhead"><span class="rname" data-raw>${lightDot(light)} ${esc(r.name)}</span><span class="spacer"></span>
           <a class="rsales" href="${href(r, x).sales}">${x?.closed ? `${rsd(x.net_sales)} <small>RSD</small>` : `<span class="bad">${trText('Not closed')}</span>`}</a></div>
         ${x?.closed ? `<div class="muted rsub">${x.covers ?? '–'} ${trText('covers')} · ${trText('avg spend')} ${rsd(x.avg_spend)}${vb != null ? ` · <span class="${cls(vb)}">${sgn(vb)} ${trText('vs budget')}</span>` : ''}</div>` : ''}
         ${why ? `<div class="rwhy">${why}</div>` : `<p class="rok">${trText('All on track')}</p>`}
-        <div class="rchips">${PART.map(([k, t]) => `<a href="${href(r, x)[k]}" title="${esc(parts[k][1])}">${lightDot(parts[k][0])} ${trText(t)}</a>`).join('')}</div></div>`;
+        <div class="rchips">${PART.map(([k, t]) => `<a href="${href(r, x)[k]}" title="${esc(srNums(parts[k][1]))}">${lightDot(parts[k][0])} ${trText(t)}</a>`).join('')}</div></div>`;
     }).join('');
     return `<section aria-labelledby="h-brief" class="brief brief2"><h2 id="h-brief">${trText('Yesterday')} <span class="muted" style="font-size:15px;font-weight:400">${dayLabel(y)}</span></h2>
       ${hero}<div class="rcards">${cards}</div>
@@ -1058,16 +1069,17 @@ async function showGroupToday() {
 async function ownerAttention(managed) {
   const bd = businessDay(), y = addDays(bd, -1), ids = managed.map((r) => r.id);
   const rname = (id) => esc(managed.find((r) => r.id === id)?.name || '');
-  const [yrep, rates, items, scores, fixes, alerts, wage, pclosed, gs] = await Promise.all([
-    q(sb.rpc('report', { d_from: y, d_to: y, only_rid: null })).catch(() => []),
+  const [yrep, rates, items, scores, fixes, alerts, wage, pclosed, gs, usage] = await Promise.all([
+    q(sb.rpc('report', { d_from: y, d_to: y, only_rid: null })).catch((e) => { console.error(e); return null; }),
     q(sb.from('pay_rates').select('person_id, set_by').eq('status', 'pending')).catch(() => []),
     q(sb.from('pay_changes').select('person_id, requested_by').eq('status', 'pending')).catch(() => []),
     q(sb.rpc('audit_scores', { d_from: addDays(bd, -30), d_to: bd })).catch(() => []),
     q(sb.from('audit_fixes').select('restaurant_id, created_at').in('restaurant_id', ids).eq('status', 'open').lt('created_at', addDays(bd, -7))).catch(() => []),
-    q(sb.rpc('hr_alerts')).catch(() => []),
+    seriousAlerts(),
     q(sb.rpc('min_wage_now')).catch(() => null),
     q(sb.from('payroll_closes').select('restaurant_id, month').eq('month', addDays(bd.slice(0, 8) + '01', -1).slice(0, 8) + '01')).catch(() => []),
     q(sb.from('group_settings').select('cash_tolerance')).catch(() => []),
+    isOwner() ? q(sb.rpc('db_usage')).catch(() => null) : null,
   ]);
   const slips = await q(sb.rpc('slips_to_check')).catch(() => []);
   const tol = Number(gs?.[0]?.cash_tolerance ?? 300) || 300;
@@ -1075,7 +1087,8 @@ async function ownerAttention(managed) {
   const add = (href, title, sub, bad = false) => out.push({ bad, h: `<a class="card item todo ${bad ? 'bad' : ''}" href="${href}"><div class="t"><b>${title}</b><span class="muted">${sub}</span></div>${bad ? `<span class="pill declined">${trText('Urgent')}</span>` : ''}<span class="chev">›</span></a>` });
   // Money first: yesterday's close, cash and sign-offs, sales against budget, labour.
   const salesIds = new Set(reportRestaurants().map((r) => r.id));
-  for (const r of managed) {
+  if (yrep == null) add('#/g/today', trText('Yesterday\'s figures could not load'), trText('Try again in a minute. This is not a missing close.'));
+  else for (const r of managed) {
     // group HR has no sales access: report() returns nothing for them, which is not the same as "not closed" (round 12)
     if (r.kind === 'head_office' || !salesIds.has(r.id)) continue;
     const x = (yrep || []).find((z) => z.restaurant_id === r.id && z.business_date === y);
@@ -1104,6 +1117,11 @@ async function ownerAttention(managed) {
   // People: only what can stop someone working or costs a deadline.
   const serious = (alerts || []).filter((a) => /has expired|decide now|Cannot work yet/.test(a.what));
   if (serious.length) add('#/?hr=all', serious.length === 1 ? trText('1 people issue needs a decision') : trText('{n} people issues need a decision').replace('{n}', serious.length), [...new Set(serious.map((a) => a.what.replace(/:.*/, '')))].slice(0, 3).map(trText).join(' · '), true);
+  // Space on the free plan: when the database or the files pass 70%, it is time to move up (fresh board F).
+  if (usage) for (const [k, lim, t] of [['db_mb', 'db_limit_mb', 'Database'], ['files_mb', 'files_limit_mb', 'Photos and files']]) {
+    const used = Number(usage[k]) || 0, max = Number(usage[lim]) || 0;
+    if (max && used > 0.7 * max) add('#/hr/settings', `${trText(t)}: ${Math.round(100 * used / max)}% ${trText('of the plan\'s space used')}`, trText('Move to a bigger plan before it is full: when it is full, nobody can clock in.'), used > 0.9 * max);
+  }
   const urgent = out.filter((o) => o.bad).length;
   return `<section aria-labelledby="h-owner"><h2 id="h-owner">${trText('Needs your attention')} <span class="muted" style="font-size:15px">${out.length ? `${out.length}${urgent ? `, <span class="bad">${trText('{n} urgent').replace('{n}', urgent)}</span>` : ''}` : ''}</span></h2>
     ${out.length ? `<div class="list">${out.sort((a, b) => b.bad - a.bad).map((o) => o.h).join('')}</div>` : `<div class="ok">${trText('Nothing needs you today.')}</div>`}</section>`;
@@ -1844,7 +1862,7 @@ function totals(rows) {
     // Differences either way add up (+500 and −500 are two problems, not none).
     // report() gives pay_gap only when it is above the cash tolerance; a "not me" from a witness counts as a cash day too
     cash: rows.reduce((a, r) => a + Math.abs(Number(r.cash_diff) || 0) + Math.abs(Number(r.card_diff) || 0) + Math.abs(Number(r.pay_gap) || 0), 0),
-    cashDays: rows.filter((r) => Number(r.cash_diff) || Number(r.card_diff) || Number(r.pay_gap) || Number(r.signoffs_refused)
+    cashDays: rows.filter((r) => cashOff(r) || Number(r.signoffs_refused)
       // a confirmation still unanswered 2 days later counts too
       || (Number(r.signoffs_waiting) && r.business_date < addDays(businessDay(), -2))).length,
     voids: sum(rows, 'voids_comps'),
@@ -2059,7 +2077,7 @@ function insights(now, prev, t, tp, mine, pending, seesPay) {
     ? missing.map((r) => name(r.restaurant_id) + dayLabel(r.business_date)).join(', ') + ' is not closed yet.'
     : `${missing.length} days are not closed yet.` });
   // Board 3: one line per kind once there are more than 3, so the list stays short at 20 restaurants.
-  const cash = now.filter((x) => Number(x.cash_diff)), cards = now.filter((x) => Number(x.card_diff)), inc = now.filter((x) => (x.incidents || '').trim());
+  const cash = now.filter((x) => Math.abs(Number(x.cash_diff) || 0) > CASH_TOL), cards = now.filter((x) => Math.abs(Number(x.card_diff) || 0) > CASH_TOL), inc = now.filter((x) => (x.incidents || '').trim());
   const sumAbs = (rs, k) => rs.reduce((a, r) => a + Math.abs(Number(r[k]) || 0), 0);
   if (cash.length > 3) out.push({ level: 'bad', tag: 'Cash', text: `${trText('Cash differences on {n} days').replace('{n}', cash.length)}, ${rsd(sumAbs(cash, 'cash_diff'))} RSD ${trText('either way')}. <a href="#/cc/cash">${trText('Open Cash')}</a>` });
   else for (const r of cash) {
@@ -2792,20 +2810,12 @@ async function showEnd(params) {
         todo.push([who, orig.id, { start_at, end_at, break_min: brk, source: changed ? 'changed' : orig.source }]);
       }
     } catch (err) { $('#h-msg').textContent = plainError(err); e.target.disabled = false; return; }
-    let saved = 0;
+    // One request for the whole day, all or nothing (fresh board F: one request per person was slow on mall wifi).
     try {
-      for (const [who, id, patch] of todo) {
-        const r = await q(sb.from('hours').update({ ...patch, confirmed_by: me.person_id, confirmed_at: new Date().toISOString() }).eq('id', id).select('id'));
-        if (!r.length) throw new Error(`${who}'s hours could not be saved: the week may be locked. Ask HR.`);
-        saved++;
-      }
+      if (todo.length) await q(sb.rpc('confirm_hours', { rows: todo.map(([, id, patch]) => ({ id, ...patch })) }));
       sessionStorage.setItem('flash', rows.some((h) => h.person_id === me.person_id) ? `Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.` : `Hours for ${dayLabel(day)} confirmed.`);
       nav(day);
-    } catch (err) {
-      if (!saved) { $('#h-msg').textContent = plainError(err); e.target.disabled = false; return; }
-      sessionStorage.setItem('flash', `${saved} of ${todo.length} confirmed, then it stopped: ${err.message}`);
-      nav(day, rid, '&at=hours');
-    }
+    } catch (err) { $('#h-msg').textContent = plainError(err); e.target.disabled = false; }
   };
   if (viewOnly) lockView();
 }
@@ -5083,7 +5093,15 @@ function bindHrFilters(path, pick, per, extra = '') {
 }
 // Every row of a query, 1000 at a time (the server's page size).
 // Board 3: report() is read one restaurant at a time, so the API's 1,000-row cap never cuts a long period short.
+// One cash rule everywhere (fresh board E): a difference counts when it is above group_settings.cash_tolerance.
+let CASH_TOL = 300, cashTolP = null;
+function loadCashTol() {
+  if (!cashTolP) cashTolP = q(sb.from('group_settings').select('cash_tolerance')).then((r) => { CASH_TOL = Number(r?.[0]?.cash_tolerance ?? 300) || 300; }, () => { cashTolP = null; });
+  return cashTolP;
+}
+const cashOff = (r) => Math.abs(Number(r.cash_diff) || 0) > CASH_TOL || Math.abs(Number(r.card_diff) || 0) > CASH_TOL || Math.abs(Number(r.pay_gap) || 0) > CASH_TOL;
 async function reportRows(d_from, d_to) {
+  await loadCashTol();
   const rids = (me?.restaurants || []).filter((r) => r.kind !== 'head_office').map((r) => r.id);
   const parts = await Promise.all(rids.map((rid) => q(sb.rpc('report', { d_from, d_to, only_rid: rid }))));
   return parts.flat().sort((a, b) => (a.restaurant || '').localeCompare(b.restaurant || '') || String(a.business_date).localeCompare(String(b.business_date)));
@@ -5501,6 +5519,21 @@ const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Payroll number (šif
 const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.payroll_no || x.person_code || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || x.employment_type, x.start_date, x.seniority_years, x.hourly_rate, x.monthly_gross, x.hours, x.night_hours, x.holiday_hours,
   x.overtime_hours, x.unconfirmed_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, x.maternity_days || 0, x.child_birth_date || '', x.above_contract_hours || 0, x.long_days || 0, x.long_weeks || 0, Math.round(x.bonus), Math.round(x.settle), Math.round(x.minus), Math.round(x.gross), x.hours_elsewhere || 0];
 
+// From payroll to the labour cost in Reporting (fresh board E): the same parts the database adds up.
+async function labourBridgeInto(el, restaurants, m0) {
+  if (!el || !restaurants.length) return;
+  const per = await Promise.all(restaurants.map((r) => q(sb.rpc('labour_bridge', { rid: r.id, p_month: m0 })).then((b) => ({ r, b })).catch(() => ({ r, b: null }))));
+  const ok = per.filter((x) => x.b);
+  if (!ok.length) { el.remove(); return; }
+  const LINES = [['hours_pay', 'Hours worked, with premiums'], ['salaries', 'Salaries'], ['leave_sick_holiday', 'Leave, sick pay and holidays'], ['bonuses', 'Bonuses and settlements'],
+    ['cover_credit', 'Cover at other restaurants (credited back)'], ['contributions', 'Employer contributions'], ['agency', 'Agency hours'], ['other', 'Other labour costs']];
+  el.innerHTML = `<h2 style="margin-top:28px">${trText('From payroll to labour cost')}</h2>
+    <p class="muted" style="margin-top:0">${esc(trText('How the labour cost in Reporting is made up for this month. Hours not yet confirmed are included, so it can still change.'))}</p>
+    <div class="grid-wrap"><table class="board"><thead><tr><th></th>${ok.map(({ r }) => `<th class="n" data-raw>${esc(r.name)}</th>`).join('')}</tr></thead><tbody>
+    ${LINES.map(([k, t]) => `<tr><td>${trText(t)}</td>${ok.map(({ b }) => `<td class="n">${rsd(b[k] || 0)}</td>`).join('')}</tr>`).join('')}
+    <tr><td><b>${trText('Labour cost in Reporting')}</b></td>${ok.map(({ b }) => `<td class="n"><b>${rsd(b.total || 0)}</b></td>`).join('')}</tr></tbody></table></div>`;
+}
+
 // Other labour costs (meal, transport, regres, agency invoices): one figure per restaurant and month, spread over the
 // days of the month in labour %. HR or the owner sets it.
 async function otherLabourInto(el, restaurants, m0) {
@@ -5587,7 +5620,7 @@ async function showHrPayroll(params) {
       : '<div class="card"><p style="margin:0">Nobody to pay in this month.</p></div>'}
     <p class="muted" style="font-size:13px">Gross pay = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums, 0.4% a year of service, leave and paid leave at the average day, sick pay at 65% (employer pays the first 30 days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").</p>
     <div id="pm-adj"></div>
-    <div id="pm-other"></div>
+    <div id="pm-other"></div><div id="pm-bridge"></div>
     <h2 style="margin-top:28px">Cover between restaurants</h2>
     ${recharge.length ? `<p class="muted" style="margin-top:0">Hours worked outside the home restaurant, costed at the person's own rate with premiums and employer contributions. The restaurant where they worked carries the cost; where the companies differ, the employer recharges it at month end.</p>
       <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th><th>Employer</th><th>Worked at</th><th>Company there</th><th class="n">Hours</th><th class="n">Cost, RSD</th><th>Recharge</th></tr></thead><tbody>
@@ -5614,6 +5647,7 @@ async function showHrPayroll(params) {
     view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
   $('#pm-find').oninput = filt; if (find) filt();
   otherLabourInto($('#pm-other'), pick.chosen, m0);
+  labourBridgeInto($('#pm-bridge'), pick.chosen, m0);
   // Corrections are per employer, like the main file: each company's file carries only its own people.
   const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp);
   if (adjErr && $('#pm-adj')) {
@@ -6057,7 +6091,7 @@ async function showCCRank(params) {
     const cl = now.filter((x) => x.closed), due = now.filter((x) => x.business_date < businessDay()).length;
     const bud = sum(cl, 'budget_sales'), budPct = bud ? 100 * sum(cl, 'net_sales') / bud : null, growth = delta(a.sales, b.sales);
     const tgt = now.find((x) => x.labour_target != null)?.labour_target ?? LABOUR_TARGET;
-    const issues = cl.filter((x) => Math.abs(Number(x.cash_diff) || 0) >= 500 || Math.abs(Number(x.card_diff) || 0) >= 500).length;
+    const issues = cl.filter((x) => cashOff(x) || Number(x.signoffs_refused)).length;
     const onTime = closes.filter((c) => c.restaurant_id === r.id && c.closed_at && belgradeTime(c.closed_at) <= `${addDays(c.business_date, 1)} 11:00:00`).length;
     const s = { sales: budPct != null ? clamp(50 + (budPct - 100) * 5) : growth != null ? clamp(50 + growth * 5) : null,
       labour: a.labourPct != null ? clamp(100 - Math.max(0, a.labourPct - tgt) * 10) : null,
@@ -6239,8 +6273,8 @@ async function showCCCash(params) {
   const signs = await inChunks(closes.map((c) => c.id), (ch) => sb.from('close_signoffs').select('close_id, role, person_id, answer, note').in('close_id', ch).or('answer.is.null,answer.eq.no')).catch(() => []);
   const who = await inChunks([...new Set(closes.flatMap((c) => [c.closed_by, c.paid_out_approver_id, c.edit_approver_id]).concat(signs.map((x) => x.person_id)).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []);
   const nm = (id) => who.find((p) => p.id === id)?.full_name || '–';
-  const LIMIT = 100;
-  const isDiff = (c) => Math.abs(Number(c.cash_diff) || 0) >= LIMIT || Math.abs(Number(c.card_diff) || 0) >= LIMIT || isGap(c);
+  const LIMIT = gapTol;   // the same cash tolerance as Today and Reporting (fresh board E)
+  const isDiff = (c) => Math.abs(Number(c.cash_diff) || 0) > LIMIT || Math.abs(Number(c.card_diff) || 0) > LIMIT || isGap(c);
   const agg = (rs) => ({ n: rs.length, days: rs.filter(isDiff).length, net: sum(rs, 'cash_diff'), abs: rs.reduce((a, c) => a + Math.abs(Number(c.cash_diff) || 0), 0),
     card: rs.reduce((a, c) => a + Math.abs(Number(c.card_diff) || 0), 0) });
   const perR = st.chosen.map((r) => ({ r, ...agg(closes.filter((c) => c.restaurant_id === r.id)) })).filter((x) => x.n && (!st.only || x.days));
@@ -6621,7 +6655,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 61;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 62;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
