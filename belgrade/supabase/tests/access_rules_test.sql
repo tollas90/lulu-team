@@ -3218,5 +3218,18 @@ select pg_temp.check(not exists (select 1 from public.form_templates t, jsonb_ar
   'every audit item has a Serbian and an English label');
 select pg_temp.check((select f ->> 'label' = 'Work surfaces clean' and f ->> 'label_sr' = 'Higijena radnih površina' and f ->> 'section_en' = 'Hygiene'
   from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_kitchen' and f ->> 'id' = 'k01'), 'k01 reads in both languages');
+-- H fresh board package H: signed-out visitors, Serbian "ti", man/woman wording
+select pg_temp.check(not exists (select 1 from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public'),
+  'signed-out visitors have no rights on any table');
+select pg_temp.check(not has_function_privilege('anon', 'digest(text, text)', 'execute') and has_function_privilege('authenticated', 'digest(text, text)', 'execute'),
+  'signed-out visitors cannot call pgcrypto; signed-in users still can');
+select pg_temp.check(app.sr_plural(1, 'a', 'b', 'c') = 'a' and app.sr_plural(3, 'a', 'b', 'c') = 'b' and app.sr_plural(12, 'a', 'b', 'c') = 'c'
+                     and app.sr_plural(21, 'a', 'b', 'c') = 'a' and app.sr_plural(24, 'a', 'b', 'c') = 'b' and app.sr_plural(111, 'a', 'b', 'c') = 'c', 'Serbian plurals');
+select pg_temp.check(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'app')
+                       and p.prosrc ~ '(Vaše bolovanje|Vaš poslednji dan|zamenio vaš zahtev|Ne pišite)'), 'database messages say "ti"');
+update public.people set gender = 'f' where id = (select person_id from public.leave_letters order by issued_at desc limit 1);
+select pg_temp.check((select app.leave_letter_data(request_id) ->> 'gender' = 'f' from public.leave_letters order by issued_at desc limit 1)
+                     is not false, 'new leave letters carry the wording form');
+select pg_temp.check(pg_temp.refused($$update public.people set gender = 'x' where id = '10000000-0000-0000-0000-00000000000d'$$), 'only m or f');
 reset role;
 \echo ALL TESTS PASSED

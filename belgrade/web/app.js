@@ -9,7 +9,7 @@ startI18n();
 
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
 let lib = null;
-try { lib = window.__MOCK_SB__ || window.__SB__ ? null : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm'); }
+try { lib = window.__MOCK_SB__ || window.__SB__ ? null : await import('/vendor/supabase-js-2.120.0.js'); }
 catch (e) {
   document.querySelector('#view').innerHTML = '<div class="narrow" style="margin-top:4vh"><h1>No connection</h1><p class="lead">The page could not load. Check the wifi, then <a href="">try again</a>.</p></div>';
   throw e;
@@ -2550,7 +2550,7 @@ async function showEnd(params) {
       <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
       ${clockNotesHtml}
-      ${stillIn.length ? `<div class="notice">Still clocked in: ${stillIn.map((x) => `${esc(nameOf(x.person_id))} since ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
+      ${stillIn.length ? `<div class="notice">${trText('Still clocked in:')} ${stillIn.map((x) => `<span data-raw>${esc(nameOf(x.person_id))}</span> ${trText('since')} ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
       ${notIn.length ? `<div class="notice row">${notIn.length} ${notIn.length === 1 ? 'person was' : 'people were'} on the rota with no hours yet.<span class="spacer"></span><button id="fill">Fill from the rota</button></div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
@@ -3284,6 +3284,7 @@ async function showPerson(params) {
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
       <p class="muted" style="font-size:13px;margin:4px 0 0">Staff type this name to sign in, so write it as they will.</p>
       <label for="pj">Position</label><input id="pj" list="pj-l" maxlength="60" value="${esc(p.job_title || '')}" placeholder="e.g. Waiter, Chef de partie">${positionList('pj-l')}
+      <label for="pg">Wording in Serbian letters</label><select id="pg"><option value="">Not set: Zaposleni/a</option><option value="m"${p.gender === 'm' ? ' selected' : ''}>Man: Zaposleni</option><option value="f"${p.gender === 'f' ? ' selected' : ''}>Woman: Zaposlena</option></select>
       <div class="two"><div><label for="pd">Department</label><select id="pd"><option value="">None</option>${depts.map((d) => `<option value="${d.id}" ${d.id === p.department_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
         <div ${ho ? 'hidden' : ''}><label for="pt">Contract</label><select ${hrOnly} id="pt">${Object.entries(CONTRACT_LABEL).map(([k, v]) => `<option value="${k}" ${k === (p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')) ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
       ${hr && !ho ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.length && !p.employer_id ? `<option value="" selected>${trText('Choose employer')}</option>` : ''}${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
@@ -3408,7 +3409,7 @@ async function showPerson(params) {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
     const ct = $('#pt').value;
-    const row = { full_name: $('#pn').value.trim().replace(/\s+/g, ' '), department_id: $('#pd').value || null, job_title: $('#pj').value.trim() || null,
+    const row = { full_name: $('#pn').value.trim().replace(/\s+/g, ' '), department_id: $('#pd').value || null, job_title: $('#pj').value.trim() || null, gender: $('#pg')?.value || null,
       email: $('#pe').value.trim() || null, phone: $('#pp').value.trim() || null };
     const newEnd = hrOnly ? undefined : ($('#px').value || null);
     if (!hrOnly) Object.assign(row, { no_nights_until: $('#pnn').value || null, ...(isNew ? { end_date: newEnd } : {}) });
@@ -4050,7 +4051,9 @@ async function showRequests(params) {
 
 // ------------------------------------------------------------------ leave decision letter (rešenje), printable
 const LEAVE_NOTICE = 15;
-const srDate = (s) => { const d = parseYmd(s); return `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}.`; };
+const p2 = (n) => String(n).padStart(2, '0');
+const srDate = (s) => { const d = parseYmd(s); return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()}.`; };
+const srStamp = (ts) => srDate(new Date(ts).toLocaleDateString('en-CA', { timeZone: 'Europe/Belgrade' }));
 // A tap plus the person's PIN (managers: their 2-step session) to sign that they received or agree to something.
 function askPinSign(title, text, done) {
   const pin = !hasManagerRole();
@@ -4864,7 +4867,7 @@ async function showInspect(params) {
         return `<section class="evid"><h2 data-raw>${esc(pp.full_name)}${pp.job_title ? ` <small class="muted">${esc(pp.job_title)}</small>` : ''}</h2>
         <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th><th>${trText('Code')}</th><th>${trText('Paid from–to')}</th><th>${trText('Unpaid break')}</th><th>${trText('Hours')}</th><th>${trText('Night')}</th><th>${trText('Holiday')}</th><th>${trText('Over 8 h')}</th><th>${trText('Clocked in–out')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
         ${mine2.map((x) => `<tr><td>${srDate(x.work_date)}</td><td><b>${esc(x.code)}</b></td><td>${x.start_at ? `${hm(x.start_at)}–${hm(x.end_at)}` : ''}</td><td>${x.break_min ? x.break_min + '′' : ''}</td><td class="n">${num(x.hours)}</td><td class="n">${num(x.night_hours)}</td><td class="n">${num(x.holiday_hours)}</td><td class="n">${num(x.over_8)}</td>
-          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${new Date(x.confirmed_at).toLocaleDateString('sr-Latn-RS', { timeZone: 'Europe/Belgrade' })}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td data-raw><small>${esc(x.note || '')}</small></td></tr>`).join('')}
+          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${srStamp(x.confirmed_at)}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td data-raw><small>${esc(x.note || '')}</small></td></tr>`).join('')}
         <tr class="tot"><td colspan="4"><b>${trText('Total')}</b></td><td class="n"><b>${num(tot('hours'))}</b></td><td class="n">${num(tot('night_hours'))}</td><td class="n">${num(tot('holiday_hours'))}</td><td class="n">${num(tot('over_8'))}</td><td colspan="3">${['GO', 'BO', 'PO', 'NO', 'PD'].map((c) => { const n = mine2.filter((x) => x.code === c).length; return n ? `${c} ${n}` : ''; }).filter(Boolean).join(' · ')}</td></tr></tbody></table></div></section>`; }).join('')
       : `<div class="card"><p style="margin:0">${trText('No hours or absences this month.')}</p></div>`}`;
   } else {
@@ -4873,8 +4876,8 @@ async function showInspect(params) {
     const KL = { annual_leave: 'Annual leave', paid_leave: 'Paid leave', unpaid_leave: 'Unpaid leave' };
     body = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Number')}</th><th>${trText('Name')}</th><th>${trText('Leave')}</th><th>${trText('From–to')}</th><th>${trText('Issued')}</th><th>${trText('Received')}</th></tr></thead><tbody>
       ${rows.map((x) => `<tr class="${x.voided_at ? 'muted' : ''}"><td><a href="#/letter?id=${x.request_id}" data-raw>${esc(x.number)}</a></td><td data-raw>${esc(x.full_name)}</td><td>${trText(KL[x.kind] || x.kind)}${x.days != null ? ` · ${x.days}` : ''}</td><td>${srDate(x.start_date)}–${srDate(x.end_date)}</td>
-        <td>${new Date(x.issued_at).toLocaleDateString('sr-Latn-RS', { timeZone: 'Europe/Belgrade' })}${x.late && !x.voided_at ? `<br><span class="pill pending">${trText('Less than 15 days before')}</span>` : ''}</td>
-        <td>${x.voided_at ? `<span class="pill">${trText('Replaced')}</span>` : x.received_at ? `${new Date(x.received_at).toLocaleDateString('sr-Latn-RS', { timeZone: 'Europe/Belgrade' })}<br><small class="muted">${trText(x.received_how === 'paper' ? 'Signed on paper' : 'Confirmed in the app with PIN')}</small>` : `<span class="pill pending">${trText('Not received yet')}</span>`}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${srStamp(x.issued_at)}${x.late && !x.voided_at ? `<br><span class="pill pending">${trText('Less than 15 days before')}</span>` : ''}</td>
+        <td>${x.voided_at ? `<span class="pill">${trText('Replaced')}</span>` : x.received_at ? `${srStamp(x.received_at)}<br><small class="muted">${trText(x.received_how === 'paper' ? 'Signed on paper' : 'Confirmed in the app with PIN')}</small>` : `<span class="pill pending">${trText('Not received yet')}</span>`}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('No leave decisions in the last 12 months.')}</p></div>`;
   }
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Labour inspection')}</h1>
@@ -4923,15 +4926,20 @@ async function showLetter(params) {
   const signer = co.signatory_name ? `${esc(co.signatory_name)}${co.signatory_title ? ', ' + esc(co.signatory_title) : ''}` : '';
   const recd = L.received_at ? new Date(L.received_at).toLocaleString('sr-Latn-RS', { timeZone: 'Europe/Belgrade', dateStyle: 'short', timeStyle: 'short' }) : '';
   // fresh board B: paid leave (Art. 77) and unpaid leave (Art. 78) have their own wording
+  // fresh board H: the man/woman forms when HR has set them, else both ("Zaposleni/a"); the name stays as written.
+  const gf = (m, f, both) => (d.gender === 'm' ? m : d.gender === 'f' ? f : both);
+  const zDat = gf('Zaposlenom', 'Zaposlenoj', 'Zaposlenom/oj'), zNom = gf('Zaposleni', 'Zaposlena', 'Zaposleni/a'), zNomL = zNom.toLowerCase();
+  const duzan = gf('dužan', 'dužna', 'dužan/na'), podneo = gf('podneo', 'podnela', 'podneo/la'), primio = gf('primio', 'primila', 'primio/la');
+  const zIns = gf('zaposlenim', 'zaposlenom', 'zaposlenim/om'), zDatL = zDat.toLowerCase();
   const kind = d.kind || 'annual_leave', paid = kind === 'paid_leave';
   const why = d.reason ? `, radi: <b>${esc(d.reason)}</b>` : '';
   const other = kind === 'annual_leave' ? null : {
     law: paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
     title: paid ? 'REŠENJE<br>o korišćenju plaćenog odsustva' : 'REŠENJE<br>o neplaćenom odsustvu',
-    body: `<p>1. Zaposlenom/oj <b>${esc(d.person)}</b>${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : (Number(d.days) === 1 ? 'kalendarski dan' : 'kalendarskih dana')}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je dužan/na da se vrati dana <b>${srDate(d.back)}</b>.</p>
-      <p>2. ${paid ? 'Za vreme plaćenog odsustva zaposleni/a ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.' : 'Za vreme neplaćenog odsustva zaposlenom/oj miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).'}</p>
+    body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : (Number(d.days) === 1 ? 'kalendarski dan' : 'kalendarskih dana')}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b>.</p>
+      <p>2. ${paid ? 'Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.' : 'Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).'}</p>
       <h3>Obrazloženje</h3>
-      <p>Zaposleni/a je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}podneo/la zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
+      <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
     en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)}. 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText('Leave decision')}</h1>
@@ -4944,13 +4952,13 @@ async function showLetter(params) {
       <p>${co.name ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}` : ''}${esc(d.restaurant || '')}<br>Broj: ${esc(L.number)}<br>Datum: ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</p>
       <p>Na osnovu ${other ? other.law : 'člana 192. a u vezi sa članovima 68. do 76.'} Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje), poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
       <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. godinu`}</h2>
-      ${other ? other.body : `<p>1. Zaposlenom/oj <b>${esc(d.person)}</b>${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}.</p>
-      <p>2. Zaposleni/a će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je dužan/na da se vrati dana <b>${srDate(d.back)}</b></p>
-      <p>3. Za vreme korišćenja godišnjeg odmora zaposleni/a ima pravo na naknadu zarade u skladu sa Zakonom, opštim aktom i ugovorom o radu.</p>
+      ${other ? other.body : `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}.</p>
+      <p>2. ${zNom} će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
+      <p>3. Za vreme korišćenja godišnjeg odmora ${zNomL} ima pravo na naknadu zarade u skladu sa Zakonom, opštim aktom i ugovorom o radu.</p>
       <h3>Obrazloženje</h3>
-      <p>Zaposleni/a ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa zaposlenim/om, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`}
-      <p><b>Pouka o pravnom leku:</b> protiv ovog rešenja zaposleni/a može pokrenuti spor pred nadležnim sudom u ${esc(co.court_city || 'Beogradu')} u roku od 60 dana od dana dostavljanja rešenja.</p>
-      <div class="sign"><div>Rešenje primio/la:<br>${L.received_at ? `<b>${esc(d.person)}</b><br><span class="muted">${esc(recd)} · ${L.received_how === 'paper' ? 'potpisano na papiru' : 'potvrđeno u aplikaciji PIN-om'}</span>` : `<br>______________________<br>${esc(d.person)}`}</div>
+      <p>${zNom} ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa ${zIns}, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`}
+      <p><b>Pouka o pravnom leku:</b> protiv ovog rešenja ${zNomL} može pokrenuti spor pred nadležnim sudom u ${esc(co.court_city || 'Beogradu')} u roku od 60 dana od dana dostavljanja rešenja.</p>
+      <div class="sign"><div>Rešenje ${primio}:<br>${L.received_at ? `<b>${esc(d.person)}</b><br><span class="muted">${esc(recd)} · ${L.received_how === 'paper' ? 'potpisano na papiru' : 'potvrđeno u aplikaciji PIN-om'}</span>` : `<br>______________________<br>${esc(d.person)}`}</div>
         <div>Za poslodavca:<br><br>______________________<br>${signer || '______________________'}${d.approved_by ? `<br><span class="muted">Odobrio/la: ${esc(d.approved_by)}, ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</span>` : ''}</div></div>
       <p style="margin-top:28px">Dostavljeno: zaposlenom, službi obračuna zarada, arhivi.</p>
       <p class="muted" style="font-size:12px">Kontrolni broj: ${esc(L.fingerprint.slice(0, 16))}${L.version > 1 ? ` · izmena ${L.version}` : ''}</p>
@@ -6841,7 +6849,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 64;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 65;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
