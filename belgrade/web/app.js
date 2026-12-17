@@ -430,7 +430,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -449,6 +449,7 @@ function renderNav(path) {
     ${!inGroup && !reportRestaurants().length && ccRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/cc?r=${currentRestaurant().id}" class="${here === '/cc' ? 'on' : ''}">Reporting</a>` : ''}
     ${!inGroup && auditRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/audits?r=${currentRestaurant().id}" class="${path === '/audits' ? 'on' : ''}">${trText('Audits')}</a>` : ''}
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/doc-dates?r=${currentRestaurant().id}" class="${path === '/doc-dates' ? 'on' : ''}">${trText('Documents: valid until')}</a>` : ''}
+    ${!inGroup && inspectRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/inspect?r=${currentRestaurant().id}" class="${path === '/inspect' ? 'on' : ''}">${trText('Labour inspection')}</a>` : ''}
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/settings" class="${path === '/settings' ? 'on' : ''}">Restaurant settings</a>` : ''}
     ${!inGroup && groupPages().length && mainPages() !== HR_MAIN ? `<div class="group" data-raw>Lafayette Group</div>${groupPages().map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}` : ''}
     ${(inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup) ? `<div class="group">${inGroup ? 'Restaurants' : 'Switch restaurant'}</div>${(me.restaurants || []).filter((r) => r.kind !== 'head_office' && (inGroup || r.code !== currentRestaurant()?.code)).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`).join('')}` : ''}
@@ -638,8 +639,11 @@ function bindDecisions(root, after) {
     askDecline(async (why) => { await decideRequest(b.dataset.dec, { status: 'declined', decline_reason: why }); sessionStorage.setItem('flash', 'Declined. The person sees your reason.'); after(); });
   }; });
 }
+// Annual leave decided less than 15 days before it starts (Art. 75): said on the card where the decision is made (fresh board B).
+const lateLeave = (r) => { if (r.kind !== 'annual_leave' || (r.status && r.status !== 'pending')) return ''; const n = Math.round((parseYmd(r.start_date) - parseYmd(businessDay())) / 864e5);
+  return n < 15 ? `<span class="pill pending">${trText('Starts in {n} days: the law wants the decision 15 days before. Approve only if the person asked for these dates.').replace('{n}', Math.max(n, 0))}</span>` : ''; };
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
-  <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}</div>
+  <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
   <div class="row">${readOnly ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
 
 // ------------------------------------------------------------------ Today: the home page for everyone
@@ -3238,6 +3242,9 @@ async function showPerson(params) {
     ${missingStart.length ? `<div class="notice" role="status"><b>Cannot work yet</b><ul style="margin:6px 0">${missingStart.map((t) => `<li>${t}</li>`).join('')}</ul>Until this is done, nobody can put them on the rota and they cannot clock in.
       ${hr ? '<button type="button" class="link" id="allow-start">Allow work now, with a reason</button>' : 'HR can allow it with a reason.'}</div>` : ''}
     ${p.start_override ? `<p class="muted" style="font-size:13px">Allowed to work before the starter checks: ${esc(p.start_override)}</p>` : ''}
+    ${!isNew && chk('work_permit')?.expires_on && chk('work_permit').expires_on < today() ? `<div class="notice" role="status"><b>${trText('The work permit expired on {d}.').replace('{d}', srDate(chk('work_permit').expires_on))}</b>
+      ${p.permit_ok_until && p.permit_ok_until >= today() ? `${trText('Group HR allowed work until {d}').replace('{d}', srDate(p.permit_ok_until))}: <span data-raw>${esc(p.permit_ok_reason || '')}</span>` : trText('No rota, clock-in or hours until the new expiry date is saved below.')}
+      ${groupHr ? `<div class="row" style="margin-top:8px"><button type="button" id="pm-ok">${trText('Allow work while the permit is renewed')}</button></div>` : ''}</div>` : ''}
     ${!isNew && !ho ? '<div id="wol-slot"></div><div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
     ${ho ? `<div class="notice" role="status">${trText('Head office: no contract, pay, rota, leave or HR files are kept for this person.')}</div>` : ''}
     <details class="card fold" ${missingStart.length ? 'open' : ''} ${ho ? 'hidden' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
@@ -3250,6 +3257,23 @@ async function showPerson(params) {
         <p class="error" id="kmsg" role="alert"></p>
         <div class="row end"><button type="submit">Save list</button></div></form></details>`}`;
 
+  if ($('#pm-ok')) $('#pm-ok').onclick = () => {
+    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Allow work while the permit is renewed'))}"><h2 style="margin-top:0">${trText('Allow work while the permit is renewed')}</h2>
+      <p class="muted">${trText('At most 30 days. The reason is kept on the person, for example the renewal application number.')}</p>
+      <label for="pm-d">${trText('Allowed until')}</label><input id="pm-d" type="date" required min="${today()}" max="${addDays(today(), 30)}" value="${addDays(today(), 14)}">
+      <label for="pm-r">${trText('Reason')}</label><input id="pm-r" required maxlength="200">
+      <p class="error" id="pm-m" role="alert"></p>
+      <div class="row end sheetfoot"><button type="button" id="pm-c">${trText('Cancel')}</button><button class="primary" type="submit">${trText('Save')}</button></div></form>`;
+    sheet.hidden = false;
+    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+    $('#pm-c', sheet).onclick = close;
+    $('form', sheet).onsubmit = async (ev) => {
+      ev.preventDefault(); const b = ev.submitter; if (b) b.disabled = true;
+      try { await q(sb.rpc('allow_work_permit', { pid: p.id, until: $('#pm-d', sheet).value, reason_text: $('#pm-r', sheet).value.trim() })); close();
+        sessionStorage.setItem('flash', trText('Saved. They can work until that date.')); render(); }
+      catch (err) { $('#pm-m', sheet).textContent = plainError(err); if (b) b.disabled = false; }
+    };
+  };
   $('#f-p').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
@@ -3549,6 +3573,8 @@ function starterSheet(r, depts) {
     <label for="st-j">${trText('Position')}</label><input id="st-j" required list="st-jl" maxlength="60">${positionList('st-jl')}
     <label for="st-d">${trText('Department')}</label><select id="st-d"><option value="">–</option>${depts.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>
     <label for="st-s">${trText('First day')}</label><input id="st-s" type="date" required value="${today()}">
+    <label for="st-b">${trText('Date of birth')}</label><input id="st-b" type="date" required max="${today()}">
+    <p class="fine" style="margin:2px 0 0">${trText('Needed for the under-18 rules (night work, 8 h a day, parent\'s consent).')}</p>
     <label for="st-r">${trText('Pay')}</label><div class="two"><input id="st-r" type="number" min="1" step="1" inputmode="numeric" required aria-label="${esc(trText('Amount in RSD'))}">
       <select id="st-k" aria-label="${esc(trText('Per hour or per month'))}"><option value="h">${trText('RSD per hour')}</option><option value="m">${trText('RSD per month, gross')}</option></select></div>
     <p class="error" id="st-m" role="alert"></p>
@@ -3562,7 +3588,7 @@ function starterSheet(r, depts) {
     const name = $('#st-n', sheet).value.trim().replace(/\s+/g, ' '); const start = $('#st-s', sheet).value; const amt = Number($('#st-r', sheet).value);
     try {
       const [made] = await q(sb.from('people').insert({ restaurant_id: r.id, full_name: name, job_title: $('#st-j', sheet).value.trim(),
-        department_id: $('#st-d', sheet).value || null, start_date: start }).select('id'));
+        department_id: $('#st-d', sheet).value || null, start_date: start, date_of_birth: $('#st-b', sheet).value || null }).select('id'));
       await q(sb.from('pay_rates').insert({ restaurant_id: r.id, person_id: made.id, effective_from: start,
         ...($('#st-k', sheet).value === 'm' ? { monthly_gross: amt } : { hourly_rate: amt }) }));
       close(); sessionStorage.setItem('flash', trText('{x} is added and waits for group HR. Give them a PIN with "New PIN".').replace('{x}', name.split(' ')[0])); render();
@@ -4612,6 +4638,67 @@ async function showHrSurveys(params) {
     } catch (err) { fail(err); btn.disabled = false; }
   };
 }
+// ------------------------------------------------------------------ labour inspection (fresh board B)
+// Read-only, printable, for the manager on duty: who is here with their papers, the monthly hours record
+// (evidencija) and the leave decisions. The database checks access again.
+const inspectRestaurants = () => (me?.restaurants || []).filter((r) => r.kind !== 'head_office' && (managedRestaurants().some((m) => m.id === r.id) || isHrOf(r.id) || isOwner()));
+const EVID_CODE = { RAD: 'Worked day', GO: 'Annual leave', BO: 'Sick leave', PO: 'Paid leave', NO: 'Unpaid leave', PD: 'Maternity leave' };
+async function showInspect(params) {
+  view.className = '';
+  const mine = inspectRestaurants();
+  if (!mine.length) return noAccess();
+  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
+  const tab = ['today', 'hours', 'leave'].includes(params.get('t')) ? params.get('t') : 'today';
+  const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : today().slice(0, 7);
+  const name = mine.find((r) => r.id === rid)?.name || '';
+  const link = (t, extra = '') => `#/inspect?r=${rid}&t=${t}${extra}`;
+  const hm = (ts) => (ts ? String(ts).slice(11, 16) : '');
+  const num = (x) => (x == null || Number(x) === 0 ? '' : String(Math.round(Number(x) * 100) / 100));
+  let body = '';
+  if (tab === 'today') {
+    const rows = (await q(sb.rpc('inspection_today', { rid }))) || [];
+    const st = (d, soon = 30) => (!d ? `<span class="pill">${trText('Not on file')}</span>` : d < today() ? `<span class="pill declined">${trText('Expired')} ${srDate(d)}</span>` : `<span class="${d <= addDays(today(), soon) ? 'pill pending' : ''}">${srDate(d)}</span>`);
+    body = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Shift')}</th><th>${trText('Clocked')}</th><th>${trText('Contract')}</th><th>CROSO</th><th>${trText('Health certificate')}</th><th>${trText('Work permit')}</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}${x.agency ? `<br><span class="pill">${trText('Agency')}</span>` : ''}${x.under_18 ? `<br><span class="pill ${x.parental_consent && x.medical_fitness ? '' : 'declined'}">${trText('Under 18')}${x.parental_consent && x.medical_fitness ? '' : ': ' + trText('papers missing')}</span>` : ''}${x.blocked ? `<br><span class="pill declined">${esc(trText(x.blocked))}</span>` : ''}</td>
+        <td>${x.shift_start ? `${hm(x.shift_start)}–${hm(x.shift_end)}` : '–'}</td>
+        <td>${x.clocked_in ? `${timeBG(x.clocked_in)}–${x.clocked_out ? timeBG(x.clocked_out) : trText('now')}` : '–'}</td>
+        <td>${x.contract_on ? srDate(x.contract_on) : `<span class="pill declined">${trText('Not on file')}</span>`}</td>
+        <td>${x.croso_on ? srDate(x.croso_on) : `<span class="pill declined">${trText('Not on file')}</span>`}</td>
+        <td>${st(x.health_until)}</td><td>${x.permit_until ? st(x.permit_until, 60) : '–'}${x.permit_ok_until && x.permit_ok_until >= today() ? `<br><small>${trText('Allowed by HR until')} ${srDate(x.permit_ok_until)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card"><p style="margin:0">${trText('Nobody is on the rota or clocked in here today.')}</p></div>`;
+  } else if (tab === 'hours') {
+    const rows = (await q(sb.rpc('evidencija', { rid, month: month + '-01' }))) || [];
+    const people = [...new Map(rows.map((x) => [x.person_id, x])).values()];
+    body = `<div class="row noprint"><label for="in-m" class="sr">${trText('Month')}</label><input type="month" id="in-m" value="${month}" max="${today().slice(0, 7)}" style="max-width:200px"></div>
+      <p class="muted" style="font-size:13px">${trText('Codes')}: ${Object.entries(EVID_CODE).map(([k, v]) => `${k} = ${trText(v)}`).join(' · ')}. ${trText('Paid times are what is paid; clock times are when the person actually clocked in and out.')}</p>
+      ${people.length ? people.map((pp) => { const mine2 = rows.filter((x) => x.person_id === pp.person_id); const tot = (k) => mine2.reduce((a, x) => a + Number(x[k] || 0), 0);
+        return `<section class="evid"><h2 data-raw>${esc(pp.full_name)}${pp.job_title ? ` <small class="muted">${esc(pp.job_title)}</small>` : ''}</h2>
+        <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th><th>${trText('Code')}</th><th>${trText('Paid from–to')}</th><th>${trText('Unpaid break')}</th><th>${trText('Hours')}</th><th>${trText('Night')}</th><th>${trText('Holiday')}</th><th>${trText('Over 8 h')}</th><th>${trText('Clocked in–out')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
+        ${mine2.map((x) => `<tr><td>${srDate(x.work_date)}</td><td><b>${esc(x.code)}</b></td><td>${x.start_at ? `${hm(x.start_at)}–${hm(x.end_at)}` : ''}</td><td>${x.break_min ? x.break_min + '′' : ''}</td><td class="n">${num(x.hours)}</td><td class="n">${num(x.night_hours)}</td><td class="n">${num(x.holiday_hours)}</td><td class="n">${num(x.over_8)}</td>
+          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${new Date(x.confirmed_at).toLocaleDateString('sr-Latn-RS', { timeZone: 'Europe/Belgrade' })}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td data-raw><small>${esc(x.note || '')}</small></td></tr>`).join('')}
+        <tr class="tot"><td colspan="4"><b>${trText('Total')}</b></td><td class="n"><b>${num(tot('hours'))}</b></td><td class="n">${num(tot('night_hours'))}</td><td class="n">${num(tot('holiday_hours'))}</td><td class="n">${num(tot('over_8'))}</td><td colspan="3">${['GO', 'BO', 'PO', 'NO', 'PD'].map((c) => { const n = mine2.filter((x) => x.code === c).length; return n ? `${c} ${n}` : ''; }).filter(Boolean).join(' · ')}</td></tr></tbody></table></div></section>`; }).join('')
+      : `<div class="card"><p style="margin:0">${trText('No hours or absences this month.')}</p></div>`}`;
+  } else {
+    const from = addDays(today(), -365);
+    const rows = (await q(sb.rpc('leave_register', { rid, d_from: from, d_to: addDays(today(), 365) }))) || [];
+    const KL = { annual_leave: 'Annual leave', paid_leave: 'Paid leave', unpaid_leave: 'Unpaid leave' };
+    body = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Number')}</th><th>${trText('Name')}</th><th>${trText('Leave')}</th><th>${trText('From–to')}</th><th>${trText('Issued')}</th><th>${trText('Received')}</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr class="${x.voided_at ? 'muted' : ''}"><td><a href="#/letter?id=${x.request_id}" data-raw>${esc(x.number)}</a></td><td data-raw>${esc(x.full_name)}</td><td>${trText(KL[x.kind] || x.kind)}${x.days != null ? ` · ${x.days}` : ''}</td><td>${srDate(x.start_date)}–${srDate(x.end_date)}</td>
+        <td>${new Date(x.issued_at).toLocaleDateString('sr-Latn-RS', { timeZone: 'Europe/Belgrade' })}${x.late && !x.voided_at ? `<br><span class="pill pending">${trText('Less than 15 days before')}</span>` : ''}</td>
+        <td>${x.voided_at ? `<span class="pill">${trText('Replaced')}</span>` : x.received_at ? `${new Date(x.received_at).toLocaleDateString('sr-Latn-RS', { timeZone: 'Europe/Belgrade' })}<br><small class="muted">${trText(x.received_how === 'paper' ? 'Signed on paper' : 'Confirmed in the app with PIN')}</small>` : `<span class="pill pending">${trText('Not received yet')}</span>`}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card"><p style="margin:0">${trText('No leave decisions in the last 12 months.')}</p></div>`;
+  }
+  view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Labour inspection')}</h1>
+    <p class="muted" data-raw>${esc(name)} · ${fullDate(today())}</p>
+    ${mine.length > 1 ? `<p class="subtabs noprint">${mine.map((r) => `<a href="#/inspect?r=${r.id}&t=${tab}" class="${r.id === rid ? 'on' : ''}" data-raw>${esc(r.name)}</a>`).join(' · ')}</p>` : ''}
+    <p class="subtabs noprint"><a href="${link('today')}" class="${tab === 'today' ? 'on' : ''}">${trText('Here today')}</a> · <a href="${link('hours', '&m=' + month)}" class="${tab === 'hours' ? 'on' : ''}">${trText('Hours record (evidencija)')}</a> · <a href="${link('leave')}" class="${tab === 'leave' ? 'on' : ''}">${trText('Leave decisions')}</a></p>
+    <div class="row noprint"><span class="spacer"></span><button id="print">${trText('Print or save as PDF')}</button></div>
+    ${body}
+    <p class="muted noprint" style="font-size:13px">${trText('Read only. Contracts and the documents themselves stay with group HR, who can send copies at once.')}</p>`;
+  $('#print').onclick = () => window.print();
+  if ($('#in-m')) $('#in-m').onchange = (e) => { if (e.target.value) location.hash = link('hours', '&m=' + e.target.value); };
+}
+
 async function showDocDates(params) {
   view.className = 'narrowpage';
   const mine = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && isHrOf(r.id));
@@ -4637,7 +4724,7 @@ async function showLetter(params) {
   const id = params.get('id') || '';
   const rows = await q(sb.from('leave_letters').select('*').eq('request_id', id).order('version', { ascending: false })).catch(() => []);
   const L = rows.find((x) => !x.voided_at) || rows[0];
-  if (!L) return gonePage('This leave decision is not available', 'Only approved annual leave has a decision letter. It may have been cancelled.', back);
+  if (!L) return gonePage('This leave decision is not available', 'Only approved annual, paid and unpaid leave have a decision letter. It may have been cancelled.', back);
   const d = L.data || {}, co = d.company || {};
   const mine = L.person_id === me.person_id, hrHere = isHrOf(L.restaurant_id);
   const part = { first: 'prvi deo godišnjeg odmora', second: 'drugi deo godišnjeg odmora', whole: 'godišnji odmor u celosti' }[d.part] || 'deo godišnjeg odmora';
@@ -4646,6 +4733,18 @@ async function showLetter(params) {
   const job = d.job_title ? `, na poslovima <b>${esc(d.job_title)}</b>` : '';
   const signer = co.signatory_name ? `${esc(co.signatory_name)}${co.signatory_title ? ', ' + esc(co.signatory_title) : ''}` : '';
   const recd = L.received_at ? new Date(L.received_at).toLocaleString('sr-Latn-RS', { timeZone: 'Europe/Belgrade', dateStyle: 'short', timeStyle: 'short' }) : '';
+  // fresh board B: paid leave (Art. 77) and unpaid leave (Art. 78) have their own wording
+  const kind = d.kind || 'annual_leave', paid = kind === 'paid_leave';
+  const why = d.reason ? `, radi: <b>${esc(d.reason)}</b>` : '';
+  const other = kind === 'annual_leave' ? null : {
+    law: paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
+    title: paid ? 'REŠENJE<br>o korišćenju plaćenog odsustva' : 'REŠENJE<br>o neplaćenom odsustvu',
+    body: `<p>1. Zaposlenom/oj <b>${esc(d.person)}</b>${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : (Number(d.days) === 1 ? 'kalendarski dan' : 'kalendarskih dana')}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je dužan/na da se vrati dana <b>${srDate(d.back)}</b>.</p>
+      <p>2. ${paid ? 'Za vreme plaćenog odsustva zaposleni/a ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.' : 'Za vreme neplaćenog odsustva zaposlenom/oj miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).'}</p>
+      <h3>Obrazloženje</h3>
+      <p>Zaposleni/a je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}podneo/la zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
+    en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)}. 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
+  };
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText('Leave decision')}</h1>
     ${L.voided_at ? `<div class="notice noprint" role="status">${trText('This letter was replaced')}: ${esc(L.void_reason || '')}.</div>` : ''}
     <div class="row noprint"><span class="spacer"></span>
@@ -4654,13 +4753,13 @@ async function showLetter(params) {
       <button id="print">Print or save as PDF</button></div>
     <article class="letter" data-raw>
       <p>${co.name ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}` : ''}${esc(d.restaurant || '')}<br>Broj: ${esc(L.number)}<br>Datum: ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</p>
-      <p>Na osnovu člana 192. a u vezi sa članovima 68. do 76. Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje), poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
-      <h2 style="text-align:center">REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. godinu</h2>
-      <p>1. Zaposlenom/oj <b>${esc(d.person)}</b>${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}.</p>
+      <p>Na osnovu ${other ? other.law : 'člana 192. a u vezi sa članovima 68. do 76.'} Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje), poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
+      <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. godinu`}</h2>
+      ${other ? other.body : `<p>1. Zaposlenom/oj <b>${esc(d.person)}</b>${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}.</p>
       <p>2. Zaposleni/a će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je dužan/na da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>3. Za vreme korišćenja godišnjeg odmora zaposleni/a ima pravo na naknadu zarade u skladu sa Zakonom, opštim aktom i ugovorom o radu.</p>
       <h3>Obrazloženje</h3>
-      <p>Zaposleni/a ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa zaposlenim/om, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>
+      <p>Zaposleni/a ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa zaposlenim/om, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`}
       <p><b>Pouka o pravnom leku:</b> protiv ovog rešenja zaposleni/a može pokrenuti spor pred nadležnim sudom u ${esc(co.court_city || 'Beogradu')} u roku od 60 dana od dana dostavljanja rešenja.</p>
       <div class="sign"><div>Rešenje primio/la:<br>${L.received_at ? `<b>${esc(d.person)}</b><br><span class="muted">${esc(recd)} · ${L.received_how === 'paper' ? 'potpisano na papiru' : 'potvrđeno u aplikaciji PIN-om'}</span>` : `<br>______________________<br>${esc(d.person)}`}</div>
         <div>Za poslodavca:<br><br>______________________<br>${signer || '______________________'}${d.approved_by ? `<br><span class="muted">Odobrio/la: ${esc(d.approved_by)}, ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</span>` : ''}</div></div>
@@ -4668,7 +4767,7 @@ async function showLetter(params) {
       <p class="muted" style="font-size:12px">Kontrolni broj: ${esc(L.fingerprint.slice(0, 16))}${L.version > 1 ? ` · izmena ${L.version}` : ''}</p>
       <section class="translation" lang="en">
         <p class="muted" style="font-size:13px"><b>English translation, for information. The Serbian text above is the legal one.</b></p>
-        <p class="muted" style="font-size:13px">Decision on annual leave for ${esc(d.year)}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.</p>
+        <p class="muted" style="font-size:13px">${other ? other.en : `Decision on annual leave for ${esc(d.year)}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`}</p>
       </section>
     </article>`;
   $('#print').onclick = () => window.print();
@@ -6337,7 +6436,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -6460,7 +6559,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 58;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 59;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

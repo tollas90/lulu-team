@@ -838,6 +838,8 @@ select pg_temp.check((select set_by from public.person_checks where item = 'heal
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 update public.people set date_of_birth = '2010-06-01', contract_type = 'fixed_term', contract_end = (now() at time zone 'Europe/Belgrade')::date + 7 where id = '10000000-0000-0000-0000-00000000000d';   -- the restaurant's date, not the server's
+insert into public.person_checks (person_id, item, done_on) values ('10000000-0000-0000-0000-00000000000d', 'parental_consent', '2026-01-01'), ('10000000-0000-0000-0000-00000000000d', 'medical_fitness', '2026-01-01')
+  on conflict do nothing;   -- under 18: the papers are on file
 select pg_temp.check((select new_row::text from public.audit_log where table_name = 'people' order by id desc limit 1) not like '%full_name%', 'the audit log keeps only changed fields');
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
@@ -847,7 +849,7 @@ select pg_temp.check(exists (select 1 from public.rota_warnings((select id from 
                      'the rota warns about under-18s at night');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
 select pg_temp.check((select (public.my_data() -> 'person' ->> 'full_name')) = 'Staff One', 'staff download their own data');
-select pg_temp.check((select count(*) from public.person_checks) = 1, 'staff see their own checks');
+select pg_temp.check((select count(*) from public.person_checks) = 3, 'staff see their own checks (health certificate and the two under-18 papers)');
 select pg_temp.check(pg_temp.refused($$select public.anonymise_leavers(3)$$), 'only an owner anonymises');
 -- an agreed swap moves the shift when approved
 reset role;
@@ -1931,6 +1933,7 @@ select pg_temp.check(exists (select 1 from app.payroll_month_live((select restau
                                  where person_id = '10000000-0000-0000-0000-00000000000d'), 'and come back when unmarked');
 -- the rota stops a part-timer going above the contract
 update public.people set week_hours = 4 where id = '10000000-0000-0000-0000-00000000000d';
+update public.person_checks set expires_on = date '2035-01-01' where person_id = '10000000-0000-0000-0000-00000000000d' and item = 'work_permit';   -- a valid permit for the 2030 shifts below
 select pg_temp.check(app.shift_legal_block('10000000-0000-0000-0000-00000000000d', (select restaurant_id from public.people where id = '10000000-0000-0000-0000-00000000000d'),
                      date '2030-01-07', timestamp '2030-01-07 09:00', timestamp '2030-01-07 15:00', 0, null) like 'Above %part-time contract%',
                      'a shift above a part-time contract is blocked');
@@ -2959,4 +2962,60 @@ select pg_temp.check((select out_told and closed_by = '10000000-0000-0000-0000-0
 select pg_temp.check((select h.confirmed_by is null and h.note like 'Forgot to clock out%' from public.hours h join public.clock_entries c on c.hours_id = h.id where c.id = '20000000-0000-0000-0000-0000000000a1'),
   'the hours wait for the manager and say why');
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'forgot_out' and ref = '20000000-0000-0000-0000-0000000000a1'), 'the managers are told');
+-- ---------------------------------------------------------------- fresh board package B: the labour inspector
+reset role;
+-- an expired work permit stops the rota, clock-in and typed hours; group HR can allow work while it is renewed
+insert into public.person_checks (person_id, item, done_on, expires_on) values ('10000000-0000-0000-0000-00000000000d', 'work_permit', date '2025-01-01', current_date - 1)
+  on conflict (person_id, item) do update set expires_on = excluded.expires_on;
+select pg_temp.check(app.starter_block('10000000-0000-0000-0000-00000000000d') like 'the work permit expired on%', 'an expired permit stops clock-in');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, break_min)
+  select restaurant_id, id, current_date + 3, 'work', (current_date + 3) + time '10:00', (current_date + 3) + time '16:00', 0 from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'work permit expired'),
+  'no shift for someone whose permit has expired');
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+  select restaurant_id, id, current_date, current_date + time '07:00', current_date + time '08:00', 0, 'changed' from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'work permit expired'),
+  'no hours typed for a day the permit had expired');
+select pg_temp.check(pg_temp.refused_with($$select public.allow_work_permit('10000000-0000-0000-0000-00000000000d', current_date + 10, 'renewal filed')$$, 'Only group HR'),
+  'a GM cannot allow work with an expired permit');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused($$update public.people set permit_ok_until = current_date + 10 where id = '10000000-0000-0000-0000-00000000000d'$$),
+  'the permit override cannot be typed in directly, even by HR');
+select pg_temp.check(pg_temp.refused_with($$select public.allow_work_permit('10000000-0000-0000-0000-00000000000d', current_date + 40, 'renewal filed')$$, '30 days'),
+  'the override lasts at most 30 days');
+select pg_temp.check(pg_temp.refused_with($$select public.allow_work_permit('10000000-0000-0000-0000-00000000000d', current_date + 10, ' ')$$, 'reason'),
+  'the override needs a reason');
+select public.allow_work_permit('10000000-0000-0000-0000-00000000000d', current_date + 10, 'renewal filed 12.12.');
+reset role;
+select pg_temp.check(app.permit_block('10000000-0000-0000-0000-00000000000d', current_date) is null and app.permit_block('10000000-0000-0000-0000-00000000000d', current_date + 11) is not null,
+  'group HR can allow work for a set time while the permit is renewed');
+delete from public.person_checks where person_id = '10000000-0000-0000-0000-00000000000d' and item = 'work_permit';
+-- under 18: papers first
+insert into public.people (id, restaurant_id, full_name, date_of_birth, start_date)
+select '10000000-0000-0000-0000-0000000000b1', restaurant_id, 'Young Starter', current_date - interval '16 years', current_date from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.starter_block('10000000-0000-0000-0000-0000000000b1') like 'under 18%', 'an under-18 needs consent and the medical finding first');
+insert into public.person_checks (person_id, item, done_on) values ('10000000-0000-0000-0000-0000000000b1', 'parental_consent', current_date), ('10000000-0000-0000-0000-0000000000b1', 'medical_fitness', current_date);
+select pg_temp.check(coalesce(app.starter_block('10000000-0000-0000-0000-0000000000b1'), '') not like 'under 18%', 'with both papers the under-18 rule is met');
+-- the inspection page: the manager on duty can open it, staff cannot
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check((select count(*) from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), current_date)) >= 0, 'the manager can open the hours record');
+select pg_temp.check((select count(*) from public.inspection_today((select id from public.restaurants where code = 'BOTTEGA-GAL'))) >= 0, 'the manager can open who is here today');
+select pg_temp.check((select count(*) from public.leave_register((select id from public.restaurants where code = 'BOTTEGA-GAL'), current_date - 365, current_date + 365)) >= 0, 'the manager can open the leave decisions');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(pg_temp.refused_with($$select * from public.evidencija((select restaurant_id from public.people where id = app.me()), current_date)$$, 'Only a manager'),
+  'staff cannot open the inspection records');
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check((select count(*) from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2027-02-01') where code = 'RAD') >= 1, 'worked days are in the hours record');
+-- paid and unpaid leave get a written decision too
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, reason, decided_by, decided_at)
+select '30000000-0000-0000-0000-0000000b00d1', restaurant_id, id, 'paid_leave', date '2032-04-05', date '2032-04-06', 'approved', 'wedding', '10000000-0000-0000-0000-00000000000c', now()
+from public.people where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, decided_by, decided_at)
+select '30000000-0000-0000-0000-0000000b00d2', restaurant_id, id, 'unpaid_leave', date '2032-05-03', date '2032-05-09', 'approved', '10000000-0000-0000-0000-00000000000c', now()
+from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check((select data ->> 'kind' = 'paid_leave' and (data ->> 'days')::int between 1 and 2 and data ->> 'reason' = 'wedding' from public.leave_letters where request_id = '30000000-0000-0000-0000-0000000b00d1'),
+  'paid leave gets a decision letter with its reason and working days');
+select pg_temp.check((select data ->> 'kind' = 'unpaid_leave' and (data ->> 'days')::int = 7 from public.leave_letters where request_id = '30000000-0000-0000-0000-0000000b00d2'),
+  'unpaid leave gets a decision letter counting calendar days');
 \echo ALL TESTS PASSED
