@@ -2483,6 +2483,27 @@ const SR = {
   'The leave lasts at least until the child is 3 months old.': 'Odsustvo traje najmanje dok dete ne napuni 3 meseca.',
   'Choose the birth date': 'Izaberite datum rođenja',
   'Saved': 'Sačuvano',
+  "The figures could not load. Try again in a minute.": "Brojke nisu mogle da se učitaju. Pokušajte ponovo za minut.",
+  "hours missing for this day": "nedostaju sati za ovaj dan",
+  "Yesterday's figures could not load": "Jučerašnje brojke nisu mogle da se učitaju",
+  "Try again in a minute. This is not a missing close.": "Pokušajte ponovo za minut. Ovo ne znači da dan nije zaključen.",
+  "of the plan's space used": "prostora u paketu je iskorišćeno",
+  "Move to a bigger plan before it is full: when it is full, nobody can clock in.": "Pređite na veći paket pre nego što se popuni: kada se popuni, niko ne može da se prijavi na posao.",
+  "From payroll to labour cost": "Od obračuna zarade do troška rada",
+  "How the labour cost in Reporting is made up for this month. Hours not yet confirmed are included, so it can still change.": "Kako se sastoji trošak rada u izveštajima za ovaj mesec. Uključeni su i još nepotvrđeni sati, pa se može promeniti.",
+  "Labour cost in Reporting": "Trošak rada u izveštajima",
+  "Hours worked, with premiums": "Odrađeni sati, sa dodacima",
+  "Salaries": "Plate",
+  "Leave, sick pay and holidays": "Odmor, bolovanje i praznici",
+  "Bonuses and settlements": "Bonusi i isplate pri odlasku",
+  "Cover at other restaurants (credited back)": "Rad u drugim restoranima (vraćeno)",
+  "Employer contributions": "Doprinosi poslodavca",
+  "Agency hours": "Sati agencije",
+  "Database": "Baza podataka",
+  "Photos and files": "Fotografije i fajlovi",
+  "Confirm up to 300 rows at a time": "Potvrdite najviše 300 redova odjednom",
+  "You cannot see pay for this restaurant": "Ne možete da vidite zarade za ovaj restoran",
+  "{x} hours could not be saved: the week may be locked. Ask HR.": "Sati ({x}) nisu sačuvani: nedelja je možda zaključana. Obratite se kadrovskoj službi.",
   "Only an owner can see this": "Ovo može da vidi samo vlasnik",
   "Only an owner can remove leavers' data": "Podatke bivših zaposlenih može da obriše samo vlasnik",
   "Back to paper": "Nazad na papir",
@@ -3001,6 +3022,11 @@ function srDates(s) {
     .replace(RE_DAY, (_, d, n, m) => `${DAYS[d]} ${n}. ${MON_SR[MON.indexOf(m)]}`)
     .replace(RE_SHORT, (_, n, m, y) => `${n}. ${MON_SR[MON.indexOf(m)]} ${y}.`)
     .replace(RE_MONTH, (_, m, y) => `${MONTHS_SR[MONTHS.indexOf(m)]} ${y}.`);
+}
+
+// Numbers inside names and reasons that are shown as they are (data-raw): English style to Serbian (fresh board E).
+export function srNums(text) {
+  return lang() === 'sr' && text ? String(text).replace(RE_NUM, srNum) : text;
 }
 
 const cache = new Map();
