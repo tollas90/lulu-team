@@ -2421,10 +2421,9 @@ reset role;
 select pg_temp.check((select count(*) = 1 and min(end_date) = '2029-05-10' from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'sick'
                       and status = 'approved' and start_date between '2029-05-01' and '2029-05-31'), 'a worked day does not split a sickness');
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select public.end_absence_early((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and note = 'r8 sick'), '2029-05-06');
+select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and note = 'r8 sick'), '2029-05-06')$$, 'Choose a last day'),
+  'a sickness is not ended ahead of time');
 reset role;
-select pg_temp.check((select end_date from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and note like 'r8 sick%') = '2029-05-06',
-  'a manager ends a sickness early');
 set session_replication_role = replica;
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date between '2029-05-01' and '2029-05-31';
 delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date between '2029-05-01' and '2029-05-31';
@@ -2466,7 +2465,7 @@ set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where note = 'r9 sick'), (now() at time zone 'Europe/Belgrade')::date - 5)$$, 'Choose a last day'),
   'a manager cannot end a sickness back in the past');
-select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where note = 'r9 maternity'), (now() at time zone 'Europe/Belgrade')::date + 199)$$, 'HR ends a maternity'),
+select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where note = 'r9 maternity'), (now() at time zone 'Europe/Belgrade')::date + 199)$$, 'Group HR ends a maternity'),
   'a manager cannot end a maternity leave');
 select public.end_absence_early((select id from public.requests where note = 'r9 sick'), (now() at time zone 'Europe/Belgrade')::date - 1);
 reset role;
@@ -2515,4 +2514,39 @@ reset role;
 set session_replication_role = replica;
 delete from public.clock_entries where person_id = '10000000-0000-0000-0000-00000000000e' and out_at is null and work_date = date_trunc('month', current_date - interval '2 months')::date + 3;
 set session_replication_role = origin;
+-- ---------------------------------------------------------------- panel round 10
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', k, (now() at time zone 'Europe/Belgrade')::date - 10 + o, (now() at time zone 'Europe/Belgrade')::date + 5 + o, 'approved', 'r10 ' || k
+    from public.restaurants, (values ('sick', 0), ('maternity', 300)) v(k, o) where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, clock_in, clock_out, calc_hours, calc_night, calc_holiday)
+  select id, '10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date - 5,
+         (now() at time zone 'Europe/Belgrade')::date - 5 + time '09:00', (now() at time zone 'Europe/Belgrade')::date - 5 + time '15:00', 60,
+         (now() at time zone 'Europe/Belgrade')::date - 5 + time '09:00', (now() at time zone 'Europe/Belgrade')::date - 5 + time '15:00', 5, 0, 0
+    from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where note = 'r10 sick'), (now() at time zone 'Europe/Belgrade')::date + 2)$$, 'Choose a last day'),
+  'a sickness is not ended on a future day');
+select pg_temp.check(pg_temp.refused_with($$select public.end_absence_early((select id from public.requests where note = 'r10 maternity'), (now() at time zone 'Europe/Belgrade')::date + 299)$$, 'Group HR ends'),
+  'a GM cannot end a maternity leave');
+select pg_temp.check(pg_temp.refused_with($$select public.correct_request((select id from public.requests where note = 'r10 maternity'), (now() at time zone 'Europe/Belgrade')::date + 290, (now() at time zone 'Europe/Belgrade')::date + 300, false, 'x')$$, 'Group HR corrects'),
+  'a GM cannot shorten a maternity leave');
+select pg_temp.check(pg_temp.refused_with($$update public.hours set break_min = 0 where person_id = '10000000-0000-0000-0000-000000000099' and work_date = (now() at time zone 'Europe/Belgrade')::date - 5$$, 'approved leave'),
+  'cutting the break does not add hours on a sick day');
+update public.hours set end_at = end_at - interval '1 hour' where person_id = '10000000-0000-0000-0000-000000000099' and work_date = (now() at time zone 'Europe/Belgrade')::date - 5;
+update public.hours set end_at = end_at + interval '1 hour' where person_id = '10000000-0000-0000-0000-000000000099' and work_date = (now() at time zone 'Europe/Belgrade')::date - 5;
+select pg_temp.check(pg_temp.refused_with($$update public.requests set checked_days = '{2029-01-01}' where note = 'r10 sick'$$, 'Only the decision'),
+  'checked days are not written directly');
+select public.correct_request((select id from public.requests where note = 'r10 sick'), (now() at time zone 'Europe/Belgrade')::date - 10, (now() at time zone 'Europe/Belgrade')::date + 3, false, 'note from doctor');
+reset role;
+select pg_temp.check((select end_at = (now() at time zone 'Europe/Belgrade')::date - 5 + time '15:00' from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date = (now() at time zone 'Europe/Belgrade')::date - 5),
+  'a shortened sick-day shift can be put back to the clocked time');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'absence_corrected'), 'the worker is told about a sickness correction');
+set session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date = (now() at time zone 'Europe/Belgrade')::date - 5;
+delete from public.requests where note like 'r10 %';
+delete from public.notifications where kind = 'absence_corrected';
+set session_replication_role = origin;
+select pg_temp.check(exists (select 1 from pg_trigger where tgname = 'guard_hours_delete'), 'hours in a locked week or closed month cannot be deleted');
 \echo ALL TESTS PASSED
