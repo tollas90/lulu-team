@@ -2721,7 +2721,9 @@ set role authenticated; select set_config('request.jwt.claim.sub', '00000000-000
 select pg_temp.check(pg_temp.refused_with($$update public.people set end_date = (now() at time zone 'Europe/Belgrade')::date + 10 where id = '10000000-0000-0000-0000-000000000099'$$, 'Only group HR sets a last day during it'),
   'a GM cannot set a last day during maternity leave');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
-update public.people set end_date = (now() at time zone 'Europe/Belgrade')::date + 10 where id = '10000000-0000-0000-0000-000000000099';
+select pg_temp.check(pg_temp.refused_with($$update public.people set end_date = (now() at time zone 'Europe/Belgrade')::date + 10 where id = '10000000-0000-0000-0000-000000000099'$$, 'resigns or agrees'),
+  'during maternity leave even group HR needs a reason for a last day');
+select public.set_last_day('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 10, 'She resigned in writing on 15.12');
 reset role;
 select pg_temp.check((select end_date = (now() at time zone 'Europe/Belgrade')::date + 10 from public.requests where note like 'r12 mat2%'), 'a last day cuts the maternity leave to it');
 select pg_temp.check((select status = 'cancelled' from public.requests where note like 'r12 later%'), 'leave after the last day is cancelled');
@@ -2732,9 +2734,61 @@ delete from public.notifications where kind = 'absence_corrected';
 set session_replication_role = origin;
 
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
-select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'LAF-HO'), null, null, null)$$, 'not closed yet'),
-  'a move to head office waits until the months with restaurant hours are closed');
+select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'LAF-HO'), null, null, null)$$, 'from the 1st of a month'),
+  'a move to head office is from the 1st of a month');
 reset role;
+
+-- ---------------------------------------------------------------- panel round 13
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'maternity', (now() at time zone 'Europe/Belgrade')::date - 20, (now() at time zone 'Europe/Belgrade')::date + 300, 'approved', 'r13 mat' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'annual_leave', (now() at time zone 'Europe/Belgrade')::date + 320, (now() at time zone 'Europe/Belgrade')::date + 325, 'approved', 'r13 later' from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check((select count(*) from public.last_day_preview('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 10) where hr_only and needs_reason) = 1
+  and (select count(*) from public.last_day_preview('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 10) where action = 'cancel') = 1, 'the preview lists what a last day would cut and cancel');
+select public.set_last_day('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 10, 'Mutual agreement signed 15.12');
+select public.set_last_day('10000000-0000-0000-0000-000000000099', null, null);
+reset role;
+select pg_temp.check((select end_date = (now() at time zone 'Europe/Belgrade')::date + 300 and note = 'r13 mat' from public.requests where note like 'r13 mat%'), 'clearing the last day puts the maternity leave back');
+select pg_temp.check((select status = 'approved' and note = 'r13 later' from public.requests where note like 'r13 later%'), 'clearing the last day brings the cancelled leave back');
+select pg_temp.check((select count(*) from public.notifications where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'absence_corrected') = 2, 'the person is told both times');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+reset role;
+set session_replication_role = replica;
+delete from public.requests where note like 'r13 %';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'maternity', (now() at time zone 'Europe/Belgrade')::date - 100, ((now() at time zone 'Europe/Belgrade')::date - 100 + interval '3 months 45 days')::date - 1, 'approved', 'r13 mat3' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'annual_leave', ((now() at time zone 'Europe/Belgrade')::date - 100 + interval '3 months 45 days')::date, ((now() at time zone 'Europe/Belgrade')::date - 100 + interval '3 months 45 days')::date + 20, 'approved', 'r13 al' from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(pg_temp.refused_with($$select public.set_child_birth_date((select id from public.requests where note = 'r13 mat3'), (now() at time zone 'Europe/Belgrade')::date - 50)$$, 'Cancel or move that first'),
+  'a later birth date cannot stretch maternity over approved leave');
+reset role;
+set session_replication_role = replica;
+delete from public.requests where note like 'r13 %';
+insert into public.payroll_closes (restaurant_id, month) select id, '2025-03-01' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note, doctor_note)
+  select id, '10000000-0000-0000-0000-000000000099', 'sick', '2025-03-10', '2025-03-20', 'approved', 'r13 sick', false from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(pg_temp.refused_with($$select public.set_last_day('10000000-0000-0000-0000-000000000099', '2025-03-12', 'late notice from the GM')$$, 'is closed'),
+  'a last day cannot change an absence in a closed payroll month');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.set_sick_details((select id from public.requests where note = 'r13 sick'), true, true, 'short')$$, '10 characters'),
+  'changing sickness details needs a reason');
+select public.set_sick_details((select id from public.requests where note = 'r13 sick'), true, true, 'Doctor confirmed injury at work on the 11th');
+reset role;
+select pg_temp.check((select doctor_note and at_work from public.requests where note like 'r13 sick%'), 'GM corrects the doctor''s note and injury at work with a reason');
+set session_replication_role = replica;
+delete from public.requests where note like 'r13 %';
+delete from public.payroll_closes where month = '2025-03-01';
+update public.people set end_date = null where id = '10000000-0000-0000-0000-000000000099';
+delete from app.last_day_cuts;
+delete from public.notifications where kind = 'absence_corrected';
+set session_replication_role = origin;
 
 -- ---------------------------------------------------------------- copy protection 3: limits on unusual use
 set role authenticated;
