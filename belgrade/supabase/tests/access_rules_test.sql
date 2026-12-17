@@ -2285,6 +2285,55 @@ update public.rule_packs set rules = rules || '{"sick_pay_pct": 70}'::jsonb wher
 select pg_temp.check((app.rules_at(date '2029-02-01') ->> 'sick_pay_pct')::numeric = 70 and (app.rules_at(date '2029-02-01') ->> 'min_hourly_gross')::numeric = 530,
   'a rule change carries into later dated versions');
 update public.rule_packs set rules = rules || '{"sick_pay_pct": 65}'::jsonb where code = (select rule_pack from public.group_settings limit 1);
+-- ---------------------------------------------------------------- panel round 6
+-- the real clock finishes a shift on a day that became leave (clock-out writes a new hours row); managers are told
+reset role;
+set session_replication_role = replica;
+update public.hours set work_date = work_date - 2, start_at = start_at - interval '2 days', end_at = end_at - interval '2 days'
+ where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 1;
+update public.clock_entries set work_date = work_date - 2, in_at = in_at - interval '2 days', out_at = out_at - interval '2 days'
+ where person_id = '10000000-0000-0000-0000-00000000000d' and work_date >= (now() at time zone 'Europe/Belgrade')::date - 1;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-00000000000d', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date, (now() at time zone 'Europe/Belgrade')::date, 'approved', 'r6 test'
+    from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'in', 44.8073, 20.448, 15) ->> 'status') = 'in', 'r6: clock-in on a leave day');
+reset role;
+update public.clock_entries set in_at = now() - interval '3 hours' where out_at is null and person_id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.worked_on('10000000-0000-0000-0000-00000000000d', (now() at time zone 'Europe/Belgrade')::date), 'someone clocked in counts as working that day');
+set role authenticated;
+select pg_temp.check((public.clock((select id from public.restaurants where code = 'BOTTEGA-GAL'), 'out', 44.8073, 20.448, 15) ->> 'status') = 'out', 'the real clock-out works on a day that became leave');
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'worked_on_leave' and ref like '10000000-0000-0000-0000-00000000000d:%'), 'managers are told about work on a leave day');
+set session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = (now() at time zone 'Europe/Belgrade')::date;
+delete from public.clock_entries where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = (now() at time zone 'Europe/Belgrade')::date;
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and note = 'r6 test';
+delete from public.notifications where kind = 'worked_on_leave';
+set session_replication_role = origin;
+-- the minimum wage in force this month survives a rule change
+insert into public.rule_pack_versions (code, effective_from, rules)
+  select g.rule_pack, date_trunc('month', (now() at time zone 'Europe/Belgrade'))::date, app.rules_at(current_date) || '{"min_hourly_gross": 401}'::jsonb
+    from public.group_settings g limit 1
+  on conflict (code, effective_from) do update set rules = excluded.rules;
+update public.rule_packs set rules = rules || '{"sick_pay_pct": 71}'::jsonb where code = (select rule_pack from public.group_settings limit 1);
+select pg_temp.check((app.rules_at(current_date) ->> 'min_hourly_gross')::numeric = 401 and (app.rules_at(current_date) ->> 'sick_pay_pct')::numeric = 71,
+  'a rule change keeps this month''s minimum wage');
+update public.rule_packs set rules = rules || '{"sick_pay_pct": 65}'::jsonb where code = (select rule_pack from public.group_settings limit 1);
+-- audits: a critical Partly fails; mostly N/A is refused
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'save_form' and prosrc like '%crit and a in (''no'', ''partly'')%' and prosrc like '%More than half of the items%'),
+  'a critical Partly fails the audit and a mostly N/A audit is refused');
+select pg_temp.check((select bool_and(coalesce((f ->> 'critical')::boolean, false)) from public.form_templates t, jsonb_array_elements(t.fields) f
+                      where t.kind = 'audit' and f ->> 'id' in ('k61', 'k62', 'b24', 'b25', 'p08')), 'chemical items are critical');
+-- extra hours: HR withdraws, and it is recorded as withdrawn
+insert into public.extra_hours (person_id, restaurant_id, week_start, hours, asked_by)
+  select '10000000-0000-0000-0000-000000000099', id, date '2030-01-07', 3, '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.withdraw_extra_hours((select id from public.extra_hours where person_id = '10000000-0000-0000-0000-000000000099' and week_start = '2030-01-07'));
+reset role;
+select pg_temp.check((select withdrawn_at is not null and withdrawn_by = '10000000-0000-0000-0000-000000000010' from public.extra_hours
+                      where person_id = '10000000-0000-0000-0000-000000000099' and week_start = '2030-01-07'), 'HR withdraws an ask and it shows as withdrawn');
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-20';
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date between '2029-03-07' and '2029-03-13';
 delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-09';
