@@ -1,5 +1,15 @@
 -- Panel of 300, round 1 money M1: a salaried part-timer's hours above the contract are charged where they were worked.
 -- Before, cover hours at another restaurant lost the above-contract pay, and labour for both restaurants fell short of payroll.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000117'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000117 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 CREATE OR REPLACE FUNCTION app.labour(rids uuid[], d_from date, d_to date) RETURNS TABLE(restaurant_id uuid, work_date date, hours numeric, night_hours numeric, unconfirmed_hours numeric, cost numeric, missing_rates integer)

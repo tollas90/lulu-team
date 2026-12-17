@@ -1,4 +1,14 @@
 -- Board 3, ranked improvements: the change history on a person's record (group HR and owners), and the daily budget spread by weekday.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000105'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000105 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 create index if not exists audit_log_person on public.audit_log ((coalesce(new_row ->> 'person_id', old_row ->> 'person_id')), at desc);
 create index if not exists audit_log_row on public.audit_log (table_name, row_id, at desc);

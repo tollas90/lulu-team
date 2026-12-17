@@ -5,6 +5,16 @@
 -- 3 Whoever sets someone's PIN could open that person's documents: after a PIN set by someone else,
 --   documents and payslips stay locked until group HR unlocks them.
 -- 4 One payslip of a kind per person and month (a retried upload cannot make a second one).
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000112'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000112 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 -- 1

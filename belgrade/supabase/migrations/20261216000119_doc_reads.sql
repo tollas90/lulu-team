@@ -3,6 +3,16 @@
 --   Staff: payslips need the PIN every time; other own documents need the PIN once per 10 minutes (decision 4).
 --   Group HR and the owner (2-step session): no PIN, but every opening is logged.
 -- 2 Leavers: sign-in still works for 90 days after the last day (decision 20), then the person no longer counts as staff.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000119'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000119 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 alter table public.people add column if not exists docs_pin_at timestamptz;

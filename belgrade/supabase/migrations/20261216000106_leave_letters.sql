@@ -2,6 +2,16 @@
 -- When annual leave is approved, the facts of the letter are frozen in leave_letters (with a fingerprint).
 -- A correction or cancellation voids that copy and, if still approved, issues a new version.
 -- The person confirms receipt in the app with a tap and their PIN (managers: their 2-step session).
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000106'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000106 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 -- 1. Company details used on the letter: court city (as written after "u", e.g. "Beogradu").

@@ -5,6 +5,16 @@
 -- * Probation: from 14 days before the end it says to decide now (notice under Art. 36).
 -- * Agency or student-service staff: on the rota and clock-in, marked "agency", no contract or CROSO checks (not our employee).
 -- * Privacy sheet at first sign-in, confirmed with a tap and the PIN.
+-- run-once guard: an old migration run again would undo later fixes
+do $guard$ declare newer boolean := false; begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000107'')' into newer;
+  end if;
+  if newer then
+    raise exception 'Migration 20261216000107 is older than one already applied: running it again would undo later fixes';
+  end if;
+end $guard$;
+
 begin;
 
 -- 1. Two more dated checks.
