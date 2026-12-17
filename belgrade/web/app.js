@@ -1622,7 +1622,7 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
         $('#emsg', sheet).insertAdjacentHTML('beforeend', ` <span class="row" style="gap:6px;margin-top:6px"><input id="xh-h" type="number" min="1" max="20" step="0.5" value="4" style="max-width:80px" aria-label="${esc(trText('Extra hours'))}"><button type="button" id="xh-ask">${trText('Ask them to agree to extra hours')}</button></span>`);
         $('#xh-ask', sheet).onclick = async (ev) => {
           ev.target.disabled = true;
-          try { await q(sb.rpc('ask_extra_hours', { pid, week: day, hrs: Number($('#xh-h', sheet).value) })); $('#emsg', sheet).className = 'ok'; $('#emsg', sheet).textContent = trText('Asked. Save the shift once they agree.'); }
+          try { await q(sb.rpc('ask_extra_hours', { pid, week: day, hrs: Number($('#xh-h', sheet).value), at_rid: rid })); $('#emsg', sheet).className = 'ok'; $('#emsg', sheet).textContent = trText('Asked. Save the shift once they agree.'); }
           catch (err) { fail(err); ev.target.disabled = false; }
         };
       }
@@ -1725,7 +1725,9 @@ function totals(rows) {
     // Differences either way add up (+500 and −500 are two problems, not none).
     // report() gives pay_gap only when it is above the cash tolerance; a "not me" from a witness counts as a cash day too
     cash: rows.reduce((a, r) => a + Math.abs(Number(r.cash_diff) || 0) + Math.abs(Number(r.card_diff) || 0) + Math.abs(Number(r.pay_gap) || 0), 0),
-    cashDays: rows.filter((r) => Number(r.cash_diff) || Number(r.card_diff) || Number(r.pay_gap) || Number(r.signoffs_refused)).length,
+    cashDays: rows.filter((r) => Number(r.cash_diff) || Number(r.card_diff) || Number(r.pay_gap) || Number(r.signoffs_refused)
+      // a confirmation still unanswered 2 days later counts too
+      || (Number(r.signoffs_waiting) && r.business_date < addDays(businessDay(), -2))).length,
     voids: sum(rows, 'voids_comps'),
     missing: rows.filter((r) => !r.closed && r.business_date < businessDay()).length };
 }
@@ -2145,6 +2147,8 @@ async function showEnd(params) {
         : `<div class="two">${num('c-term', 'Card terminal total', c?.card_terminal ?? '')}<div class="paysum"><span class="muted" id="paytot"></span></div></div>`}
       ${terms.length ? '<div class="two"><div></div><div class="paysum"><span class="muted" id="paytot"></span></div></div>' : ''}
       <p class="muted" style="font-size:13px;margin-top:-4px">The terminal batch totals include card tips.</p>
+      <div><label for="c-tf">${trText('Photo of the card terminal end-of-day slip')}</label><input id="c-tf" type="file" accept="image/*" capture="environment">
+        ${c?.terminal_file ? `<span class="muted" style="font-size:13px">${trText('A photo is saved. Choose one only to replace it.')}</span>` : ''}</div>
       <div id="cardbox" class="notice" hidden>
         <strong id="cardtxt"></strong>
         <label for="c-cwhy">Reason for the card difference</label><input id="c-cwhy" value="${esc(c?.card_diff_reason || '')}" placeholder="e.g. slip voided on the terminal only">
@@ -2419,6 +2423,8 @@ async function showEnd(params) {
         if (gap && !diff && !$('#c-wit').value) flag('#c-wit', 'Payments that do not match the Z sales need a witness.');
         if (val('#c-oth') > 0 && !$('#c-othn').value.trim()) flag('#c-othn', 'Say what the other payments are (transfer, voucher or invoice) and the reference.');
         if (val('#c-oth') > cashTol && !$('#c-wit').value) flag('#c-wit', 'Other payments above the cash tolerance need a witness who is not the closer.');
+        const slip = $('#c-tf').files[0];
+        if (val('#c-card') > 0 && !slip && !c?.terminal_file) flag('#c-tf', 'Add a photo of the card terminal\'s end-of-day slip.');
         if (val('#c-card') > 0 && !termHas()) flag(terms.length ? termIds[0] : '#c-term', 'Enter the card terminal total: card payments are checked against it.');
         if (probs.length) {
           $(probs[0].id)?.focus();
@@ -2426,12 +2432,13 @@ async function showEnd(params) {
           err.list = probs; throw err;
         }
         const report_file = photo ? await uploadZ(rid, day, photo) : c?.report_file || null;
+        const terminal_file = slip ? await uploadZ(rid, `${day}-slip`, slip) : c?.terminal_file || null;
         const row = { restaurant_id: rid, business_date: day, net_sales: val('#c-sales'), covers: Math.round(val('#c-covers')),
           gross_sales: has('#c-gross') ? val('#c-gross') : null,
           voids: val('#c-voids'), comps: val('#c-comps'), discounts: val('#c-disc'), refunds: val('#c-ref'),
           cash_expected: val('#c-exp'), cash_counted: val('#c-cnt'), card_payments: val('#c-card'), other_payments: val('#c-oth'),
           // Restaurant service in Serbia is 20% VAT: with both boxes empty the VAT is worked out from the sales (board 3, decision 11).
-          vat_20: !has('#c-v20') && !has('#c-v10') ? Math.round(val('#c-sales') * 20 / 120 * 100) / 100 : val('#c-v20'), vat_10: val('#c-v10'), z_number: $('#c-z').value.trim() || null, report_file,
+          vat_20: !has('#c-v20') && !has('#c-v10') ? Math.round(val('#c-sales') * 20 / 120 * 100) / 100 : val('#c-v20'), vat_10: val('#c-v10'), z_number: $('#c-z').value.trim() || null, report_file, terminal_file,
           float_amount: has('#c-float') ? val('#c-float') : (stdFloat ?? 0), float_reason: $('#floatbox').hidden ? null : $('#c-fwhy').value.trim(), paid_outs: val('#c-paid'), paid_out_reason: val('#c-paid') > 0 ? $('#c-pwhy').value.trim() : null,
           paid_out_approver_id: $('#pobox').hidden ? null : $('#c-pap').value,
           tips_paid_cash: val('#c-tpaid'),
@@ -2450,7 +2457,7 @@ async function showEnd(params) {
           if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
           if (!row.witness_id && c.witness_id) row.witness_id = c.witness_id;
           if (!row.pay_gap_reason && c.pay_gap_reason) row.pay_gap_reason = c.pay_gap_reason;
-          const free = new Set(['report_file', 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
+          const free = new Set(['report_file', 'terminal_file', 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
           const same = (a, b) => (a == null || a === '') && (b == null || b === '') ? true
             : typeof a === 'object' || typeof b === 'object' ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
             : Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' ? Math.abs(Number(a) - Number(b)) < 0.005 : String(a) === String(b);
@@ -3967,7 +3974,31 @@ function hrExtrasInto(slot, p) {
       <form id="f-rh"><div class="two"><div><label for="rh-r">${trText('Restaurant')}</label><select id="rh-r">${rs.map((r) => `<option value="${r.id}" ${r.id === p.restaurant_id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
         <div><label for="rh-s">${trText('First day')}</label><input id="rh-s" type="date" min="${addDays(p.end_date, 1)}" required></div></div>
         <label class="check" for="rh-a"><input type="checkbox" id="rh-a"> <span>${trText('Agency staff')}</span></label>
-        <p class="error" id="rh-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Make the new start')}</button></div></form></details>` : ''}`;
+        <p class="muted" style="font-size:13px">${esc(trText('Years of service, the PIN, documents and payslips move to the new record. Agency time does not count as service.'))}</p>
+        <p class="error" id="rh-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Make the new start')}</button></div></form></details>` : ''}
+    <div id="hrx-more"></div>`;
+  // pending requests HR can approve late (locked week or closed month), and the extra hours they agreed to
+  Promise.all([
+    q(sb.from('requests').select('id, kind, start_date, end_date, note').eq('person_id', p.id).eq('status', 'pending').neq('kind', 'swap').order('start_date')).catch(() => []),
+    q(sb.from('extra_hours').select('week_start, hours, agreed_at, declined_at').eq('person_id', p.id).order('week_start', { ascending: false }).limit(20)).catch(() => []),
+  ]).then(([pend, xh]) => {
+    const box = $('#hrx-more', slot); if (!box) return;
+    box.innerHTML = `${pend.length ? `<div class="card"><b>${trText('Waiting for approval')}</b> <span class="muted">${pend.length}</span>
+      <p class="muted" style="font-size:13px;margin:4px 0 8px">${esc(trText('If the week is locked or the month closed, approve it here with a note (e.g. the sick note number).'))}</p>
+      ${pend.map((r) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0"><span>${esc(trText(REQ_LABEL[r.kind] || r.kind))} · ${dayLabel(r.start_date)}${r.end_date !== r.start_date ? ` – ${dayLabel(r.end_date)}` : ''}</span>
+        <input data-hrn="${r.id}" maxlength="200" placeholder="${esc(trText('Note'))}" style="max-width:200px"><button type="button" data-hra="${r.id}">${trText('Approve late')}</button></div>`).join('')}
+      <p class="error" id="hra-m" role="alert"></p></div>` : ''}
+      ${xh.length ? `<details class="card fold"><summary>${trText('Extra hours agreed')} <span class="muted">${xh.filter((x) => x.agreed_at).length}</span></summary>
+        <table class="board"><thead><tr><th>${trText('Week of')}</th><th class="n">${trText('Hours')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
+        ${xh.map((x) => `<tr><td>${dayLabel(x.week_start)}</td><td class="n">${x.hours}</td><td>${x.agreed_at ? `${trText('Agreed')} ${fullDate(x.agreed_at.slice(0, 10))}` : x.declined_at ? trText('Said no') : trText('Waiting')}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+    box.querySelectorAll('[data-hra]').forEach((b) => { b.onclick = async () => {
+      const note = box.querySelector(`[data-hrn="${b.dataset.hra}"]`).value.trim();
+      if (!note) { $('#hra-m', box).textContent = trText('Add a note, e.g. the sick note number or why it is recorded late'); return; }
+      b.disabled = true;
+      try { await q(sb.rpc('hr_approve_request', { req: b.dataset.hra, note_text: note })); b.closest('.row').innerHTML = `<span class="ok">${trText('Approved.')}</span>`; }
+      catch (err) { $('#hra-m', box).textContent = plainError(err); b.disabled = false; }
+    }; });
+  });
   $('#hx-k', slot).onchange = (e) => { $('#hx-rb', slot).hidden = e.target.value !== 'paid_leave'; };
   $('#hx-s', slot).onchange = () => { if (!$('#hx-e', slot).value || $('#hx-e', slot).value < $('#hx-s', slot).value) $('#hx-e', slot).value = $('#hx-s', slot).value; };
   $('#f-hrx', slot).onsubmit = async (ev) => {
@@ -3975,7 +4006,7 @@ function hrExtrasInto(slot, p) {
     try {
       await q(sb.rpc('hr_record_absence', { pid: p.id, p_kind: $('#hx-k', slot).value, d_from: $('#hx-s', slot).value, d_to: $('#hx-e', slot).value,
         note_text: $('#hx-n', slot).value.trim(), reason_text: $('#hx-r', slot).value.trim() || null }));
-      $('#hx-m', slot).className = 'ok'; $('#hx-m', slot).textContent = trText('Recorded. It goes into the next payroll file.'); ev.target.reset();
+      $('#hx-m', slot).className = 'ok'; $('#hx-m', slot).textContent = trText('Recorded. If that month is already closed for payroll, it goes into the next file as a correction.'); ev.target.reset();
     } catch (err) { $('#hx-m', slot).className = 'error'; $('#hx-m', slot).textContent = plainError(err); }
     b.disabled = false;
   };
@@ -4041,17 +4072,21 @@ async function personDocsInto(slot, p) {
 async function myDocsInto(slot) {
   if (me.agency) { slot.remove(); return; }
   const st = await q(sb.rpc('my_documents_state')).catch(() => null);
-  if (!st || !st.count) { slot.remove(); return; }
+  if (!st || (!st.count && !st.hr_locked)) { slot.remove(); return; }
   const mineOk = hasManagerRole() || ownPhone();
   if (!mineOk) { slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('Your contract and other HR documents open only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
   if (!st.unlocked && st.hr_locked) {
-    slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b> <span class="muted">${st.count}</span><p class="muted" style="margin:6px 0 10px">${esc(trText('Your PIN was set by someone else, so your documents are locked. Ask HR for a code, then enter it here.'))}</p>
+    slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b> <span class="muted">${st.count || ''}</span><p class="muted" style="margin:6px 0 10px">${esc(trText('Your PIN was set by someone else, so your documents are locked. Ask HR for a code, then enter it here.'))}${st.paper ? ` ${esc(trText('Until then your payslips are given to you on paper.'))}` : ''}</p>
       <div class="row"><input id="md-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="${esc(trText('Code from HR'))}" style="max-width:160px"><button type="button" id="md-code-go">${trText('Open my documents')}</button></div><p class="error" id="md-code-msg" role="alert"></p></div>`;
     $('#md-code-go', slot).onclick = () => {
       const code = $('#md-code', slot).value.trim();
       if (!/^\d{6}$/.test(code)) { $('#md-code-msg', slot).textContent = trText('Enter the 6-digit code from HR.'); return; }
       askPinSign(trText('Open my documents'), trText('Enter your PIN to open your HR documents on this phone.'), async (pin) => {
-        if (!(await q(sb.rpc('unlock_my_documents', { pin, code })))) throw new Error(trText('Wrong PIN.')); myDocsInto(slot);
+        const r = await q(sb.rpc('unlock_my_documents', { pin, code }));
+        if (r === 'pin') throw new Error(trText('Wrong PIN.'));
+        if (r === 'code') throw new Error(trText('That code is not right'));
+        if (r === 'expired') throw new Error(trText('This code is no longer valid. Ask HR for a new one'));
+        myDocsInto(slot);
       });
     };
     return;
@@ -4059,7 +4094,7 @@ async function myDocsInto(slot) {
   if (!st.unlocked) {
     slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b> <span class="muted">${st.count}</span><p class="muted" style="margin:6px 0 10px">${esc(trText('Confirm with your PIN to open them. After a PIN reset you confirm again.'))}</p><button type="button" id="md-open">${trText('Open my documents')}</button></div>`;
     $('#md-open', slot).onclick = () => askPinSign(trText('Open my documents'), trText('Enter your PIN to open your HR documents on this phone.'), async (pin) => {
-      if (!(await q(sb.rpc('unlock_my_documents', { pin })))) throw new Error(trText('Wrong PIN.')); myDocsInto(slot);
+      if ((await q(sb.rpc('unlock_my_documents', { pin }))) !== 'ok') throw new Error(trText('Wrong PIN.')); myDocsInto(slot);
     });
     return;
   }
@@ -4601,7 +4636,19 @@ async function showHrSettings(params) {
           ${r.changed_at ? `<span class="muted" style="font-size:13px">${r.is_on ? trText('Switched on') : trText('Switched off')} ${fullDate(String(r.changed_at).slice(0, 10))}${nm(r.changed_by) ? ` · ${esc(nm(r.changed_by))}` : ''}${r.why ? ` · ${esc(r.why)}` : ''}</span>` : ''}</div>
           <label class="check" style="margin:0"><input type="checkbox" role="switch" data-law="${k}"${r.is_on ? ' checked' : ''}${canSwitch ? '' : ' disabled'} aria-label="${esc(trText(t))}"> <span>${r.is_on ? trText('On') : trText('Off')}</span></label></div>`; }).join('')}</div>`).join('')}
     <p class="muted" style="margin-top:24px">${trText('Pay rates (night 26%, holiday 110%, overtime 26%, seniority 0.4% a year, sick pay 65%) are set in the rule pack, not switched here.')}</p>
-    <p class="error" id="law-m" role="alert"></p>`;
+    <p class="error" id="law-m" role="alert"></p>
+    <h2 style="margin-top:28px">${trText('Minimum wage')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('Sick pay is never below the minimum wage (ZOR čl. 115). Enter the minimum GROSS pay for one hour from the government decision, and the month it starts. The payroll provider can confirm the figure.')}</p>
+    <div id="mw-now" class="muted"></div>
+    ${canSwitch ? `<form id="f-mw" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label for="mw-a">${trText('RSD gross an hour')}</label><input id="mw-a" type="number" min="1" max="5000" step="0.01" required style="max-width:140px"></div>
+      <div><label for="mw-m">${trText('From month')}</label><input id="mw-m" type="month" required value="${today().slice(0, 7)}"></div><button type="submit">${trText('Save')}</button></form>
+      <p class="error" id="mw-msg" role="alert"></p>` : ''}`;
+  q(sb.rpc('min_wage_now')).then((r) => { const el = $('#mw-now'); if (el) el.textContent = r?.amount ? `${trText('Now')}: ${rsd(r.amount)} RSD` : trText('Not set yet: the sick-pay floor is off.'); }).catch(() => {});
+  if ($('#f-mw')) $('#f-mw').onsubmit = async (ev) => {
+    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#mw-msg').textContent = '';
+    try { await q(sb.rpc('set_min_wage', { amount: Number($('#mw-a').value), from_month: `${$('#mw-m').value}-01` })); showHrSettings(params); }
+    catch (err) { $('#mw-msg').textContent = plainError(err); b.disabled = false; }
+  };
   view.querySelectorAll('[data-law]').forEach((b) => { b.onchange = () => {
     const k = b.dataset.law, on = b.checked;
     const save = async (why) => { await q(sb.rpc('set_law_switch', { k, v: on, reason: why || null }));
@@ -4895,6 +4942,7 @@ async function showHrPayroll(params) {
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
     ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: ${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}.</div>` : ''}
     ${overLimit.length ? `<div class="notice warn">${trText('Over the legal limits (more than 12 h on a day or 48 h in a week):')} ${overLimit.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
+    ${(() => { const ne = allPay.filter((x) => !x.employer_id); return ne.length ? `<div class="notice warn">${trText('No employer set, so they are in no payroll file:')} ${ne.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''; })()}
     ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
     <div class="kpis">${[['People', paid.length, ''], ['Hours', n2(sum(rows, 'hours')), `${n2(sum(rows, 'overtime_hours'))} overtime, ${n2(sum(rows, 'night_hours'))} night`],
       ['Gross pay', rsd(gross), 'RSD incl. leave, sick pay and bonuses'], [`Employer contributions ${n2(contrib)}%`, rsd(gross * contrib / 100), 'RSD, estimate'],
@@ -5939,6 +5987,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
+const APP_V = 36;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
@@ -5952,7 +6001,22 @@ if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol ===
     if (document.visibilityState !== 'visible') return;
     if (fresh) { location.reload(); return; }
     navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+    checkAppVersion();
   });
+  checkAppVersion();
+}
+// The database says which app version it needs; an older cached app fetches the new one and reloads (once a minute at most).
+async function checkAppVersion() {
+  try {
+    const need = await q(sb.rpc('app_min_version'));
+    if (!(Number(need) > APP_V)) return;
+    const last = Number(sessionStorage.getItem('appv-reload') || 0);
+    if (Date.now() - last < 60000) return;
+    sessionStorage.setItem('appv-reload', String(Date.now()));
+    const r = await navigator.serviceWorker.getRegistration(); await r?.update();
+    for (const k of await caches.keys()) await caches.delete(k);
+    location.reload();
+  } catch { /* an older database has no version check yet */ }
 }
 window.addEventListener('offline', () => { if (!$('#offline')) document.body.insertAdjacentHTML('afterbegin', '<div id="offline" class="offline" role="status">You are offline. Clocking in and saving need a connection.</div>'); });
 window.addEventListener('online', () => { $('#offline')?.remove(); });

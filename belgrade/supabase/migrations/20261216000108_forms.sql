@@ -4,6 +4,9 @@
 -- Forms appear on Today as a to-do for the restaurant's managers. Only HR sets the questions.
 -- The answers are seen by whoever filled them in, the GM, group HR and owners; never by the person they are about.
 -- The same engine carries Bottega's scored audits in phase 4 (kind 'audit').
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -13,8 +16,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000108 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 create table if not exists public.form_templates (
   id uuid primary key default gen_random_uuid(),

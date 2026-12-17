@@ -8,6 +8,9 @@
 --   rehire_person() makes the new start and moves the sign-in.
 -- D Group HR (or the owner) records sickness or leave late, into a locked week or a closed month, with a note.
 -- E The document access log is kept when a document is deleted.
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -17,8 +20,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000120 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 CREATE OR REPLACE FUNCTION app.absence_cost(rids uuid[], d_from date, d_to date) RETURNS TABLE(restaurant_id uuid, person_id uuid, day date, kind text, cost numeric)
     LANGUAGE sql STABLE SECURITY DEFINER

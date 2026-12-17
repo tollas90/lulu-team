@@ -9,6 +9,9 @@
 -- K Group HR or the owner can void a finished audit with a reason; food-safety items are critical.
 -- M The PIN lock-out message gives the real wait.
 -- N Part-timers can agree to extra hours in a week (tap + PIN); rota messages name the person and the day.
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -18,8 +21,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000121 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 -- G cash: voids need a second person; other payments say what they are and above the tolerance need a witness
 alter table public.daily_closes add column if not exists other_payments_note text;

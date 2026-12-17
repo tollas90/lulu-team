@@ -5,6 +5,9 @@
 --  D9  a move inside a company is dated (today or earlier); a move to another company is a leave and a new start
 --  D10 one named signatory per company; every new pay rate needs a second person to approve it
 --  D13 restaurant colours must stay readable (contrast check)
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -14,8 +17,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000104 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 -- ---------------------------------------------------------------- D6 five levels
 CREATE OR REPLACE FUNCTION app.access(rid uuid, p_area text) RETURNS smallint

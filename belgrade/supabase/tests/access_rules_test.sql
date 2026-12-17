@@ -8,6 +8,9 @@
 insert into public.restaurants (code, name) values ('OTHER', 'Other restaurant');
 update public.restaurants set active = false where code = 'MIYA-GAL' or kind = 'head_office';   -- the older tests count two restaurants; Miya is tested at the end
 
+-- older close tests do not photograph the terminal slip: a test-only trigger fills it in (dropped for the slip test)
+create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, 'test/slip.jpg'); return new; end $$;
+create trigger aa_test_slip before insert or update on public.daily_closes for each row execute function pg_temp.test_slip();
 alter table auth.users disable trigger only_known_emails;   -- fixture users are made before their people rows
 insert into auth.users (id, email) values
  ('00000000-0000-0000-0000-00000000000a', 'owner@test'),
@@ -1739,7 +1742,8 @@ select public.save_form(public.start_audit('audit_kitchen', (select id from publ
    from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_kitchen' and f ->> 'type' = 'check'));
 select pg_temp.check((select (s ->> 'earned')::numeric from public.form_entries e, jsonb_array_elements(e.sections) s
                       where e.kind = 'audit' and s ->> 'name' = 'Skladištenje namirnica') = 0, 'a critical No makes its section 0');
-select pg_temp.check((select score from public.form_entries e join public.form_templates t on t.id = e.template_id where t.key = 'audit_kitchen') = round(100 * 1340 / 1500.0, 1), 'the kitchen total is out of 1500');
+select pg_temp.check((select score from public.form_entries e join public.form_templates t on t.id = e.template_id where t.key = 'audit_kitchen') = 0, 'a critical No fails the whole audit (round 3)');
+select pg_temp.check((select sum((s ->> 'max')::numeric) from public.form_entries e join public.form_templates t on t.id = e.template_id, jsonb_array_elements(e.sections) s where t.key = 'audit_kitchen') = 1500, 'the kitchen total is out of 1500');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant
 select pg_temp.check((select count(*) from public.form_entries where kind = 'audit') = 0 and (select count(*) from public.audit_fixes) = 0, 'another restaurant sees no audits');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
@@ -1767,7 +1771,7 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
 select pg_temp.check((select count(*) from public.hr_documents) = 0, 'own documents are locked until the PIN is confirmed');
 select pg_temp.check(((public.my_documents_state()) ->> 'count')::int = 2, 'the person knows how many there are');
-select pg_temp.check(not public.unlock_my_documents('000000'), 'a wrong PIN does not open them');
+select pg_temp.check(public.unlock_my_documents('000000') = 'pin', 'a wrong PIN does not open them');
 select public.unlock_my_documents('482916');
 select pg_temp.check((select count(*) from public.hr_documents) = 2, 'the right PIN opens them');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -1804,7 +1808,11 @@ select pg_temp.check((public.add_payslip('10000000-0000-0000-0000-00000000000d',
 select pg_temp.check(pg_temp.refused_with($$select public.add_payslip('10000000-0000-0000-0000-00000000000d', current_date, 'pay', '10000000-0000-0000-0000-00000000000d/contract-9.pdf', 1000)$$, 'does not belong'), 'a payslip file is a payslip PDF in the person''s folder');
 select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the person
-select pg_temp.check(pg_temp.refused_with($$select public.unlock_my_documents('482916', '000000')$$, 'not right'), 'a wrong HR code does not unlock');
+select pg_temp.check(public.unlock_my_documents('482916', case when current_setting('t.code') = '000000' then '111111' else '000000' end) = 'code', 'a wrong HR code does not unlock, and is counted');
+select pg_temp.check(pg_temp.refused($$select * from app.doc_codes$$), 'nobody reads the unlock codes');
+reset role;
+select pg_temp.check((select tries from app.doc_codes where person_id = '10000000-0000-0000-0000-00000000000d') = 1, 'the wrong code try is kept (round 3)');
+set role authenticated;
 select public.unlock_my_documents('482916', current_setting('t.code'));
 select pg_temp.check((select count(*) from public.hr_documents where kind = 'payslip') = 0, 'a paper payslip is not shown in the app');
 select pg_temp.check(not public.consent_payslips('000000'), 'consent needs the right PIN');
@@ -1889,7 +1897,7 @@ select pg_temp.check((select docs_locked from public.people where id = '10000000
 select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(pg_temp.refused_with($$select public.unlock_my_documents('593017')$$, 'code'), 'without the code from HR the person cannot unlock');
-select pg_temp.check(public.unlock_my_documents('593017', current_setting('t.code')), 'with HR''s code and their own PIN the person opens them');
+select pg_temp.check(public.unlock_my_documents('593017', current_setting('t.code')) = 'ok', 'with HR''s code and their own PIN the person opens them');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 -- ---------------------------------------------------------------- hardest review, package 2a (money)
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
@@ -2083,6 +2091,15 @@ reset role;
 select pg_temp.check((select user_id from public.people where id = current_setting('t.new_e')::uuid) = '00000000-0000-0000-0000-00000000000e'
                      and (select user_id from public.people where id = '10000000-0000-0000-0000-00000000000e') is null,
   'a new start moves the sign-in to the new person row');
+select pg_temp.check((select service_from from public.people where id = current_setting('t.new_e')::uuid) < current_date - 100,
+  'a new start keeps the years of service (round 3)');
+select pg_temp.check(exists (select 1 from public.role_assignments where person_id = current_setting('t.new_e')::uuid and role = 'staff'),
+  'a new start gets a staff role at the new restaurant (round 3)');
+select pg_temp.check((select previous_id from public.people where id = current_setting('t.new_e')::uuid) = '10000000-0000-0000-0000-00000000000e',
+  'the new record points to the old one');
+update public.hr_documents set person_id = '10000000-0000-0000-0000-00000000000e' where person_id = current_setting('t.new_e')::uuid;
+update public.staff_pins set person_id = '10000000-0000-0000-0000-00000000000e' where person_id = current_setting('t.new_e')::uuid;
+update public.role_assignments set valid_until = null where person_id = '10000000-0000-0000-0000-00000000000e';
 delete from public.person_homes where person_id = current_setting('t.new_e')::uuid;
 delete from public.role_assignments where person_id = current_setting('t.new_e')::uuid;
 delete from public.audit_log where row_id = current_setting('t.new_e');
@@ -2127,4 +2144,69 @@ select public.void_audit(current_setting('t.aud')::uuid, 'wrong checklist');
 reset role;
 select pg_temp.check((select voided_at is not null from public.form_entries where id = current_setting('t.aud')::uuid), 'the audit is voided and kept');
 update public.form_entries set voided_at = null, voided_by = null, void_reason = null where id = current_setting('t.aud')::uuid;
+
+-- ---------------------------------------------------------------- panel round 3
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+-- an hourly part-timer gets +26% on hours above the contract; a late sickness is not paid over worked hours
+set session_replication_role = replica;
+update public.people set week_hours = 20 where id = '10000000-0000-0000-0000-000000000099';
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate)
+  select id, '10000000-0000-0000-0000-000000000099', '2029-01-01', 500 from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, calc_hours, calc_night, calc_holiday)
+  select r.id, '10000000-0000-0000-0000-000000000099', d::date, d + time '09:00', d + time '15:00', 0, '10000000-0000-0000-0000-00000000000c', 6, 0, 0
+  from public.restaurants r, generate_series(date '2029-03-05', date '2029-03-09', interval '1 day') d where r.code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+select pg_temp.check((select round(sum(cost)) from app.hour_rows(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2029-03-05', date '2029-03-09')
+                      where person_id = '10000000-0000-0000-0000-000000000099')
+                     = round(30 * 500 * app.seniority((select coalesce(service_from, start_date) from public.people where id = '10000000-0000-0000-0000-000000000099'), date '2029-03-05', app.rules_at(date '2029-03-05'))
+                             * (1 + 10 * coalesce((app.rules_at(date '2029-03-05') ->> 'overtime_premium_pct')::numeric, 26) / 100 / 30)),
+  'an hourly part-timer gets the premium on the 10 h above a 20 h contract');
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused_with($$select public.hr_record_absence('10000000-0000-0000-0000-000000000099', 'sick', '2029-03-08', '2029-03-09', 'EB-9')$$, 'worked hours'),
+  'a late sickness over worked days is refused');
+reset role;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select id, '10000000-0000-0000-0000-000000000099', 'sick', '2029-03-09', '2029-03-09', 'approved' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(not exists (select 1 from app.absence_cost(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2029-03-09', date '2029-03-09')
+                                 where person_id = '10000000-0000-0000-0000-000000000099'),
+  'an absence on a worked day is not paid a second time');
+-- extra hours: only before the week is over, up to full time, one ask a week
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.ask_extra_hours('10000000-0000-0000-0000-000000000099', current_date - 14, 5)$$, 'week is over'),
+  'extra hours are not agreed after the week');
+select pg_temp.check(pg_temp.refused_with($$select public.ask_extra_hours('10000000-0000-0000-0000-000000000099', current_date + 14, 25)$$, 'full time'),
+  'contract plus extra hours stay within full time');
+select public.ask_extra_hours('10000000-0000-0000-0000-000000000099', current_date + 14, 5);
+select public.ask_extra_hours('10000000-0000-0000-0000-000000000099', current_date + 14, 8);
+reset role;
+select pg_temp.check((select count(*) from public.extra_hours where person_id = '10000000-0000-0000-0000-000000000099' and declined_at is null) = 1
+                     and (select hours from public.extra_hours where person_id = '10000000-0000-0000-0000-000000000099' and declined_at is null) = 8,
+  'a second ask for the same week replaces the first');
+set role authenticated;
+select pg_temp.check(pg_temp.refused_with($$select public.ask_extra_hours('10000000-0000-0000-0000-00000000000c', current_date + 14, 5)$$, 'part-time'),
+  'extra hours are only for part-timers');
+reset role;
+-- card payments need the terminal slip photo
+drop trigger aa_test_slip on public.daily_closes;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, card_payments, card_terminal)
+  select id, '2031-03-03', 70000, 10, 20000, 25000, null, app.me(), 'Z-33', 50000, 50000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'slip'),
+  'card payments need a photo of the terminal slip');
+reset role;
+-- the minimum wage is set in the app, dated, and lifts a salaried sick day
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.set_min_wage(530, date '2029-01-01')$$, 'Only group HR'), 'a GM cannot set the minimum wage');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.set_min_wage(530, date '2029-01-01');
+reset role;
+select pg_temp.check((app.rules_at(date '2029-02-01') ->> 'min_hourly_gross')::numeric = 530 and app.rules_at(date '2028-12-01') ->> 'min_hourly_gross' is null,
+  'the minimum wage is dated');
+delete from public.requests where person_id = '10000000-0000-0000-0000-000000000099' and start_date = '2029-03-09';
+delete from public.extra_hours where person_id = '10000000-0000-0000-0000-000000000099';
+set session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-000000000099' and work_date between '2029-03-05' and '2029-03-09';
+delete from public.pay_rates where person_id = '10000000-0000-0000-0000-000000000099' and effective_from = '2029-01-01';
+update public.people set week_hours = null where id = '10000000-0000-0000-0000-000000000099';
+set session_replication_role = origin;
 \echo ALL TESTS PASSED

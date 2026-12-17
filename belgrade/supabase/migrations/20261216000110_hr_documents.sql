@@ -4,6 +4,9 @@
 --   again until the person confirms (decision 6). The app opens them only on a phone marked "my own".
 -- * GMs and managers see no documents. A GM can print a "valid until" list (names, kind, date), never the files (decision 10).
 -- * Agency staff have no HR documents (decision 8). Retention comes later; no backups yet (decisions 3, 1).
+begin;
+
+
 -- run-once guard: an old migration run again would undo later fixes
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
@@ -13,8 +16,6 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000110 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
-
-begin;
 
 alter table public.people add column if not exists docs_ok_at timestamptz;
 
