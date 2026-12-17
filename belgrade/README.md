@@ -45,3 +45,8 @@ Needs a local Postgres 15 or newer. Never run against the real Supabase project.
 ```
 PGHOST=/tmp PGPORT=54329 ./supabase/tests/run_local.sh
 ```
+
+## Pages build and copy protection
+Cloudflare Pages runs `bash belgrade/build.sh` and serves `belgrade/dist` (minified JavaScript and CSS).
+Visitors who are not signed in get only the sign-in page (`web/door.js`). `functions/_middleware.js` hands out
+`app.js` only with a sign-in Supabase accepts (the `lg_at` cookie that door.js keeps in step with the session).
