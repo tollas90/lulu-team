@@ -783,6 +783,15 @@ details.todo-fold > summary h2 { margin-bottom: 8px; }
 details.todo-fold > summary::after { content: "+"; margin-left: auto; font-weight: 300; font-size: 22px; padding-left: 12px; }
 details.todo-fold[open] > summary::after { content: "\2212"; }
 /* owners' morning brief: traffic lights, always with words beside them */
-.light{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;background:#b9b4ae}
-.light.red{background:#d2362b}.light.amber{background:#e59b00}.light.green{background:#2f9a57}
+.tl{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;background:#b9b4ae;flex:none}
+.tl.red{background:#d2362b}.tl.amber{background:#e59b00}.tl.green{background:#2f9a57}
+.brief .board td.wrap{white-space:normal;min-width:130px}
+.briefcards{display:none}
+.briefcard .bline{display:flex;gap:8px;align-items:baseline;padding:7px 0;border-top:1px solid #ece8e1;color:inherit;text-decoration:none;font-size:14px;min-height:24px}
+.briefcard .bline .tl{margin-top:4px}
+@media (max-width:720px){.brief .brieftable{display:none}.briefcards{display:block}}
+/* survey 1-5 scale: always one row */
+.seg.scale{display:grid;grid-template-columns:repeat(5,1fr);width:100%}
+.seg.scale button{border-right:1px solid var(--black);border-bottom:0;padding:8px 0}
+.seg.scale button:last-child{border-right:0}
 .brief td a{color:inherit}
