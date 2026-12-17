@@ -1599,10 +1599,24 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
       <p class="muted" style="font-size:13px">An end time earlier than the start runs past midnight.</p>
       <label for="pos">Position on this shift</label><input id="pos" list="pos-l" maxlength="60" value="${esc(existing?.job_title || title)}" placeholder="e.g. Waiter">${positionList('pos-l')}
     </div>
+    <p class="muted" id="xh-line" style="font-size:13px" hidden></p>
     <p class="error" id="emsg"></p>
     <div class="row end">${existing ? '<button id="clear">Clear</button>' : ''}${canAdd ? '<button class="link" id="second">+ Second shift</button>' : ''}<span class="spacer"></span>
       <button class="link" id="cancel">Cancel</button>${!existing && restOfWeek.length ? `<button id="saveall">Save, and same for the rest of the week (${restOfWeek.length})</button>` : ''}<button class="primary" id="save">Save</button></div></div>`;
   sheet.hidden = false;
+  // extra hours asked or agreed for this person's week; a manager can withdraw a waiting ask
+  { const d0 = new Date(`${day}T12:00:00Z`), wk = addDays(day, -((d0.getUTCDay() + 6) % 7));
+    q(sb.from('extra_hours').select('id, hours, agreed_at, declined_at').eq('person_id', pid).eq('week_start', wk)).then((xs) => {
+      const el = $('#xh-line', sheet); if (!el || !xs?.length) return;
+      const ok = xs.filter((x) => x.agreed_at).reduce((a, x) => a + Number(x.hours), 0), wait = xs.find((x) => !x.agreed_at && !x.declined_at);
+      el.innerHTML = `${ok ? `${trText('Extra hours agreed this week')}: <b>${ok} h</b>` : ''}${ok && wait ? ' · ' : ''}${wait ? `${trText('Waiting for their answer')}: <b>${wait.hours} h</b> <button type="button" class="link" id="xh-wd">${trText('Withdraw')}</button>` : ''}`;
+      el.hidden = false;
+      if (wait) $('#xh-wd', sheet).onclick = async (ev) => {
+        ev.target.disabled = true;
+        try { await q(sb.rpc('withdraw_extra_hours', { xid: wait.id })); ev.target.replaceWith(document.createTextNode(trText('Withdrawn.'))); }
+        catch (err) { $('#emsg', sheet).textContent = plainError(err); ev.target.disabled = false; }
+      };
+    }).catch(() => {}); }
   const times = $('#times', sheet);
   const setKind = (k) => { kind = k; sheet.querySelectorAll('.kinds button').forEach((b) => { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-pressed', String(b.dataset.k === k)); }); times.hidden = k !== 'work'; };
   setKind(kind);
@@ -3830,7 +3844,7 @@ async function showAudits(params) {
     ${hist.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Audit')}</th><th class="n">${trText('Score')}</th><th>${trText('By')}</th>${canVoid ? '<th></th>' : ''}</tr></thead><tbody>
       ${hist.map((h) => `<tr ${h.voided_at ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td><a href="#/form?id=${h.id}">${fullDate(belgradeTime(h.filled_at).slice(0, 10))}</a></td><td data-raw>${esc(auditTitle(h.form_templates))}${h.voided_at ? ` <span class="muted">(${trText('voided')}: <span data-raw>${esc(h.void_reason || '')}</span>)</span>` : ''}</td><td class="n ${h.score < 80 ? 'bad' : ''}">${pctTxt(h.score)}</td><td data-raw>${esc(h.filler?.full_name || '')}</td>${canVoid ? `<td>${h.voided_at ? '' : `<button class="link" data-void="${h.id}">${trText('Void')}</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}
-    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No on a critical item fails the whole audit (score 0), and a critical item marked N/A needs a note. Every Partly or No goes on Today until it is fixed.'))}</p>`;
+    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No or Partly on a critical item fails the whole audit (score 0), and a critical item marked Partly or N/A needs a note. Mark at most half the items N/A. Every Partly or No goes on Today until it is fixed.'))}</p>`;
   view.querySelectorAll('[data-start]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { const id = await q(sb.rpc('start_audit', { tkey: b.dataset.start, rid })); go(`#/form?id=${id}`); } catch (err) { fail(err); b.disabled = false; }
@@ -3997,7 +4011,7 @@ function hrExtrasInto(slot, p) {
   // pending requests HR can approve late (locked week or closed month), and the extra hours they agreed to
   Promise.all([
     q(sb.from('requests').select('id, kind, start_date, end_date, note').eq('person_id', p.id).eq('status', 'pending').neq('kind', 'swap').order('start_date')).catch(() => []),
-    q(sb.from('extra_hours').select('id, week_start, hours, agreed_at, declined_at').eq('person_id', p.id).order('week_start', { ascending: false }).limit(20)).catch(() => []),
+    q(sb.from('extra_hours').select('id, week_start, hours, agreed_at, declined_at, withdrawn_at').eq('person_id', p.id).order('week_start', { ascending: false }).limit(20)).catch(() => []),
   ]).then(([pend, xh]) => {
     const box = $('#hrx-more', slot); if (!box) return;
     box.innerHTML = `${pend.length ? `<div class="card"><b>${trText('Waiting for approval')}</b> <span class="muted">${pend.length}</span>
@@ -4007,7 +4021,7 @@ function hrExtrasInto(slot, p) {
       <p class="error" id="hra-m" role="alert"></p></div>` : ''}
       ${xh.length ? `<details class="card fold"><summary>${trText('Extra hours agreed')} <span class="muted">${xh.filter((x) => x.agreed_at).length}</span></summary>
         <table class="board"><thead><tr><th>${trText('Week of')}</th><th class="n">${trText('Hours')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
-        ${xh.map((x) => `<tr><td>${dayLabel(x.week_start)}</td><td class="n">${x.hours}</td><td>${x.agreed_at ? `${trText('Agreed')} ${fullDate(x.agreed_at.slice(0, 10))}` : x.declined_at ? trText('Said no') : `${trText('Waiting')} <button type="button" class="link" data-xw="${x.id}">${trText('Withdraw')}</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+        ${xh.map((x) => `<tr><td>${dayLabel(x.week_start)}</td><td class="n">${x.hours}</td><td>${x.agreed_at ? `${trText('Agreed')} ${fullDate(x.agreed_at.slice(0, 10))}` : x.withdrawn_at ? trText('Withdrawn by the restaurant') : x.declined_at ? trText('Said no') : `${trText('Waiting')} <button type="button" class="link" data-xw="${x.id}">${trText('Withdraw')}</button>`}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
     box.querySelectorAll('[data-xw]').forEach((b) => { b.onclick = async () => {
       b.disabled = true;
       try { await q(sb.rpc('withdraw_extra_hours', { xid: b.dataset.xw })); b.closest('td').textContent = trText('Withdrawn.'); }
@@ -4032,9 +4046,18 @@ function hrExtrasInto(slot, p) {
     } catch (err) { $('#hx-m', slot).className = 'error'; $('#hx-m', slot).textContent = plainError(err); }
     b.disabled = false;
   };
-  if ($('#rh-e', slot)) q(sb.from('companies').select('id, name').order('name')).then((cs) => {
+  if ($('#rh-e', slot)) Promise.all([q(sb.from('companies').select('id, name').order('name')), q(sb.from('restaurants').select('id, company_id'))]).then(([cs, rr]) => {
     const el = $('#rh-e', slot); if (!el) return;
-    el.innerHTML = (cs || []).map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('') || `<option value="">${trText('The restaurant\'s company')}</option>`;
+    const coOf = (rid) => (rr || []).find((r) => r.id === rid)?.company_id || null;
+    el.innerHTML = `${p.employer_id ? '' : `<option value="">${trText('The new restaurant\'s company')}</option>`}`
+      + (cs || []).map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    el.insertAdjacentHTML('afterend', '<p class="notice" id="rh-w" hidden style="font-size:13px"></p>');
+    const check = () => {
+      const co = coOf($('#rh-r', slot).value), pick = el.value || co, w = $('#rh-w', slot);
+      w.hidden = !(co && pick && pick !== co);
+      w.textContent = w.hidden ? '' : trText('This employer is not the company of the restaurant you picked. Check it is right: payroll and the recharge between companies follow the employer.');
+    };
+    el.onchange = check; $('#rh-r', slot).addEventListener('change', check); check();
   }).catch(() => {});
   if ($('#f-rh', slot)) $('#f-rh', slot).onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#rh-m', slot).textContent = '';
@@ -4179,9 +4202,11 @@ async function showExtra(params) {
   if (!x || x.person_id !== me.person_id) { view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Extra hours?')}</h1><div class="card"><p style="margin:0">${trText('This request is not for you, or it no longer exists.')}</p></div>`; return; }
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Extra hours?')}</h1>
     <div class="card"><p style="margin:0 0 6px"><b>${x.hours} h</b> ${trText('more than your contract')} · ${trText('Week of')} ${fullDate(x.week_start)}</p>
+      <p class="muted" style="margin:0" id="xh-who"></p>
       <p class="muted" style="margin:0">${trText('Hours above your contract are paid with the 26% premium. You can say no.')}</p></div>
-    ${x.agreed_at ? `<div class="ok">${trText('You agreed.')}</div>` : x.declined_at ? `<div class="notice">${trText('You said no.')}</div>`
+    ${x.agreed_at ? `<div class="ok">${trText('You agreed.')}</div>` : x.withdrawn_at ? `<div class="notice">${trText('The restaurant withdrew this ask. Nothing to answer.')}</div>` : x.declined_at ? `<div class="notice">${trText('You said no.')}</div>`
       : `<div class="row" style="gap:8px;margin-top:12px"><button class="primary" id="xh-yes">${trText('Yes, I agree')}</button><button id="xh-no">${trText('No')}</button></div>`}`;
+  q(sb.from('restaurants').select('name').eq('id', x.restaurant_id)).then((r) => { if (r?.[0] && $('#xh-who')) $('#xh-who').textContent = `${trText('Asking restaurant')}: ${r[0].name}`; }).catch(() => {});
   if (x.agreed_at || x.declined_at) return;
   $('#xh-yes').onclick = () => askPinSign(trText('Extra hours?'), trText('Enter your PIN to agree.'), async (pin) => {
     if (!(await q(sb.rpc('answer_extra_hours', { xid: x.id, yes: true, pin, hrs: x.hours })))) throw new Error(trText('Wrong PIN.'));
@@ -6006,7 +6031,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 38;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 39;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
