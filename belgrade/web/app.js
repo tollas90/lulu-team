@@ -3322,8 +3322,9 @@ const canCorrectAt = (rid) => !!me?.strong && (groupHrRestaurants().some((r) => 
 // A last day shortens or cancels leave that runs past it: show what first, ask a reason where the law needs one (round 13).
 // Moving the last day later or clearing it puts them back.
 async function confirmLastDay(p, d) {
-  const [hits, rule] = await Promise.all([d ? q(sb.rpc('last_day_preview', { pid: p.id, d })) : Promise.resolve([]), q(sb.rpc('last_day_rule', { pid: p.id, d }))]);
-  const list = hits || [];
+  const [hits, rule] = await Promise.all([q(sb.rpc('last_day_preview', { pid: p.id, d })), q(sb.rpc('last_day_rule', { pid: p.id, d }))]);
+  const list = (hits || []).filter((h) => h.action !== 'back');
+  const back = (hits || []).filter((h) => h.action === 'back');
   if (!list.length && !rule.reason && !rule.back) { await q(sb.rpc('set_last_day', { pid: p.id, d, p_reason: null })); return true; }
   const blocked = rule.hr_only && !me.is_group_hr;
   const why = rule.closed ? `${trText('This changes the closed payroll for')} ${rule.closed}. ${trText('Why? It goes to the payroll provider as a correction.')}`
@@ -3333,7 +3334,9 @@ async function confirmLastDay(p, d) {
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Last day'))}"><h2 style="margin-top:0">${esc(trText('Last day'))}: ${d ? fullDate(d) : trText('none')}</h2>
       ${list.length ? `<p>${trText('These run past the last day. They will be shortened or cancelled, and the person is told. If the last day changes again, they come back.')}</p>
       <ul>${list.map((h) => `<li>${trText(REQ_LABEL[h.kind] || h.kind)} ${fullDate(h.start_date)} – ${fullDate(h.end_date)}${h.status === 'pending' ? ` (${trText('waiting')})` : ''}: <b>${trText(h.action === 'cancel' ? 'cancelled' : 'ends on the last day')}</b></li>`).join('')}</ul>` : ''}
-      ${rule.back ? `<p>${trText('Leave and absences cut by the old last day come back, where nothing else has been booked on those days since.')}</p>` : ''}
+      ${back.length ? `<p>${trText('These come back as they were (annual leave only if enough days are left):')}</p>
+      <ul>${back.map((h) => `<li>${trText(REQ_LABEL[h.kind] || h.kind)} ${fullDate(h.start_date)} – ${fullDate(h.end_date)}${h.status === 'pending' ? ` (${trText('waiting')})` : ''}</li>`).join('')}</ul>` : ''}
+      ${rule.back && !back.length && !list.length ? `<p>${trText('Leave and absences cut by the old last day stay as they are: other leave has been booked on those days since.')}</p>` : ''}
       ${blocked ? `<div class="notice" role="status">${trText('Group HR changes this last day: it touches a maternity leave or a closed payroll month.')}</div>`
         : rule.reason ? `<label for="ld-w">${esc(why)}</label><input id="ld-w" required minlength="10" maxlength="300">` : ''}
       <p class="error" id="ld-m" role="alert"></p>
@@ -6247,7 +6250,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 52;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 53;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

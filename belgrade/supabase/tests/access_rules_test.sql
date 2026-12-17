@@ -2824,6 +2824,36 @@ delete from public.requests where note like 'r14 %';
 delete from public.notifications where kind = 'absence_corrected';
 set session_replication_role = origin;
 
+-- ---------------------------------------------------------------- panel round 15
+set session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date + 90, (now() at time zone 'Europe/Belgrade')::date + 110, 'approved', 'r15 a' from public.restaurants where code = 'BOTTEGA-GAL';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, note)
+  select id, '10000000-0000-0000-0000-000000000099', 'unpaid_leave', (now() at time zone 'Europe/Belgrade')::date + 60, (now() at time zone 'Europe/Belgrade')::date + 62, 'approved', 'r15 b' from public.restaurants where code = 'BOTTEGA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.set_last_day('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 100, null);
+select pg_temp.check(pg_temp.refused_with(format($$select public.correct_request(%L, (now() at time zone 'Europe/Belgrade')::date + 90, (now() at time zone 'Europe/Belgrade')::date + 108, false, 'r15 longer')$$,
+  (select id from public.requests where note like 'r15 a%')), 'Their last day is'), 'correcting an absence cannot take it past the last day');
+select pg_temp.check((select count(*) from public.last_day_preview('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 105) where action = 'cut' and end_date = (now() at time zone 'Europe/Belgrade')::date + 110) = 1,
+  'moving the last day later: the preview shows what will be cut again, at its full length');
+select pg_temp.check((select count(*) from public.last_day_preview('10000000-0000-0000-0000-000000000099', null) where action = 'back') = 1,
+  'clearing the last day: the preview shows what comes back');
+select public.set_last_day('10000000-0000-0000-0000-000000000099', (now() at time zone 'Europe/Belgrade')::date + 105, null);
+reset role;
+select pg_temp.check((select end_date = (now() at time zone 'Europe/Belgrade')::date + 105 from public.requests where note like 'r15 a%'), 'leave is cut at the new last day');
+select pg_temp.check((select body_en not like '%are back%' and body_en like '%1 leave or absence%' from public.notifications
+  where person_id = '10000000-0000-0000-0000-000000000099' and kind = 'absence_corrected'
+    and body_en like 'Your last day is ' || to_char((now() at time zone 'Europe/Belgrade')::date + 105, 'DD.MM.YYYY') || '%'), 'the notice counts a request cut again once, not as put back too');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.set_last_day('10000000-0000-0000-0000-000000000099', null, null);
+reset role;
+select pg_temp.check((select end_date = (now() at time zone 'Europe/Belgrade')::date + 110 from public.requests where note like 'r15 a%'), 'clearing the last day puts it back in full');
+set session_replication_role = replica;
+delete from public.requests where note like 'r15 %';
+delete from public.notifications where kind = 'absence_corrected';
+set session_replication_role = origin;
+
 -- ---------------------------------------------------------------- copy protection 3: limits on unusual use
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);

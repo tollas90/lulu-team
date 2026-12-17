@@ -2483,6 +2483,8 @@ const SR = {
   'The leave lasts at least until the child is 3 months old.': 'Odsustvo traje najmanje dok dete ne napuni 3 meseca.',
   'Choose the birth date': 'Izaberite datum rođenja',
   'Saved': 'Sačuvano',
+  'These come back as they were (annual leave only if enough days are left):': 'Ovo se vraća kako je bilo (godišnji odmor samo ako je ostalo dovoljno dana):',
+  'Leave and absences cut by the old last day stay as they are: other leave has been booked on those days since.': 'Odsustva skraćena starim poslednjim danom ostaju kakva jesu: u te dane je u međuvremenu upisano drugo odsustvo.',
   "none": "nema",
   "This changes the closed payroll for": "Ovo menja zatvoren obračun za",
   "Why? It goes to the payroll provider as a correction.": "Zašto? Ide knjigovođi kao ispravka.",
