@@ -912,7 +912,7 @@ alter table auth.users disable trigger only_known_emails;
 insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000099', 'old@test');
 alter table auth.users enable trigger only_known_emails;
 insert into public.people (id, user_id, restaurant_id, full_name, email, start_date, end_date)
-select '10000000-0000-0000-0000-000000000098', '00000000-0000-0000-0000-000000000099', id, 'Old Leaver', 'old@test', '2015-01-01', '2020-01-01' from public.restaurants where code = 'BOTTEGA-GAL';
+select '10000000-0000-0000-0000-000000000098', '00000000-0000-0000-0000-000000000099', id, 'Old Leaver', 'old@test', '2008-01-01', '2015-06-30' from public.restaurants where code = 'BOTTEGA-GAL';
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
 select public.anonymise_leavers(3);
@@ -3018,4 +3018,49 @@ select pg_temp.check((select data ->> 'kind' = 'paid_leave' and (data ->> 'days'
   'paid leave gets a decision letter with its reason and working days');
 select pg_temp.check((select data ->> 'kind' = 'unpaid_leave' and (data ->> 'days')::int = 7 from public.leave_letters where request_id = '30000000-0000-0000-0000-0000000b00d2'),
   'unpaid leave gets a decision letter counting calendar days');
+-- ---------------------------------------------------------------- fresh board package C: privacy
+reset role;
+-- a leaver gone over a year: contacts, sign-in and identity copies go; the name stays (records are kept 10 years)
+insert into public.people (id, restaurant_id, full_name, email, phone, start_date, end_date, date_of_birth)
+select '10000000-0000-0000-0000-0000000000c1', restaurant_id, 'Old Leaver', 'old@example.com', '+381601234567', date '2015-01-01', current_date - 500, date '1990-01-01'
+from public.people where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.people (id, restaurant_id, full_name, start_date, end_date)
+select '10000000-0000-0000-0000-0000000000c2', restaurant_id, 'Very Old Leaver', date '2010-01-01', current_date - interval '11 years' from public.people where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.hr_documents (person_id, kind, title, file_path, mime, size_bytes) values
+  ('10000000-0000-0000-0000-0000000000c1', 'id_card', 'ID', 'x/id.pdf', 'application/pdf', 10),
+  ('10000000-0000-0000-0000-0000000000c1', 'contract', 'Contract', 'x/c.pdf', 'application/pdf', 10);
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, decline_reason, decided_by, decided_at)
+select restaurant_id, id, 'day_off', date '2012-03-01', date '2012-03-01', 'declined', 'busy', '10000000-0000-0000-0000-00000000000c', now() from public.people where id = '10000000-0000-0000-0000-0000000000c2';
+insert into public.notifications (person_id, kind, title_en, body_en, title_sr, body_sr, created_at) values ('10000000-0000-0000-0000-00000000000d', 'test', 'old', 'old', 'old', 'old', now() - interval '13 months');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check((select count(*) from public.leavers_due() where person_id in ('10000000-0000-0000-0000-0000000000c1', '10000000-0000-0000-0000-0000000000c2')) = 2, 'owners see which leavers are due');
+select public.run_leaver_cleanup();
+reset role;
+select pg_temp.check((select email is null and phone is null and full_name = 'Old Leaver' and contacts_removed_at is not null from public.people where id = '10000000-0000-0000-0000-0000000000c1'),
+  'after a year the contacts go and the name stays');
+select pg_temp.check((select array_agg(kind) from public.hr_documents where person_id = '10000000-0000-0000-0000-0000000000c1') = array['contract'], 'identity copies go, the contract stays');
+select pg_temp.check((select full_name like 'Former employee %' from public.people where id = '10000000-0000-0000-0000-0000000000c2'), 'after ten years the name goes too');
+select pg_temp.check((select decline_reason = '-' from public.requests where person_id = '10000000-0000-0000-0000-0000000000c2'), 'a declined request keeps a placeholder reason (no crash)');
+select pg_temp.check(not exists (select 1 from public.notifications where title_en = 'old' and body_en = 'old'), 'notifications older than 12 months are removed');
+-- the privacy notice is confirmed again when its wording changes
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((public.privacy_notice() -> 'company' ->> 'name') is not null, 'the notice names the employer company');
+reset role;
+update public.people set privacy_seen_at = now(), privacy_wording = 1 where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated;
+select pg_temp.check(not (public.whoami() ->> 'privacy_seen')::boolean, 'a new wording is shown again');
+-- payslip consent can be withdrawn, and it is logged
+reset role; update public.people set payslip_consent_at = now() where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated;
+select public.withdraw_payslip_consent('10000000-0000-0000-0000-00000000000d');
+reset role;
+select pg_temp.check((select payslip_consent_at is null from public.people where id = '10000000-0000-0000-0000-00000000000d')
+  and exists (select 1 from public.audit_log where action = 'PAYSLIP CONSENT WITHDRAWN'), 'payslips go back to paper and it is logged');
+set role authenticated;
+select pg_temp.check((public.my_data_more() ? 'who_opened_my_documents'), 'my data includes who opened my documents');
+select public.log_export('staff-test.csv', 3);
+select pg_temp.check(not exists (select 1 from public.export_log), 'staff cannot read the export log');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check(exists (select 1 from public.export_log where file = 'staff-test.csv'), 'owners see every CSV download');
+reset role;
 \echo ALL TESTS PASSED
