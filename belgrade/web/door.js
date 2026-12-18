@@ -371,5 +371,11 @@ sb.auth.onAuthStateChange((event, s) => {
   if (s) keepCookie(s);
   if (event === 'SIGNED_IN' && s && !appLoading) openApp();
 });
+// No session but the saved sign-in is still on the phone: the token refresh failed for lack of signal (an ended
+// sign-in is removed by Supabase). Open the app so it can show the saved shifts (fresh board L).
+const savedSignIn = () => { try { return Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k) && !!localStorage.getItem(k)); } catch (_) { return false; } };
+// once a minute at most, so a sign-in that ended for another reason can never loop
+const savedTried = Date.now() - Number(sessionStorage.getItem('saved_try') || 0) < 60000;
 if (session) openApp();
+else if (savedSignIn() && !savedTried) { sessionStorage.setItem('saved_try', String(Date.now())); openApp(); }
 else { window.addEventListener('hashchange', draw); draw(); }
