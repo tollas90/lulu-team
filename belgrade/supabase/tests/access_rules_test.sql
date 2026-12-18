@@ -3286,4 +3286,30 @@ select pg_temp.check(exists (select 1 from public.open_shifts where reason = 'no
   'a no-show opens a shift to cover');
 select pg_temp.check(not exists (select 1 from pg_proc where prosrc like '%#/endofday%'), 'no notification links to a missing page');
 reset role;
+-- Fresh board package J: dated contract terms, the closed file frozen whole
+select pg_temp.check((select extras_json is not null and people_json is not null and items_json is not null from public.payroll_snapshots
+                      where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') and month = '2026-11-01'),
+  'closing payroll freezes the extra columns, šifra, maternity data and pay items');
+create temp table j_adj as select for_month, person_id, cost from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2026-12-01');
+update public.people set week_hours = 31 where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.wh_on('10000000-0000-0000-0000-00000000000d', date '2026-11-15', 31) is distinct from 31
+                     and app.wh_on('10000000-0000-0000-0000-00000000000d', (now() at time zone 'Europe/Belgrade')::date, 31) = 31,
+  'a contract change counts from the day it is made; earlier days keep the old hours');
+select pg_temp.check((select count(*) from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2026-12-01') a
+                      where not exists (select 1 from j_adj j where j.for_month = a.for_month and j.person_id = a.person_id and j.cost = a.cost)) = 0,
+  'a contract annex does not re-price closed months');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused_with($$select public.set_contract_terms('10000000-0000-0000-0000-00000000000d', 30, null, date '2026-11-15', 'annex')$$, 'already closed'),
+  'a contract change cannot start inside a closed payroll month');
+select public.set_contract_terms('10000000-0000-0000-0000-00000000000d', 25, '{1,2,3,4}', date '2027-06-04', 'annex 2');
+reset role;
+select pg_temp.check(app.wh_on('10000000-0000-0000-0000-00000000000d', date '2027-06-03', 25) = 31 and app.wh_on('10000000-0000-0000-0000-00000000000d', date '2027-06-04', 25) = 25
+                     and app.wd_on('10000000-0000-0000-0000-00000000000d', date '2027-06-03', '{1,2,3,4}') = '{2,3,4,5,6}'::smallint[]
+                     and (select reason from public.contract_terms where person_id = '10000000-0000-0000-0000-00000000000d' order by valid_until desc limit 1) = 'annex 2',
+  'HR dates an annex; days before it keep the old hours and working days');
+select pg_temp.check(app.leave_days('10000000-0000-0000-0000-00000000000d', date '2027-05-31', date '2027-06-11', 2027)
+                     = app.leave_days('10000000-0000-0000-0000-00000000000d', date '2027-05-31', date '2027-06-03', 2027) + 4,
+  'leave days count the working days in force on each day');
+update public.people set week_hours = null, work_days = '{2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
+delete from public.contract_terms where person_id = '10000000-0000-0000-0000-00000000000d';
 \echo ALL TESTS PASSED
