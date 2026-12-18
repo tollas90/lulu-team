@@ -1903,16 +1903,20 @@ let LABOUR_TARGET = 28;   // % of net sales; the group setting from the report r
 
 function totals(rows) {
   const sales = sum(rows, 'net_sales'), covers = sum(rows, 'covers'), hours = sum(rows, 'hours');
-  // Labour % and sales per hour use closed days. Hours still to confirm are costed provisionally by the database
-  // (leaving them out made labour % look far too low), so such a figure is marked provisional.
+  // Labour % (owner decision, 18 Dec): all labour cost of the period, every day closed or not (salaries, other labour
+  // costs and days the restaurant does not trade included), over the sales of the period. Hours still to confirm are
+  // costed provisionally by the database, so such a figure (or one with days not closed yet) is marked provisional.
+  // Sales per hour stays on closed days with hours.
   const both = rows.filter((r) => r.closed && Number(r.hours) > 0);
   const bSales = sum(both, 'net_sales'), bHours = sum(both, 'hours');
-  const costRows = both.filter((r) => r.labour_cost != null);
+  const counted = rows.filter((r) => r.closed || r.business_date < businessDay());
+  const costRows = counted.filter((r) => r.labour_cost != null);
   const cost = costRows.length ? sum(costRows, 'labour_cost') : null;
+  const cSales = sum(rows.filter((r) => r.closed), 'net_sales');
   return { sales, covers, hours, cost,
     avg: covers ? sales / covers : null,
-    labourPct: cost != null && bSales ? (100 * cost) / bSales : null,
-    provisional: both.some((r) => Number(r.unconfirmed_hours) > 0),
+    labourPct: cost != null && cSales ? (100 * cost) / cSales : null,
+    provisional: counted.some((r) => Number(r.unconfirmed_hours) > 0 || (!r.closed && r.labour_cost != null && Number(r.hours) > 0)),
     splh: bHours ? bSales / bHours : null,
     incomplete: rows.filter((r) => r.business_date < businessDay() && r.closed !== Number(r.hours) > 0).length,
     unconfirmed: sum(rows, 'unconfirmed_hours'),
@@ -1998,7 +2002,7 @@ async function showCC(params) {
     ly ? kpi('Against last year', `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%`, null, 'up', `Same weekdays, ${rsd(ly)} RSD${openNote}`) : '',
     kpi('Covers', rsd(t.covers), delta(t.covers, tp.covers)),
     kpi('Average spend, RSD', rsd(t.avg), delta(t.avg, tp.avg)),
-    seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `Target ${LABOUR_TARGET}%${t.provisional ? ` · ${trText('provisional')}` : ''}`)
+    seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `Target ${LABOUR_TARGET}%${t.provisional ? ` · ${trText('provisional')}` : ''}${t.incomplete ? ` · ${trText('Incomplete days')}: ${t.incomplete}` : ''}`)
       .replace(/% vs/, ' pts vs') : kpi('Labour hours', rsd(t.hours), delta(t.hours, tp.hours), 'down'),
     kpi('Sales per labour hour, RSD', rsd(t.splh), delta(t.splh, tp.splh)),
   ].join('');
@@ -3319,7 +3323,8 @@ async function showPerson(params) {
       ${hr && !ho ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.length && !p.employer_id ? `<option value="" selected>${trText('Choose employer')}</option>` : ''}${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
         <div ${ho ? 'hidden' : ''}><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
-      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div></div></div>
+      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div ${ho || isNew ? 'hidden' : ''}><label for="pwf">Hours and working days change from</label><input ${hrOnly} id="pwf" type="date" value="${today()}"></div></div>
+      ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract hours or working days counts from this date. Days before it keep the old terms, so closed months do not change.')}</p>` : ''}
       ${over24 ? '<div class="notice" role="status">This fixed-term contract runs past 24 months from the start date. Over 24 months it usually becomes permanent (Art. 37): check with HR or the lawyer.</div>' : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
         <div ${ho ? 'hidden' : ''}><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${p.no_nights_until || ''}"></div></div>
@@ -3462,6 +3467,13 @@ async function showPerson(params) {
         go(`#/person?id=${made.id}`);
       } else {
         if (newEnd !== undefined && newEnd !== (p.end_date || null) && !(await confirmLastDay(p, newEnd))) { btn.disabled = false; return; }
+        // Contract hours and working days are dated (fresh board J): saved from the chosen day, earlier days keep the old terms.
+        if (!hrOnly && !ho && ((row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
+            || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())) {
+          if (!$('#pwf').value) throw new Error('Give the date the change starts');
+          await q(sb.rpc('set_contract_terms', { pid: p.id, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value, p_reason: null }));
+        }
+        delete row.week_hours; delete row.work_days;
         await q(sb.from('people').update(row).eq('id', p.id)); sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render();
       }
     } catch (err) { $('#msg').textContent = plainError(err); btn.disabled = false; }
@@ -5714,21 +5726,31 @@ async function payrollRows(restaurants, m0) {
     ...restaurants.map((r) => Promise.all([q(sb.rpc('payroll_month', { rid: r.id, month: m0 })), q(sb.rpc('payroll_extras', { rid: r.id, p_month: m0 }))])
       .then(([rows, ex]) => (rows || []).map((x) => ({ ...(ex || []).find((e) => e.person_id === x.person_id), ...x, restaurant_id: r.id })))),
   ]);
+  // A closed month goes out as it was closed: šifra, maternity days and pay items saved with it (fresh board J).
+  const frozen = {};
+  await Promise.all(restaurants.filter((r) => closes.some((c) => c.restaurant_id === r.id))
+    .map((r) => q(sb.rpc('payroll_frozen', { rid: r.id, p_month: m0 })).then((f) => { if (f) frozen[r.id] = f; })));
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
-  const nos = ids.length ? await allRows(() => sb.from('people').select('id, payroll_no').in('id', ids).order('id')).catch(() => []) : [];
+  const nos = ids.length ? await allRows(() => sb.from('people').select('id, payroll_no').in('id', ids).order('id')) : [];
   // Maternity is a different code and benefit from unpaid leave: calendar days in the month and the birth date (round 12).
   const mat = ids.length ? await inChunks(ids, (c) => sb.from('requests').select('person_id, restaurant_id, start_date, end_date, child_birth_date').in('person_id', c)
     .eq('kind', 'maternity').eq('status', 'approved').lte('start_date', m1).gte('end_date', m0).order('id')).catch(() => []) : [];
   const calDays = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000) + 1;
   return per.flat().map((x) => {
-    x.payroll_no = nos.find((n) => n.id === x.person_id)?.payroll_no || null;
-    const ms = mat.filter((r) => r.person_id === x.person_id && r.restaurant_id === x.restaurant_id);
-    x.maternity_days = ms.reduce((a, r) => a + calDays(r.start_date > m0 ? r.start_date : m0, r.end_date < m1 ? r.end_date : m1), 0);
-    x.child_birth_date = ms.map((r) => r.child_birth_date).filter(Boolean)[0] || '';
+    const fz = frozen[x.restaurant_id], fp = fz && (fz.people || []).find((p) => p.id === x.person_id);
+    if (fz) {
+      x.payroll_no = fp?.payroll_no || null; x.maternity_days = Number(fp?.maternity_days) || 0; x.child_birth_date = fp?.child_birth_date || '';
+    } else {
+      x.payroll_no = nos.find((n) => n.id === x.person_id)?.payroll_no || null;
+      const ms = mat.filter((r) => r.person_id === x.person_id && r.restaurant_id === x.restaurant_id);
+      x.maternity_days = ms.reduce((a, r) => a + calDays(r.start_date > m0 ? r.start_date : m0, r.end_date < m1 ? r.end_date : m1), 0);
+      x.child_birth_date = ms.map((r) => r.child_birth_date).filter(Boolean)[0] || '';
+    }
     // Pay follows the person (one record, one employer): their items wherever they were asked for.
     // A closed month keeps the items it was sent with: anything decided after the close is not part of that file.
     const closedAt = closes.find((c) => c.restaurant_id === x.restaurant_id)?.closed_at;
-    const mine = items.filter((i) => i.person_id === x.person_id && !(closedAt && i.decided_at && i.decided_at > closedAt));
+    const mine = fz ? (fz.items || []).filter((i) => i.person_id === x.person_id)
+      : items.filter((i) => i.person_id === x.person_id && !(closedAt && i.decided_at && i.decided_at > closedAt));
     // Gross pay = hours or salary + premiums + leave and sick pay (from the database) + bonuses; a settlement
     // (severance, payout on leaving) has its own column.
     const of = (k) => mine.filter((i) => i.kind === k).reduce((a, i) => a + itemInMonth(i, m0), 0);
@@ -5753,28 +5775,45 @@ const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employ
   Math.round(x.bonus), Math.round(x.allowance), Math.round(x.settle), Math.round(x.severance), Math.round(x.unusedPay), x.end_date ? (x.unused_leave_days ?? '') : '', Math.round(x.minus), Math.round(x.gross), x.hours_elsewhere || 0];
 
 // From payroll to the labour cost in Reporting (fresh board E): the same parts the database adds up.
-async function labourBridgeInto(el, restaurants, m0) {
+async function labourBridgeInto(el, restaurants, m0, payRows = []) {
   if (!el || !restaurants.length) return;
   const per = await Promise.all(restaurants.map((r) => q(sb.rpc('labour_bridge', { rid: r.id, p_month: m0 })).then((b) => ({ r, b })).catch(() => ({ r, b: null }))));
   const ok = per.filter((x) => x.b);
   if (!ok.length) { el.remove(); return; }
-  const LINES = [['hours_pay', 'Hours worked, with premiums'], ['salaries', 'Salaries'], ['leave_sick_holiday', 'Leave, sick pay and holidays'], ['bonuses', 'Bonuses and settlements'],
-    ['cover_credit', 'Cover at other restaurants (credited back)'], ['contributions', 'Employer contributions'], ['agency', 'Agency hours'], ['other', 'Other labour costs']];
+  // Starts from the gross pay on this page (fresh board J): pay in labour cost differs by hours not confirmed yet
+  // (costed provisionally), cover worked elsewhere and items dated in other months.
+  const grossOf = (rid) => payRows.filter((x) => x.restaurant_id === rid)
+    .reduce((a, x) => a + (Number(x.gross) || 0) + (Number(x.allowance) || 0) + (Number(x.settle) || 0) + (Number(x.severance) || 0) + (Number(x.unusedPay) || 0), 0);
+  const PAY = [['hours_pay', 'Hours worked, with premiums'], ['salaries', 'Salaries'], ['leave_sick_holiday', 'Leave, sick pay and holidays'], ['bonuses', 'Bonuses, allowances and leaving pay'],
+    ['cover_credit', 'Cover at other restaurants (credited back)']];
+  const payOf = (b) => PAY.reduce((a, [k]) => a + (Number(b[k]) || 0), 0);
+  const row = (label, f, cls = '') => `<tr class="${cls}"><td>${label}</td>${ok.map((x) => `<td class="n">${f(x)}</td>`).join('')}</tr>`;
   el.innerHTML = `<h2 style="margin-top:28px">${trText('From payroll to labour cost')}</h2>
-    <p class="muted" style="margin-top:0">${esc(trText('How the labour cost in Reporting is made up for this month. Hours not yet confirmed are included, so it can still change.'))}</p>
+    <p class="muted" style="margin-top:0">${esc(trText('From the gross pay on this page to the labour cost of the whole month in Reporting. Hours not yet confirmed are included, so it can still change.'))}</p>
     <div class="grid-wrap"><table class="board"><thead><tr><th></th>${ok.map(({ r }) => `<th class="n" data-raw>${esc(r.name)}</th>`).join('')}</tr></thead><tbody>
-    ${LINES.map(([k, t]) => `<tr><td>${trText(t)}</td>${ok.map(({ b }) => `<td class="n">${rsd(b[k] || 0)}</td>`).join('')}</tr>`).join('')}
-    <tr><td><b>${trText('Labour cost in Reporting')}</b></td>${ok.map(({ b }) => `<td class="n"><b>${rsd(b.total || 0)}</b></td>`).join('')}</tr></tbody></table></div>`;
+    ${row(`<b>${trText('Gross pay on this page (with bonuses, allowances and leaving pay)')}</b>`, ({ r }) => `<b>${rsd(grossOf(r.id))}</b>`)}
+    ${row(trText('Hours not confirmed yet, cover and items of other months'), ({ r, b }) => rsd(payOf(b) - grossOf(r.id)))}
+    ${row(`<b>${trText('Pay in labour cost')}</b>`, ({ b }) => `<b>${rsd(payOf(b))}</b>`)}
+    ${PAY.map(([k, l]) => row(`<span class="muted" style="padding-left:14px">${trText(l)}</span>`, ({ b }) => `<span class="muted">${rsd(b[k] || 0)}</span>`)).join('')}
+    ${row(trText('Employer contributions'), ({ b }) => rsd(b.contributions || 0))}
+    ${row(trText('Agency hours'), ({ b }) => rsd(b.agency || 0))}
+    ${row(trText('Other labour costs'), ({ b }) => rsd(b.other || 0))}
+    ${row(`<b>${trText('Labour cost for the whole month')}</b>`, ({ b }) => `<b>${rsd(b.total || 0)}</b>`)}</tbody></table></div>
+    <p class="muted" style="font-size:13px">${esc(trText('Reporting divides the labour cost of a period, every day closed or not, by the sales of its closed days.'))}</p>`;
 }
 
 // Other labour costs (meal, transport, regres, agency invoices): one figure per restaurant and month, spread over the
 // days of the month in labour %. HR or the owner sets it.
-async function otherLabourInto(el, restaurants, m0) {
+async function otherLabourInto(el, restaurants, m0, payRows = []) {
   if (!el) return;
   const can = isOwner() || !!me.is_group_hr;
   const have = await q(sb.from('other_labour_costs').select('restaurant_id, amount, note').eq('month', m0)).catch(() => []);
+  // the same meal or transport money as a pay item and in this box would count twice in labour %
+  const allowed = restaurants.filter((r) => Number(have.find((x) => x.restaurant_id === r.id)?.amount) > 0
+    && payRows.some((x) => x.restaurant_id === r.id && Number(x.allowance) > 0));
   el.innerHTML = `<h2 style="margin-top:28px">${trText('Other labour costs')}</h2>
-    <p class="muted" style="margin-top:0">${esc(trText('Meal and transport allowances, regres and other staff costs that are not hours (agency hours are already counted). The amount is spread over the days of the month in labour %.'))}</p>
+    <p class="muted" style="margin-top:0">${esc(trText('Staff costs not entered per person as pay items, for example agency invoices or a team event. Meal, transport and other allowances go on each person as pay items (agency hours are already counted). The amount is spread over the days of the month in labour %.'))}</p>
+    ${allowed.length ? `<div class="notice warn">${trText('These restaurants also have allowances entered per person this month. Make sure the same costs are not in both places:')} <span data-raw>${allowed.map((r) => esc(r.name)).join(', ')}</span></div>` : ''}
     <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th class="n">${trText('Amount, RSD')}</th><th>${trText('Note')}</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
     ${restaurants.map((r) => { const o = have.find((x) => x.restaurant_id === r.id); return `<tr data-r="${r.id}"><td data-raw>${esc(r.name)}</td>
       <td class="n">${can ? `<input type="number" min="0" step="1" class="ol-amt" value="${o ? Number(o.amount) : ''}" style="width:120px">` : rsd(o?.amount || 0)}</td>
@@ -5817,7 +5856,8 @@ async function showHrPayroll(params) {
   const noRate = rows.filter((x) => Number(x.hours) > 0 && x.hourly_rate == null && x.monthly_gross == null);
   const overLimit = rows.filter((x) => x.long_days || x.long_weeks);
   // The payroll provider matches people by šifra: the final file waits until everyone in it has one (fresh board D).
-  const noSifra = paid.filter((x) => !x.payroll_no);
+  // Everyone in the file, also people with no pay this month (maternity, RFZO, unpaid): the provider claims refunds for them.
+  const noSifra = rows.filter((x) => !x.payroll_no);
   const prevM = addMonths(m0, -1), nextM = addMonths(m0, 1);
   view.innerHTML = `${hrHead('Pay', '/hr/payroll', pick)}<p class="subtabs"><b>${trText('Payroll')}</b> · <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Pay items')}</a>${docsHr() ? ` · <a href="#/hr/payslips?r=${encodeURIComponent(pick.rsel || '')}">${trText('Payslips')}</a>` : ''}</p>
     ${hrFilters('/hr/payroll', pick, null, { periods: false })}
@@ -5883,8 +5923,8 @@ async function showHrPayroll(params) {
   const filt = () => { const w = fold($('#pm-find').value).split(' ').filter(Boolean);
     view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
   $('#pm-find').oninput = filt; if (find) filt();
-  otherLabourInto($('#pm-other'), pick.chosen, m0);
-  labourBridgeInto($('#pm-bridge'), pick.chosen, m0);
+  otherLabourInto($('#pm-other'), pick.chosen, m0, allPay);
+  labourBridgeInto($('#pm-bridge'), pick.chosen, m0, allPay);
   // Corrections are per employer, like the main file: each company's file carries only its own people.
   const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp);
   if (adjErr && $('#pm-adj')) {
@@ -6903,7 +6943,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 67;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 68;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
