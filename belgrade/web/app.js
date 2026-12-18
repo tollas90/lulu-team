@@ -718,6 +718,7 @@ async function showToday() {
       ${surveyHtml}
       ${todayCard}
       ${lead}
+      ${leadRid ? `<a class="card item linkcard" href="#/inspect?r=${leadRid}"><div class="t"><b>${trText('Labour inspection')}</b><span class="muted">${trText('Who is here today and their papers, for an inspector')}</span></div><span class="chev">›</span></a>` : ''}
       ${newsHtml}
       ${pushOffer}
       ${mine ? `<h2>Coming up</h2>${mine.upcoming}
@@ -3243,7 +3244,9 @@ const CHECKS = {
   minor: [['parental_consent', 'Written consent of a parent or guardian', 'Under 18 (Art. 25)'], ['medical_fitness', 'Medical fitness finding for this work', 'Under 18, before starting (Art. 25)']],
 };
 const EXPIRY_CHECKS = ['health_check', 'work_permit', 'hygiene_minimum'];
-const HR_ONLY_CHECKS = ['croso_registered', 'croso_deregistered', 'final_pay', 'unused_leave_paid'];
+const HR_ONLY_CHECKS = ['croso_registered', 'croso_deregistered', 'final_pay', 'unused_leave_paid', 'parental_consent', 'medical_fitness'];
+// Work permit dates stop work when they run out: only group HR records them (fresh board K).
+const GROUP_HR_CHECKS = ['work_permit'];
 const WEEKDAY_SHORT = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
 const plusMonths = (s, k) => { const d = parseYmd(s); const t = new Date(d.getFullYear(), d.getMonth() + k, d.getDate()); return ymd(t); };
 const isMinor = (dob) => !!dob && plusMonths(dob, 18 * 12) > today();
@@ -3408,15 +3411,16 @@ async function showPerson(params) {
       ${hr ? '<button type="button" class="link" id="allow-start">Allow work now, with a reason</button>' : 'HR can allow it with a reason.'}</div>` : ''}
     ${p.start_override ? `<p class="muted" style="font-size:13px">Allowed to work before the starter checks: ${esc(p.start_override)}</p>` : ''}
     ${!isNew && chk('work_permit')?.expires_on && chk('work_permit').expires_on < today() ? `<div class="notice" role="status"><b>${trText('The work permit expired on {d}.').replace('{d}', srDate(chk('work_permit').expires_on))}</b>
-      ${p.permit_ok_until && p.permit_ok_until >= today() ? `${trText('Group HR allowed work until {d}').replace('{d}', srDate(p.permit_ok_until))}: <span data-raw>${esc(p.permit_ok_reason || '')}</span>` : trText('No rota, clock-in or hours until the new expiry date is saved below.')}
+      ${p.permit_ok_until && p.permit_ok_until >= today() ? `${trText('Group HR allowed work until {d}').replace('{d}', srDate(p.permit_ok_until))}: <span data-raw>${esc(p.permit_ok_reason || '')}</span>` : trText('No rota, clock-in or hours until group HR saves the new expiry date.')}
       ${groupHr ? `<div class="row" style="margin-top:8px"><button type="button" id="pm-ok">${trText('Allow work while the permit is renewed')}</button></div>` : ''}</div>` : ''}
     ${!isNew && !ho ? '<div id="wol-slot"></div><div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
     ${ho ? `<div class="notice" role="status">${trText('Head office: no contract, pay, rota, leave or HR files are kept for this person.')}</div>` : ''}
     <details class="card fold" ${missingStart.length ? 'open' : ''} ${ho ? 'hidden' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
       <form id="f-chk"><div class="list checks">${listItems.concat(extraItems).map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
         <div class="t"><b>${label}</b>${help ? `<span class="muted">${help}</span>` : ''}</div>
-        ${EXPIRY_CHECKS.includes(k) ? `<div class="dates2"><label><span class="muted">Done on</span><input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px"></label>
-          <label><span class="muted">Expires</span><input id="ce-${k}" class="ce" type="date" value="${c?.expires_on || ''}" style="max-width:160px"></label></div>`
+        ${EXPIRY_CHECKS.includes(k) ? (() => { const lk = GROUP_HR_CHECKS.includes(k) && !groupHr ? ` disabled title="${esc(trText('Group HR records this'))}"` : '';
+          return `<div class="dates2"><label><span class="muted">Done on</span><input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px"${lk}></label>
+          <label><span class="muted">Expires</span><input id="ce-${k}" class="ce" type="date" value="${c?.expires_on || ''}" style="max-width:160px"${lk}></label></div>`; })()
           : `<input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px" aria-label="${label}: done on" ${!hr && HR_ONLY_CHECKS.includes(k) ? 'disabled title="HR or the GM ticks this"' : ''}>`}</div>`; }).join('')}</div>
         <p class="muted" style="font-size:13px">Put the date each one was done. The health certificate expiry is set 6 months ahead unless you change it; Today warns 30 days before.</p>
         <p class="error" id="kmsg" role="alert"></p>
@@ -4361,7 +4365,8 @@ async function showAuditForm(e) {
 // Group HR adds and opens them; the person opens their own on their own phone after confirming with the PIN.
 // GMs and managers never see the files; a GM prints the "valid until" list.
 const DOC_KIND = { contract: 'Employment contract', annex: 'Contract annex', id_card: 'ID card or passport', bank: 'Bank account', certificate: 'Certificate', health: 'Health certificate', permit: 'Work or residence permit', cv: 'CV', other: 'Other', payslip: 'Payslip' };
-const docsHr = () => !!me?.strong && (me.is_group_hr || isOwner());
+// HR documents: the group HR role only, not owners (owner decision 3, 18 Dec)
+const docsHr = () => !!me?.strong && !!me.hr_role;
 // Every opening goes through open_document: it is logged and gives a 2-minute read grant (panel round 1).
 // Fresh board G: a payslip's name is built in the screen's language from its kind and month (stored titles are English).
 function docTitle(d) {
@@ -4896,14 +4901,17 @@ async function showHrSurveys(params) {
 // ------------------------------------------------------------------ labour inspection (fresh board B)
 // Read-only, printable, for the manager on duty: who is here with their papers, the monthly hours record
 // (evidencija) and the leave decisions. The database checks access again.
-const inspectRestaurants = () => (me?.restaurants || []).filter((r) => r.kind !== 'head_office' && (managedRestaurants().some((m) => m.id === r.id) || isHrOf(r.id) || isOwner()));
-const EVID_CODE = { RAD: 'Worked day', GO: 'Annual leave', BO: 'Sick leave', PO: 'Paid leave', NO: 'Unpaid leave', PD: 'Maternity leave' };
+const inspectFull = (rid) => managedRestaurants().some((m) => m.id === rid) || isHrOf(rid) || isOwner();
+// A shift lead on duty opens "Here today" too (the database checks they are clocked in there): fresh board K.
+const inspectRestaurants = () => (me?.restaurants || []).filter((r) => r.kind !== 'head_office' && (inspectFull(r.id) || (me.shift_lead && r.id === me.restaurant_id)));
+const EVID_CODE = { RAD: 'Worked day', GO: 'Annual leave', BO: 'Sick leave', PO: 'Paid leave', NO: 'Unpaid leave', PD: 'Maternity leave', DP: 'Public holiday not worked' };
 async function showInspect(params) {
   view.className = '';
   const mine = inspectRestaurants();
   if (!mine.length) return noAccess();
   const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
-  const tab = ['today', 'hours', 'leave'].includes(params.get('t')) ? params.get('t') : 'today';
+  const full = inspectFull(rid);
+  const tab = full && ['today', 'hours', 'leave', 'rota'].includes(params.get('t')) ? params.get('t') : 'today';
   const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : today().slice(0, 7);
   const name = mine.find((r) => r.id === rid)?.name || '';
   const link = (t, extra = '') => `#/inspect?r=${rid}&t=${t}${extra}`;
@@ -4922,17 +4930,35 @@ async function showInspect(params) {
         <td>${st(x.health_until)}</td><td>${x.permit_until ? st(x.permit_until, 60) : '–'}${x.permit_ok_until && x.permit_ok_until >= today() ? `<br><small>${trText('Allowed by HR until')} ${srDate(x.permit_ok_until)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('Nobody is on the rota or clocked in here today.')}</p></div>`;
   } else if (tab === 'hours') {
-    const rows = (await q(sb.rpc('evidencija', { rid, month: month + '-01' }))) || [];
+    const [rows0, head] = await Promise.all([q(sb.rpc('evidencija', { rid, month: month + '-01' })), q(sb.rpc('evidencija_head', { rid })).catch(() => null)]);
+    const rows = rows0 || [];
     const people = [...new Map(rows.map((x) => [x.person_id, x])).values()];
     body = `<div class="row noprint"><label for="in-m" class="sr">${trText('Month')}</label><input type="month" id="in-m" value="${month}" max="${today().slice(0, 7)}" style="max-width:200px"></div>
+      <div class="card evid-head"><b data-raw>${esc(head?.company || name)}</b>${head?.pib ? ` · PIB <span data-raw>${esc(head.pib)}</span>` : ''}${head?.mb ? ` · MB <span data-raw>${esc(head.mb)}</span>` : ''}${head?.address ? `<br><span data-raw>${esc(head.address)}</span>` : ''}
+        <br>${trText('Restaurant')}: <span data-raw>${esc(name)}</span> · ${trText('Month')}: ${monthName(month + '-01')}</div>
       <p class="muted" style="font-size:13px">${trText('Codes')}: ${Object.entries(EVID_CODE).map(([k, v]) => `${k} = ${trText(v)}`).join(' · ')}. ${trText('Paid times are what is paid; clock times are when the person actually clocked in and out.')}</p>
       ${people.length ? people.map((pp) => { const mine2 = rows.filter((x) => x.person_id === pp.person_id); const tot = (k) => mine2.reduce((a, x) => a + Number(x[k] || 0), 0);
         return `<section class="evid"><h2 data-raw>${esc(pp.full_name)}${pp.job_title ? ` <small class="muted">${esc(pp.job_title)}</small>` : ''}</h2>
-        <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th><th>${trText('Code')}</th><th>${trText('Paid from–to')}</th><th>${trText('Unpaid break')}</th><th>${trText('Hours')}</th><th>${trText('Night')}</th><th>${trText('Holiday')}</th><th>${trText('Over 8 h')}</th><th>${trText('Clocked in–out')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
-        ${mine2.map((x) => `<tr><td>${srDate(x.work_date)}</td><td><b>${esc(x.code)}</b></td><td>${x.start_at ? `${hm(x.start_at)}–${hm(x.end_at)}` : ''}</td><td>${x.break_min ? x.break_min + '′' : ''}</td><td class="n">${num(x.hours)}</td><td class="n">${num(x.night_hours)}</td><td class="n">${num(x.holiday_hours)}</td><td class="n">${num(x.over_8)}</td>
-          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${srStamp(x.confirmed_at)}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td data-raw><small>${esc(x.note || '')}</small></td></tr>`).join('')}
-        <tr class="tot"><td colspan="4"><b>${trText('Total')}</b></td><td class="n"><b>${num(tot('hours'))}</b></td><td class="n">${num(tot('night_hours'))}</td><td class="n">${num(tot('holiday_hours'))}</td><td class="n">${num(tot('over_8'))}</td><td colspan="3">${['GO', 'BO', 'PO', 'NO', 'PD'].map((c) => { const n = mine2.filter((x) => x.code === c).length; return n ? `${c} ${n}` : ''; }).filter(Boolean).join(' · ')}</td></tr></tbody></table></div></section>`; }).join('')
-      : `<div class="card"><p style="margin:0">${trText('No hours or absences this month.')}</p></div>`}`;
+        <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th><th>${trText('Code')}</th><th>${trText('Paid from–to')}</th><th>${trText('Unpaid break')}</th><th>${trText('Hours')}</th><th>${trText('Night')}</th><th>${trText('Holiday')}</th><th>${trText('Day total')}</th><th>${trText('Over 8 h')}</th><th>${trText('Over 40 h a week')}</th><th>${trText('Rest before')}</th><th>${trText('Clocked in–out')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
+        ${mine2.map((x) => `<tr><td>${srDate(x.work_date)}</td><td><b>${esc(x.code)}</b></td><td>${x.start_at ? `${hm(x.start_at)}–${hm(x.end_at)}` : ''}</td><td>${x.break_min ? x.break_min + '′' : ''}</td><td class="n">${num(x.hours)}</td><td class="n">${num(x.night_hours)}</td><td class="n">${num(x.holiday_hours)}</td>
+          <td class="n">${x.day_hours != null && mine2.filter((y) => y.work_date === x.work_date && y.code === 'RAD').length > 1 ? `<b>${num(x.day_hours)}</b>` : ''}</td><td class="n">${num(x.over_8)}</td><td class="n">${num(x.week_over_40)}</td>
+          <td class="n">${x.rest_hours != null ? `<span class="pill pending">${num(x.rest_hours)} h</span>` : ''}</td>
+          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${srStamp(x.confirmed_at)}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td><small>${esc(x.code === 'DP' ? (x.note || '') : trText(x.note || ''))}</small></td></tr>`).join('')}
+        <tr class="tot"><td colspan="4"><b>${trText('Total')}</b></td><td class="n"><b>${num(tot('hours'))}</b></td><td class="n">${num(tot('night_hours'))}</td><td class="n">${num(tot('holiday_hours'))}</td><td></td><td class="n">${num(tot('over_8'))}</td><td class="n">${num(tot('week_over_40'))}</td><td class="n">${mine2.filter((x) => x.rest_hours != null).length || ''}</td><td colspan="3">${['GO', 'BO', 'PO', 'NO', 'PD', 'DP'].map((c) => { const n = mine2.filter((x) => x.code === c).length; return n ? `${c} ${n}` : ''; }).filter(Boolean).join(' · ')}</td></tr></tbody></table></div></section>`; }).join('')
+      : `<div class="card"><p style="margin:0">${trText('No hours or absences this month.')}</p></div>`}
+      <p class="muted" style="font-size:13px">${trText('Rest before: hours since the last shift ended, shown when under 12. Over 8 h counts the whole day, split shifts together.')}</p>
+      <div class="signline">${trText('For the employer')}: ____________________ &nbsp; ${trText('Date')}: ____________</div>`;
+  } else if (tab === 'rota') {
+    const rows = (await q(sb.rpc('raspored', { rid, p_month: month + '-01' }))) || [];
+    const ST = { draft: 'Draft', published: 'Published', locked: 'Locked' };
+    body = `<div class="row noprint"><label for="in-m" class="sr">${trText('Month')}</label><input type="month" id="in-m" value="${month}" style="max-width:200px"></div>
+      ${rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Week')}</th><th>${trText('Status')}</th><th>${trText('Published')}</th><th>${trText('Warnings when published')}</th><th>${trText('Shift changes after publishing')}</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr><td><a href="#/rota?r=${rid}&w=${x.week_start}">${srDate(x.week_start)}–${srDate(addDays(x.week_start, 6))}</a></td><td>${trText(ST[x.status] || x.status)}</td>
+        <td>${x.published_at ? `${srStamp(x.published_at)}${x.published_by ? `<br><small class="muted" data-raw>${esc(x.published_by)}</small>` : ''}` : '–'}</td>
+        <td>${Array.isArray(x.warnings) && x.warnings.length ? `<details><summary>${x.warnings.length}</summary><small>${x.warnings.map((w) => `<span data-raw>${esc(w.person)}</span>, ${srDate(w.day)}: ${esc(trText(w.warning))}`).join('<br>')}</small></details>` : x.warnings ? '0' : '–'}</td>
+        <td>${x.changes_after ? `${x.changes_after}<br><small class="muted">${trText('last')} ${srStamp(x.last_change)}</small>` : '0'}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card"><p style="margin:0">${trText('No rota weeks this month.')}</p></div>`}
+      <p class="muted" style="font-size:13px">${trText('Each change to a shift after publishing is kept with who made it and when, for 5 years.')}</p>`;
   } else {
     const from = addDays(today(), -365);
     const rows = (await q(sb.rpc('leave_register', { rid, d_from: from, d_to: addDays(today(), 365) }))) || [];
@@ -4946,12 +4972,12 @@ async function showInspect(params) {
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Labour inspection')}</h1>
     <p class="muted" data-raw>${esc(name)} · ${fullDate(today())}</p>
     ${mine.length > 1 ? `<p class="subtabs noprint">${mine.map((r) => `<a href="#/inspect?r=${r.id}&t=${tab}" class="${r.id === rid ? 'on' : ''}" data-raw>${esc(r.name)}</a>`).join(' · ')}</p>` : ''}
-    <p class="subtabs noprint"><a href="${link('today')}" class="${tab === 'today' ? 'on' : ''}">${trText('Here today')}</a> · <a href="${link('hours', '&m=' + month)}" class="${tab === 'hours' ? 'on' : ''}">${trText('Hours record (evidencija)')}</a> · <a href="${link('leave')}" class="${tab === 'leave' ? 'on' : ''}">${trText('Leave decisions')}</a></p>
+    ${full ? `<p class="subtabs noprint"><a href="${link('today')}" class="${tab === 'today' ? 'on' : ''}">${trText('Here today')}</a> · <a href="${link('hours', '&m=' + month)}" class="${tab === 'hours' ? 'on' : ''}">${trText('Hours record (evidencija)')}</a> · <a href="${link('rota', '&m=' + month)}" class="${tab === 'rota' ? 'on' : ''}">${trText('Rota (raspored)')}</a> · <a href="${link('leave')}" class="${tab === 'leave' ? 'on' : ''}">${trText('Leave decisions')}</a></p>` : ''}
     <div class="row noprint"><span class="spacer"></span><button id="print">${trText('Print or save as PDF')}</button></div>
     ${body}
     <p class="muted noprint" style="font-size:13px">${trText('Read only. Contracts and the documents themselves stay with group HR, who can send copies at once.')}</p>`;
   $('#print').onclick = () => window.print();
-  if ($('#in-m')) $('#in-m').onchange = (e) => { if (e.target.value) location.hash = link('hours', '&m=' + e.target.value); };
+  if ($('#in-m')) $('#in-m').onchange = (e) => { if (e.target.value) location.hash = link(tab, '&m=' + e.target.value); };
 }
 
 async function showDocDates(params) {
@@ -5170,22 +5196,22 @@ function privacyHtml(n, sr) {
   const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
   if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o vašim podacima obratite se kadrovskoj službi grupe.</p>
   <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodate, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), vaš PIN (samo šifrovan) i evidenciju ko je i kada otvorio vaše dokumente.</p>
-  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Vide ih samo vaši rukovodioci u meri potrebnoj za raspored i kadrovska služba; obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Vide ih samo vaši rukovodioci u meri potrebnoj za raspored i kadrovska služba; vlasnici vide samo dane odsustva, bez dokumenata i zdravstvenih detalja. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
   <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; vaš pristanak za prijem obračuna zarade u aplikaciji, koji možete povući u svakom trenutku (tada ih dobijate na papiru).</p>
-  <p><b>Ko vidi podatke.</b> Vi vidite svoje podatke. Rukovodioci vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, kadrovska služba, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, vaše ime, odeljenje i radno mesto. Dokumente i obračune zarade vide samo kadrovska služba i vi.</p>
-  <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts i jsDelivr (slova i programske biblioteke, dok ih ne prebacimo na naš server).</p>
-  <p><b>Koliko dugo.</b> Obračuni zarade, ugovori i rešenja: 10 godina. Sati i prijave na posao: 5 godina. Evidencija izmena zarade, sati i PIN-a: 3 godine. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Posle 10 godina vaše ime se uklanja, a ostaju samo anonimni iznosi za knjigovodstvo.</p>
+  <p><b>Ko vidi podatke.</b> Vi vidite svoje podatke. Rukovodioci vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, kadrovska služba, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, vaše ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo kadrovska služba i vi. Rukovodioci drugih restorana grupe mogu videti vaše ime i radno mesto kada traže ispomoć.</p>
+  <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova).</p>
+  <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Posle 10 godina vaše ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
   <p><b>Vaša prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obratite se kadrovskoj službi.</p>`;
   return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
   <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents and when.</p>
-  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Only your managers, as far as the rota needs, and HR see them; notifications about sick and maternity leave do not say why.</p>
+  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Only your managers, as far as the rota needs, and HR see them; the owners see only the days of absence, with no documents or health details. Notifications about sick and maternity leave do not say why.</p>
   <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
-  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you.</p>
-  <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts and jsDelivr (fonts and code libraries, until we move them to our own server).</p>
-  <p><b>How long.</b> Payslips, contracts and leave decisions: 10 years. Hours and clock-ins: 5 years. The log of changes to pay, hours and PINs: 3 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. After 10 years your name is removed and only anonymous amounts stay for the accounts.</p>
+  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover.</p>
+  <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts (fonts).</p>
+  <p><b>How long.</b> Payroll and payslips: permanently, as the Accounting Act requires. Contracts, decisions and employment records: permanently, as the Act on Records in the Field of Labour requires. Hours and clock-ins: 5 years. The log of changes (pay, hours, rota, PIN): 5 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. After 10 years your name is removed from everything except the records kept permanently.</p>
   <p><b>Your rights.</b> Access and download your data (button below), correction, erasure, restriction, objection, portability, withdrawing consent without affecting what was done before, and a complaint to the Commissioner for Information of Public Importance and Personal Data Protection (www.poverenik.rs). Ask HR to use any of them.</p>`;
 }
-const PRIVACY_WORDING = 2;
+const PRIVACY_WORDING = 3;
 async function showPrivacyFirst() {
   const pin = !hasManagerRole();
   const n = await q(sb.rpc('privacy_notice')).catch(() => null);
@@ -6671,7 +6697,8 @@ async function showSettings() {
       <div class="row" style="margin-top:12px"><button id="c-set">Save location from this phone</button></div><p class="error" id="c-smsg" role="alert"></p></details>
     <details class="card fold"><summary>${trText('Photo at clock-in')} <span class="muted">${trText(place.clock_photo ? 'On' : 'Not used')}</span></summary>
       <p class="muted">${trText('When on, staff take a selfie as they clock in. You see it on End of day before you confirm the hours. Photos are kept for checking hours only.')}</p>
-      <label class="check"><input type="checkbox" id="cp-on" ${place.clock_photo ? 'checked' : ''}> ${trText('Ask for a photo at clock-in')}</label>
+      <label class="check"><input type="checkbox" id="cp-on" ${place.clock_photo ? 'checked' : ''}${isOwner() || me.is_group_hr ? '' : ' disabled'}> ${trText('Ask for a photo at clock-in')}</label>
+      <p class="muted" style="font-size:13px">${trText('Only an owner or group HR switches this. When it goes on, the restaurant\'s staff read the data notice again and confirm it.')}</p>
       <p class="error" id="cp-msg" role="alert"></p></details>
       <details class="card fold"><summary>Card terminals <span class="muted">${(place.card_terminals || []).length ? esc(place.card_terminals.join(', ')) : 'One total'}</span></summary>
         <p class="muted">Name each terminal as it is labelled, one per line. End of day then asks for each batch total.</p>
@@ -6943,7 +6970,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 68;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 69;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

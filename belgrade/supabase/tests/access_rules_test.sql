@@ -1691,7 +1691,7 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(not (public.whoami() ->> 'privacy_seen')::boolean, 'the privacy sheet shows until confirmed');
 select pg_temp.check(public.confirm_privacy('000000') is null, 'a wrong PIN does not confirm the privacy sheet');
-select public.confirm_privacy('482916');
+select public.confirm_privacy('482916', 3);
 select pg_temp.check((public.whoami() ->> 'privacy_seen')::boolean, 'the right PIN confirms the privacy sheet');
 select pg_temp.check(pg_temp.refused($$update public.people set privacy_seen_at = null where id = '10000000-0000-0000-0000-00000000000d'$$), 'nobody resets it by hand');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -2825,7 +2825,8 @@ select pg_temp.check(pg_temp.refused_with($$select public.set_sick_details((sele
   'changing sickness details needs a reason');
 select public.set_sick_details((select id from public.requests where note = 'r13 sick'), true, true, 'Doctor confirmed injury at work on the 11th');
 reset role;
-select pg_temp.check((select count(*) from public.notifications where person_id = '10000000-0000-0000-0000-000000000099' and title_en = 'Your sickness was corrected') = 1, 'the employee is told the sickness was corrected');
+select pg_temp.check((select count(*) from public.notifications where person_id = '10000000-0000-0000-0000-000000000099' and title_en = 'Your absence was updated'
+                       and body_en not like '%injury%' and body_sr not like '%povreda%') = 1, 'the employee is told, with no health details on the lock screen');
 select pg_temp.check((select doctor_note and at_work from public.requests where note like 'r13 sick%'), 'group HR corrects the doctor''s note and injury at work in a closed month, with a reason');
 set session_replication_role = replica;
 delete from public.requests where note like 'r13 %';
@@ -2934,12 +2935,17 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (res
   select id, '2031-05-07', 50000, 10, 50000, 55000, null, app.me(), 'Z-77', id::text || '/z.jpg', 2000 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'more than the card payments'),
   'card tips cannot be more than the card payments');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
-select pg_temp.check(pg_temp.refused_with($$select public.set_clock_photo(id, true) from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only the GM or HR'),
+select pg_temp.check(pg_temp.refused_with($$select public.set_clock_photo(id, true) from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only an owner or group HR'),
   'staff cannot switch clock-in photos on or off');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check(pg_temp.refused_with($$select public.set_clock_photo(id, true) from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only an owner or group HR'),
+  'the GM cannot switch clock-in photos on (owner decision 5)');
+reset role; update public.people set privacy_wording = 3 where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
 select public.set_clock_photo(id, true) from public.restaurants where code = 'BOTTEGA-GAL';
 reset role;
-select pg_temp.check((select clock_photo from public.restaurants where code = 'BOTTEGA-GAL'), 'the GM can ask for a photo at clock-in');
+select pg_temp.check((select clock_photo from public.restaurants where code = 'BOTTEGA-GAL'), 'an owner can ask for a photo at clock-in');
+select pg_temp.check((select privacy_wording from public.people where id = '10000000-0000-0000-0000-00000000000d') = 1, 'the restaurant''s staff confirm the notice again');
 update public.restaurants set clock_photo = false where code = 'BOTTEGA-GAL';
 -- the card slip is checked by someone other than the closer
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- the manager closes 8 May
@@ -2975,7 +2981,7 @@ select pg_temp.check((select h.confirmed_by is null and h.note like 'Forgot to c
   'the hours wait for the manager and say why');
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'forgot_out' and ref = '20000000-0000-0000-0000-0000000000a1'), 'the managers are told');
 -- ---------------------------------------------------------------- fresh board package B: the labour inspector
-reset role;
+reset role; select set_config('request.jwt.claim.sub', '', false);
 -- an expired work permit stops the rota, clock-in and typed hours; group HR can allow work while it is renewed
 insert into public.person_checks (person_id, item, done_on, expires_on) values ('10000000-0000-0000-0000-00000000000d', 'work_permit', date '2025-01-01', current_date - 1)
   on conflict (person_id, item) do update set expires_on = excluded.expires_on;
@@ -3312,4 +3318,38 @@ select pg_temp.check(app.leave_days('10000000-0000-0000-0000-00000000000d', date
   'leave days count the working days in force on each day');
 update public.people set week_hours = null, work_days = '{2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
 delete from public.contract_terms where person_id = '10000000-0000-0000-0000-00000000000d';
+-- Fresh board package K: inspector and privacy
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(pg_temp.refused_with($$update public.person_checks set expires_on = '2040-01-01' where item = 'work_permit'$$, 'Only group HR')
+                     or not exists (select 1 from public.person_checks where item = 'work_permit'), 'a manager cannot move a work permit date');
+select pg_temp.check(pg_temp.refused_with($$insert into public.person_checks (person_id, item, done_on) values ('10000000-0000-0000-0000-00000000000d', 'parental_consent', current_date)$$, 'The GM or HR'),
+  'a manager cannot tick the under-18 papers');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check(not app.docs_hr(), 'owners do not open HR documents (owner decision 3)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(app.docs_hr(), 'group HR does');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source) values
+  ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2034-03-07', '2034-03-07 08:00', '2034-03-07 13:00', 0, 'rota'),
+  ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2034-03-07', '2034-03-07 17:00', '2034-03-07 23:00', 0, 'rota'),
+  ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2034-03-08', '2034-03-08 06:00', '2034-03-08 10:00', 0, 'rota'),
+  ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2015-03-08', '2015-03-08 06:00', '2015-03-08 10:00', 0, 'rota');
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check((select sum(over_8) = 3 and max(day_hours) = 11 from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2034-03-07'), 'a split day counts over 8 h for the whole day');
+select pg_temp.check((select rest_hours from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2034-03-08') = 7, 'rest under 12 hours since the last shift is shown');
+select pg_temp.check(exists (select 1 from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-02-01') where code = 'DP'),
+  'public holidays not worked appear as DP');
+select pg_temp.check((public.evidencija_head((select id from public.restaurants where code = 'BOTTEGA-GAL')) ->> 'restaurant') is not null, 'the printout names the employer');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select app.clean_leavers();
+select pg_temp.check(not exists (select 1 from public.hours where work_date = '2015-03-08'), 'hours older than 5 years are deleted');
+select pg_temp.check(exists (select 1 from public.hours where work_date = '2034-03-07'), 'newer hours stay');
+insert into public.rota_weeks (restaurant_id, week_start, status) select id, '2034-05-01', 'draft' from public.restaurants where code = 'BOTTEGA-GAL';
+update public.rota_weeks set status = 'published' where week_start = '2034-05-01';
+select pg_temp.check((select publish_warnings is not null from public.rota_weeks where week_start = '2034-05-01'), 'publishing keeps the warnings shown at the time');
 \echo ALL TESTS PASSED
