@@ -2483,6 +2483,7 @@ const SR = {
   'The leave lasts at least until the child is 3 months old.': 'Odsustvo traje najmanje dok dete ne napuni 3 meseca.',
   'Choose the birth date': "Izaberi datum rođenja",
   'Saved': 'Sačuvano',
+  "Could not load the figures for: {x}. The totals leave them out.": "Brojke se nisu učitale za: {x}. Zbirovi ih ne uključuju.",
   "Leave at 0. The legal break is paid working time.": "Ostavi 0. Zakonska pauza je plaćeno radno vreme.",
   "A rate you set applies at once.": "Satnica koju upišeš važi odmah.",
   "Group HR gives access levels.": "Nivoe pristupa dodeljuje kadrovska služba grupe.",
