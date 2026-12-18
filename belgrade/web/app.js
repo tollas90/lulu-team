@@ -2120,6 +2120,10 @@ function adoptionBlock(rows) {
 
 // CSV for Excel and the accountant: UTF-8 with a byte-order mark so č, ć, đ, š, ž open correctly.
 // Files for the accountant (fresh board decision 6): Serbian headers, semicolons, decimal comma, dd.mm.yyyy.
+const CSV_WORDS = { approved: 'odobreno', pending: 'na čekanju', declined: 'odbijeno', cancelled: 'otkazano', withdrawn: 'povučeno', yes: 'da', no: 'ne',
+  employee: 'zaposleni', casual: 'povremeni', rota: 'iz rasporeda', clock: 'sa sata', changed: 'izmenjeno', typed: 'uneto ručno', app: 'u aplikaciji', paper: 'na papiru',
+  annual_leave: 'godišnji odmor', paid_leave: 'plaćeno odsustvo', unpaid_leave: 'neplaćeno odsustvo', sick: 'bolovanje', maternity: 'porodiljsko odsustvo', swap: 'zamena smene',
+  draft: 'nacrt', published: 'objavljeno', locked: 'zaključano', 'First part': 'prvi deo', 'Second part': 'drugi deo', Whole: 'ceo' };
 function csvValue(v) {
   if (v == null || v === '') return '';
   if (typeof v === 'number') return Number.isFinite(v) ? String(v).replace('.', ',') : '';
@@ -2130,6 +2134,7 @@ function csvValue(v) {
   if (m && (t.length === 10 || /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t))) return `${m[3]}.${m[2]}.${m[1]}` + (m[4] ? ` ${m[4]}:${m[5]}` : '');
   m = t.match(/^(\d{4})-(\d{2})$/);
   if (m) return `${m[2]}.${m[1]}`;
+  if (CSV_WORDS[t]) return CSV_WORDS[t];   // stored codes (status, source, kind) in Serbian
   return /[A-Za-z]/.test(t) ? srLabel(t) : t;   // fixed words (Approved, Yes, contract types) in Serbian; names and notes stay as typed
 }
 function downloadCsv(name, head, rows) {
@@ -2138,7 +2143,7 @@ function downloadCsv(name, head, rows) {
   const cell = (v) => { const t = csvValue(v); if (t === '') return '';
     if (/^-?\d+(,\d+)?$/.test(t) && !/^-?0\d/.test(t)) return t;
     const safe = /^[=+\-@\t\r]/.test(t) ? "'" + t : t; return /[";\n\r\t']/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
-  const text = '\ufeff' + [head.map((h) => srLabel(h)), ...rows].map((r) => r.map(cell).join(';')).join('\r\n');
+  const text = '\ufeff' + [head.map((h) => { const y = String(h).match(/^Leave left (\d{4})$/); return y ? `Preostalo dana odmora ${y[1]}` : srLabel(h); }), ...rows].map((r) => r.map(cell).join(';')).join('\r\n');
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -3924,7 +3929,7 @@ async function showLeave() {
     <div class="list">${mine.length ? mine.map((r) => `<div class="card item">
       <div class="t"><b>${REQ_LABEL[r.kind]}${r.kind === 'swap' ? ` with ${esc(mateName(r.swap_person_id))}` : ''} · ${range(r)}</b>
         <span class="muted">${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? 'Your colleague agreed. Waiting for the manager. ' : 'Waiting for your colleague to agree. ') : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
-      ${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${unsigned.has(r.id) ? trText('Decision: confirm you received it') : 'Decision'}</a>` : ''}
+      ${LETTER_KINDS.includes(r.kind) && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${unsigned.has(r.id) ? trText('Decision: confirm you received it') : 'Decision'}</a>` : ''}
       <span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>
       ${r.status === 'pending' ? `<button class="link" data-cancel="${r.id}">Cancel</button>` : ''}</div>`).join('')
       : '<p class="muted">No requests yet.</p>'}</div>`;
@@ -4031,7 +4036,7 @@ async function showRequests(params) {
         <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
-        : `${r.kind === 'annual_leave' && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">Leave decision</a>` : ''}${r.kind === 'sick' && r.status === 'approved' && lawOn('sicknote') ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
+        : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${r.kind === 'sick' && r.status === 'approved' && lawOn('sicknote') ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">Doctor's note received</button>`) : ''}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
 
   $('#toggle').onclick = () => go(showAll ? '#/requests' : '#/requests?all=1');
@@ -4605,6 +4610,17 @@ async function personDocsInto(slot, p) {
   };
 }
 // My account: my own documents, only on my own phone and after my PIN.
+// Leave kinds that get a written decision (Rešenje) with a PIN receipt: annual, paid and unpaid leave.
+const LETTER_KINDS = ['annual_leave', 'paid_leave', 'unpaid_leave'];
+// My leave decisions on My account (fresh board L): open, print, confirm receipt.
+async function myLettersInto(slot) {
+  if (!slot) return;
+  const ls = await q(sb.from('leave_letters').select('request_id, number, issued_at, data, received_at').eq('person_id', me.person_id).is('voided_at', null).order('issued_at', { ascending: false }).limit(30)).catch(() => []);
+  if (!ls.length) { slot.remove(); return; }
+  const KL = { annual_leave: 'Annual leave', paid_leave: 'Paid leave', unpaid_leave: 'Unpaid leave' };
+  slot.innerHTML = `<h2>${trText('My leave decisions')}</h2><div class="list">${ls.map((l) => `<a class="card item linkcard" href="#/letter?id=${l.request_id}"><div class="t"><b>${trText(KL[l.data?.kind || 'annual_leave'])}: ${srDate(l.data?.start)}–${srDate(l.data?.end)}</b>
+    <span class="muted">${trText('Number')} <span data-raw>${esc(l.number)}</span>${l.received_at ? '' : ` · <span class="pill pending">${trText('Not received yet')}</span>`}</span></div><span class="chev">›</span></a>`).join('')}</div>`;
+}
 async function myDocsInto(slot) {
   if (me.agency || me.head_office) { slot.remove(); return; }
   const st = await q(sb.rpc('my_documents_state')).catch(() => null);
@@ -5032,7 +5048,7 @@ async function showLetter(params) {
       <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
     en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)}. 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
-  view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText('Leave decision')}</h1>
+  view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText(kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</h1>
     ${L.voided_at ? `<div class="notice noprint" role="status">${trText('This letter was replaced')}: ${esc(L.void_reason || '')}.</div>` : ''}
     <div class="row noprint"><span class="spacer"></span>
       ${mine && !L.received_at && !L.voided_at ? '<button class="primary" id="got">I received it</button>' : ''}
@@ -5133,7 +5149,7 @@ async function showMe() {
       <button type="button" id="me-pick">${photo ? 'Change photo' : 'Add a photo'}</button><input type="file" id="me-file" accept="image/*" hidden>
       ${photo ? ' <button type="button" class="link" id="me-rm">Remove</button>' : ''}</div>
     </div>
-    <div id="mysv"></div>    <div id="mydocs"></div><div id="mypc"></div>
+    <div id="mysv"></div>    <div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div>
     <form id="f-me" class="card">
       <label for="me-ph">Phone number</label><input id="me-ph" type="tel" inputmode="tel" autocomplete="tel" value="${esc(p.phone || '')}" placeholder="+381 64 123 4567">
       <label for="me-em">Email</label><input id="me-em" type="email" autocomplete="email" value="${esc(p.email && !/\.invalid$/.test(p.email) ? p.email : '')}" ${signsInWithEmail ? 'readonly' : ''}>
@@ -5157,6 +5173,7 @@ async function showMe() {
     } catch (err) { msg(plainError(err)); b.disabled = false; }
   };
   myDocsInto($('#mydocs')).catch(() => {});
+  myLettersInto($('#myletters')).catch(() => {});
   myPayslipConsentInto($("#mypc")).catch(() => {});
   $('#me-pick').onclick = () => $('#me-file').click();
   $('#me-file').onchange = async () => {
@@ -5293,8 +5310,10 @@ function hrTabs(active, rid) {
   const on = HR_TAB_OF[active] || active;
   return `<nav class="hrtabs" aria-label="HR">${HR_TABS.map(([h, t]) => `<a href="#${h}${r}"${h === on ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 }
-const fullDate = memo((s) => (s ? parseYmd(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''));
-const monthName = (s) => parseYmd(s).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+// Serbian dates come out in Serbian directly, also inside names and titles that are never translated (fresh board L).
+const fullDateEn = memo((s) => (s ? parseYmd(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''));
+const fullDate = (s) => (!s ? '' : srLang() ? srDate(s) : fullDateEn(s));
+const monthName = (s) => parseYmd(s).toLocaleDateString(srLang() ? 'sr-Latn-RS' : 'en-GB', { month: 'long', year: 'numeric' });
 const monthStart = (s) => s.slice(0, 8) + '01';
 const monthEnd = (s) => { const d = parseYmd(monthStart(s)); return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
 const addMonths = (s, k) => { const d = parseYmd(monthStart(s)); return ymd(new Date(d.getFullYear(), d.getMonth() + k, 1)); };
@@ -6794,7 +6813,13 @@ async function renderOnce() {
     if (!sheet.hidden || sheet.innerHTML) { sheet.hidden = true; sheet.innerHTML = ''; }
     const { data: { session } } = await sb.auth.getSession();
     const { path, params } = route();
-    if (!session) { me = null; signedOutPage(path, params); return; }
+    if (!session) {
+      // Offline with the sign-in still saved: show what was saved, never a reload loop (fresh board L).
+      const saved = (() => { try { return Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k) && !!localStorage.getItem(k)); } catch (_) { return false; } })();
+      if (saved && showCached(new Error('network: no connection'))) return;
+      if (saved && !navigator.onLine) { view.innerHTML = `<div class="notice" role="status">${esc(trText('No connection. Check wifi or mobile data, then try again.'))} <button type="button" class="link" onclick="location.reload()">${esc(trText('Try again'))}</button></div>`; return; }
+      me = null; signedOutPage(path, params); return;
+    }
     // Signed in on a sign-in address (the door was still showing): start on Today.
     if (path === '/pick' || path === '/in' || path.startsWith('/login/')) { go('#/'); return; }
     document.body.classList.remove('doors');
@@ -6970,7 +6995,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 69;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 70;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
