@@ -991,7 +991,10 @@ async function ownerBrief(rests, mode = 'today') {
     } else parts.cash = ['grey', '–'];
     // 4 audits
     const au = (scores || []).filter((a) => a.restaurant_id === r.id && a.last_score != null);
-    if (au.length) { const lo = Math.min(...au.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'red' : lo < 80 ? 'amber' : 'green', `${Math.round(lo)}%`]; }
+    // fresh board I (owner decision 6): outside audits drive the light; self-checks only show, labelled
+    const outA = au.filter((a) => !a.self_check), selfA = au.filter((a) => a.self_check);
+    if (outA.length) { const lo = Math.min(...outA.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'red' : lo < 80 ? 'amber' : 'green', `${Math.round(lo)}%`]; }
+    else if (selfA.length) { const lo = Math.min(...selfA.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'amber' : 'grey', `${Math.round(lo)}% · ${trText('self-check')}`]; }
     else parts.audit = ['grey', trText('No audit in 30 days')];
     // 5 people
     const ser = (alerts || []).filter((a) => a.restaurant_id === r.id && /has expired|decide now|Cannot work yet/.test(a.what)).length;
@@ -1116,6 +1119,12 @@ async function ownerAttention(managed) {
   }
   // Card slips nobody compared with the typed total for over two days (fresh board A).
   for (const id of ids) { const old = (slips || []).filter((x) => x.restaurant_id === id && x.business_date < addDays(bd, -1)); if (old.length) add(`#/end?r=${id}&d=${old[0].business_date}`, `${rname(id)}: ${old.length === 1 ? trText('1 card slip not checked') : trText('{n} card slips not checked').replace('{n}', old.length)}`, trText('A manager or the witness compares the slip photo with the typed total'), old.length >= 3); }
+  // fresh board I: hours typed by hand (not from the clock) last week, with who typed and who confirmed them
+  const lastMon = addDays(monday(bd), -7);
+  const hand = await q(sb.rpc('hand_hours', { p_from: lastMon, p_to: addDays(lastMon, 6) })).catch(() => []) || [];
+  for (const id of ids) { const hs = hand.filter((x) => x.restaurant_id === id); if (hs.length)
+    add(`#/handhours?from=${lastMon}&r=${id}`, `${rname(id)}: ${trText('{n} rows of hours typed by hand last week').replace('{n}', hs.length)}`,
+      `${n2(hs.reduce((t, x) => t + Number(x.hours || 0), 0))} h · ${trText('who typed and who confirmed them')}`, hs.some((x) => !x.clocked && x.confirmed_by)); }
   // Decisions only an owner or group HR takes.
   const myRates = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id).length;
   if (myRates) add('#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'), true);
@@ -1127,7 +1136,7 @@ async function ownerAttention(managed) {
   if (wage && wage.amount == null) add('#/hr/settings', trText('The minimum hourly wage is not set'), trText('Payroll cannot check pay against the legal minimum'));
   // Standards: weak audits and fixes left open.
   for (const a of scores || []) if (ids.includes(a.restaurant_id) && a.last_score != null && Number(a.last_score) < 80)
-    add(`#/audits?r=${a.restaurant_id}`, `${rname(a.restaurant_id)}: ${esc(a.title || a.key)} ${Math.round(Number(a.last_score))}%`, Number(a.last_score) === 0 ? trText('A critical item failed') : trText('Last audit below 80%'), Number(a.last_score) < 60);
+    add(`#/audits?r=${a.restaurant_id}`, `${rname(a.restaurant_id)}: ${esc(a.title || a.key)} ${Math.round(Number(a.last_score))}%${a.self_check ? ` (${trText('self-check')})` : ''}`, Number(a.last_score) === 0 ? trText('A critical item failed') : trText('Last audit below 80%'), Number(a.last_score) < 60);
   for (const id of ids) { const n = (fixes || []).filter((f) => f.restaurant_id === id).length; if (n) add(`#/audits?r=${id}`, `${rname(id)}: ${n === 1 ? trText('1 audit fix open over a week') : trText('{n} audit fixes open over a week').replace('{n}', n)}`, trText('Ask the GM'), n >= 5); }
   // People: only what can stop someone working or costs a deadline.
   const serious = (alerts || []).filter((a) => /has expired|decide now|Cannot work yet/.test(a.what));
@@ -2252,14 +2261,16 @@ async function showWeekHours(params) {
   const w = /^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? monday(params.get('w')) : monday(addDays(businessDay(), -1));
   const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(w, i));
   const [rows, wk] = await Promise.all([
-    allRows(() => sb.from('hours').select('id, person_id, work_date, start_at, end_at, break_min, no_show, source, confirmed_by').eq('restaurant_id', rid).gte('work_date', w).lte('work_date', days[6]).order('work_date').order('id')),
+    allRows(() => sb.from('hours').select('id, person_id, work_date, start_at, end_at, break_min, no_show, source, confirmed_by, hand_made, clock_in, clock_out').eq('restaurant_id', rid).gte('work_date', w).lte('work_date', days[6]).order('work_date').order('id')),
     q(sb.from('rota_weeks').select('id, status').eq('restaurant_id', rid).eq('week_start', w)).then((r) => r?.[0] || null).catch(() => null),
   ]);
   const pids = [...new Set(rows.map((h) => h.person_id))];
   const ppl = pids.length ? await inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')).catch(() => []) : [];
   const nm = (id) => ppl.find((p) => p.id === id)?.full_name || '';
   const net = (h) => Math.max(0, (tsMs(h.end_at) - tsMs(h.start_at)) / 36e5 - (h.break_min || 0) / 60);
-  const odd = (h) => h.person_id === me.person_id ? trText('your own hours') : h.no_show ? trText('no-show') : net(h) > 12 ? trText('over 12 h') : '';
+  // fresh board I: only hours that came from the clock are clean; anything typed, filled from the rota or told afterwards needs a look
+  const odd = (h) => h.person_id === me.person_id ? trText('your own hours') : h.no_show ? trText('no-show') : net(h) > 12 ? trText('over 12 h')
+    : (h.hand_made || !h.clock_in || !h.clock_out) ? trText('not from the clock') : '';
   const clean = rows.filter((h) => !h.confirmed_by && !odd(h));
   const waiting = rows.filter((h) => !h.confirmed_by && !h.no_show);
   const locked = wk?.status === 'locked';
@@ -2281,14 +2292,15 @@ async function showWeekHours(params) {
         return `<tr><td data-raw>${esc(p.full_name)}</td>${days.map((d) => { const hs = mineRows.filter((h) => h.work_date === d);
           return `<td>${hs.map((h) => { const o = odd(h); return `<a class="whc ${h.confirmed_by ? 'muted' : o ? 'bad' : ''}" href="#/end?r=${rid}&d=${d}&at=hours" title="${esc(o)}">${h.no_show ? trText('No-show') : `${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(net(h))} h`}${h.confirmed_by ? ' ✓' : o ? ' !' : ''}</a>`; }).join('<br>')}</td>`; }).join('')}
           <td class="n">${n2(mineRows.filter((h) => !h.no_show).reduce((a, h) => a + net(h), 0))}</td></tr>`; }).join('')}</tbody></table></div>
-      <p class="muted" style="font-size:13px">${trText('✓ confirmed · ! needs a look on End of day (over 12 hours, a no-show or your own hours). Tap a day to change times or breaks.')}</p>` : ''}`;
+      <p class="muted" style="font-size:13px">${trText('✓ confirmed · ! needs a look on End of day (not from the clock, over 12 hours, a no-show or your own hours). Tap a day to change times or breaks.')}</p>` : ''}`;
   $('#wh-prev').onclick = () => go(`#/weekhours?r=${rid}&w=${addDays(w, -7)}`);
   $('#wh-next').onclick = () => go(`#/weekhours?r=${rid}&w=${addDays(w, 7)}`);
   if ($('#wh-ok')) $('#wh-ok').onclick = async (e) => {
     e.target.disabled = true; $('#wh-m').textContent = '';
     try {
-      for (let i = 0; i < clean.length; i += 300) await q(sb.rpc('confirm_hours', { rows: clean.slice(i, i + 300).map((h) => ({ id: h.id })) }));
-      sessionStorage.setItem('flash', trText('{n} rows confirmed.').replace('{n}', clean.length)); render();
+      let n = 0;
+      for (let i = 0; i < clean.length; i += 300) n += Number((await q(sb.rpc('confirm_hours_v2', { rows: clean.slice(i, i + 300).map((h) => ({ id: h.id })) })))?.confirmed || 0);
+      sessionStorage.setItem('flash', trText('{n} rows confirmed.').replace('{n}', n)); render();
     } catch (err) { $('#wh-m').textContent = plainError(err); e.target.disabled = false; }
   };
   if ($('#wh-lock')) $('#wh-lock').onclick = async (e) => {
@@ -2323,10 +2335,10 @@ async function showEnd(params) {
   const [existing, people, hours, shifts, clocks, restRow, gs, wkRow] = await Promise.all([
     q(sb.from('daily_closes').select('*').eq('restaurant_id', rid).eq('business_date', day)),
     q(sb.from('people').select('id, full_name, department_id, end_date').eq('restaurant_id', rid).eq('off_rota', false).order('full_name')),
-    q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note, clock_in, rota_start, early_ok').eq('restaurant_id', rid).eq('work_date', day))
+    q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note, clock_in, rota_start, early_ok, hand_made, edited_by').eq('restaurant_id', rid).eq('work_date', day))
       .catch(() => q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note').eq('restaurant_id', rid).eq('work_date', day))),
     q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
-    q(sb.from('clock_entries').select('id, person_id, in_at, out_at, in_photo, in_distance_m, in_accuracy_m, out_told').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))
+    q(sb.from('clock_entries').select('id, person_id, in_at, out_at, in_photo, in_distance_m, in_accuracy_m, out_told, closed_by').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))
       .catch(() => q(sb.from('clock_entries').select('id, person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))).catch(() => []),
     q(sb.from('restaurants').select('card_terminals, standard_float').eq('id', rid)).catch(() => []),
     q(sb.from('group_settings').select('void_approval_limit, paid_out_limit, cash_tolerance')).catch(() => q(sb.from('group_settings').select('void_approval_limit, paid_out_limit')).catch(() => [])),
@@ -2343,7 +2355,12 @@ async function showEnd(params) {
   const voidLimit = Number(gs[0]?.void_approval_limit ?? 5000);
   const paidLimit = Number(gs[0]?.paid_out_limit ?? 5000);
   const locked = wkRow[0]?.status === 'locked';
-  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || '';
+  // fresh board I: people from another restaurant (borrowed) and whoever typed or closed something have names too
+  const known = new Set(people.map((p) => p.id));
+  const others = [...new Set([...hours.map((h) => h.person_id), ...hours.map((h) => h.edited_by), ...shifts.map((x) => x.person_id),
+    ...clocks.map((x) => x.person_id), ...clocks.map((x) => x.closed_by)].filter((id) => id && !known.has(id)))];
+  const extra = others.length ? await q(sb.rpc('day_names', { rid, d: day })).catch(() => []) || [] : [];
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || extra.find((p) => p.id === id)?.full_name || '';
   const hrsOf = (h) => (h.no_show ? 0 : ((tsMs(h.end_at) - tsMs(h.start_at)) / 6e4 - h.break_min) / 60);
   // A typed start before 06:00 is after midnight (the trading day runs 06:00 to 06:00), unless it is the time already saved.
   const startDay = (s, orig) => (orig && hhmm(orig) === s ? orig.slice(0, 10) : s < '06:00' ? addDays(day, 1) : day);
@@ -2380,7 +2397,7 @@ async function showEnd(params) {
         ${filled.length ? `<span class="pill">${filled.length} ${filled.length === 1 ? 'note' : 'notes'}</span>` : ''}
         ${c.terminal_file ? `<button class="link" id="tphoto" type="button">${trText('Card slip photo')}</button> ` : ''}
         ${Number(c.card_payments) > 0 && c.terminal_file ? (c.slip_checked_at ? (c.slip_ok ? `<span class="pill approved">${trText('Slip checked')}</span>` : `<span class="pill declined">${trText('Slip does not match')}${c.slip_note ? ` · ${esc(c.slip_note)}` : ''}</span>`)
-          : c.closed_by !== me.person_id && (!viewOnly || c.witness_id === me.person_id) ? `<button class="link" id="slipchk" type="button">${trText('Check the card slip')}</button> ` : `<span class="pill pending">${trText('Slip not checked yet')}</span> `) : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
+          : c.closed_by !== me.person_id && c.witness_id !== me.person_id && !viewOnly ? `<button class="link" id="slipchk" type="button">${trText('Check the card slip')}</button> ` : `<span class="pill pending">${trText('Slip not checked yet')}</span> `) : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
       <div class="kvs">
         ${money('Sales incl. VAT', c.net_sales)}${Number(c.vat_20) ? money('VAT 20%', c.vat_20) : ''}${Number(c.vat_10) ? money('VAT 10%', c.vat_10) : ''}
         ${money('Sales without VAT', exVat(c), 'tot')}
@@ -2476,7 +2493,8 @@ async function showEnd(params) {
     const es = clocks.filter((x) => x.person_id === pid);
     if (!es.length) return null;
     const last = es[es.length - 1];
-    return { in: localOf(es[0].in_at), out: last.out_at ? localOf(last.out_at) : null, open: !last.out_at, n: es.length };
+    const by = es.find((x) => x.out_at && x.closed_by && x.closed_by !== x.person_id && !x.out_told);
+    return { in: localOf(es[0].in_at), out: last.out_at ? localOf(last.out_at) : null, open: !last.out_at, n: es.length, by: by?.closed_by || null, told: es.some((x) => x.out_told) };
   };
   const fmtH = (h) => (h == null ? '–' : `${h > 0 ? '+' : h < 0 ? '−' : ''}${Math.abs(h).toFixed(2)} h`);
   const flagsOf = (h, sft, ck) => {
@@ -2484,6 +2502,8 @@ async function showEnd(params) {
     if (!sft) f.push(['Not on rota', 'pending']);
     if (!ck) f.push([clocks.length ? 'Did not clock in' : 'No clock-in', clocks.length ? 'pending' : '']);
     if (ck?.open) f.push(['Still clocked in', 'declined']);
+    if (ck?.by) f.push([trText('Clocked out by {x}').replace('{x}', nameOf(ck.by) || trText('someone else')), 'declined']);
+    if (h.hand_made) f.push([h.edited_by ? trText('Typed by {x}').replace('{x}', nameOf(h.edited_by) || trText('someone')) : trText('Not from the clock'), 'pending']);
     if (sft && ck) {
       const late = minsOf(ck.in) - minsOf(sft.start_at), early = minsOf(sft.end_at) - minsOf(ck.out);
       if (late > 5) f.push([`Late ${late} min`, 'pending']); else if (late < -15) f.push([`In ${-late} min early`, '']);
@@ -2501,7 +2521,7 @@ async function showEnd(params) {
     sumRota += rotaGross || 0; sumClock += clockH || 0;
     const who = esc(nameOf(h.person_id)), dis = h.no_show ? 'disabled' : '', own = h.person_id === me.person_id;
     const vs = rotaH != null && !h.no_show ? hrsOf(h) - rotaH : null;
-    const canUse = ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
+    const canUse = ck?.out && !ck.by && !ck.told && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
     return `<tr data-id="${h.id}" data-rota="${rotaH ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
       <td class="who"><b data-raw>${who}</b>
         <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(h.note || '')}</span>` : flagsOf(h, sft, ck)}</span>
@@ -2515,7 +2535,7 @@ async function showEnd(params) {
       <td data-l="Unpaid break" class="n"><input type="text" inputmode="numeric" class="hb" value="${h.break_min}" aria-label="${who} unpaid break in minutes" ${dis}></td>
       <td data-l="To pay" class="n hrs-v ${hrsOf(h) > 12 ? 'warn' : ''}"><b>${hrsOf(h).toFixed(2)}</b>${hrsOf(h) > 12 ? `<br><small>${trText('Over 12 h: the legal limit for one day')}</small>` : ''}</td>
       <td data-l="vs rota" class="n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
-      <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : '<span class="pill pending">To check</span>'}
+      <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
         <button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button></td></tr>`;
   }).join('');
   const stillIn = clocks.filter((x) => !x.out_at);
@@ -2582,16 +2602,20 @@ async function showEnd(params) {
   // A second person compares the card slip photo with the typed terminal total (fresh board A).
   if ($('#slipchk')) $('#slipchk').onclick = async (e) => {
     e.target.disabled = true;
-    let url = '';
+    let url = '', zurl = '';
     try { const { data } = await sb.storage.from('z-reports').download(c.terminal_file); if (data) url = URL.createObjectURL(data); } catch (err) { console.error(err); }
+    // fresh board I: the Z photo is compared with the typed sales in the same check
+    if (c.report_file) try { const { data } = await sb.storage.from('z-reports').download(c.report_file); if (data) zurl = URL.createObjectURL(data); } catch (err) { console.error(err); }
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${trText('Check the card slip')}"><h2 style="margin-top:0">${trText('Check the card slip')}</h2>
       <p>${trText('Typed terminal total')}: <b>${rsd(c.card_terminal)} RSD</b>. ${trText('Does the slip photo show the same total?')}</p>
       ${url ? `<img src="${url}" alt="${trText('Card slip photo')}" style="max-width:100%;display:block;margin-bottom:12px">` : `<p class="muted">${trText('The photo could not be loaded.')}</p>`}
-      <label for="sl-n">${trText('If it does not match: what does the slip show?')}</label><input id="sl-n" maxlength="300">
+      <p>${trText('Typed sales without VAT')}: <b>${rsd(c.net_sales)} RSD</b>. ${trText('Does the Z report photo show the same sales?')}</p>
+      ${zurl ? `<img src="${zurl}" alt="${trText('Z report photo')}" style="max-width:100%;display:block;margin-bottom:12px">` : `<p class="muted">${trText('The photo could not be loaded.')}</p>`}
+      <label for="sl-n">${trText('If something does not match: what do the photos show?')}</label><input id="sl-n" maxlength="300">
       <p class="error" id="sl-m" role="alert"></p>
       <div class="row end sheetfoot"><button type="button" id="sl-c">${trText('Cancel')}</button><button type="button" id="sl-no">${trText('Does not match')}</button><button class="primary" type="submit">${trText('Matches')}</button></div></form>`;
     sheet.hidden = false;
-    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; if (url) URL.revokeObjectURL(url); e.target.disabled = false; };
+    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; if (url) URL.revokeObjectURL(url); if (zurl) URL.revokeObjectURL(zurl); e.target.disabled = false; };
     $('#sl-c', sheet).onclick = close;
     const send = async (ok) => {
       const note = $('#sl-n', sheet).value.trim();
@@ -2925,13 +2949,18 @@ async function showEnd(params) {
         if ((tsMs(end_at) - tsMs(start_at)) / 6e4 <= brk) throw new Error(`${who}: the break is longer than the shift`);
         const changed = start_at !== orig.start_at.slice(0, 19) || end_at !== orig.end_at.slice(0, 19) || orig.break_min !== brk;
         if (orig.confirmed_by && !changed) continue;
-        todo.push([who, orig.id, { start_at, end_at, break_min: brk, source: changed ? 'changed' : orig.source }]);
+        if (!changed && orig.edited_by === me.person_id) continue;   // typed by me: waits for someone else
+        todo.push([who, orig.id, changed ? { start_at, end_at, break_min: brk } : {}]);
       }
     } catch (err) { $('#h-msg').textContent = plainError(err); e.target.disabled = false; return; }
     // One request for the whole day, all or nothing (fresh board F: one request per person was slow on mall wifi).
     try {
-      if (todo.length) await q(sb.rpc('confirm_hours', { rows: todo.map(([, id, patch]) => ({ id, ...patch })) }));
-      sessionStorage.setItem('flash', rows.some((h) => h.person_id === me.person_id) ? `Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.` : `Hours for ${dayLabel(day)} confirmed.`);
+      const res = todo.length ? await q(sb.rpc('confirm_hours_v2', { rows: todo.map(([, id, patch]) => ({ id, ...patch })) })) : null;
+      const wait = res?.waiting || [];
+      // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner or group HR when you are the GM)
+      sessionStorage.setItem('flash', wait.length
+        ? trText('Hours saved. Waiting for someone else to confirm what was typed: {x}').replace('{x}', wait.map((w) => w.person).join(', '))
+        : rows.some((h) => h.person_id === me.person_id) ? `Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.` : `Hours for ${dayLabel(day)} confirmed.`);
       nav(day);
     } catch (err) { $('#h-msg').textContent = plainError(err); e.target.disabled = false; }
   };
@@ -4191,9 +4220,9 @@ async function showAudits(params) {
   ]);
   const ts = auditsFor(rid);
   const card = (t) => {
-    const s = scores.find((x) => x.restaurant_id === rid && x.key === t.key), o = open.find((x) => x.template_id === t.id);
+    const s = scores.filter((x) => x.restaurant_id === rid && x.key === t.key).sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0], o = open.find((x) => x.template_id === t.id);
     const days = s?.last_at ? Math.round((Date.parse(today()) - Date.parse(belgradeTime(s.last_at).slice(0, 10))) / 864e5) : null;
-    return `<div class="card"><div class="row"><b data-raw>${esc(auditTitle(t))}</b><span class="spacer"></span>${s ? `<span class="${s.last_score < 80 ? 'bad' : ''}">${pctTxt(s.last_score)}</span>` : ''}</div>
+    return `<div class="card"><div class="row"><b data-raw>${esc(auditTitle(t))}</b><span class="spacer"></span>${s ? `<span class="${s.last_score < 80 ? 'bad' : ''}">${pctTxt(s.last_score)}${s.self_check ? ` <span class="pill">${trText('self-check')}</span>` : ''}</span>` : ''}</div>
       <p class="muted" style="margin:4px 0 10px">${s ? `${trText('Last done')} ${fullDate(belgradeTime(s.last_at).slice(0, 10))}${days > 7 ? ` · <span class="bad">${trText('{n} days ago').replace('{n}', days)}</span>` : ''} · ${trText('Average this year')} ${pctTxt(s.avg_score)} (${s.audits})` : trText('Not done in the app yet')}</p>
       ${canDo ? `<button class="${o ? 'primary' : ''}" data-start="${esc(t.key)}">${o ? trText('Carry on') : trText('Start')}</button>` : ''}</div>`;
   };
@@ -4649,6 +4678,28 @@ async function showSignoff(params) {
   $('#sg-send').onclick = () => { const n = $('#sg-note').value.trim(); if (!n) { $('#sg-note').setAttribute('aria-invalid', 'true'); $('#sg-note').focus(); return; } answer(false, n); };
 }
 // Fresh board G: another restaurant asks to borrow one of my people for a shift. Yes lends them for that day.
+// Fresh board I (owner decision 1): hours typed or changed by hand, not from the clock, for one week: who typed, who confirmed.
+async function showHandHours(params) {
+  const from = /^\d{4}-\d\d-\d\d$/.test(params.get('from') || '') ? monday(params.get('from')) : addDays(monday(businessDay()), -7);
+  const to = addDays(from, 6), only = params.get('r');
+  const rows = (await q(sb.rpc('hand_hours', { p_from: from, p_to: to })).catch((e) => { console.error(e); return null; }));
+  if (rows == null) return noAccess();
+  const list = only ? rows.filter((x) => x.restaurant_id === only) : rows;
+  view.className = '';
+  view.innerHTML = `<p class="eyebrow"><a href="#/g/today">${trText('Today')}</a></p><h1>${trText('Hours typed by hand')}</h1>
+    <p class="muted">${trText('Hours that did not come from the clock: typed, filled from the rota, told after a forgotten clock-out, or moved outside the clocked times. Nobody confirms what they typed themselves; what a GM typed is confirmed by an owner or group HR.')}</p>
+    <div class="row weeknav" style="margin:12px 0"><button id="hh-prev" aria-label="${esc(trText('Week before'))}">‹</button><b style="min-width:200px;text-align:center">${trText('Week of')} ${dayLabel(from)}</b>
+      <button id="hh-next" aria-label="${esc(trText('Next week'))}" ${addDays(from, 7) > businessDay() ? 'disabled' : ''}>›</button></div>
+    ${list.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th>${trText('Day')}</th><th>${trText('Name')}</th><th>${trText('Times')}</th><th class="n">${trText('Hours')}</th>
+      <th>${trText('Clock-in')}</th><th>${trText('Typed by')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
+      ${list.map((x) => `<tr><td data-raw>${esc(x.restaurant)}</td><td><a href="#/end?r=${x.restaurant_id}&d=${x.work_date}&at=hours">${dayLabel(x.work_date)}</a></td><td data-raw>${esc(x.person)}</td>
+        <td>${hhmm(x.start_at)}–${hhmm(x.end_at)}</td><td class="n">${n2(x.hours)}</td><td>${x.clocked ? trText('Yes') : `<span class="pill pending">${trText('No')}</span>`}</td>
+        <td data-raw>${esc(x.edited_by || '–')}</td><td data-raw>${x.confirmed_by ? esc(x.confirmed_by) : `<span class="pill">${esc(trText('Not yet'))}</span>`}</td><td data-raw><small>${esc(x.note || '')}</small></td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="card"><p style="margin:0">${trText('No hours typed by hand this week.')}</p></div>`}`;
+  $('#hh-prev').onclick = () => go(`#/handhours?from=${addDays(from, -7)}${only ? '&r=' + only : ''}`);
+  $('#hh-next').onclick = () => go(`#/handhours?from=${addDays(from, 7)}${only ? '&r=' + only : ''}`);
+}
+
 async function showBorrow() {
   view.className = 'narrowpage';
   const asks = (await q(sb.rpc('borrow_inbox')).catch(() => [])) || [];
@@ -6287,7 +6338,8 @@ async function showCCRank(params) {
       labour: a.labourPct != null ? clamp(100 - Math.max(0, a.labourPct - tgt) * 10) : null,
       cash: cl.length ? 100 * (1 - issues / cl.length) : null, time: due ? 100 * onTime / due : null };
     // HR phase 4: the average audit score in the period, when the restaurant does audits in the app.
-    const au = aud.filter((x) => x.restaurant_id === r.id), auN = au.reduce((x, y) => x + y.audits, 0);
+    // fresh board I (owner decision 6): self-checks stay out of Ranking until independent audits start
+    const au = aud.filter((x) => x.restaurant_id === r.id && !x.self_check), auN = au.reduce((x, y) => x + y.audits, 0);
     s.audit = auN ? au.reduce((x, y) => x + Number(y.avg_score) * y.audits, 0) / auN : null;
     const parts = Object.values(s).filter((v) => v != null);
     return { r, a, budPct, growth, tgt, issues, cl: cl.length, onTime, due, s, score: parts.length ? parts.reduce((x, y) => x + y, 0) / parts.length : null };
@@ -6716,13 +6768,14 @@ async function renderOnce() {
     renderNav(path);
     view.className = '';
     // Old addresses (bookmarks, links in messages) still land in the right place.
+    if (path === '/endofday') { go(`#/end?${params.toString()}`); return; }
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     if (path === '/report') { go(ccRestaurants().length ? `#/cc${currentRestaurant() ? '?r=' + currentRestaurant().id : ''}` : '#/'); return; }
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -6850,7 +6903,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 66;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 67;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
