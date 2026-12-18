@@ -72,6 +72,8 @@ exception when others then
   if sqlerrm !~* expect then raise notice 'refused for another reason: %', sqlerrm; return false; end if;
   return true;
 end $$;
+-- Migration 153 closes new functions to anon by default: the test helpers are opened to everyone on purpose.
+grant execute on all functions in schema pg_temp to public;
 
 \set QUIET off
 set client_min_messages = notice;
@@ -3352,4 +3354,16 @@ select pg_temp.check(exists (select 1 from public.hours where work_date = '2034-
 insert into public.rota_weeks (restaurant_id, week_start, status) select id, '2034-05-01', 'draft' from public.restaurants where code = 'BOTTEGA-GAL';
 update public.rota_weeks set status = 'published' where week_start = '2034-05-01';
 select pg_temp.check((select publish_warnings is not null from public.rota_weeks where week_start = '2034-05-01'), 'publishing keeps the warnings shown at the time');
+-- Fresh board M
+reset role; select set_config('request.jwt.claim.sub', '', false);
+create function public.zz_m_probe() returns int language sql as 'select 1';
+select pg_temp.check(not has_function_privilege('anon', 'public.zz_m_probe()', 'execute'), 'a new function is closed to signed-out visitors');
+select pg_temp.check(has_function_privilege('authenticated', 'public.zz_m_probe()', 'execute'), 'a new function stays open to signed-in users');
+drop function public.zz_m_probe();
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check((select count(*) from public.hr_alerts_top(null, 2)) <= 2, 'HR alerts are cut on the server');
+select pg_temp.check((select coalesce(max(total), 0) from public.hr_alerts_top(null, 2)) = (select count(*) from public.hr_alerts()), 'the full count comes with them');
+select pg_temp.check(coalesce((select bool_and(due is not null) from (select due from public.hr_alerts_top(null, 1000) limit 1) x), true)
+  or not exists (select 1 from public.hr_alerts() where due is not null), 'dated deadlines come before missing papers');
+reset role; select set_config('request.jwt.claim.sub', '', false);
 \echo ALL TESTS PASSED

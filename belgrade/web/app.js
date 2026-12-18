@@ -360,14 +360,21 @@ async function showSecurity() {
 }
 
 async function loadMe() {
-  await sb.rpc('link_me');
-  me = await q(sb.rpc('whoami'));
+  // Fresh board M: who I am, what I can reach and the audit lists are asked at the same time (one wait on weak wifi,
+  // not four). Only a first sign-in, not yet linked to a staff record, links first and asks again.
+  const ask = () => Promise.all([
+    q(sb.rpc('whoami')),
+    q(sb.rpc('my_access_all')).catch(() => null),
+    q(sb.from('form_templates').select('id, key, title, title_sr, restaurant_id').eq('kind', 'audit').eq('active', true).order('key')).catch(() => []),
+  ]);
+  let [who, rows, aud] = await ask();
+  if (!who) { await sb.rpc('link_me'); [who, rows, aud] = await ask(); }
+  me = who;
   // What this person can reach, per restaurant, from the access presets and any extra access.
   if (me) {
-    const rows = await q(sb.rpc('my_access_all')).catch(() => null);
     if (Array.isArray(rows)) { me.acc = {}; for (const x of rows) (me.acc[x.restaurant_id] ||= {})[x.area] = x.level; }
     // HR phase 4: which restaurants have audit checklists (Bottega first).
-    me.audits = me.strong ? await q(sb.from('form_templates').select('id, key, title, title_sr, restaurant_id').eq('kind', 'audit').eq('active', true).order('key')).catch(() => []) : [];
+    me.audits = me.strong ? aud || [] : [];
   }
   // "This is my phone" belongs to the person who ticked it, not to the device.
   if (me && localStorage.getItem('my_phone') === '1' && !localStorage.getItem('my_phone_pid')) localStorage.setItem('my_phone_pid', me.person_id);
@@ -1158,14 +1165,17 @@ async function managerTodo(managed, hrOnly = false) {
   const multi = ids.length > 1;
   const rn = (id) => (multi ? `${esc(managed.find((r) => r.id === id)?.name || '')}: ` : '');
   const none = Promise.resolve([]);
-  const [closes, open, weeks, reqs, alerts] = await Promise.all(hrOnly ? [none, none, none, none, q(sb.rpc('hr_alerts')).catch(() => [])] : [
+  // Fresh board M: the server orders HR deadlines (late first, then soonest, then missing papers) and sends only what is shown.
+  const hrMax = location.hash.includes('hr=all') ? Infinity : 6;
+  const alertsP = q(sb.rpc('hr_alerts_top', { rids: ids, lim: hrMax === Infinity ? 1000 : hrMax })).catch(() => []);
+  const [closes, open, weeks, reqs, alerts] = await Promise.all(hrOnly ? [none, none, none, none, alertsP] : [
     q(sb.from('daily_closes').select('restaurant_id, business_date').in('restaurant_id', ids).gte('business_date', addDays(bd, -8)).lte('business_date', bd)),
     allRows(() => sb.from('hours').select('restaurant_id, work_date, person_id').in('restaurant_id', ids).is('confirmed_by', null)
       .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id).order('id')),
     q(sb.from('rota_weeks').select('restaurant_id, status').in('restaurant_id', ids).eq('week_start', nextWeek)),
     allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, swap_agreed_at').in('restaurant_id', ids)
       .eq('status', 'pending').neq('person_id', me.person_id).order('start_date').order('id')),
-    q(sb.rpc('hr_alerts')).catch(() => []),
+    alertsP,
   ]);
   const names = reqs.length ? await inChunks([...new Set(reqs.map((r) => r.person_id))], (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
   const lines = [];
@@ -1213,7 +1223,7 @@ async function managerTodo(managed, hrOnly = false) {
     if (!w || w.status === 'draft') line(`#/rota?r=${id}&w=${nextWeek}`, `${rn(id)}Publish next week's rota`, `Week of ${dayLabel(nextWeek)}: ${w ? 'draft, staff cannot see it' : 'not started'}`, w ? 'Draft' : 'Not started');
   }
   const hrLines = (alerts || []).filter((a) => ids.includes(a.restaurant_id));
-  const hrMax = location.hash.includes('hr=all') ? Infinity : 6;
+  const hrTotal = Number(hrLines[0]?.total) || hrLines.length;
   hrLines.slice(0, hrMax).forEach((a) => {
     const when = a.due == null ? 'Missing' : a.days < 0 ? `${-a.days} ${a.days === -1 ? 'day' : 'days'} ago` : a.days === 0 ? 'Today' : `In ${a.days} ${a.days === 1 ? 'day' : 'days'}`;
     line(`#/person?id=${a.person_id}`, `${rn(a.restaurant_id)}${esc(a.what)}: ${esc(a.full_name)}`, a.due ? dayLabel(a.due) : 'Add it on their starter list', when, a.due == null || a.days <= 7 ? 'bad' : '');
@@ -1257,7 +1267,7 @@ async function managerTodo(managed, hrOnly = false) {
       }
     }
   }
-  if (hrLines.length > hrMax) line('#/?hr=all', `${hrLines.length - 6} more people things to check`, 'Contracts, probation and health certificates', '');
+  if (hrTotal > hrLines.length) line('#/?hr=all', `${hrTotal - hrLines.length} more people things to check`, 'Contracts, probation and health certificates', '');
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || 'Someone';
   const shown = reqs;   // every waiting request is decided here, so none are hidden
   const reqHtml = shown.length ? `<div class="asks reqs"><h3 style="margin:0 0 8px">${reqs.length} ${reqs.length === 1 ? 'request' : 'requests'} for days off and leave waiting</h3><div class="list">${shown.map((r) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
@@ -2033,7 +2043,7 @@ async function showCC(params) {
 
   view.innerHTML = `<p class="eyebrow">${inGroup ? 'Lafayette Group' : esc(currentRestaurant()?.name || '')}</p>
     <h1>${esc(rsel === 'all' ? (mine.length > 1 ? trText('All restaurants') : mine[0].name) : mine.find((r) => r.id === rsel)?.name)}</h1>
-    ${ccBar('/cc', st, { dept: true })}
+    ${ccBar('/cc', st, { dept: true })}${repFailNote(allNow, allPrev)}
     <p class="muted" style="margin:0 0 16px;font-size:13px">From End of day and confirmed hours${seesPay ? `; labour cost includes salaries, night, holiday and overtime premiums and employer contributions` : ``}.</p>
     <div class="kpis">${kpis}</div>
     <h2>Restaurants</h2>
@@ -5377,11 +5387,27 @@ function loadCashTol() {
   return cashTolP;
 }
 const cashOff = (r) => Math.abs(Number(r.cash_diff) || 0) > CASH_TOL || Math.abs(Number(r.card_diff) || 0) > CASH_TOL || Math.abs(Number(r.pay_gap) || 0) > CASH_TOL;
-async function reportRows(d_from, d_to) {
+// Fresh board M: at most 3 restaurants at a time (10 restaurants no longer fire 30 calls at once), each tried twice.
+// A restaurant that still fails is listed in rows.failed and the others still show; only when all fail is it an error.
+async function reportRows(d_from, d_to, onlyIds = null) {
   await loadCashTol();
-  const rids = (me?.restaurants || []).filter((r) => r.kind !== 'head_office').map((r) => r.id);
-  const parts = await Promise.all(rids.map((rid) => q(sb.rpc('report', { d_from, d_to, only_rid: rid }))));
-  return parts.flat().sort((a, b) => (a.restaurant || '').localeCompare(b.restaurant || '') || String(a.business_date).localeCompare(String(b.business_date)));
+  const rs = (me?.restaurants || []).filter((r) => r.kind !== 'head_office' && (!onlyIds || onlyIds.includes(r.id)));
+  const out = [], failed = [];
+  let next = 0;
+  const one = async (r) => { try { return (await q(sb.rpc('report', { d_from, d_to, only_rid: r.id }))) || []; }
+    catch (_) { await new Promise((ok) => setTimeout(ok, 800)); return (await q(sb.rpc('report', { d_from, d_to, only_rid: r.id }))) || []; } };
+  await Promise.all(Array.from({ length: Math.min(3, rs.length) }, async () => {
+    while (next < rs.length) { const r = rs[next++]; try { out.push(...await one(r)); } catch (_) { failed.push(r.name); } }
+  }));
+  if (rs.length && failed.length === rs.length) throw new Error(trText('The figures could not load. Try again in a minute.'));
+  out.sort((a, b) => (a.restaurant || '').localeCompare(b.restaurant || '') || String(a.business_date).localeCompare(String(b.business_date)));
+  out.failed = failed;
+  return out;
+}
+// The restaurants whose figures did not load, said once above the page (their numbers are missing, not zero).
+function repFailNote(...lists) {
+  const names = [...new Set(lists.flatMap((l) => l?.failed || []))];
+  return names.length ? `<div class="notice" role="alert">${esc(trText('Could not load the figures for: {x}. The totals leave them out.').replace('{x}', names.join(', ')))} <button type="button" class="link" onclick="location.reload()">${esc(trText('Try again'))}</button></div>` : '';
 }
 async function allRows(make) {
   const out = [];
@@ -6408,7 +6434,7 @@ function weeklyDigest(rows, st, seesPay) {
 async function showCCRank(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [rep, prev, closes, aud] = await Promise.all([
-    reportRows(st.from, st.to), reportRows(st.pFrom, st.pTo),
+    reportRows(st.from, st.to, st.ids), reportRows(st.pFrom, st.pTo, st.ids),
     allRows(() => sb.from('daily_closes').select('restaurant_id, business_date, closed_at').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.rpc('audit_scores', { d_from: st.from, d_to: st.to })).catch(() => []),
   ]);
@@ -6430,7 +6456,7 @@ async function showCCRank(params) {
     return { r, a, budPct, growth, tgt, issues, cl: cl.length, onTime, due, s, score: parts.length ? parts.reduce((x, y) => x + y, 0) / parts.length : null };
   }).sort((x, y) => (y.score ?? -1) - (x.score ?? -1));
   const shown = rows.filter((x) => !st.only || (x.score != null && x.score < 70));
-  view.innerHTML = `${ccHead(st, 'Ranking')}${ccBar('/cc/rank', st)}
+  view.innerHTML = `${ccHead(st, 'Ranking')}${ccBar('/cc/rank', st)}${repFailNote(rep, prev)}
     ${st.chosen.length < 2 ? '<div class="notice">Pick All restaurants to compare them. One restaurant is scored on its own here.</div>' : ''}
     ${shown.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th class="n">#</th><th>Restaurant</th><th>Score</th><th class="n">Sales vs budget</th><th class="n">Labour vs target</th><th class="n">Cash right</th><th class="n">Closed by 11:00</th><th class="n">Audits</th><th class="n">Sales, RSD</th><th class="n">vs before</th></tr></thead><tbody>
       ${shown.map((x) => `<tr><td class="n">${rows.indexOf(x) + 1}</td><td><a href="${ccHash('/cc', st, { r: x.r.id })}">${esc(x.r.name)}</a></td><td class="${x.score != null && x.score < 70 ? 'bad' : ''}">${scoreBar(x.score)}</td>
@@ -6451,7 +6477,7 @@ async function showCCLabour(params) {
     allRows(() => span(sb.from('shifts').select('id, restaurant_id, person_id, department_id, work_date, start_at, end_at, break_min').eq('kind', 'work'))),
     allRows(() => span(sb.from('hours').select('id, restaurant_id, person_id, work_date, start_at, end_at, no_show'))),
     allRows(() => span(sb.from('hours_detail').select('id, restaurant_id, person_id, work_date, hours, night_hours, holiday_hours, confirmed_by'))),
-    ccPeople(st.ids), reportRows(st.from, st.to),
+    ccPeople(st.ids), reportRows(st.from, st.to, st.ids),
   ]);
   const pers = (id) => people.find((p) => p.id === id) || {};
   const deptOfShift = (s) => s.department_id || pers(s.person_id).department_id;
@@ -6495,7 +6521,7 @@ async function showCCLabour(params) {
   const hrsShown = used.length ? (() => { const order = [...Array(24).keys()].map((k) => (k + 6) % 24); return order.filter((k) => used.includes(k)); })() : [];
   const maxV = Math.max(0.1, ...avg.flat());
   const salesWd = [0, 1, 2, 3, 4, 5, 6].map((i) => { const c = rep.filter((r) => r.closed && wdIndex(r.business_date) === i); return c.length ? sum(c, 'net_sales') / c.length : null; });
-  view.innerHTML = `${ccHead(st, 'Labour')}${ccBar('/cc/labour', st, { dept: true, compare: false })}
+  view.innerHTML = `${ccHead(st, 'Labour')}${ccBar('/cc/labour', st, { dept: true, compare: false })}${repFailNote(rep)}
     <h2>Rota against hours worked</h2>
     <p class="muted" style="margin-top:-8px">Planned = published and draft rota shifts, less unpaid breaks. Worked = hours from clock-in or End of day, confirmed or not. More than 10% either way, or any no-show, is flagged.</p>
     ${rvaShown.length ? `<div class="grid-wrap"><table class="board"><thead><tr>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Department</th><th class="n">Planned h</th><th class="n">Worked h</th><th class="n">Difference</th><th class="n">No-shows</th><th class="n">Shifts not on the rota</th></tr></thead><tbody>
@@ -6528,8 +6554,8 @@ async function showCCForecast(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const yd = addDays(businessDay(), -1), nextMon = addDays(monday(businessDay()), 7);
   const [hist, recent, overrides] = await Promise.all([
-    reportRows(addDays(st.from, -28), st.to),
-    reportRows(addDays(yd, -55), yd),
+    reportRows(addDays(st.from, -28), st.to, st.ids),
+    reportRows(addDays(yd, -55), yd, st.ids),
     q(sb.from('forecast_overrides').select('restaurant_id, day, sales, note').in('restaurant_id', st.ids).gte('day', nextMon).lte('day', addDays(nextMon, 6))).catch(() => []),
   ]);
   // Forecast = the average of the same weekday in the 4 weeks before, closed days only (the rota's forecast).
@@ -6571,7 +6597,7 @@ async function showCCForecast(params) {
         ${i % every === 0 ? `<text x="${x(i)}" y="${H - 8}" class="ax" text-anchor="middle">${parseYmd(p.d).getDate()}</text>` : ''}</g>`).join('')}</svg>`;
   };
   const sign = (v, d = 1) => v == null ? '–' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}%`;
-  view.innerHTML = `${ccHead(st, 'Forecast')}${ccBar('/cc/forecast', st, { compare: false })}
+  view.innerHTML = `${ccHead(st, 'Forecast')}${ccBar('/cc/forecast', st, { compare: false })}${repFailNote(hist, recent)}
     <div class="kpis">${[['Days compared', allS.n || 0, ''], ['Actual against forecast', sign(allS.diff), allS.diff == null ? '' : allS.diff >= 0 ? 'Busier than forecast' : 'Quieter than forecast'],
       ['Typical miss per day', allS.mape == null ? '–' : pct(allS.mape, 0), 'Average size of the daily miss']].map(([k, v, d]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('')}</div>
     <p class="muted" style="font-size:13px">The forecast for a day is the average sales of the same weekday in the 4 weeks before, the same rule the rota uses. Only closed days are compared.</p>
@@ -6995,7 +7021,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 70;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 71;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
