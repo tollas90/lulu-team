@@ -293,12 +293,24 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant
   select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30'
   from public.restaurants where code = 'BOTTEGA-GAL'$$, 'is locked'), 'not even HR changes hours in a locked week before reopening it');
 update public.rota_weeks set status = 'published', reopen_reason = 'hours for 1 March were missed' where status = 'locked';
-insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, confirmed_at)
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, confirmed_at)
   select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30', 30,
          '10000000-0000-0000-0000-00000000000a', now()
+  from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Someone else must confirm'), 'nobody types and confirms the same hours (fresh board I)');
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  select id, '10000000-0000-0000-0000-00000000000d', '2027-03-01', '2027-03-01 16:00', '2027-03-02 00:30', 30
   from public.restaurants where code = 'BOTTEGA-GAL';
-select pg_temp.check((select confirmed_by from public.hours) = '10000000-0000-0000-0000-00000000000c',
-                     'hours are confirmed by whoever confirms, not whoever is typed in');
+select pg_temp.check((select hand_made and source = 'changed' and edited_by = '10000000-0000-0000-0000-00000000000c' from public.hours),
+                     'typed hours are marked hand-made, with who typed them');
+select pg_temp.check(pg_temp.refused_with($$update public.hours set confirmed_by = '10000000-0000-0000-0000-00000000000c'$$, 'Someone else must confirm'),
+                     'the GM does not confirm hours they typed');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused($$update public.hours set confirmed_by = '10000000-0000-0000-0000-00000000000b'$$),
+                     'hours a GM typed are not confirmed by a manager');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+update public.hours set confirmed_by = '10000000-0000-0000-0000-00000000000c';
+select pg_temp.check((select confirmed_by from public.hours) = '10000000-0000-0000-0000-00000000000a',
+                     'hours are confirmed by whoever confirms (here the owner, as the GM typed them), not whoever is typed in');
 select pg_temp.check((select night_hours from public.hours_detail) = 2.5, 'hours: 2.5 night hours from 22:00 to 00:30');
 reset role;
 
@@ -2974,7 +2986,7 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.shifts (restauran
   select restaurant_id, id, current_date + 3, 'work', (current_date + 3) + time '10:00', (current_date + 3) + time '16:00', 0 from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'work permit expired'),
   'no shift for someone whose permit has expired');
 select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
-  select restaurant_id, id, current_date, current_date + time '07:00', current_date + time '08:00', 0, 'changed' from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'work permit expired'),
+  select restaurant_id, id, current_date + 1, (current_date + 1) + time '07:00', (current_date + 1) + time '08:00', 0, 'changed' from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'work permit expired'),
   'no hours typed for a day the permit had expired');
 select pg_temp.check(pg_temp.refused_with($$select public.allow_work_permit('10000000-0000-0000-0000-00000000000d', current_date + 10, 'renewal filed')$$, 'Only group HR'),
   'a GM cannot allow work with an expired permit');
@@ -3109,9 +3121,19 @@ select pg_temp.check(pg_temp.refused($$select public.confirm_hours('[{"id": "400
 reset role;
 select pg_temp.check((select confirmed_by is null and end_at = '2033-02-07 18:00' from public.hours where id = '40000000-0000-0000-0000-0000000000f1'), 'and nothing was saved');
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select pg_temp.check(public.confirm_hours('[{"id": "40000000-0000-0000-0000-0000000000f1", "start_at": "2033-02-07T10:00:00", "end_at": "2033-02-07T17:00:00", "break_min": 30, "source": "changed"}]'::jsonb) = 1, 'the GM confirms the day in one step');
+select pg_temp.check((select (x ->> 'confirmed')::int = 0 and x -> 'waiting' -> 0 ->> 'why' = 'own'
+                       from public.confirm_hours_v2('[{"id": "40000000-0000-0000-0000-0000000000f1", "start_at": "2033-02-07T10:00:00", "end_at": "2033-02-07T17:00:00", "break_min": 30, "source": "rota"}]'::jsonb) x),
+  'the GM saves changed times in one step; hours they changed wait for an owner or group HR');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check((public.confirm_hours_v2('[{"id": "40000000-0000-0000-0000-0000000000f1"}]'::jsonb) ->> 'confirmed')::int = 1, 'the owner confirms them');
 reset role;
-select pg_temp.check((select confirmed_by = '10000000-0000-0000-0000-00000000000c' and end_at = '2033-02-07 17:00' and source = 'changed' from public.hours where id = '40000000-0000-0000-0000-0000000000f1'), 'with the changed times and who confirmed');
+select pg_temp.check((select confirmed_by = '10000000-0000-0000-0000-00000000000a' and end_at = '2033-02-07 17:00' and source = 'changed' and hand_made
+                             and edited_by = '10000000-0000-0000-0000-00000000000c' from public.hours where id = '40000000-0000-0000-0000-0000000000f1'),
+  'with the changed times, marked hand-made (the client cannot call them rota), who changed and who confirmed');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check(exists (select 1 from public.hand_hours('2033-02-01', '2033-02-28') where id = '40000000-0000-0000-0000-0000000000f1' and confirmed_by is not null),
+  'owners see it in the hand-typed hours list');
+reset role;
 -- F4: old read notifications go; owners see the database size
 insert into public.notifications (person_id, kind, title_en, body_en, title_sr, body_sr, read_at) values ('10000000-0000-0000-0000-00000000000d', 'test', 'r', 'r', 'r', 'r', now() - interval '100 days');
 select app.trim_notifications();
@@ -3236,5 +3258,32 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010
 select pg_temp.check(not pg_temp.refused($$select app.lock_week((select id from public.restaurants where code = 'OTHER'), date '2030-01-07' - 7 * 52 * 6)$$),
   'the payroll close can lock a week that has no row yet');
 select set_config('request.jwt.claim.sub', '', false);
+-- Fresh board package I: hours nobody can pad
+set session_replication_role = replica;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, clock_in, clock_out, confirmed_by, confirmed_at) values
+  ('40000000-0000-0000-0000-0000000000f3', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2033-02-08',
+   '2033-02-08 10:00', '2033-02-08 18:00', 30, 'clock', '2033-02-08 09:58', '2033-02-08 18:03', '10000000-0000-0000-0000-00000000000c', now());
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, break_min)
+  values ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2033-02-10', 'work', '2033-02-10 10:00', '2033-02-10 18:00', 30);
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- Manager
+update public.hours set end_at = '2033-02-08 21:00', source = 'clock' where id = '40000000-0000-0000-0000-0000000000f3';
+reset role;
+select pg_temp.check((select confirmed_by is null and hand_made and source = 'changed' and edited_by = '10000000-0000-0000-0000-00000000000b'
+                      from public.hours where id = '40000000-0000-0000-0000-0000000000f3'),
+  'padding confirmed clock hours un-confirms them and marks them hand-made, whatever source the client sends');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'hours_changed' and person_id = '10000000-0000-0000-0000-00000000000c'
+                              and ref like '40000000-0000-0000-0000-0000000000f3:%'), 'the GM is told');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+reset role;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- Bottega GM
+select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  values ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000e', '2033-02-09', '2033-02-09 10:00', '2033-02-09 18:00', 30)$$, 'does not work at this restaurant'),
+  'no hours for someone on a day they do not work here');
+select public.mark_no_show('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '2033-02-10', 'did not come');
+reset role;
+select pg_temp.check(exists (select 1 from public.open_shifts where reason = 'no_show' and work_date = '2033-02-10' and from_person = '10000000-0000-0000-0000-00000000000d'),
+  'a no-show opens a shift to cover');
+select pg_temp.check(not exists (select 1 from pg_proc where prosrc like '%#/endofday%'), 'no notification links to a missing page');
 reset role;
 \echo ALL TESTS PASSED
