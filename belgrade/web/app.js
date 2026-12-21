@@ -4,7 +4,7 @@
 // Everything a person can see or change is decided by the database's access rules;
 // these pages only show what the database returns.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { startI18n, tr as trText, lang as uiLang, srNums, srLabel } from './i18n.js';
+import { startI18n, tr as trText, lang as uiLang, srNums, srLabel, toSr, SERVER_NOTE } from './i18n.js';
 startI18n();
 
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
@@ -1181,7 +1181,7 @@ async function ownerAttention(managed) {
   if (wage && wage.amount == null) add('#/hr/settings', trText('The minimum hourly wage is not set'), trText('Payroll cannot check pay against the legal minimum'));
   // Standards: weak audits and fixes left open.
   for (const a of scores || []) if (ids.includes(a.restaurant_id) && a.last_score != null && Number(a.last_score) < 80)
-    add(`#/audits?r=${a.restaurant_id}`, `${rname(a.restaurant_id)}: ${esc(a.title || a.key)} ${Math.round(Number(a.last_score))}%${a.self_check ? ` (${trText('self-check')})` : ''}`, Number(a.last_score) === 0 ? trText('A critical item failed') : trText('Last audit below 80%'), Number(a.last_score) < 60);
+    add(`#/audits?r=${a.restaurant_id}`, `${rname(a.restaurant_id)}: ${esc(trText(a.title || a.key))} ${Math.round(Number(a.last_score))}%${a.self_check ? ` (${trText('self-check')})` : ''}`, Number(a.last_score) === 0 ? trText('A critical item failed') : trText('Last audit below 80%'), Number(a.last_score) < 60);
   for (const id of ids) { const n = (fixes || []).filter((f) => f.restaurant_id === id).length; if (n) add(`#/audits?r=${id}`, `${rname(id)}: ${n === 1 ? trText('1 audit fix open over a week') : trText('{n} audit fixes open over a week').replace('{n}', n)}`, trText('Ask the GM'), n >= 5); }
   // People: only what can stop someone working or costs a deadline.
   const serious = (alerts || []).filter((a) => /has expired|decide now|Cannot work yet/.test(a.what));
@@ -2216,6 +2216,7 @@ function csvValue(v) {
   if (m && (t.length === 10 || /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t))) return `${m[3]}.${m[2]}.${m[1]}` + (m[4] ? ` ${m[4]}:${m[5]}` : '');
   m = t.match(/^(\d{4})-(\d{2})$/);
   if (m) return `${m[2]}.${m[1]}`;
+  if (SERVER_NOTE.test(t)) return toSr(t);
   if (CSV_WORDS[t]) return CSV_WORDS[t];   // stored codes (status, source, kind) in Serbian
   return /[A-Za-z]/.test(t) ? srLabel(t) : t;   // fixed words (Approved, Yes, contract types) in Serbian; names and notes stay as typed
 }
@@ -2238,7 +2239,7 @@ function insights(now, prev, t, tp, mine, pending, seesPay, mt = t, mp = tp) {
   const missing = now.filter((r) => !r.closed && r.business_date < businessDay());
   if (missing.length) out.push({ level: 'bad', tag: 'Not closed', text: missing.length <= 4
     ? missing.map((r) => name(r.restaurant_id) + dayLabel(r.business_date)).join(', ') + ' is not closed yet.'
-    : `${missing.length} days are not closed yet.` });
+    : trText('{n} days are not closed yet.').replace('{n}', missing.length) });
   // Board 3: one line per kind once there are more than 3, so the list stays short at 20 restaurants.
   const cash = now.filter((x) => Math.abs(Number(x.cash_diff) || 0) > CASH_TOL), cards = now.filter((x) => Math.abs(Number(x.card_diff) || 0) > CASH_TOL), inc = now.filter((x) => (x.incidents || '').trim());
   const sumAbs = (rs, k) => rs.reduce((a, r) => a + Math.abs(Number(r[k]) || 0), 0);
@@ -2248,7 +2249,7 @@ function insights(now, prev, t, tp, mine, pending, seesPay, mt = t, mp = tp) {
   }
   if (cards.length > 3) out.push({ level: 'bad', tag: 'Cards', text: `${trText('Card differences on {n} days').replace('{n}', cards.length)}, ${rsd(sumAbs(cards, 'card_diff'))} RSD ${trText('either way')}. <a href="#/cc/cash">${trText('Open Cash')}</a>` });
   else for (const r of cards) {
-    out.push({ level: 'bad', tag: 'Cards', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: terminal ${Number(r.card_diff) > 0 ? '+' : ''}${rsd(r.card_diff)} RSD against the POS. ${esc(r.card_diff_reason || '')}` });
+    out.push({ level: 'bad', tag: 'Cards', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${trText('terminal {x} RSD against the POS.').replace('{x}', (Number(r.card_diff) > 0 ? '+' : '') + rsd(r.card_diff))} ${esc(r.card_diff_reason || '')}` });
   }
   if (inc.length > 3) out.push({ level: 'warn', tag: 'Incident', text: `${trText('{n} days with an incident note').replace('{n}', inc.length)}: ${inc.slice(-3).map((r) => `<a href="#/end?r=${r.restaurant_id}&d=${r.business_date}">${name(r.restaurant_id)}${dayLabel(r.business_date)}</a>`).join(', ')}…` });
   else for (const r of inc) {
@@ -2629,7 +2630,7 @@ async function showEnd(params) {
     const canUse = ck?.out && !ck.by && !ck.told && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
     return `<tr data-id="${h.id}" data-rota="${rotaH ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
       <td class="who"><b data-raw>${who}</b>
-        <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(h.note || '')}</span>` : flagsOf(h, sft, ck)}</span>
+        <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(noteTxt(h.note))}</span>` : flagsOf(h, sft, ck)}</span>
         ${!h.no_show && h.clock_in && h.rota_start && h.clock_in < h.rota_start && !h.early_ok && !own
           ? `<span class="earlynote">Pay starts at the rota time ${hhmm(h.rota_start)}. <button class="link early" type="button" data-early="${h.id}">Pay from ${hhmm(h.clock_in)}</button></span>`
           : h.early_ok ? '<span class="pill approved">Early start approved</span>' : ''}</td>
@@ -4048,7 +4049,7 @@ async function showLeave() {
     <h2>My requests</h2>
     <div class="list">${mine.length ? mine.map((r) => `<div class="card item">
       <div class="t"><b>${REQ_LABEL[r.kind]}${r.kind === 'swap' ? ` with ${esc(mateName(r.swap_person_id))}` : ''} · ${range(r)}</b>
-        <span class="muted">${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? 'Your colleague agreed. Waiting for the manager. ' : 'Waiting for your colleague to agree. ') : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+        <span class="muted">${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? 'Your colleague agreed. Waiting for the manager. ' : 'Waiting for your colleague to agree. ') : ''}${r.reason ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${LETTER_KINDS.includes(r.kind) && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${unsigned.has(r.id) ? trText('Decision: confirm you received it') : 'Decision'}</a>` : ''}
       <span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>
       ${r.status === 'pending' ? `<button class="link" data-cancel="${r.id}">Cancel</button>` : ''}</div>`).join('')
@@ -4153,7 +4154,7 @@ async function showRequests(params) {
     <div class="list">${reqs.length ? reqs.map((r) => `<div class="card item">
       <div class="t"><b>${esc(nameOf(r.person_id))}${rname(r.restaurant_id)}</b>
         <span>${REQ_LABEL[r.kind]}${r.kind === 'swap' ? ` with ${esc(nameOf(r.swap_person_id))}` : ''} · ${range(r)}</span>
-        <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `${left[r.person_id] ?? '–'} days left this year. ` : ''}${r.reason ? esc(r.reason) + '. ' : ''}${r.note ? esc(r.note) + ' ' : ''}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+        <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
         : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${r.kind === 'sick' && r.status === 'approved' && lawOn('sicknote') ? (r.doctor_note ? '<span class="pill approved">Doctor\'s note in</span>' : `<button class="link" data-note="${r.id}">${trText('Add doctor\'s note photo')}</button>`) : ''}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
@@ -4230,6 +4231,7 @@ async function showRequests(params) {
 const LEAVE_NOTICE = 15;
 const p2 = (n) => String(n).padStart(2, '0');
 const srDate = (s) => { const d = parseYmd(s); return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()}.`; };
+const fullStop = (s) => (s.endsWith('.') ? s : s + '.');
 const srStamp = (ts) => srDate(new Date(ts).toLocaleDateString('en-CA', { timeZone: 'Europe/Belgrade' }));
 // A tap plus the person's PIN (managers: their 2-step session) to sign that they received or agree to something.
 function askPinSign(title, text, done) {
@@ -4250,6 +4252,12 @@ function askPinSign(title, text, done) {
 }
 // ------------------------------------------------------------------ forms (HR phase 3): starter checks and monthly HR feedback
 const srLang = () => (localStorage.getItem('lang') || 'sr') === 'sr';
+const noteTxt = (n) => (SERVER_NOTE.test(n || '') ? trText(n) : n || '');
+// The stored paid-leave reason (a form option) in the screen language; anything typed stays as it is.
+const REASON_SR = { 'Your wedding': 'Venčanje', 'Birth of your child': 'Rođenje deteta', 'Death in the family': 'Smrt u porodici', 'Moving house': 'Selidba', 'Blood donation': 'Davanje krvi', Other: 'Drugo' };
+const reasonTxt = (r) => (srLang() && REASON_SR[r]) || r;
+// What was typed or stored, in its own element so the sentences around it still translate.
+const typed = (s) => (s ? `<span data-raw>${esc(s)}</span> ` : '');
 const fLabel = (f) => (srLang() && f.label_sr) || f.label;
 const FORM_STAGE = { day30: '30 days in', probation: 'Probation ends in 14 days' };
 async function showForm(params) {
@@ -4269,7 +4277,7 @@ async function showForm(params) {
     return `<label for="f-${esc(f.id)}" data-raw>${esc(fLabel(f))}${req}</label><textarea id="f-${esc(f.id)}" rows="3" maxlength="2000" ${editable ? '' : 'disabled'}>${esc(v)}</textarea>`; };
   view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(title)}</h1>
     <p class="muted" data-raw>${sub.map(esc).join(' · ')}</p>
-    ${done ? `<div class="ok">${esc(trText('Done'))}: ${esc(e.filler?.full_name || '')}, ${fullDate((e.filled_at || '').slice(0, 10))}</div>` : `<p class="muted">${esc(trText('Due'))} ${fullDate(e.due_on)}. ${esc(trText('Only you, the GM and HR see the answers.'))}</p>`}
+    ${done ? `<div class="ok">${esc(trText('Done'))}: ${esc(e.filler?.full_name || '')}, ${fullDate((e.filled_at || '').slice(0, 10))}</div>` : `<p class="muted">${esc(trText('Due'))} ${fullStop(fullDate(e.due_on))} ${esc(trText('Only you, the GM and HR see the answers.'))}</p>`}
     <form id="fm" class="card">${(e.fields || []).map(field).join('')}
       <p class="error" id="fm-m" role="alert"></p>
       ${editable ? `<div class="row end"><button class="primary" type="submit">${esc(trText(done ? 'Save correction' : 'Done'))}</button></div>` : ''}</form>`;
@@ -4586,7 +4594,7 @@ async function workedOnLeaveInto(slot, p) {
     if (!v) { $('#wol-m', slot).textContent = trText('Choose the birth date'); return; }
     b.disabled = true;
     try { const end = await q(sb.rpc('set_child_birth_date', { req: b.dataset.bd, d: v })); b.disabled = false; $('#wol-m', slot).className = 'ok';
-      $('#wol-m', slot).textContent = `${trText('Saved. The leave runs to')} ${fullDate(end)}.`; }
+      $('#wol-m', slot).textContent = `${trText('Saved. The leave runs to')} ${fullStop(fullDate(end))}`; }
     catch (err) { $('#wol-m', slot).className = 'error'; $('#wol-m', slot).textContent = plainError(err); b.disabled = false; }
   }; });
   slot.querySelectorAll('[data-end]').forEach((b) => { b.onclick = async () => {
@@ -4805,8 +4813,8 @@ async function myPayslipConsentInto(slot) {
     return;
   }
   slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b>
-    <p style="margin:6px 0 4px">${esc(trText('I agree to receive my payslips and HR letters electronically in this app, instead of on paper. I can ask HR for paper at any time.'))}</p>
-    <p class="muted" lang="sr" style="font-size:13px;margin:0 0 10px">Saglasan/na sam da obračun zarade i akta poslodavca primam elektronski u ovoj aplikaciji umesto u papirnom obliku. U svakom trenutku mogu tražiti papirni primerak od službe za ljudske resurse.</p>
+    ${srLang() ? '' : `<p style="margin:6px 0 4px">I agree to receive my payslips and HR letters electronically in this app, instead of on paper. I can ask HR for paper at any time.</p>`}
+    <p class="muted" lang="sr" style="font-size:13px;margin:0 0 10px">Saglasan/na sam da obračun zarade i akta poslodavca primam elektronski u ovoj aplikaciji umesto u papirnom obliku. U svakom trenutku mogu tražiti papirni primerak od HR-a grupe.</p>
     <button type="button" id="pc-yes">${trText('I agree, with my PIN')}</button></div>`;
   $('#pc-yes', slot).onclick = () => askPinSign(trText('Payslips in the app'), trText('Enter your PIN to agree. This is saved with the date and time.'), async (pin) => {
     if (!(await q(sb.rpc('consent_payslips', { pin })))) throw new Error(trText('Wrong PIN.')); slot.innerHTML = `<div class="card"><b>${trText('Payslips in the app')}</b><p class="muted" style="margin:6px 0 0">${trText('Thank you. Your payslips will appear under My documents.')}</p></div>`;
@@ -4854,7 +4862,7 @@ async function showHandHours(params) {
       <th>${trText('Clock-in')}</th><th>${trText('Typed by')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
       ${list.map((x) => `<tr><td data-raw>${esc(x.restaurant)}</td><td><a href="#/end?r=${x.restaurant_id}&d=${x.work_date}&at=hours">${dayLabel(x.work_date)}</a></td><td data-raw>${esc(x.person)}</td>
         <td>${hhmm(x.start_at)}–${hhmm(x.end_at)}</td><td class="n">${n2(x.hours)}</td><td>${x.clocked ? trText('Yes') : `<span class="pill pending">${trText('No')}</span>`}</td>
-        <td data-raw>${esc(x.edited_by || '–')}</td><td data-raw>${x.confirmed_by ? esc(x.confirmed_by) : `<span class="pill">${esc(trText('Not yet'))}</span>`}</td><td data-raw><small>${esc(x.note || '')}</small></td></tr>`).join('')}</tbody></table></div>`
+        <td data-raw>${esc(x.edited_by || '–')}</td><td data-raw>${x.confirmed_by ? esc(x.confirmed_by) : `<span class="pill">${esc(trText('Not yet'))}</span>`}</td><td data-raw><small>${esc(noteTxt(x.note))}</small></td></tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('No hours typed by hand this week.')}</p></div>`}`;
   $('#hh-prev').onclick = () => go(`#/handhours?from=${addDays(from, -7)}${only ? '&r=' + only : ''}`);
   $('#hh-next').onclick = () => go(`#/handhours?from=${addDays(from, 7)}${only ? '&r=' + only : ''}`);
@@ -5148,6 +5156,7 @@ async function showDocDates(params) {
 }
 // The leave decision (Rešenje) in Tamara's wording, shown from the copy frozen when the leave was approved.
 // Serbian is the legal text; an English translation follows for information.
+const calDaysSr = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'kalendarski dan' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'kalendarska dana' : 'kalendarskih dana');
 const daysSr = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'radnog dana' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'radna dana' : 'radnih dana');
 async function showLetter(params) {
   view.className = 'narrowpage';
@@ -5161,7 +5170,7 @@ async function showLetter(params) {
   const part = { first: 'prvi deo godišnjeg odmora', second: 'drugi deo godišnjeg odmora', whole: 'godišnji odmor u celosti' }[d.part] || 'deo godišnjeg odmora';
   const partEn = { first: 'the first part of the annual leave', second: 'the second part of the annual leave', whole: 'the whole annual leave' }[d.part] || 'part of the annual leave';
   const prev = Number(d.from_last_year || 0);
-  const job = d.job_title ? `, na poslovima <b>${esc(d.job_title)}</b>` : '';
+  const job = d.job_title ? `, na radnom mestu: <b>${esc(d.job_title)}</b>,` : '';
   const signer = co.signatory_name ? `${esc(co.signatory_name)}${co.signatory_title ? ', ' + esc(co.signatory_title) : ''}` : '';
   const recd = L.received_at ? new Date(L.received_at).toLocaleString('sr-Latn-RS', { timeZone: 'Europe/Belgrade', dateStyle: 'short', timeStyle: 'short' }) : '';
   // fresh board B: paid leave (Art. 77) and unpaid leave (Art. 78) have their own wording
@@ -5172,18 +5181,18 @@ async function showLetter(params) {
   const zIns = gf('zaposlenim', 'zaposlenom', 'zaposlenim/om'), zDatL = zDat.toLowerCase();
   const kind = d.kind || 'annual_leave', paid = kind === 'paid_leave';
   const LETTER_WHY = { 'Your wedding': 'zaključenja braka', 'Birth of your child': 'rođenja deteta', 'Death in the family': 'smrti člana uže porodice', 'Moving house': 'selidbe', 'Blood donation': 'dobrovoljnog davanja krvi', Other: 'drugih ličnih razloga' };
-  const why = d.reason ? `, radi: <b>${esc(LETTER_WHY[d.reason] || srLabel(d.reason))}</b>` : '';
+  const why = d.reason ? `, radi${LETTER_WHY[d.reason] ? '' : ':'} <b>${esc(LETTER_WHY[d.reason] || srLabel(d.reason))}</b>` : '';
   const other = kind === 'annual_leave' ? null : {
     law: paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
     title: paid ? 'REŠENJE<br>o korišćenju plaćenog odsustva' : 'REŠENJE<br>o neplaćenom odsustvu',
-    body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : (Number(d.days) === 1 ? 'kalendarski dan' : 'kalendarskih dana')}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
+    body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : calDaysSr(Number(d.days))}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>2. ${paid ? `Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.` : `Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).`}</p>
       <h3>Obrazloženje</h3>
       <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
-    en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)}. 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
+    en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)} 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText(kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</h1>
-    ${L.voided_at ? `<div class="notice noprint" role="status">${trText('This letter was replaced')}: ${esc(L.void_reason || '')}.</div>` : ''}
+    ${L.voided_at ? `<div class="notice noprint" role="status">${trText('This letter was replaced')}: ${esc(trText(L.void_reason || ''))}.</div>` : ''}
     <div class="row noprint"><span class="spacer"></span>
       ${mine && !L.received_at && !L.voided_at ? '<button class="primary" id="got">I received it</button>' : ''}
       ${hrHere && !mine && !L.received_at && !L.voided_at ? '<button id="paper">Received on paper</button>' : ''}
@@ -5199,8 +5208,8 @@ async function showLetter(params) {
       <p>${zNom} ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa ${zIns}, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`}
       <p><b>Pouka o pravnom leku:</b> protiv ovog rešenja ${zNomL} može pokrenuti spor pred nadležnim sudom u ${esc(co.court_city || 'Beogradu')} u roku od 60 dana od dana dostavljanja rešenja.</p>
       <div class="sign"><div>Rešenje ${primio}:<br>${L.received_at ? `<b>${esc(d.person)}</b><br><span class="muted">${esc(recd)} · ${L.received_how === 'paper' ? 'potpisano na papiru' : 'potvrđeno u aplikaciji PIN-om'}</span>` : `<br>______________________<br>${esc(d.person)}`}</div>
-        <div>Za poslodavca:<br><br>______________________<br>${signer || '______________________'}${d.approved_by ? `<br><span class="muted">Odobrio/la: ${esc(d.approved_by)}, ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</span>` : ''}</div></div>
-      <p style="margin-top:28px">Dostavljeno: zaposlenom, službi obračuna zarada, arhivi.</p>
+        <div>Za poslodavca:<br><br>______________________<br>${signer || '______________________'}${d.approved_by ? `<br><span class="muted">Odobrenje: ${esc(d.approved_by)}, ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</span>` : ''}</div></div>
+      <p style="margin-top:28px">Dostavljeno: ${zDatL}, službi obračuna zarada, arhivi.</p>
       <p class="muted" style="font-size:12px">Kontrolni broj: ${esc(L.fingerprint.slice(0, 16))}${L.version > 1 ? ` · izmena ${L.version}` : ''}</p>
       <section class="translation" lang="en">
         <p class="muted" style="font-size:13px"><b>English translation, for information. The Serbian text above is the legal one.</b></p>
@@ -5340,19 +5349,19 @@ async function showMe() {
 // n = privacy_notice(): the employer company, the restaurant and whether it takes clock-in photos.
 function privacyCo(n, sr) {
   const c = n?.company;
-  if (!c?.name) return sr ? 'poslodavac naveden u vašem ugovoru o radu' : 'the employer named in your employment contract';
+  if (!c?.name) return sr ? 'poslodavac naveden u tvom ugovoru o radu' : 'the employer named in your employment contract';
   return `${esc(c.name)}${c.address ? `, ${esc(c.address)}` : ''}${c.pib ? `, PIB ${esc(c.pib)}` : ''}${c.mb ? `, MB ${esc(c.mb)}` : ''}`;
 }
 function privacyHtml(n, sr) {
   const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
-  if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o vašim podacima obratite se kadrovskoj službi grupe.</p>
-  <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodate, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), vaš PIN (samo šifrovan) i evidenciju ko je i kada otvorio vaše dokumente.</p>
-  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Vide ih samo vaši rukovodioci u meri potrebnoj za raspored i kadrovska služba; vlasnici vide samo dane odsustva, bez dokumenata i zdravstvenih detalja. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
-  <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; vaš pristanak za prijem obračuna zarade u aplikaciji, koji možete povući u svakom trenutku (tada ih dobijate na papiru).</p>
-  <p><b>Ko vidi podatke.</b> Vi vidite svoje podatke. Rukovodioci vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, kadrovska služba, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, vaše ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo kadrovska služba i vi. Rukovodioci drugih restorana grupe mogu videti vaše ime i radno mesto kada traže ispomoć.</p>
+  if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o svojim podacima obrati se HR-u grupe.</p>
+  <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodaš, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), tvoj PIN (samo šifrovan) i evidenciju ko je i kada otvorio tvoja dokumenta.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Vide ih samo tvoji menadžeri, u meri potrebnoj za raspored, i HR; vlasnici vide samo dane odsustva, bez dokumenata i zdravstvenih detalja. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; tvoj pristanak za prijem obračuna zarade u aplikaciji, koji možeš povući u svakom trenutku (tada ih dobijaš na papiru).</p>
+  <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć.</p>
   <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova).</p>
-  <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Posle 10 godina vaše ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
-  <p><b>Vaša prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obratite se kadrovskoj službi.</p>`;
+  <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Posle 10 godina tvoje ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
+  <p><b>Tvoja prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obrati se HR-u.</p>`;
   return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
   <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents and when.</p>
   <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Only your managers, as far as the rota needs, and HR see them; the owners see only the days of absence, with no documents or health details. Notifications about sick and maternity leave do not say why.</p>
@@ -6323,7 +6332,7 @@ async function showHrCompanies(params) {
       <p class="muted" style="font-size:13px;margin:6px 0 0">Restaurants: ${rests.filter((r) => r.company_id === c.id).map((r) => esc(r.name)).join(', ') || 'none'}</p>
       ${groupHr ? '<div class="row end"><button type="submit">Save</button></div>' : ''}</form>`).join('')}</div>
     <h2>Restaurants</h2><div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { const st = steps(r); const left = st.filter((x) => !x[0]).length;
-      return `<details class="card fold"${left ? ' open' : ''}><summary><b data-raw>${esc(r.name)}</b> <span class="muted">${left ? `${left} setup ${left === 1 ? 'step' : 'steps'} left` : 'Ready'}</span></summary>
+      return `<details class="card fold"${left ? ' open' : ''}><summary><b data-raw>${esc(r.name)}</b> <span class="muted">${left ? trText(left === 1 ? '1 setup step left' : '{n} setup steps left').replace('{n}', left) : 'Ready'}</span></summary>
         <ul class="plain setup">${st.map(([ok, t, who]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>`}</li>`).join('')}</ul></details>`; }).join('')}</div>
     ${groupHr ? `<details class="card fold" style="margin-top:16px"><summary>Add a company</summary><form id="co-new">
       <div class="two"><div><label for="cn-n">Company name</label><input id="cn-n" required maxlength="120"></div><div><label for="cn-p">PIB</label><input id="cn-p" inputmode="numeric" pattern="[0-9]{9}" maxlength="9"></div></div>
@@ -6442,7 +6451,7 @@ async function showExports(params) {
       const ls = await allRows(() => sb.from('leave_letters').select('restaurant_id, number, version, issued_at, data, received_at, received_how, voided_at, void_reason').in('restaurant_id', ids).gte('issued_at', per.from).lte('issued_at', per.to + 'T23:59:59').order('issued_at').order('number'));
       const pt = { first: 'First part', second: 'Second part', whole: 'Whole' };
       downloadCsv(`leave-decisions-${tag}.csv`, ['Company', 'Restaurant', 'Number', 'Name', 'Position', 'From', 'To', 'Working days', 'Of which last year', 'Part', 'Approved by', 'Approved on', 'Received', 'Received how', 'Replaced'],
-        ls.map((l) => { const d = l.data || {}; return [d.company?.name || '', pick.rn(l.restaurant_id), l.number, d.person, d.job_title, d.start, d.end, d.days, d.from_last_year || 0, pt[d.part] || '', d.approved_by, d.approved_on, (l.received_at || '').slice(0, 10), l.received_how || '', l.voided_at ? `${l.voided_at.slice(0, 10)} ${l.void_reason || ''}` : '']; }));
+        ls.map((l) => { const d = l.data || {}; return [d.company?.name || '', pick.rn(l.restaurant_id), l.number, d.person, d.job_title, d.start, d.end, d.days, d.from_last_year || 0, pt[d.part] || '', d.approved_by, d.approved_on, (l.received_at || '').slice(0, 10), l.received_how || '', l.voided_at ? `${srDateCsv(l.voided_at.slice(0, 10))} ${srLabel(l.void_reason || '')}` : '']; }));
     },
     async items() {
       const it = await allRows(() => sb.from('pay_changes').select('restaurant_id, person_id, kind, amount, monthly_installment, effective_date, status, decision_ref, consent, note').in('restaurant_id', ids).neq('kind', 'rate_change').gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date'));
@@ -6579,7 +6588,7 @@ function weeklyDigest(rows, st, seesPay) {
   }
   if (seesPay && a.labourPct != null) lines.push(`Labour ${pct(a.labourPct)} of sales (target ${LABOUR_TARGET}%)${b.labourPct != null ? Math.abs(a.labourPct - b.labourPct) < 0.05 ? ', the same as the week before' : `, ${a.labourPct > b.labourPct ? 'up' : 'down'} from ${pct(b.labourPct)} the week before` : ''}.`);
   const open = wk.filter((r) => !r.closed).length, cash = wk.filter((r) => Number(r.cash_diff) || Number(r.card_diff)).length, unc = sum(wk, 'unconfirmed_hours');
-  const todo = [open && `${open} ${open === 1 ? 'day' : 'days'} not closed`, cash && `${cash} ${cash === 1 ? 'day' : 'days'} with a cash or card difference`, unc > 0 && `${n2(unc)} hours not confirmed`].filter(Boolean);
+  const todo = [open && trText(open === 1 ? '1 day not closed' : '{n} days not closed').replace('{n}', open), cash && trText(cash === 1 ? '1 day with a cash or card difference' : '{n} days with a cash or card difference').replace('{n}', cash), unc > 0 && trText('{n} hours not confirmed').replace('{n}', n2(unc))].filter(Boolean);
   lines.push(todo.length ? `To look at: ${todo.join(', ')}.` : 'Every day closed, no cash or card differences, all hours confirmed.');
   const by = [0, 1, 2, 3, 4, 5, 6].map((i) => sum(wk.filter((r) => r.closed && wdIndex(r.business_date) === i), 'net_sales'));
   const top = by.indexOf(Math.max(...by));
@@ -7185,7 +7194,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 76;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 77;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
