@@ -1234,6 +1234,10 @@ update public.rota_weeks set status = 'published', reopen_reason = 'Missed hours
 select pg_temp.check((select status from public.rota_weeks where week_start = '2026-11-30') = 'published', 'the GM reopens a week before the payroll cut-off');
 reset role; update public.rota_weeks set status = 'locked' where week_start = '2026-11-30';
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(pg_temp.refused_with($$select public.close_payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01')$$, 'šifra'),
+  'payroll does not close while a šifra is missing (fresh board P1)');
+reset role; select set_config('request.jwt.claim.sub', '', false); update public.people set payroll_no = 'T' || substr(replace(id::text, '-', ''), 21) where payroll_no is null;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 select public.close_payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check(pg_temp.refused_with($$update public.rota_weeks set status = 'published', reopen_reason = 'Again' where week_start = '2026-11-30'$$, 'cut off'),
@@ -3415,5 +3419,18 @@ set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 select pg_temp.check((select string_agg(problem, ',' order by business_date) from public.z_gaps((select id from public.restaurants where code = 'MIYA-GAL'), '2034-07-01', '2034-07-04')) = 'repeat,gap',
   'Z numbers repeated or skipped are found (N8)');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+-- Fresh board P: payroll file
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(pg_temp.refused_with($$select public.add_closed_payroll_no((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01',
+  '10000000-0000-0000-0000-00000000000d', 'ZZ-OTHER')$$, 'already has'), 'a closed month cannot get a different šifra than the person has');
+select public.add_closed_payroll_no((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01', '10000000-0000-0000-0000-00000000000d', '0042', 'provider asked');
+reset role;
+select pg_temp.check(exists (select 1 from public.payroll_fix_log where what = 'payroll_no' and reason = 'provider asked'), 'adding a šifra to a closed month is logged (P1)');
+set role authenticated;
+select pg_temp.check((select count(*) >= 0 from public.payroll_rate_periods((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01')), 'rate periods load (P2)');
+select pg_temp.check((select count(*) >= 0 from public.sick_notes_missing((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01')), 'missing doctor''s notes load');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
+select pg_temp.check(pg_temp.refused($$select * from public.payroll_rate_periods((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01')$$), 'staff do not read rate periods');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 \echo ALL TESTS PASSED
