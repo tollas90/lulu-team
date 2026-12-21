@@ -596,6 +596,18 @@ function bindClock(st) {
     const place = places.find((r) => r.id === rid) || places[0];
     b.disabled = true; $('#c-msg').textContent = '';
     try {
+      // fresh board Q5: someone lent to a restaurant with clock-in photos reads its photo notice once first
+      if (!open && place.photo && !photo && await q(sb.rpc('photo_notice_needed', { rid })).catch(() => false)) {
+        const ok = await new Promise((resolve) => {
+          sheet.innerHTML = `<div class="card" role="dialog" aria-modal="true"><h2 style="margin-top:0">${trText('Clock-in photos here')}</h2>
+            <p>${trText('This restaurant takes a photo when you clock in, to show it was you. Only its managers and group HR see it, and it is deleted after 90 days.')}</p>
+            <div class="row"><button type="button" class="primary" id="pn-ok">${trText('I understand')}</button><button type="button" id="pn-no">${trText('Cancel')}</button></div></div>`;
+          sheet.hidden = false;
+          $('#pn-ok').onclick = () => { sheet.hidden = true; resolve(true); }; $('#pn-no').onclick = () => { sheet.hidden = true; resolve(false); };
+        });
+        if (!ok) { b.disabled = false; b.textContent = 'Clock in'; return; }
+        await q(sb.rpc('confirm_photo_notice', { rid }));
+      }
       if (!open && place.photo && !photo) { b.textContent = trText('Taking the photo…'); photo = await uploadClockPhoto(rid, await askPhoto()); }
       b.textContent = 'Checking your location…';
       let c = { latitude: null, longitude: null, accuracy: null };
@@ -3642,12 +3654,23 @@ async function showPerson(params) {
       view.querySelectorAll('input[name=lvl]').forEach((x) => { x.checked = x.value === topRole; });
       return;
     }
+    // fresh board Q (decision 6): giving group HR needs a reason; every owner and group HR is told at once
+    let why = null;
+    if (role === 'group_hr') {
+      why = $('#ghr-why')?.value.trim();
+      if (!why) {
+        if (!$('#ghr-why')) $('#rmsg').insertAdjacentHTML('beforebegin', `<div id="ghr-box"><label for="ghr-why">${trText('Why does this person get group HR? Every owner and group HR is told.')}</label><input id="ghr-why" maxlength="300"> <button type="button" id="ghr-ok">${trText('Give group HR')}</button></div>`);
+        $('#ghr-ok').onclick = () => { rb.checked = true; rb.onchange(); };
+        view.querySelectorAll('input[name=lvl]').forEach((x) => { x.checked = x.value === topRole; });
+        $('#ghr-why').focus(); return;
+      }
+    }
     view.querySelectorAll('input[name=lvl]').forEach((x) => { x.disabled = true; });
     try {
       // Give the new level first, so a refusal never leaves the person with less than before; then take away the old one here.
       const at = ['group_hr', 'ceo', 'owner'].includes(role) ? null : rid;
       if (role !== 'staff' && !above.some((r) => r.role === role && r.restaurant_id === at)) {
-        await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: at }));
+        await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: at, ...(why ? { reason: why } : {}) }));
       }
       for (const r of above.filter((x) => !(x.role === role && x.restaurant_id === at) && (x.restaurant_id === rid || x.restaurant_id === null))) {
         let del = sb.from('role_assignments').delete().eq('person_id', p.id).eq('role', r.role);
@@ -7126,7 +7149,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 74;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 75;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
