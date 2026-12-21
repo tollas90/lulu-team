@@ -3600,4 +3600,32 @@ select pg_temp.check((select count(*) = 0 from public.headcount_report()), 'staf
 reset role; set role anon;
 select pg_temp.check(pg_temp.refused($$select * from public.headcount_report()$$), 'anon: no headcount (W1)');
 reset role;
+-- ---------------------------------------------------------------- package X: health_report, setup list
+reset role; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); set role authenticated;
+select pg_temp.check((select count(*) = 5 from public.health_report()), 'owner gets the health rows (X1)');
+select pg_temp.check((select ok is null and detail_en = 'scheduler not available' from public.health_report() h where h."check" = 'jobs'), 'no scheduler locally (X1)');
+select pg_temp.check((select count(*) > 0 from public.setup_report()), 'owner sees the setup list (X3)');
+select public.set_setup_flag('pro_plan_confirmed', true);
+select pg_temp.check((select done and by_name is not null and at is not null from public.setup_report() s where s.key = 'pro_plan_confirmed'), 'owner marks an item done, with who and when (X3)');
+select public.set_setup_flag('pro_plan_confirmed', false);
+select pg_temp.check((select not done and by_name is null from public.setup_report() s where s.key = 'pro_plan_confirmed'), 'owner takes it back (X3)');
+select pg_temp.check(pg_temp.refused_with($$select public.set_setup_flag('rules_on', false)$$, 'Unknown item'), 'unknown key refused (X3)');
+select pg_temp.check(pg_temp.refused($$select app.health_alert()$$), 'only the scheduler sends alerts (X2)');
+reset role;
+update public.group_settings set db_limit_mb = 1;
+select app.health_alert();
+select app.health_alert();
+select pg_temp.check((select count(*) >= 1 and count(*) = count(distinct person_id) and bool_and(url = '#/health' and title_en like 'System check: %') from public.notifications where kind = 'health'), 'one alert per owner per day (X2)');
+update public.group_settings set db_limit_mb = 500;
+delete from public.notifications where kind = 'health';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false); set role authenticated;
+select pg_temp.check(pg_temp.refused($$select public.set_setup_flag('pro_plan_confirmed', true)$$), 'GM cannot mark an item (X3)');
+select pg_temp.check(pg_temp.refused($$select * from public.health_report()$$), 'GM: no health report (X1)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused($$select * from public.health_report()$$), 'staff: no health report (X1)');
+select pg_temp.check(pg_temp.refused($$select * from public.setup_report()$$), 'staff: no setup list (X3)');
+reset role; set role anon;
+select pg_temp.check(pg_temp.refused($$select * from public.health_report()$$), 'anon: no health report (X1)');
+select pg_temp.check(pg_temp.refused($$select public.set_setup_flag('pro_plan_confirmed', true)$$), 'anon: cannot mark (X3)');
+reset role;
 \echo ALL TESTS PASSED

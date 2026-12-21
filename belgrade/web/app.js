@@ -213,7 +213,7 @@ function pageRestaurant(mine, want) {
   }
   return r?.id;
 }
-const GROUP_PATHS = /^\/(cc|people|person|hr|letter|g|exports)(\/|$)/;
+const GROUP_PATHS = /^\/(cc|people|person|hr|letter|g|exports|health|setup-left)(\/|$)/;
 // Group level: owners, the CEO, group HR and area managers.
 const groupRoles = () => (me?.strong ? me.roles.filter((r) => ['owner', 'ceo', 'group_hr', 'area_manager'].includes(r.role)) : []);
 const coversRole = (roles, rid) => me?.strong && me.roles.some((r) => roles.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
@@ -441,7 +441,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/cc/payroll': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/cc/payroll': '/cc', '/letter': '/leave', '/person': '/people', '/health': '/people', '/setup-left': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -466,6 +466,7 @@ function renderNav(path) {
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/settings" class="${path === '/settings' ? 'on' : ''}">Restaurant settings</a>` : ''}
     ${!inGroup && groupPages().length && mainPages() !== HR_MAIN ? `<div class="group" data-raw>Lafayette Group</div>${groupPages().map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}` : ''}
     ${(inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup) ? `<div class="group">${inGroup ? 'Restaurants' : 'Switch restaurant'}</div>${(me.restaurants || []).filter((r) => r.kind !== 'head_office' && (inGroup || r.code !== currentRestaurant()?.code)).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`).join('')}` : ''}
+    ${isOwner() ? `<div class="group">${trText('Settings')}</div><a href="#/health" class="${path === '/health' ? 'on' : ''}">${trText('System check')}</a><a href="#/setup-left" class="${path === '/setup-left' ? 'on' : ''}">${trText('Settings only you can fill')}</a>` : ''}
     <div class="group" data-raw>${esc(me.full_name)}</div>
     <a href="#/me" class="${['/me', '/security', '/privacy'].includes(here) ? 'on' : ''}">My account</a>
     ${mgr && me.restaurant_id && !me.head_office ? `<a href="#/leave" class="${here === '/leave' ? 'on' : ''}">My days off and leave</a>` : ''}
@@ -1033,7 +1034,7 @@ function bindShiftLead() {
 const TIERS = [['act', 'Act now', 1], ['today', 'Today', 3], ['week', 'This week', 10]];   // [key, title, days before it is overdue]
 const TIER_OF = { injury: 'act', incident: 'today', checklist: 'today', repair: 'week', close: 'act', cash: 'act', late: 'act', fix: 'act', papers_today: 'act', pay_blocked: 'act', failed: 'act',
   hours: 'today', request: 'today', signoff: 'today', slip: 'today', approve: 'today', soon: 'today', papers: 'today',
-  probation: 'week', form: 'week', docs: 'week', audit: 'week', other: 'week' };
+  health_cron: 'act', health: 'week', probation: 'week', form: 'week', docs: 'week', audit: 'week', other: 'week' };
 // An overdue thing is marked and moves up one tier. `since` = the day it became due (none: it never goes overdue).
 function inboxItem(kind, since, it) {
   const age = since ? Math.max(0, Math.round((parseYmd(businessDay()) - parseYmd(since)) / 864e5)) : null;
@@ -1068,16 +1069,18 @@ async function groupInbox() {
   const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
   const all = ccRestaurants().length ? (me.restaurants || []) : rests;
   const hrToo = !isOwner() && !!me.is_group_hr;
-  const [att, signs, waitH, hr] = await Promise.all([
+  const [att, signs, waitH, hr, health] = await Promise.all([
     ownerAttention(all).catch((e) => { console.error(e); return [inboxItem('failed', null, { href: '#/inbox', title: trText('Some of the list could not load'), sub: trText('Try again in a minute.') })]; }),
     !hrToo && me.person_id ? q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, asked_at').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(() => []) : [],
     // fresh board N5: hours a GM typed or changed wait for an owner or group HR
     isOwner() || me.is_group_hr ? q(sb.rpc('hours_waiting_me', { lim: 30 })).then((r) => r || []).catch(() => []) : [],
     hrToo && hrRestaurants().length ? managerTodo(hrRestaurants(), true) : null,
+    canSystem() ? q(sb.rpc('health_report')).catch(() => []) : [],
   ]);
   const items = hr ? att.filter((x) => !x.people).concat(hr.items) : att;
   // An accident with someone hurt is for the owners too.
   if (isOwner()) for (const i of (await myIssues()).issues.filter((x) => x.status === 'open' && x.injury)) items.push(inboxItem('injury', dayOf(i.created_at), { href: `#/issues?r=${i.restaurant_id}`, title: `<span data-raw>${esc(i.restaurant)}</span>: <span data-raw>${esc(i.title)}</span>`, sub: trText('Incident with injury'), tag: trText('Still open') }));
+  for (const c of Array.isArray(health) ? health : []) if (c.ok === false) items.push(inboxItem(c.check === 'jobs' ? 'health_cron' : 'health', null, { href: '#/health', title: `${trText('System check')}: ${trText(HEALTH_NAME[c.check] || c.check)}`, sub: `<span data-raw>${esc(srLang() ? c.detail_sr : c.detail_en)}</span>` }));
   for (const x of signs) items.push(inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: `${trText('Confirm the close')}: <span data-raw>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</span>`, sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') }));
   for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h · ${trText('typed by')} <span data-raw>${esc(h.edited_by || '')}</span> · <span>${ageText(it.age)}</span></span></div>
     ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>` }));
@@ -1309,16 +1312,19 @@ async function showGroupToday() {
   const all = ccRestaurants().length ? (me.restaurants || []) : rests;
   const ownerish = isOwner() || !!me.is_ceo;
   const dateLine = parseYmd(businessDay()).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const [brief, items, svs, news] = await Promise.all([
+  const [brief, items, svs, news, setup] = await Promise.all([
     ownerish ? ownerBrief(rests).catch((e) => { console.error(e); return ''; }) : '',
     groupInbox(),
     mySurveys(),
     me.person_id ? q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
-      .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : []]);
+      .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [],
+    isOwner() ? q(sb.rpc('setup_report')).catch(() => []) : []]);
+  const left = Array.isArray(setup) ? setup.filter((x) => x.done === false).length : 0;
   const act = inTier(items, 'act');
   view.innerHTML = `<p class="eyebrow">Lafayette Group · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
     ${svs.length ? `<div class="list" style="margin-bottom:16px">${surveyCards(svs)}</div>` : ''}
     ${newsSection(news || [])}
+    ${left ? `<div class="list" style="margin-bottom:16px"><a class="card item linkcard" href="#/setup-left"><div class="t"><b>${trText('Settings only you can fill: {n} left').replace('{n}', left)}</b></div><span class="chev">›</span></a></div>` : ''}
     ${brief}
     ${ownerish && ccRestaurants().length ? '<div id="g-month"></div>' : ''}
     ${groupHrRestaurants().length ? `<p><a href="#/cc/team">${trText('Headcount and turnover')} ›</a></p>` : ''}
@@ -3342,7 +3348,11 @@ async function showPeople(params) {
   ]);
   const roles = isHrOf(rid) && people.length ? await inChunks(people.map((p) => p.id), (c) => sb.from('role_assignments').select('person_id, role').in('person_id', c).order('id')) : [];
   const showLeft = params.get('left') === '1';
-  const list = people.filter((p) => showLeft ? p.end_date && p.end_date < today() : !p.end_date || p.end_date >= today());
+  // From "Settings only you can fill": only the people whose šifra is missing.
+  const noSifra = params.get('nosifra') === '1' && !showLeft;
+  const sifra = noSifra ? await allRows(() => sb.from('people').select('id, payroll_no, agency').eq('restaurant_id', rid).order('id')) : [];
+  const lacks = new Set(sifra.filter((x) => !x.agency && !String(x.payroll_no || '').trim()).map((x) => x.id));
+  const list = people.filter((p) => showLeft ? p.end_date && p.end_date < today() : (!p.end_date || p.end_date >= today()) && (!noSifra || lacks.has(p.id)));
   const pin = (id) => pins.find((x) => x.person_id === id);
   const rolesOf = (id) => roles.filter((r) => r.person_id === id && r.role !== 'staff').map((r) => ROLE_LABEL[r.role]);
   const doneStarter = async (id, b) => { b.disabled = true; try { await q(sb.from('people').update({ hr_pending: false }).eq('id', id)); render(); } catch (e) { b.disabled = false; b.textContent = plainError(e); } };
@@ -3363,6 +3373,7 @@ async function showPeople(params) {
     ${hrRestaurants().length ? `<p class="subtabs"><a href="#/hr/checks${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Needs action: contracts, probation and health certificates')} ›</a> · <a href="#/hr/forms${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Manager feedback')} ›</a>${canSurvey() ? ` · <a href="#/hr/surveys">${trText('Staff surveys')} ›</a>` : ''}</p>` : ''}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
+    ${noSifra ? `<div class="notice">${trText('Only people without a payroll number (šifra) are shown.')} <a href="#/people?r=${esc(rid)}">${trText('Show everyone')}</a></div>` : ''}
     ${(() => { const waiting = list.filter((p) => p.hr_pending); const canDo = me.strong && (me.is_group_hr || isOwner());
       return waiting.length ? `<section class="card" style="margin:0 0 16px"><h2 style="margin-top:0">${trText('New starters waiting for HR')} <span class="muted" style="font-weight:300">${waiting.length}</span></h2>
         <p class="muted" style="margin-top:-8px">${trText('Added by the GM. Complete the contract, CROSO and pay, then mark them done.')}</p>
@@ -6078,6 +6089,7 @@ async function showHrSettings(params) {
   const canSwitch = !!me?.strong && (me.is_group_hr || me.is_owner);
   const offN = rows.filter((r) => !r.is_on).length;
   view.innerHTML = `${hrHead(trText('Settings'), '/hr/settings', pick)}
+    ${canSystem() ? `<div class="list" style="margin-bottom:20px">${[['#/setup-left', 'Settings only you can fill', 'What is still missing before the app can do its job'], ['#/health', 'System check', 'Is the app itself working']].map(([h, t, d]) => `<a class="card item linkcard" href="${h}"><div class="t"><b>${trText(t)}</b><span class="muted">${trText(d)}</span></div><span class="chev">›</span></a>`).join('')}</div>` : ''}
     <h2>${trText('Serbian labour law')}</h2>
     <p class="muted" style="margin-top:-8px">${trText('Each rule the app checks, for every restaurant. Off means the app stops blocking or warning on that rule; the records are still kept. Every change is logged with who, when and why.')}</p>
     ${offN ? `<div class="notice" role="status">${trText('{n} of {t} rules are switched off.').replace('{n}', offN).replace('{t}', rows.length)}</div>` : `<div class="ok">${trText('All {t} rules are on.').replace('{t}', rows.length)}</div>`}
@@ -6120,6 +6132,57 @@ async function showHrSettings(params) {
       if (me.law) me.law[k] = on; sessionStorage.setItem('flash', trText(on ? 'Rule switched on.' : 'Rule switched off.')); render(); };
     if (on) { b.disabled = true; save(null).catch((e) => { $('#law-m').textContent = plainError(e); b.checked = !on; b.disabled = false; }); }
     else { b.checked = true; askReason(trText('Switch this rule off'), trText('Why is it switched off? (e.g. the lawyer\'s advice)'), save); }
+  }; });
+}
+
+// ---- Package X: system check, and the settings only the owners can fill
+const canSystem = () => !!me?.strong && (isOwner() || !!me.is_ceo || !!me.is_group_hr);
+const HEALTH_NAME = { jobs: 'Automatic jobs', db_size: 'Database space', notifications: 'Unread notifications', closes: 'End-of-day closes', migrations: 'Database version' };
+async function showHealth() {
+  if (!canSystem()) return noAccessPage('This page is for owners, the CEO and group HR.');
+  view.className = 'narrowpage';
+  const rows = (await q(sb.rpc('health_report'))) || [];
+  const bad = rows.filter((c) => c.ok === false).length;
+  view.innerHTML = `<p class="eyebrow">${trText('Settings')}</p><h1>${trText('System check')}</h1>
+    <p class="muted">${trText('Checked at')} <span data-raw>${belgradeTime(new Date().toISOString()).slice(11, 16)}</span></p>
+    ${bad ? `<div class="notice" role="status">${trText('Problems found: {n}').replace('{n}', bad)}</div>` : `<div class="ok">${trText('No problems found.')}</div>`}
+    <div class="list">${rows.map((c) => `<div class="card item"><div class="t"><b>${trText(HEALTH_NAME[c.check] || c.check)}</b><span class="muted" data-raw>${esc(srLang() ? c.detail_sr : c.detail_en)}</span></div>
+      <span class="pill ${c.ok === false ? 'declined' : c.ok ? 'approved' : 'pending'}">${trText(c.ok === false ? 'Problem' : c.ok ? 'OK' : 'Info')}</span></div>`).join('')}</div>`;
+}
+const COMPANY_FIELD = { pib: 'PIB', mb: 'MB', signatory: 'Who signs', court: 'Court city' };
+// key: [what, why it matters, where to fix]
+const SETUP_ITEMS = {
+  company: ['Company details', 'Contracts, letters and payroll files need them.', () => '#/hr/companies'],
+  min_wage: ['Minimum wage', 'Without it payroll cannot check pay against the legal minimum.', () => '#/hr/settings'],
+  critical_items_confirmed: ['Bottega to confirm the critical items (16-21 marked as a guess)', 'One No on a critical item fails the whole audit.', () => '#/audits'],
+  privacy_text_checked: ['Privacy notice wording checked by Tamara', 'Staff confirm this text, so it must be right.', () => '#/privacy'],
+  pro_plan_confirmed: ['Upgrade the database plan to Pro to switch on daily backups', 'Needed before real staff data.', null],
+  staging_confirmed: ['A staging copy of the app', 'Changes are tried there first, never on real data.', null],
+  sifra: ['Payroll number (šifra) for everyone', 'Payroll cannot close while one is missing.', (r) => `#/people?r=${r.ref_id}&nosifra=1`],
+  float: ['Standard float', 'End of day checks the cash against it.', (r) => `#/settings?r=${r.ref_id}`],
+  location: ['Clock-in location', 'Staff can only clock in at the restaurant.', (r) => `#/settings?r=${r.ref_id}`],
+};
+const SETUP_MANUAL = ['critical_items_confirmed', 'privacy_text_checked', 'pro_plan_confirmed', 'staging_confirmed'];
+async function showSetupLeft() {
+  if (!canSystem()) return noAccessPage('This page is for owners, the CEO and group HR.');
+  view.className = 'narrowpage';
+  const rows = ((await q(sb.rpc('setup_report'))) || []).filter((r) => SETUP_ITEMS[r.key]);
+  const done = rows.filter((r) => r.done).length;
+  view.innerHTML = `<p class="eyebrow">${trText('Settings')}</p><h1>${trText('Settings only you can fill')}</h1>
+    <p class="lead">${trText('{n} of {t} done').replace('{n}', done).replace('{t}', rows.length)}</p>
+    <div class="list">${rows.map((r) => { const [what, why, link] = SETUP_ITEMS[r.key];
+      const extra = r.done ? (r.by_name ? `<span class="muted" style="font-size:13px"><span data-raw>${esc(r.by_name)}</span> · ${fullDate(belgradeTime(r.at).slice(0, 10))}</span>` : '')
+        : r.key === 'company' ? `<span class="muted" style="font-size:13px">${trText('Missing')}: ${(r.missing || []).map((m) => trText(COMPANY_FIELD[m] || m)).join(', ')}</span>`
+        : r.key === 'sifra' ? `<span class="muted" style="font-size:13px">${trText('People without a šifra: {n}').replace('{n}', r.n)}</span>` : '';
+      return `<div class="card item"><div class="t"><b>${trText(what)}${r.name ? `: <span data-raw>${esc(r.name)}</span>` : ''}</b><span class="muted">${trText(why)}</span>${extra}</div>
+        <span class="pill ${r.done ? 'approved' : 'pending'}">${trText(r.done ? 'Done' : 'Missing')}</span>
+        ${link ? `<a class="link" href="${link(r)}">${trText('Open')}</a>` : ''}
+        ${isOwner() && SETUP_MANUAL.includes(r.key) ? `<button type="button"${r.done ? ' class="link"' : ''} data-flag="${r.key}" data-done="${r.done ? '' : '1'}">${trText(r.done ? 'Undo' : 'Mark done')}</button>` : ''}</div>`; }).join('')}</div>
+    <p class="error" id="su-m" role="alert"></p>`;
+  view.querySelectorAll('[data-flag]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { await q(sb.rpc('set_setup_flag', { key: b.dataset.flag, done: !!b.dataset.done })); render(); }
+    catch (e) { $('#su-m').textContent = plainError(e); b.disabled = false; }
   }; });
 }
 
@@ -7473,10 +7536,10 @@ async function showCCPayroll(params) {
 
 // ---- Restaurant settings, at restaurant level for the GM (decision 3): clock-in location, card terminals and the float.
 // Budgets and labour targets stay with the group (HR › People).
-async function showSettings() {
+async function showSettings(params) {
   const mine = (me?.restaurants || []).filter((r) => isHrOf(r.id));
   const cur = currentRestaurant();
-  const rid = pageRestaurant(mine, cur?.id);
+  const rid = pageRestaurant(mine, params?.get('r') || cur?.id);
   if (!rid) return noAccessPage('Restaurant settings are for the GM, group HR and owners.');
   const place = await q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float, clock_photo').eq('id', rid)).then((r) => r[0] || null);
   if (!place) return gonePage('This restaurant is not available', 'It may have been closed in the app.');
@@ -7646,7 +7709,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/inbox': showInbox, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/checklists': showChecklists, '/issues': showIssues };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/health': showHealth, '/setup-left': showSetupLeft, '/checklists': showChecklists, '/issues': showIssues };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -7777,7 +7840,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 81;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 82;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
