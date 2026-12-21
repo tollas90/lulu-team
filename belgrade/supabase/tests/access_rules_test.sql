@@ -3472,4 +3472,13 @@ select pg_temp.check(exists (select 1 from public.person_checks where person_id 
 reset role; select set_config('request.jwt.claim.sub', '', false);
 select pg_temp.check((select count(*) from public.notifications where kind = 'group_hr_granted') >= 2, 'every owner and group HR is told');
 delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000c' and role = 'group_hr';
+
+-- R: first_closes gives the first close day per restaurant the caller can read
+reset role; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-00000000000a',false);
+set role authenticated;
+do $$ declare n int; begin
+  select count(*) into n from public.first_closes() where first_day is not null;
+  if n = 0 then raise exception 'R: first_closes gave nothing to an owner'; end if;
+end $$;
+reset role;
 \echo ALL TESTS PASSED

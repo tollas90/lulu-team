@@ -2,11 +2,22 @@
 // background (stale-while-revalidate), so weak wifi never shows a white screen. A new version of this file brings a fresh copy.
 // Data (Supabase) is never cached: clock-ins, closes and hours always need the server.
 // app.js is not in the install list: the server gives it only to signed-in people, so it is kept once it has loaded.
-const CACHE = 'team-shell-v75';
+const CACHE = 'team-shell-v76';
 const SHELL = ['/', '/index.html', '/door.js', '/vendor/supabase-js-2.120.0.js', '/i18n.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  // R: app.js is not in the install list (sign-in needed), so the last copy kept moves to the new cache before the old
+  // caches go: otherwise the first offline open after a release has no app at all.
+  e.waitUntil(caches.keys().then(async (ks) => {
+    const now = await caches.open(CACHE);
+    for (const k of ks.filter((x) => x !== CACHE)) {
+      const old = await caches.open(k);
+      for (const r of await old.keys()) {
+        if (new URL(r.url).pathname === '/app.js' && !(await now.match(r, { ignoreSearch: true }))) { const res = await old.match(r); if (res) await now.put(r, res); }
+      }
+    }
+    await Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+  }).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
   const req = e.request;
