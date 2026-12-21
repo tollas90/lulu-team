@@ -3588,4 +3588,16 @@ select pg_temp.check(pg_temp.refused($$select public.report_issue((select b from
 select pg_temp.check(pg_temp.refused($$select public.close_issue(gen_random_uuid(), 'x')$$), 'anon: cannot close');
 reset role;
 drop table t_v;
+-- ---------------------------------------------------------------- package W: headcount_report
+reset role; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); set role authenticated;
+select pg_temp.check((select count(*) >= 2 from public.headcount_report()), 'owner sees headcount of every restaurant (W1)');
+select pg_temp.check((select bool_and(headcount >= 0 and fte >= 0 and (turnover_pct is null or turnover_pct >= 0)) from public.headcount_report()), 'headcount figures are sane (W1)');
+select pg_temp.check((select sum(headcount) from public.headcount_report()) =
+  (select count(*) from public.people p join public.restaurants r on r.id = p.restaurant_id where r.active and r.kind <> 'head_office' and not p.agency and not p.is_system
+     and (p.start_date is null or p.start_date <= (now() at time zone 'Europe/Belgrade')::date) and (p.end_date is null or p.end_date >= (now() at time zone 'Europe/Belgrade')::date)), 'headcount leaves out agency and head office (W1)');
+reset role; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false); set role authenticated;
+select pg_temp.check((select count(*) = 0 from public.headcount_report()), 'staff get no headcount (W1)');
+reset role; set role anon;
+select pg_temp.check(pg_temp.refused($$select * from public.headcount_report()$$), 'anon: no headcount (W1)');
+reset role;
 \echo ALL TESTS PASSED

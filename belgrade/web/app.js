@@ -441,7 +441,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/cc/payroll': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -1320,11 +1320,20 @@ async function showGroupToday() {
     ${svs.length ? `<div class="list" style="margin-bottom:16px">${surveyCards(svs)}</div>` : ''}
     ${newsSection(news || [])}
     ${brief}
+    ${ownerish && ccRestaurants().length ? '<div id="g-month"></div>' : ''}
+    ${groupHrRestaurants().length ? `<p><a href="#/cc/team">${trText('Headcount and turnover')} ›</a></p>` : ''}
     <section aria-labelledby="h-owner"><h2 id="h-owner">${trText('Needs your attention')}${act.length ? ` <span class="muted" style="font-size:15px">${trText('{n} to act on now').replace('{n}', act.length)}</span>` : ''}</h2>
     ${act.length ? `<div class="list">${act.map(inboxCard).join('')}</div>` : `<div class="ok">${trText('Nothing to act on right now.')}</div>`}${inboxLink(items)}</section>`;
   wireNews();
   bindWaiting();
   bindDecisions(view, () => render());
+  // Package W: the month-end forecast, filled in after the page shows.
+  const slot = $('#g-month');
+  if (slot) loadMonthForecast(ccRestaurants()).then((mf) => {
+    if (!slot.isConnected || !mf.list.length) return;
+    slot.innerHTML = `<section><h2>${esc(monthName(mf.m0))}</h2>${repFailNote(mf.rows)}${forecastKpis(mf.total, false)}${closedDaysNote(mf.total)}
+      <p><a href="#/cc/forecast?r=all">${trText('Month forecast by restaurant')} ›</a></p></section>`;
+  }).catch((e) => console.error(e));
 }
 async function ownerAttention(managed) {
   const bd = businessDay(), y = addDays(bd, -1), ids = managed.map((r) => r.id);
@@ -6877,7 +6886,7 @@ async function showExports(params) {
 
 // ------------------------------------------------------------------ control centre: tabs, smart filters, deeper reports
 // Four tabs (decision 3). Ranking, Forecast and Team come back when restaurant 4-5 opens; their pages still answer old links.
-const CC_TABS = [['/cc', 'Overview'], ['/cc/labour', 'Labour'], ['/cc/cash', 'Cash'], ['/exports', 'Exports']];
+const CC_TABS = [['/cc', 'Overview'], ['/cc/forecast', 'Forecast'], ['/cc/labour', 'Labour'], ['/cc/team', 'Team'], ['/cc/payroll', 'Payroll change'], ['/cc/cash', 'Cash'], ['/exports', 'Exports']];
 // The same five periods everywhere (Reporting and HR): quarters and years go through Pick dates.
 const CC_PERIODS = [['y', 'Yesterday'], ['lw', 'Last week'], ['mtd', 'This month'], ['lm', 'Last month'], ['c', 'Pick dates']];
 const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
@@ -6914,9 +6923,10 @@ function ccHash(path, st, o = {}) {
   return `#${path}${qs ? '?' + qs : ''}`;
 }
 const savedViews = () => { try { return JSON.parse(localStorage.getItem('cc_views') || '[]').filter((v) => v && typeof v.n === 'string' && /^#\/cc/.test(v.h)); } catch { return []; } };
+const ccTabs = (path, st) => `<nav class="hrtabs" aria-label="Reporting">${CC_TABS.filter(([h]) => h !== '/cc/payroll' || st.seesPay).map(([h, t]) => `<a href="${ccHash(h, st)}"${h === path ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>`;
 function ccBar(path, st, { dept = false, only = true, compare = true } = {}) {
   const views = savedViews();
-  return `<nav class="hrtabs" aria-label="Reporting">${CC_TABS.map(([h, t]) => `<a href="${ccHash(h, st)}"${h === path ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>
+  return `${ccTabs(path, st)}
     <div class="ccbar">
       <div class="ccline"><div><label for="cb-p">Period</label><select id="cb-p">${CC_PERIODS.map(([k, t]) => `<option value="${k}"${st.p === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
         ${st.mine.length > 1 ? `<div><label for="cb-r">Restaurant</label><select id="cb-r"><option value="all">All restaurants</option>${st.mine.map((r) => `<option value="${r.id}"${r.id === st.rsel ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}</div>
@@ -7105,11 +7115,91 @@ async function showCCLabour(params) {
   bindCcBar('/cc/labour', st);
 }
 
+// ---- Package W: month-end forecast. Pure (tests read it between the markers).
+// rows: report rows of ONE restaurant from about 8 weeks before the month up to today. budget: the month's sales budget.
+// A day's estimate = average of the last 4 closed days of the same weekday; with fewer than 3, budget / days in the month.
+/* forecast:start */
+function monthForecast(rows, budget, bd, since = () => true) {
+  const m = bd.slice(0, 7), y = Number(bd.slice(0, 4)), mo = Number(bd.slice(5, 7));
+  const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate(), bud = Number(budget) > 0 ? Number(budget) : null;
+  const wd = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+  const past = rows.filter((r) => r.closed && r.business_date <= bd).sort((a, b) => b.business_date.localeCompare(a.business_date));
+  const samples = [0, 1, 2, 3, 4, 5, 6].map((w) => past.filter((r) => wd(r.business_date) === w).slice(0, 4).map((r) => Number(r.net_sales) || 0));
+  const closed = new Map(past.filter((r) => r.business_date.startsWith(m)).map((r) => [r.business_date, Number(r.net_sales) || 0]));
+  let mtd = 0; for (const v of closed.values()) mtd += v;
+  let rest = 0, unknown = false, remaining = 0, elapsed = 0;
+  for (let i = 1; i <= dim; i++) {
+    const d = `${m}-${String(i).padStart(2, '0')}`;
+    if (d < bd || closed.has(d)) elapsed++;
+    if (closed.has(d)) continue;
+    const s = samples[wd(d)];
+    if (s.length >= 3 && s.every((v) => v === 0)) continue;   // a weekday the restaurant does not trade
+    if (d >= bd) remaining++;
+    const avg = s.length ? s.reduce((a, v) => a + v, 0) / s.length : null;
+    const est = s.length >= 3 ? avg : bud != null ? bud / dim : avg;
+    if (est == null) unknown = true; else rest += est;
+  }
+  const forecast = unknown ? null : mtd + rest;
+  const reached = bud != null && mtd >= bud;
+  const need = bud == null ? null : reached ? 0 : remaining ? (bud - mtd) / remaining : null;
+  // labour: cost so far (every day since the first close) over closed sales, and the same daily cost for the whole month
+  const cr = rows.filter((r) => r.business_date.startsWith(m) && r.business_date < bd && r.labour_cost != null && since(r));
+  const cost = cr.length ? cr.reduce((a, r) => a + (Number(r.labour_cost) || 0), 0) : null;
+  const costMonth = cost == null ? null : (cost / cr.length) * dim;
+  return { mtd, budget: bud, forecast, pctBudget: bud != null && forecast != null ? (100 * forecast) / bud : null,
+    reached, need, remaining, closedDays: closed.size, elapsed, cost, costMonth,
+    labourPct: cost != null && mtd > 0 ? (100 * cost) / mtd : null,
+    labourFc: costMonth != null && forecast > 0 ? (100 * costMonth) / forecast : null };
+}
+function forecastTotal(list) {
+  const add = (l, k) => (l.length ? l.reduce((a, x) => a + x[k], 0) : null);
+  const withFc = list.filter((x) => x.forecast != null), b = list.filter((x) => x.budget != null), bf = b.filter((x) => x.forecast != null);
+  const c = list.filter((x) => x.cost != null), budget = add(b, 'budget'), needs = b.filter((x) => x.need != null);
+  const cost = add(c, 'cost'), cMtd = add(c, 'mtd'), cFc = c.filter((x) => x.forecast != null);
+  const fcBud = add(bf, 'budget'), fcSales = add(cFc, 'forecast');
+  return { mtd: add(list, 'mtd') || 0, budget, forecast: add(withFc, 'forecast'),
+    pctBudget: fcBud ? (100 * add(bf, 'forecast')) / fcBud : null,
+    need: needs.length ? add(needs, 'need') : null, reached: b.length > 0 && b.every((x) => x.reached),
+    closedDays: add(list, 'closedDays') || 0, elapsed: add(list, 'elapsed') || 0,
+    labourPct: cost != null && cMtd > 0 ? (100 * cost) / cMtd : null,
+    labourFc: fcSales > 0 ? (100 * add(cFc, 'costMonth')) / fcSales : null };
+}
+/* forecast:end */
+async function loadMonthForecast(rs) {
+  const bd = businessDay(), m0 = monthStart(bd);
+  const [rows, budgets] = await Promise.all([
+    reportRows(addDays(m0, -56), bd, rs.map((r) => r.id)),
+    q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget').eq('month', m0).in('restaurant_id', rs.map((r) => r.id))).catch(() => []),
+  ]);
+  const list = rs.filter((r) => !(rows.failed || []).includes(r.name)).map((r) => ({ r,
+    ...monthForecast(rows.filter((x) => x.restaurant_id === r.id), (budgets || []).find((b) => b.restaurant_id === r.id)?.sales_budget, bd, sinceFirst) }));
+  return { list, total: forecastTotal(list), rows, m0 };
+}
+const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need);
+const kpiBox = (k, v, d = '') => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`;
+function forecastKpis(t, pay) {
+  return `<div class="kpis">${kpiBox(trText('Sales so far, RSD'), rsd(t.mtd), t.budget ? trText('Budget {x} RSD').replace('{x}', rsd(t.budget)) : trText('No budget'))
+    + kpiBox(trText('Forecast to month end, RSD'), rsd(t.forecast), t.pctBudget != null ? trText('{p}% of budget').replace('{p}', Math.round(t.pctBudget)) : '')
+    + kpiBox(trText('Sales needed per day to hit budget, RSD'), needTxt(t))
+    + (pay ? kpiBox(trText('Forecast labour'), pct(t.labourFc), t.labourPct != null ? trText('So far {p}').replace('{p}', pct(t.labourPct)) : '') : '')}</div>`;
+}
+const closedDaysNote = (t) => t.closedDays < t.elapsed
+  ? `<p class="notice warn">${trText('{x} of {y} days closed. Days not closed are estimated in the forecast but not counted as sales so far.').replace('{x}', t.closedDays).replace('{y}', t.elapsed)}</p>` : '';
+function forecastSection(mf) {
+  const { list, total: t } = mf, pay = list.some((x) => x.cost != null);
+  return `<h2>${esc(monthName(mf.m0))}: ${trText('where the month ends')}</h2>
+    ${forecastKpis(t, pay)}${closedDaysNote(t)}
+    <div class="grid-wrap sticky1"><table class="board"><thead><tr><th>Restaurant</th><th class="n">${trText('Sales so far, RSD')}</th><th class="n">${trText('Budget, RSD')}</th><th class="n">${trText('Forecast, RSD')}</th><th class="n">${trText('% of budget')}</th><th class="n">${trText('Needed per day, RSD')}</th><th class="n">${trText('Days closed')}</th>${pay ? `<th class="n">${trText('Labour so far')}</th><th class="n">${trText('Forecast labour')}</th>` : ''}</tr></thead><tbody>
+    ${list.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${rsd(x.mtd)}</td><td class="n">${rsd(x.budget)}</td><td class="n">${rsd(x.forecast)}</td><td class="n ${x.pctBudget != null && x.pctBudget < 100 ? 'bad' : ''}">${pct(x.pctBudget, 0)}</td><td class="n">${needTxt(x)}</td><td class="n">${x.closedDays} / ${x.elapsed}</td>${pay ? `<td class="n">${pct(x.labourPct)}</td><td class="n">${pct(x.labourFc)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+    <p class="muted" style="font-size:13px">${trText('Each day still to come is the average of the last 4 closed days of the same weekday, or the budget per day when there are fewer than 3. Labour is forecast at the daily cost so far.')}</p>`;
+}
+
 // ---- Forecast: how close the rota forecast was, and next week corrected for the usual miss
 async function showCCForecast(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const yd = addDays(businessDay(), -1), nextMon = addDays(monday(businessDay()), 7);
-  const [hist, recent, overrides] = await Promise.all([
+  const [mf, hist, recent, overrides] = await Promise.all([
+    loadMonthForecast(st.chosen),
     reportRows(addDays(st.from, -28), st.to, st.ids),
     reportRows(addDays(yd, -55), yd, st.ids),
     q(sb.from('forecast_overrides').select('restaurant_id, day, sales, note').in('restaurant_id', st.ids).gte('day', nextMon).lte('day', addDays(nextMon, 6))).catch(() => []),
@@ -7153,7 +7243,10 @@ async function showCCForecast(params) {
         ${i % every === 0 ? `<text x="${x(i)}" y="${H - 8}" class="ax" text-anchor="middle">${parseYmd(p.d).getDate()}</text>` : ''}</g>`).join('')}</svg>`;
   };
   const sign = (v, d = 1) => v == null ? '–' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}%`;
-  view.innerHTML = `${ccHead(st, 'Forecast')}${ccBar('/cc/forecast', st, { compare: false })}${repFailNote(hist, recent)}
+  view.innerHTML = `${ccHead(st, 'Forecast')}${ccBar('/cc/forecast', st, { compare: false })}${repFailNote(mf.rows, hist, recent)}
+    ${forecastSection(mf)}
+    <h2>${trText('How close the forecast was')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('For the period chosen above.')}</p>
     <div class="kpis">${[['Days compared', allS.n || 0, ''], ['Actual against forecast', sign(allS.diff), allS.diff == null ? '' : allS.diff >= 0 ? 'Busier than forecast' : 'Quieter than forecast'],
       ['Typical miss per day', allS.mape == null ? '–' : pct(allS.mape, 0), 'Average size of the daily miss']].map(([k, v, d]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('')}</div>
     <p class="muted" style="font-size:13px">The forecast for a day is the average sales of the same weekday in the 4 weeks before, the same rule the rota uses. Only closed days are compared.</p>
@@ -7233,8 +7326,30 @@ async function showCCCash(params) {
 }
 
 // ---- Team: people coming and going, sickness and no-shows
+// Package W: headcount, FTE and turnover today (server function: owners, group HR, HR records access).
+async function headcountSection(ids) {
+  const all = await q(sb.rpc('headcount_report')).catch(() => null);
+  if (all == null) return `<div class="notice" role="alert">${trText('The headcount figures could not load. Try again in a minute.')}</div>`;
+  const rows = all.filter((x) => !ids || ids.includes(x.restaurant_id));
+  if (!rows.length) return '';
+  const t = {}; for (const k of ['headcount', 'fte', 'starters_month', 'leavers_month', 'starters_year', 'leavers_year', 'avg_headcount']) t[k] = sum(rows, k);
+  t.turnover_pct = t.avg_headcount > 0 ? (100 * t.leavers_year) / t.avg_headcount : null;
+  const f1 = (v) => Number(v || 0).toFixed(1);
+  const tr = (name, x, cls = '') => `<tr${cls}><td>${name}</td><td class="n">${x.headcount}</td><td class="n">${f1(x.fte)}</td><td class="n">${x.starters_month}</td><td class="n">${x.leavers_month}</td><td class="n">${x.starters_year}</td><td class="n">${x.leavers_year}</td><td class="n">${pct(x.turnover_pct == null ? null : Number(x.turnover_pct), 0)}</td></tr>`;
+  return `<h2>${trText('Headcount today')}</h2>
+    <p>${trText('{n} people, {f} full-time equivalents. In the last 12 months {s} started and {l} left.').replace('{n}', t.headcount).replace('{f}', f1(t.fte)).replace('{s}', t.starters_year).replace('{l}', t.leavers_year)}</p>
+    <div class="grid-wrap sticky1"><table class="board"><thead><tr><th>Restaurant</th><th class="n">${trText('People')}</th><th class="n">${trText('FTE')}</th><th class="n">${trText('Started this month')}</th><th class="n">${trText('Left this month')}</th><th class="n">${trText('Started, 12 months')}</th><th class="n">${trText('Left, 12 months')}</th><th class="n">${trText('Turnover, 12 months')}</th></tr></thead><tbody>
+    ${rows.map((x) => tr(esc(x.restaurant), x)).join('')}</tbody>${rows.length > 1 ? `<tfoot>${tr(trText('Total'), t, ' class="total"')}</tfoot>` : ''}</table></div>
+    <p class="muted" style="font-size:13px">${trText('Agency staff and head office are left out. FTE: weekly contract hours divided by 40; casuals by hours worked in the last 4 weeks divided by 160. Turnover: people who left divided by the average headcount.')}</p>`;
+}
 async function showCCTeam(params) {
+  // group HR has no sales reporting: headcount only
+  if (!ccRestaurants().length && groupHrRestaurants().length) {
+    view.innerHTML = `<p class="eyebrow">Lafayette Group</p><h1>Team</h1>${await headcountSection(null)}`;
+    return;
+  }
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
+  const headP = headcountSection(st.ids);
   const [people, sick, hrs, holOf] = await Promise.all([
     ccPeople(st.ids),
     allRows(() => sb.from('requests').select('restaurant_id, person_id, start_date, end_date').in('restaurant_id', st.ids).eq('kind', 'sick').eq('status', 'approved').lte('start_date', st.to).gte('end_date', st.from).order('start_date')),
@@ -7266,6 +7381,8 @@ async function showCCTeam(params) {
   const months = (p) => p.start_date && p.end_date ? Math.max(0, Math.round((parseYmd(p.end_date) - parseYmd(p.start_date)) / 864e5 / 30.4)) : null;
   const dn = (id) => st.depts.find((d) => d.id === id)?.name || '';
   view.innerHTML = `${ccHead(st, 'Team')}${ccBar('/cc/team', st, { dept: true, compare: false })}
+    ${await headP}
+    <h2>${trText('Coming and going in the period')}</h2>
     ${shown.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">People at start</th><th class="n">At end</th><th class="n">Started</th><th class="n">Left</th><th class="n">Left within 90 days</th><th class="n">Turnover</th><th class="n">A year at this rate</th><th class="n">Sick days</th><th class="n">Sick days per 100 shifts</th><th class="n">No-shows per 100 shifts</th></tr></thead><tbody>
       ${shown.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${x.atStart}</td><td class="n">${x.atEnd}</td><td class="n">${x.starters.length || ''}</td><td class="n">${x.leavers.length || ''}</td><td class="n ${x.early ? 'bad' : ''}">${x.early || ''}</td>
         <td class="n">${pct(x.turn)}</td><td class="n ${x.annual > 60 ? 'bad' : ''}">${pct(x.annual, 0)}</td><td class="n">${x.sd || ''}</td><td class="n ${x.sickPer > 5 ? 'bad' : ''}">${x.sickPer == null ? '–' : x.sickPer.toFixed(1)}</td>
@@ -7277,6 +7394,81 @@ async function showCCTeam(params) {
       ${moves.map((m) => `<tr><td>${fullDate(m.d)}</td><td><a href="#/person?id=${m.p.id}" data-raw>${esc(m.p.full_name)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(m.p.restaurant_id))}</td>` : ''}<td>${esc(dn(m.p.department_id))}</td><td>${esc(m.p.job_title || '')}</td>
         <td><span class="pill ${m.w === 'Left' ? 'declined' : 'approved'}">${m.w}</span></td><td class="n ${m.w === 'Left' && months(m.p) != null && months(m.p) < 3 ? 'bad' : ''}">${m.w === 'Left' && months(m.p) != null ? months(m.p) : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nobody started or left in this period.</p>'}`;
   bindCcBar('/cc/team', st);
+}
+
+// ---- Package W: payroll change. A month against the month before and against the labour budget.
+// Pay and names only where the person signed in sees pay (isHrOf), as on the Payroll page.
+const payOf = (x) => (Number(x.gross) || 0) + (Number(x.allowance) || 0) + (Number(x.settle) || 0) + (Number(x.severance) || 0) + (Number(x.unusedPay) || 0);
+async function showCCPayroll(params) {
+  const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
+  const may = st.mine.filter((r) => isHrOf(r.id));
+  if (!may.length) { return noAccess(); }
+  const rsel = may.some((r) => r.id === st.rsel) ? st.rsel : 'all';
+  const rs = may.filter((r) => rsel === 'all' || r.id === rsel);
+  const now0 = monthStart(businessDay());
+  const asked = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.get('m') || '') ? params.get('m') + '-01' : null;
+  const m0 = asked && asked <= now0 ? asked : addMonths(businessDay(), -1), p0 = addMonths(m0, -1), ids = rs.map((r) => r.id);
+  const failed = [];
+  const [sales, budgets, gs, depts, ...per] = await Promise.all([
+    reportRows(m0, monthEnd(m0) < businessDay() ? monthEnd(m0) : businessDay(), ids).catch(() => []),
+    q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget, labour_target_pct').eq('month', m0).in('restaurant_id', ids)).catch(() => []),
+    q(sb.from('group_settings').select('labour_target_pct')).catch(() => []),
+    q(sb.from('departments').select('id, name').in('restaurant_id', ids)).catch(() => []),
+    ...rs.map(async (r) => {
+      try {
+        const [now, prev, bridge, closed] = await Promise.all([payrollRows([r], m0), payrollRows([r], p0),
+          q(sb.rpc('labour_bridge', { rid: r.id, p_month: m0 })).catch(() => null),
+          q(sb.from('payroll_closes').select('month').eq('restaurant_id', r.id).eq('month', m0)).catch(() => [])]);
+        return { r, now, prev, bridge, closed: (closed || []).length > 0 };
+      } catch (e) { console.error(e); failed.push(r.name); return null; }
+    }),
+  ]);
+  const got = per.filter(Boolean);
+  const pids = [...new Set(got.flatMap((x) => x.now.concat(x.prev).map((y) => y.person_id)))];
+  const people = pids.length ? await inChunks(pids, (c) => sb.from('people').select('id, full_name, department_id').in('id', c).order('id')).catch(() => []) : [];
+  const person = (id) => people.find((p) => p.id === id);
+  const dn = (id) => depts.find((d) => d.id === person(id)?.department_id)?.name || trText('No department');
+  const list = got.map((x) => {
+    const ch = {};
+    for (const [k, rows] of [['a', x.prev], ['b', x.now]]) for (const y of rows) {
+      const c = (ch[y.person_id] ||= { id: y.person_id, name: y.full_name || person(y.person_id)?.full_name || '', a: 0, b: 0 }); c[k] += payOf(y); }
+    const all = Object.values(ch).map((c) => ({ ...c, d: c.b - c.a }));
+    const bud = (budgets || []).find((b) => b.restaurant_id === x.r.id);
+    const target = Number(bud?.labour_target_pct ?? gs?.[0]?.labour_target_pct ?? LABOUR_TARGET);
+    const actual = sum(sales.filter((s) => s.restaurant_id === x.r.id && s.closed), 'net_sales');
+    const fromBudget = Number(bud?.sales_budget) > 0;
+    const base = fromBudget ? Number(bud.sales_budget) : actual;
+    const depts2 = {};
+    for (const c of all) { const d = (depts2[dn(c.id)] ||= { a: 0, b: 0 }); d.a += c.a; d.b += c.b; }
+    return { ...x, pay: sum(all, 'b'), before: sum(all, 'a'), depts: Object.entries(depts2),
+      movers: all.filter((c) => Math.round(c.d) !== 0).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 5),
+      labour: x.bridge?.total != null ? Number(x.bridge.total) : null, budget: base > 0 ? (base * target) / 100 : null, fromBudget, target };
+  });
+  const signed = (v) => v == null ? '–' : `${Math.round(v) > 0 ? '+' : Math.round(v) < 0 ? '−' : ''}${rsd(Math.abs(v))}`;
+  const change = (a, b) => `${signed(b - a)}${a > 0 ? ` (${b >= a ? '+' : '−'}${Math.abs((100 * (b - a)) / a).toFixed(1)}%)` : ''}`;
+  const both = list.filter((x) => x.labour != null && x.budget != null);
+  const T = { pay: sum(list, 'pay'), before: sum(list, 'before'), labour: sum(both, 'labour'), budget: sum(both, 'budget') };
+  const basis = (x) => x.fromBudget ? trText('{p}% of budgeted sales').replace('{p}', x.target) : trText('{p}% of actual sales').replace('{p}', x.target);
+  view.innerHTML = `${ccHead({ ...st, rsel, mine: may }, trText('Payroll change'))}${ccTabs('/cc/payroll', st)}
+    <div class="row" style="margin-bottom:16px;flex-wrap:wrap;align-items:flex-end"><div><label for="pv-m">${trText('Month')}</label><input type="month" id="pv-m" value="${m0.slice(0, 7)}" max="${now0.slice(0, 7)}"></div>
+      ${may.length > 1 ? `<div><label for="pv-r">${trText('Restaurant')}</label><select id="pv-r"><option value="all">${trText('All restaurants')}</option>${may.map((r) => `<option value="${r.id}"${r.id === rsel ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}</div>
+    ${failed.length ? `<div class="notice" role="alert">${esc(trText('Could not load the figures for: {x}. The totals leave them out.').replace('{x}', failed.join(', ')))}</div>` : ''}
+    ${m0 === now0 ? `<p class="notice warn">${trText('This month is not finished: the figures will still change.')}</p>` : ''}
+    <div class="kpis">${kpiBox(trText('Pay, RSD'), rsd(T.pay), esc(monthName(m0)))
+      + kpiBox(trText('Change on the month before, RSD'), signed(T.pay - T.before), trText('{x}: {v} RSD').replace('{x}', esc(monthName(p0))).replace('{v}', rsd(T.before)))
+      + (both.length ? kpiBox(trText('Labour cost against budget, RSD'), signed(T.labour - T.budget), trText('{c} cost, {b} budget').replace('{c}', rsd(T.labour)).replace('{b}', rsd(T.budget))) : '')}</div>
+    <div class="grid-wrap sticky1"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th class="n">${trText('Pay, RSD')}</th><th class="n">${trText('Month before, RSD')}</th><th class="n">${trText('Difference')}</th><th class="n">${trText('Labour cost, RSD')}</th><th class="n">${trText('Labour budget, RSD')}</th><th class="n">${trText('Over or under')}</th><th></th></tr></thead><tbody>
+      ${list.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${rsd(x.pay)}</td><td class="n">${rsd(x.before)}</td><td class="n">${change(x.before, x.pay)}</td><td class="n">${rsd(x.labour)}</td><td class="n" title="${esc(basis(x))}">${rsd(x.budget)}</td>
+        <td class="n ${x.labour != null && x.budget != null && x.labour > x.budget ? 'bad' : ''}">${x.labour != null && x.budget != null ? signed(x.labour - x.budget) : '–'}</td><td>${x.closed ? `<span class="pill approved">${trText('Closed')}</span>` : `<span class="pill pending">${trText('Not closed')}</span>`}</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted" style="font-size:13px">${trText('Pay is gross pay, allowances and leaving pay. Labour cost also has employer contributions, agency and other labour costs. Labour budget is the labour target share of the sales budget, or of actual sales when there is no sales budget.')}</p>
+    ${list.map((x) => `<h2>${esc(x.r.name)}: ${trText('biggest changes')}</h2>
+      ${x.movers.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Department')}</th><th class="n">${trText('Month before, RSD')}</th><th class="n">${trText('Pay, RSD')}</th><th class="n">${trText('Difference')}</th></tr></thead><tbody>
+        ${x.movers.map((c) => `<tr><td data-raw><a href="#/person?id=${c.id}">${esc(c.name)}</a></td><td>${esc(dn(c.id))}</td><td class="n">${rsd(c.a)}</td><td class="n">${rsd(c.b)}</td><td class="n">${signed(c.d)}</td></tr>`).join('')}</tbody></table></div>
+        <div class="grid-wrap" style="margin-top:10px"><table class="board"><thead><tr><th>${trText('Department')}</th><th class="n">${trText('Month before, RSD')}</th><th class="n">${trText('Pay, RSD')}</th><th class="n">${trText('Difference')}</th></tr></thead><tbody>
+        ${x.depts.map(([n, d]) => `<tr><td>${esc(n)}</td><td class="n">${rsd(d.a)}</td><td class="n">${rsd(d.b)}</td><td class="n">${change(d.a, d.b)}</td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="ok">${trText('No change in anyone\'s pay.')}</div>`}`).join('')}`;
+  const nav = () => go(`#/cc/payroll?m=${$('#pv-m').value}${$('#pv-r') ? '&r=' + $('#pv-r').value : ''}`);
+  $('#pv-m').onchange = nav; if ($('#pv-r')) $('#pv-r').onchange = nav;
 }
 
 // ---- Restaurant settings, at restaurant level for the GM (decision 3): clock-in location, card terminals and the float.
@@ -7454,7 +7646,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/inbox': showInbox, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/checklists': showChecklists, '/issues': showIssues };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/checklists': showChecklists, '/issues': showIssues };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -7585,7 +7777,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 80;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 81;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
