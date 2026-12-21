@@ -3524,4 +3524,68 @@ select pg_temp.check(pg_temp.refused($$select app.morning_brief_push(true)$$), '
 reset role; set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(pg_temp.refused($$select app.morning_brief_push(true)$$), 'signed-in people cannot send it');
 reset role;
+-- Package V: checklists, incidents and maintenance
+reset role; select set_config('request.jwt.claim.sub', '', false);
+delete from public.notifications where kind = 'incident';
+create temp table t_v as select (select id from public.restaurants where code = 'BOTTEGA-GAL') as b, (select id from public.restaurants where code = 'OTHER') as o;
+grant select on t_v to authenticated, anon;
+select pg_temp.check((select count(*) from public.form_templates, t_v where kind = 'checklist' and restaurant_id in (b, o)) = 4, 'every restaurant has two checklists (V1)');
+select pg_temp.check(not exists (select 1 from public.form_templates t join public.restaurants r on r.id = t.restaurant_id where t.kind = 'checklist' and r.kind = 'head_office'), 'head office has none (V1)');
+delete from public.form_entries where kind = 'checklist';
+-- two fresh staff of Bottega only (the older ones have moved around by now)
+alter table auth.users disable trigger only_known_emails;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000d01', 'v1@test'), ('00000000-0000-0000-0000-000000000d02', 'v2@test');
+alter table auth.users enable trigger only_known_emails;
+insert into public.people (id, user_id, restaurant_id, full_name)
+select ('10000000-0000-0000-0000-000000000' || n)::uuid, ('00000000-0000-0000-0000-000000000' || n)::uuid, b, case n when 'd01' then 'Vera Checker' else 'Uros Colleague' end from t_v, unnest(array['d01', 'd02']) n;
+insert into public.role_assignments (person_id, role, restaurant_id) select ('10000000-0000-0000-0000-000000000' || n)::uuid, 'staff', b from t_v, unnest(array['d01', 'd02']) n;
+insert into public.clock_entries (restaurant_id, person_id, work_date, in_distance_m)
+select b, '10000000-0000-0000-0000-000000000d01', app.business_day(), 0 from t_v;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000d01', false);   -- staff, clocked in
+select pg_temp.check(pg_temp.refused($$select public.save_checklist((select o from t_v), 'opening', '{"o01":"yes"}')$$), 'staff cannot fill another restaurant''s checklist (V1)');
+select public.save_checklist((select b from t_v), 'opening', '{"o01":"yes"}');
+select public.save_checklist((select b from t_v), 'opening', '{"o02":"no"}');
+reset role;
+select pg_temp.check((select count(*) = 1 and bool_and(answers ? 'o01' and answers ? 'o02') from public.form_entries where kind = 'checklist'), 'one entry per day, ticks add up (V1)');
+set role authenticated;
+select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t_v), 'opening', '{}', true)$$, 'every item'), 'cannot finish with items left (V1)');
+select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t_v), 'opening', (select jsonb_object_agg('o' || lpad(i::text, 2, '0'), case when i = 2 then 'no' else 'yes' end) from generate_series(1, 10) i), true)$$, 'short note'), 'No without a note is refused (V1)');
+select public.save_checklist((select b from t_v), 'opening', (select jsonb_object_agg('o' || lpad(i::text, 2, '0'), case when i = 2 then 'no' else 'yes' end) || '{"o02_note":"fridge 3 not logged"}' from generate_series(1, 10) i), true);
+select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t_v), 'opening', '{"o01":"yes"}')$$, 'already finished'), 'staff cannot change a finished checklist (V1)');
+select pg_temp.check(pg_temp.refused($$select public.set_checklist_items((select b from t_v), 'opening', '[{"label":"Only this"}]')$$), 'staff cannot edit the items (V1)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- manager of the other restaurant
+select pg_temp.check(pg_temp.refused($$select public.save_checklist((select b from t_v), 'closing', '{"c01":"yes"}')$$), 'another restaurant''s manager cannot fill it (V1)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select pg_temp.check((select (x ->> 'done')::boolean and x ->> 'by' = 'Vera Checker' from jsonb_array_elements(public.today_checklists()) x where x ->> 'which' = 'opening' and x ->> 'restaurant_id' = (select b::text from t_v)), 'finish records who (V1)');
+select public.set_checklist_items((select b from t_v), 'closing', '[{"id":"c01","label":"Gas off","label_sr":"Gas isključen"},{"label":"Back door locked"}]');
+select pg_temp.check((select jsonb_array_length(fields) = 2 from public.form_templates where kind = 'checklist' and key like 'close%' and restaurant_id = (select b from t_v)), 'the GM edits the items (V1)');
+-- issues
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000d01', false);
+select pg_temp.check(public.report_issue((select b from t_v), 'maintenance', 'Dishwasher leaks') is not null, 'staff report a repair (V2)');
+select pg_temp.check(public.report_issue((select b from t_v), 'incident', 'Cut hand', null, true) is not null, 'staff report an incident (V2)');
+select pg_temp.check(pg_temp.refused($$select public.report_issue((select o from t_v), 'incident', 'Not mine')$$), 'not at another restaurant (V2)');
+select pg_temp.check(pg_temp.refused($$insert into public.ops_issues (restaurant_id, kind, title) select b, 'incident', 'direct' from t_v$$), 'no direct insert (V2)');
+select pg_temp.check(pg_temp.refused_with($$select public.close_issue((select id from public.ops_issues where title = 'Dishwasher leaks'), 'fixed')$$, 'Only a manager'), 'staff cannot close (V2)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000d02', false);
+select pg_temp.check(public.today_checklists() = '[]'::jsonb and pg_temp.refused($$select public.save_checklist((select b from t_v), 'closing', '{"c01":"yes"}')$$), 'staff not on shift cannot fill it (V1)');
+select pg_temp.check((select count(*) = 1 from public.ops_issues), 'colleagues see the repair, not the injury (V2)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);
+select pg_temp.check(not exists (select 1 from public.ops_issues), 'another restaurant sees nothing (V2)');
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'incident' and person_id = '10000000-0000-0000-0000-00000000000c')
+  and exists (select 1 from public.notifications where kind = 'incident' and person_id = '10000000-0000-0000-0000-00000000000a'), 'GM and owner are told of an injury (V2)');
+select pg_temp.check((select act >= 1 from app.inbox_counts('10000000-0000-0000-0000-00000000000c')), 'an injury is in the inbox to act on (V3)');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$select public.close_issue((select id from public.ops_issues where title = 'Dishwasher leaks'), ' ')$$, 'what was done'), 'closing needs a note (V2)');
+select public.close_issue((select id from public.ops_issues where title = 'Dishwasher leaks'), 'Seal replaced');
+select pg_temp.check((select status = 'done' and closed_by = '10000000-0000-0000-0000-00000000000c' from public.ops_issues where title = 'Dishwasher leaks'), 'the GM closes it (V2)');
+reset role; set role anon;
+select pg_temp.check(pg_temp.refused($$select public.today_checklists()$$), 'anon: no checklists');
+select pg_temp.check(pg_temp.refused($$select public.save_checklist((select b from t_v), 'opening', '{}')$$), 'anon: cannot fill');
+select pg_temp.check(pg_temp.refused($$select public.set_checklist_items((select b from t_v), 'opening', '[]')$$), 'anon: cannot edit');
+select pg_temp.check(pg_temp.refused($$select public.issues_list()$$), 'anon: no issues');
+select pg_temp.check(pg_temp.refused($$select public.report_issue((select b from t_v), 'incident', 'anon')$$), 'anon: cannot report');
+select pg_temp.check(pg_temp.refused($$select public.close_issue(gen_random_uuid(), 'x')$$), 'anon: cannot close');
+reset role;
+drop table t_v;
 \echo ALL TESTS PASSED

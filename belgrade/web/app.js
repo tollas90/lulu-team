@@ -441,7 +441,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -459,6 +459,7 @@ function renderNav(path) {
     ${main.map(([h, t]) => `<a href="#${h}" class="${here === h && path !== '/inbox' ? 'on' : ''}">${t}</a>`).join('')}
     ${(inGroup ? groupPages().some(([h]) => h === '/g/today') : mgr || hrRestaurants().length) ? `<a href="#/inbox" class="${path === '/inbox' ? 'on' : ''}">${trText('Inbox')}</a>` : ''}
     ${!inGroup && !reportRestaurants().length && ccRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/cc?r=${currentRestaurant().id}" class="${here === '/cc' ? 'on' : ''}">Reporting</a>` : ''}
+    ${!inGroup && !me.head_office && (mgr || me.restaurant_id) ? `<a href="#/checklists" class="${path === '/checklists' ? 'on' : ''}">${trText('Checklists')}</a><a href="#/issues" class="${path === '/issues' ? 'on' : ''}">${trText('Incidents and repairs')}</a>` : ''}
     ${!inGroup && auditRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/audits?r=${currentRestaurant().id}" class="${path === '/audits' ? 'on' : ''}">${trText('Audits')}</a>` : ''}
     ${!inGroup && mgr && isHrOf(currentRestaurant()?.id) ? `<a href="#/doc-dates?r=${currentRestaurant().id}" class="${path === '/doc-dates' ? 'on' : ''}">${trText('Documents: valid until')}</a>` : ''}
     ${!inGroup && inspectRestaurants().some((r) => r.id === currentRestaurant()?.id) ? `<a href="#/inspect?r=${currentRestaurant().id}" class="${path === '/inspect' ? 'on' : ''}">${trText('Labour inspection')}</a>` : ''}
@@ -703,6 +704,7 @@ async function showToday() {
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   const surveysP = mySurveys();
+  const listsP = me.person_id && !me.head_office && !hrOnly ? myChecklists() : Promise.resolve([]);
   const [mine, todo, st, glance, news, swaps, borrowAsks] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : hrOnly ? managerTodo(hrRestaurants(), true) : null,
@@ -716,7 +718,8 @@ async function showToday() {
         return rs.map((r) => ({ ...r, who: ps.find((x) => x.id === r.person_id)?.full_name || trText('A colleague') })); }).catch(() => []) : [],
     managed.length ? q(sb.rpc('borrow_inbox')).then((x) => x || []).catch(() => []) : [],
   ]);
-  const todoHtml = todo ? todayTodo(todo.items.concat(borrowItems(borrowAsks))) : '';
+  const lists = await listsP, checkHtml = checklistCards(lists);
+  const todoHtml = todo ? todayTodo(todo.items.concat(borrowItems(borrowAsks), glance.opsItems || [])) : '';
   const svList = await surveysP;
   const surveyHtml = svList.length ? `<section aria-labelledby="h-sv"><h2 id="h-sv">${trText('Your view counts')}</h2><div class="list">${surveyCards(svList)}</div></section>` : '';
   const swapHtml = swaps.filter((r) => !r.swap_agreed_at).length ? `<section aria-labelledby="h-swap"><h2 id="h-swap">${trText('Asked of you')}</h2><div class="list">${swaps.filter((r) => !r.swap_agreed_at).map((r) => swapCard(r, r.who)).join('')}</div></section>` : '';
@@ -762,7 +765,9 @@ async function showToday() {
       ${staffAsks}
       ${surveyHtml}
       ${todayCard}
+      ${checkHtml}
       ${lead}
+      ${me.head_office || !me.restaurant_id ? '' : issuesLink()}
       ${leadRid ? `<a class="card item linkcard" href="#/inspect?r=${leadRid}"><div class="t"><b>${trText('Labour inspection')}</b><span class="muted">${trText('Who is here today and their papers, for an inspector')}</span></div><span class="chev">›</span></a>` : ''}
       ${newsHtml}
       ${pushOffer}
@@ -776,11 +781,13 @@ async function showToday() {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><div class="row"><h1 style="margin:0">Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1><span class="spacer"></span>
         ${isOwner() || me.is_ceo ? '' : `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>`}</div>
       ${glance.late}
+      ${checkHtml}
       ${swapHtml}
       ${todoHtml}
       ${surveyHtml}
       ${newsHtml}
       ${glance.html}
+      ${issuesLink()}
       ${todayCard ? `<details class="more myshift"${st && st !== 'failed' && (st.open || st.stale) ? ' open' : ''}><summary>${trText('My shift')}</summary>${todayCard}${myHoursLink()}</details>` : ''}
       <div class="goto"><h2>Go to</h2>${tiles(MANAGER_MAIN.slice(1))}</div>`;
     bindDecisions(view, () => render());
@@ -925,7 +932,7 @@ async function managerGlance(managed) {
   const t = businessDay(), y = addDays(t, -1), ids = managed.map((r) => r.id), multi = ids.length > 1;
   const nowMs = Date.now(), hour = Number(nowBG().slice(11, 13));
   // R: everything that does not need the shift list is asked at the same time (slow wifi: one wait, not three)
-  const [shifts, clocks, notes, last, tonight, plans, yrep, depts, noShows] = await Promise.all([
+  const [shifts, clocks, notes, last, tonight, plans, yrep, depts, noShows, lists, ops] = await Promise.all([
     allRows(() => sb.from('shifts').select('restaurant_id, person_id, department_id, start_at, end_at').in('restaurant_id', ids).eq('work_date', t).eq('kind', 'work').order('start_at').order('id')),
     allRows(() => sb.from('clock_entries').select('restaurant_id, person_id, in_at, out_at').in('restaurant_id', ids).eq('work_date', t).order('id')).catch(() => []),
     q(sb.from('rota_notes').select('restaurant_id, title, detail').in('restaurant_id', ids).eq('day', t).order('created_at')).catch(() => []),
@@ -936,6 +943,7 @@ async function managerGlance(managed) {
     loadFirstCloses().then(() => q(sb.rpc('report', { d_from: y, d_to: y, only_rid: multi ? null : ids[0] }))).catch(() => []),
     q(sb.from('departments').select('id, name, sort_order').in('restaurant_id', ids).order('sort_order')),
     q(sb.from('hours').select('person_id').in('restaurant_id', ids).eq('work_date', t).eq('no_show', true)).catch(() => []),
+    myChecklists(), myIssues(),
   ]);
   const pids = [...new Set(shifts.map((x) => x.person_id))];
   const [people, phones] = await Promise.all([
@@ -966,7 +974,8 @@ async function managerGlance(managed) {
     const handLines = hand ? HANDOVER.filter(([k]) => (hand[k] || '').trim()).map(([k, label]) => `<div class="daynote"><b>${label}</b> <span class="muted">${esc(hand[k])}</span></div>`) : [];
     const dayNotes = notes.filter((n) => n.restaurant_id === r.id).map((n) => `<div class="daynote"><b>${esc(n.title)}</b>${n.detail ? ` <span class="muted">${esc(n.detail)}</span>` : ''}</div>`);
     const yr = (yrep || []).find((x) => x.restaurant_id === r.id && x.closed);
-    if (multi && !heads && !late.length && !handLines.length) return '';
+    const ck2 = lists.filter((x) => x.restaurant_id === r.id), nOpen = ops.issues.filter((x) => x.restaurant_id === r.id && x.status === 'open').length;
+    if (multi && !heads && !late.length && !handLines.length && !nOpen) return '';
     return `<div class="card glance">${multi ? `<p class="label" style="margin-top:0">${esc(r.name)}</p>` : ''}
       <div class="gl-row">
         <div><span class="k">On today</span><b>${heads}</b><span class="muted">${byDept.join(' · ') || 'Nobody on the rota'}</span></div>
@@ -976,10 +985,12 @@ async function managerGlance(managed) {
       </div>
       ${late.length ? `<div class="notice"><b>Not clocked in yet:</b> ${late.join(', ')}</div>` : ''}
       ${dayNotes.length ? `<p class="label">Today's notes</p>${dayNotes.join('')}` : ''}
+      ${ck2.length ? `<p class="label">${trText('Checklists')}</p>${ck2.map((x) => `<div class="daynote"><a href="${checkHref(x)}"><b>${trText(CHECK_TITLE[x.which])}</b></a> <span class="muted">${checkState(x)}</span></div>`).join('')}` : ''}
+      <div class="daynote"><a href="#/issues?r=${r.id}"><b>${trText('Open incidents and repairs')}: ${nOpen}</b></a></div>
       ${handLines.length ? `<details class="more"${handLines.length <= 2 ? ' open' : ''}><summary>Last night's handover (${handLines.length})</summary>${handLines.join('')}</details>` : ''}
     </div>`;
   }).join('');
-  return { lateItems, html: blocks ? `<h2>Today at a glance</h2>${blocks}` : '',
+  return { lateItems, opsItems: opsItems(lists, ops.issues, ids), html: blocks ? `<h2>Today at a glance</h2>${blocks}` : '',
     late: lateCards.length ? `<section aria-labelledby="h-late"><h2 id="h-late">${trText('Not clocked in yet')}</h2><div class="list">${lateCards.join('')}</div><p class="error" id="lead-m" role="alert"></p></section>` : '' };
 }
 
@@ -1020,7 +1031,7 @@ function bindShiftLead() {
 // Act now = money or legal risk today. Today = confirm, approve, sign off. This week = everything with more time.
 // The one place that says which kind of thing belongs where; app.inbox_counts in the database follows the same rules.
 const TIERS = [['act', 'Act now', 1], ['today', 'Today', 3], ['week', 'This week', 10]];   // [key, title, days before it is overdue]
-const TIER_OF = { close: 'act', cash: 'act', late: 'act', fix: 'act', papers_today: 'act', pay_blocked: 'act', failed: 'act',
+const TIER_OF = { injury: 'act', incident: 'today', checklist: 'today', repair: 'week', close: 'act', cash: 'act', late: 'act', fix: 'act', papers_today: 'act', pay_blocked: 'act', failed: 'act',
   hours: 'today', request: 'today', signoff: 'today', slip: 'today', approve: 'today', soon: 'today', papers: 'today',
   probation: 'week', form: 'week', docs: 'week', audit: 'week', other: 'week' };
 // An overdue thing is marked and moves up one tier. `since` = the day it became due (none: it never goes overdue).
@@ -1065,6 +1076,8 @@ async function groupInbox() {
     hrToo && hrRestaurants().length ? managerTodo(hrRestaurants(), true) : null,
   ]);
   const items = hr ? att.filter((x) => !x.people).concat(hr.items) : att;
+  // An accident with someone hurt is for the owners too.
+  if (isOwner()) for (const i of (await myIssues()).issues.filter((x) => x.status === 'open' && x.injury)) items.push(inboxItem('injury', dayOf(i.created_at), { href: `#/issues?r=${i.restaurant_id}`, title: `<span data-raw>${esc(i.restaurant)}</span>: <span data-raw>${esc(i.title)}</span>`, sub: trText('Incident with injury'), tag: trText('Still open') }));
   for (const x of signs) items.push(inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: `${trText('Confirm the close')}: <span data-raw>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</span>`, sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') }));
   for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h · ${trText('typed by')} <span data-raw>${esc(h.edited_by || '')}</span> · <span>${ageText(it.age)}</span></span></div>
     ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>` }));
@@ -1083,7 +1096,7 @@ async function showInbox() {
       managed.length ? q(sb.rpc('borrow_inbox')).then((x) => x || []).catch(() => []) : [],
       managed.length ? managerGlance(managed).catch((e) => { console.error(e); return {}; }) : {},
     ]);
-    items = todo.items.concat(borrowItems(asks), glance.lateItems || []);
+    items = todo.items.concat(borrowItems(asks), glance.lateItems || [], glance.opsItems || []);
   }
   const count = (k) => inTier(items, k).length;
   const where = group ? 'Lafayette Group' : managed.length > 1 || !managed.length ? trText('All restaurants') : managed[0].name;
@@ -2780,8 +2793,9 @@ async function showEnd(params) {
           <label for="c-vwhy">Reason</label><input id="c-vwhy" value="${esc(c?.void_reason || '')}" placeholder="e.g. wrong table rung in, VIP comps">
         </div></details>`; })()}
       <h3>Notes for the GM</h3>
-      <textarea id="n-one" rows="3" aria-label="Notes for the GM" placeholder="${trText('Guests, kitchen, team, repairs: anything the next shift should know')}">${esc(c ? NOTES.filter(([k]) => (c[k] || '').trim()).map(([k]) => c[k].trim()).join('\n') : '')}</textarea>
+      <textarea id="n-one" rows="3" aria-label="Notes for the GM" placeholder="${trText('Guests, kitchen, team, repairs: anything the next shift should know')}">${esc(c ? [...new Set(NOTES.filter(([k]) => (c[k] || '').trim()).map(([k]) => c[k].trim()))].join('\n') : '')}</textarea>
       <label class="check" for="n-inc"><input type="checkbox" id="n-inc"${c?.note_incidents ? ' checked' : ''}> <span>${trText('This was an incident (accident, security, anything serious)')}</span></label>
+      <label class="check" for="n-fix"><input type="checkbox" id="n-fix"${c?.note_maintenance ? ' checked' : ''}> <span>${trText('Something is broken and needs repair')}</span></label>
       <p class="error" id="c-msg" role="alert"></p>
       <div class="row end" style="margin-top:12px">${c ? '<button type="button" class="link" id="c-cancel">Cancel</button>' : ''}<button class="primary" type="submit">${c ? 'Save changes' : 'Save the close'}</button></div>
     </form>
@@ -3112,7 +3126,8 @@ async function showEnd(params) {
           pay_gap_reason: gap ? $('#c-gwhy').value.trim() : null };
         // One note box (decision 6): an incident goes where reporting reads incidents, anything else to the GM's notes.
         NOTES.forEach(([k]) => { row[k] = null; });
-        { const txt = $('#n-one').value.trim() || null; if ($('#n-inc').checked) row.note_incidents = txt; else row.notes = txt; }
+        { const txt = $('#n-one').value.trim() || null, inc = $('#n-inc').checked, fix = $('#n-fix').checked;
+          if (inc) row.note_incidents = txt; if (fix) row.note_maintenance = txt; if (!inc && !fix) row.notes = txt; }
         if (c) {
           // a reason or witness once saved stays (the database refuses to clear them)
           if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
@@ -3143,6 +3158,9 @@ async function showEnd(params) {
           throw dbErr;
         }
         typed = false; localStorage.removeItem(`close_draft:${rid}:${day}`);
+        // Offered only for a note that is new or changed, so a corrected close does not log it twice.
+        { const kinds = [['incident', 'note_incidents'], ['maintenance', 'note_maintenance']].filter(([, k]) => (row[k] || '').length > 1 && row[k] !== c?.[k]);
+          if (kinds.length) sessionStorage.setItem('alsolog', JSON.stringify({ rid, text: row[kinds[0][1]], kinds: kinds.map(([x]) => x) })); }
         sessionStorage.setItem('flash', unconfirmed ? `${dayLabel(day)} is closed. Now confirm the hours below.` : `${dayLabel(day)} is closed. The control centre has the new figures.`);
         nav(day, rid, unconfirmed ? '&at=hours' : '');
       } catch (err) {
@@ -4478,6 +4496,7 @@ async function showForm(params) {
   const [e] = await q(sb.from('form_entries').select('*, form_templates(title, title_sr), people!form_entries_person_id_fkey(full_name, job_title), filler:people!form_entries_filled_by_fkey(full_name)').eq('id', id)).catch(() => []);
   if (!e) return gonePage('This form is not available', 'It may be done already, or it is for another restaurant.', back);
   if (e.kind === 'audit') return showAuditForm(e);
+  if (e.kind === 'checklist') return go(`#/checklists?r=${e.restaurant_id}`);
   const done = e.status === 'done', canFix = isHrOf(e.restaurant_id);
   const editable = !done || canFix;
   const title = (srLang() && e.form_templates?.title_sr) || e.form_templates?.title || 'Form';
@@ -4524,6 +4543,161 @@ async function showHrForms(params) {
     <h2>${trText('Done')} <span class="muted" style="font-weight:300">${done.length}</span></h2>${done.length ? table(done) : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}`;
   bindHrFilters('/hr/forms', pick, hrPeriod(params), '');
 }
+// ------------------------------------------------------------------ package V: opening and closing checklists, incidents and maintenance
+const CHECK_TITLE = { opening: 'Opening checklist', closing: 'Closing checklist' };
+// Which checklist Today asks for: opening until 12:00, closing from 18:00 (and after midnight), Belgrade time.
+const checklistNow = () => { const h = Number(nowBG().slice(11, 13)); return h >= 18 || h < 6 ? 'closing' : h < 12 ? 'opening' : null; };
+const myChecklists = () => q(sb.rpc('today_checklists')).then((x) => (Array.isArray(x) ? x : [])).catch(() => []);
+const myIssues = () => q(sb.rpc('issues_list')).then((x) => ({ places: x?.places || [], issues: x?.issues || [] })).catch(() => ({ places: [], issues: [] }));
+const checkState = (c) => (c.done ? `${trText('Done')}: <span data-raw>${esc(c.by || '')}</span> ${c.at ? hhmm(belgradeTime(c.at)) : ''}` : trText('Not done yet'));
+const checkHref = (c) => `#/checklists?r=${c.restaurant_id}&k=${c.which}`;
+function checklistCards(list) {
+  const now = checklistNow(), due = list.filter((c) => c.which === now), many = due.length > 1;
+  return due.map((c) => `<a class="card item linkcard" href="${checkHref(c)}"><div class="t"><b>${trText(CHECK_TITLE[c.which])}${many ? ` · <span data-raw>${esc(c.restaurant)}</span>` : ''}</b><span class="muted">${checkState(c)}</span></div><span class="pill ${c.done ? 'approved' : 'pending'}">${trText(c.done ? 'Done' : 'To do')}</span><span class="chev">›</span></a>`).join('');
+}
+const issuesLink = () => `<a class="card item linkcard" href="#/issues"><div class="t"><b>${trText('Incidents and repairs')}</b><span class="muted">${trText('Report something broken or an accident')}</span></div><span class="chev">›</span></a>`;
+// Inbox lines: today's checklists not done, open incidents (injury: act now), repairs open more than 3 days.
+function opsItems(lists, issues, ids) {
+  const bd = businessDay(), h = Number(nowBG().slice(11, 13)), many = ids.length > 1, out = [];
+  const at = (name) => (many ? `<span data-raw>${esc(name)}</span>: ` : '');
+  for (const c of lists) {
+    if (c.done || !ids.includes(c.restaurant_id)) continue;
+    if (c.which === 'closing' ? !(h >= 18 || h < 6) : h < 6) continue;
+    out.push(inboxItem('checklist', bd, { href: checkHref(c), title: `${at(c.restaurant)}${trText(CHECK_TITLE[c.which])}`, sub: trText('Not done yet'), tag: trText('To do') }));
+  }
+  for (const i of issues) {
+    if (i.status !== 'open' || !ids.includes(i.restaurant_id)) continue;
+    const since = dayOf(i.created_at);
+    if (i.kind === 'maintenance' && Math.round((parseYmd(bd) - parseYmd(since)) / 864e5) <= 3) continue;
+    out.push(inboxItem(i.kind === 'maintenance' ? 'repair' : i.injury ? 'injury' : 'incident', since, { href: `#/issues?r=${i.restaurant_id}`,
+      title: `${at(i.restaurant)}<span data-raw>${esc(i.title)}</span>`, sub: trText(i.kind === 'maintenance' ? 'Repair' : i.injury ? 'Incident with injury' : 'Incident'), tag: trText('Still open') }));
+  }
+  return out;
+}
+async function showChecklists(params) {
+  view.className = 'narrowpage';
+  const all = await myChecklists();
+  const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Checklists')}</h1>`;
+  if (!all.length) { view.innerHTML = `${head}<div class="notice">${trText('Checklists are for people on shift today and for managers.')}</div>`; return; }
+  const places = [...new Map(all.map((c) => [c.restaurant_id, c.restaurant]))];
+  const want = params.get('r') || currentRestaurant()?.id;
+  const rid = places.some(([id]) => id === want) ? want : places[0][0];
+  const k = ['opening', 'closing'].includes(params.get('k')) ? params.get('k') : checklistNow() || (Number(nowBG().slice(11, 13)) < 15 ? 'opening' : 'closing');
+  const c = all.find((x) => x.restaurant_id === rid && x.which === k);
+  if (!c) return gonePage('This checklist is not available', 'It is not set up for this restaurant.', ['#/', 'Today']);
+  const mgr = isManagerOf(rid), editable = !c.done || mgr, ans = { ...c.answers };
+  const item = (f) => `<div class="auditem${ans[f.id] ? ' a-' + ans[f.id] : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(fLabel(f))}</div>
+    <div class="seg aseg" role="radiogroup" aria-label="${esc(fLabel(f))}">${[['yes', 'Yes'], ['no', 'No']].map(([v, t]) => `<button type="button" role="radio" aria-checked="${ans[f.id] === v}" class="${ans[f.id] === v ? 'on' : ''}" data-a="${v}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
+    <div class="more" ${ans[f.id] === 'no' ? '' : 'hidden'}><input type="text" maxlength="200" data-note aria-label="${esc(trText('Short note: what is wrong?'))}" placeholder="${esc(trText('Short note: what is wrong?'))}" value="${esc(ans[f.id + '_note'] || '')}" ${editable ? '' : 'disabled'}></div></div>`;
+  const editRow = (f) => `<div class="card" data-row data-iid="${esc(f.id || '')}" style="padding:10px;margin-bottom:8px"><label>${trText('English')}<input type="text" maxlength="200" data-en value="${esc(f.label || '')}"></label>
+    <label>${trText('Serbian')}<input type="text" maxlength="200" data-sr value="${esc(f.label_sr || '')}"></label><button type="button" class="link" data-del>${trText('Remove')}</button></div>`;
+  view.innerHTML = `${head}
+    ${places.length > 1 ? `<p class="subtabs">${places.map(([id, n]) => `<a href="#/checklists?r=${id}&k=${k}" class="${id === rid ? 'on' : ''}" data-raw>${esc(n)}</a>`).join(' · ')}</p>` : `<p class="muted" data-raw>${esc(places[0][1])}</p>`}
+    <p class="subtabs">${['opening', 'closing'].map((w) => { const x = all.find((y) => y.restaurant_id === rid && y.which === w); return `<a href="#/checklists?r=${rid}&k=${w}" class="${w === k ? 'on' : ''}">${trText(CHECK_TITLE[w])}${x?.done ? ' ✓' : ''}</a>`; }).join(' · ')}</p>
+    ${c.done ? `<div class="ok">${checkState(c)}</div>` : ''}
+    <section class="audsec">${c.fields.map(item).join('')}</section>
+    <p class="error" id="ck-m" role="alert"></p><p class="muted" id="ck-s" aria-live="polite" style="font-size:13px"></p>
+    ${c.done ? '' : `<div class="row end"><button type="button" class="primary" id="ck-fin">${trText('Finish')}</button></div>`}
+    ${c.can_edit ? `<details class="card fold" id="ck-ed"><summary>${trText('Edit items')}</summary><p class="muted">${trText('A checklist already started today keeps its items.')}</p><div id="ck-rows">${c.items.map(editRow).join('')}</div>
+      <div class="row"><button type="button" id="ck-add">${trText('Add item')}</button><span class="spacer"></span><button type="button" class="primary" id="ck-save">${trText('Save items')}</button></div><p class="error" id="ck-em" role="alert"></p></details>` : ''}`;
+  if (c.can_edit) {
+    const bindDel = () => view.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => b.closest('[data-row]').remove(); });
+    bindDel();
+    $('#ck-add').onclick = () => { $('#ck-rows').insertAdjacentHTML('beforeend', editRow({})); bindDel(); };
+    $('#ck-save').onclick = async (e) => {
+      e.target.disabled = true; $('#ck-em').textContent = '';
+      const items = [...view.querySelectorAll('[data-row]')].map((r) => ({ id: r.dataset.iid, label: $('[data-en]', r).value.trim(), label_sr: $('[data-sr]', r).value.trim() })).filter((x) => x.label || x.label_sr);
+      try { await q(sb.rpc('set_checklist_items', { p_rid: rid, p_which: k, p_items: items })); sessionStorage.setItem('flash', trText('Items saved.')); render(); }
+      catch (err) { $('#ck-em').textContent = trText(plainError(err)); e.target.disabled = false; }
+    };
+  }
+  if (!editable) return;
+  // Each tick is saved at once, one after the other; only what changed is sent.
+  let saving = Promise.resolve();
+  const save = (delta, finish = false) => { const run = saving.catch(() => {}).then(() => q(sb.rpc('save_checklist', { p_rid: rid, p_which: k, p_ans: delta, p_finish: finish }))); saving = run; return run; };
+  const tick = (delta) => save(delta).then(() => { $('#ck-m').textContent = ''; $('#ck-s').textContent = trText('Saved as you go.'); }).catch((err) => { $('#ck-m').textContent = trText(plainError(err)); });
+  view.querySelectorAll('.auditem').forEach((row) => {
+    const id = row.dataset.id, note = $('[data-note]', row);
+    row.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => {
+      ans[id] = b.dataset.a;
+      row.querySelectorAll('[data-a]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
+      row.className = `auditem a-${b.dataset.a}`; $('.more', row).hidden = b.dataset.a !== 'no';
+      if (!c.done || b.dataset.a === 'yes') tick({ [id]: b.dataset.a }); else note.focus();
+    }; });
+    note.onchange = () => { ans[id + '_note'] = note.value.trim(); tick({ [id]: ans[id], [id + '_note']: ans[id + '_note'] }); };
+  });
+  if ($('#ck-fin')) $('#ck-fin').onclick = async (e) => {
+    e.target.disabled = true; $('#ck-m').textContent = '';
+    const delta = {};
+    view.querySelectorAll('.auditem').forEach((row) => { const id = row.dataset.id; if (ans[id]) delta[id] = ans[id]; delta[id + '_note'] = $('[data-note]', row).value.trim(); });
+    const stop = (msg) => { $('#ck-m').textContent = trText(msg); e.target.disabled = false; };
+    if (c.fields.some((f) => !delta[f.id])) return stop('Answer every item first.');
+    if (c.fields.some((f) => delta[f.id] === 'no' && delta[f.id + '_note'].length < 2)) return stop('Add a short note to every No.');
+    try { await save(delta, true); sessionStorage.setItem('flash', trText('Saved. Thank you.')); render(); }
+    catch (err) { $('#ck-m').textContent = trText(plainError(err)); e.target.disabled = false; }
+  };
+}
+async function showIssues(params) {
+  view.className = 'narrowpage';
+  const { places, issues } = await myIssues();
+  const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Incidents and repairs')}</h1>`;
+  if (!places.length && !issues.length) { view.innerHTML = `${head}<div class="notice">${trText('There is no restaurant for you to report about.')}</div>`; return; }
+  const want = params.get('r') || currentRestaurant()?.id;
+  const rid = places.find((p) => p.id === want)?.id || places[0]?.id;
+  const list = issues.filter((i) => !rid || i.restaurant_id === rid);
+  const mgr = !!places.find((p) => p.id === rid)?.manager;
+  const open = list.filter((i) => i.status === 'open'), done = list.filter((i) => i.status === 'done');
+  const when = (t) => `${dayLabel(belgradeTime(t).slice(0, 10))} ${hhmm(belgradeTime(t))}`;
+  const card = (i) => `<div class="card" style="margin-bottom:10px"><div class="row" style="gap:6px"><span class="pill ${i.injury ? 'declined' : 'pending'}">${trText(i.kind === 'maintenance' ? 'Repair' : 'Incident')}</span>${i.injury ? `<span class="pill declined">${trText('Injury')}</span>` : ''}</div>
+    <p style="margin:6px 0 2px"><b data-raw>${esc(i.title)}</b></p>${i.detail ? `<p style="margin:0 0 4px;white-space:pre-wrap" data-raw>${esc(i.detail)}</p>` : ''}
+    <p class="muted" style="margin:0;font-size:13px"><span data-raw>${esc(i.by || '')}</span> · ${when(i.created_at)}</p>
+    ${i.status === 'done' ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${trText('Closed')}: <span data-raw>${esc(i.closed_by || '')}</span> · ${when(i.closed_at)}. <span data-raw>${esc(i.closed_note || '')}</span></p>`
+      : mgr ? `<form data-close="${i.id}" class="row" style="margin-top:8px;gap:8px"><input type="text" required minlength="2" maxlength="500" style="flex:1;min-width:0" aria-label="${esc(trText('What was done?'))}" placeholder="${esc(trText('What was done?'))}"><button type="submit">${trText('Close')}</button></form>` : ''}</div>`;
+  view.innerHTML = `${head}
+    ${places.length > 1 ? `<p class="subtabs">${places.map((p) => `<a href="#/issues?r=${p.id}" class="${p.id === rid ? 'on' : ''}" data-raw>${esc(p.name)}</a>`).join(' · ')}</p>` : places.length ? `<p class="muted" data-raw>${esc(places[0].name)}</p>` : ''}
+    ${rid ? `<form id="is-f" class="card"><fieldset style="border:0;padding:0;margin:0 0 8px"><label class="check"><input type="radio" name="is-k" value="maintenance" checked> <span>${trText('Something is broken')}</span></label>
+      <label class="check"><input type="radio" name="is-k" value="incident"> <span>${trText('Incident (accident, security, anything serious)')}</span></label></fieldset>
+      <label for="is-t">${trText('What happened?')}</label><input id="is-t" type="text" required minlength="2" maxlength="120">
+      <label for="is-d">${trText('Details (optional)')}</label><textarea id="is-d" rows="3" maxlength="2000"></textarea>
+      <label class="check" id="is-inj" hidden><input type="checkbox" id="is-i"> <span>${trText('Someone was hurt')}</span></label>
+      <p class="error" id="is-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Send report')}</button></div></form>` : ''}
+    <h2>${trText('Still open')} <span class="muted" style="font-weight:300">${open.length}</span></h2>${open.length ? open.map(card).join('') : `<div class="ok">${trText('Nothing open.')}</div>`}
+    ${done.length ? `<details class="more"><summary>${trText('Closed in the last 60 days')} (${done.length})</summary>${done.map(card).join('')}</details>` : ''}`;
+  view.querySelectorAll('input[name="is-k"]').forEach((x) => { x.onchange = () => { $('#is-inj').hidden = x.value !== 'incident'; }; });
+  if ($('#is-f')) $('#is-f').onsubmit = async (e) => {
+    e.preventDefault(); const b = $('#is-f button[type=submit]'); b.disabled = true; $('#is-m').textContent = '';
+    try {
+      await q(sb.rpc('report_issue', { p_rid: rid, p_kind: view.querySelector('input[name="is-k"]:checked').value, p_title: $('#is-t').value.trim(), p_detail: $('#is-d').value.trim() || null, p_injury: $('#is-i').checked }));
+      sessionStorage.setItem('flash', trText('Reported. Thank you.')); render();
+    } catch (err) { $('#is-m').textContent = trText(plainError(err)); b.disabled = false; }
+  };
+  view.querySelectorAll('[data-close]').forEach((f) => { f.onsubmit = async (e) => {
+    e.preventDefault(); const b = $('button', f); b.disabled = true;
+    try { await q(sb.rpc('close_issue', { p_id: f.dataset.close, p_note: $('input', f).value.trim() })); sessionStorage.setItem('flash', trText('Closed.')); render(); }
+    catch (err) { fail(err); b.disabled = false; }
+  }; });
+}
+// After End of day: one tap to put tonight's note in the incidents and repairs log too.
+function alsoLogOffer() {
+  let o = null; try { o = JSON.parse(sessionStorage.getItem('alsolog') || 'null'); } catch { /* ignore */ }
+  if (!o) return;
+  view.insertAdjacentHTML('afterbegin', `<div class="card" id="alsolog"><b>${trText('Also put this in Incidents and repairs?')}</b><p class="muted" style="margin:6px 0;white-space:pre-wrap" data-raw>${esc(o.text)}</p>
+    ${o.kinds.includes('incident') ? `<label class="check"><input type="checkbox" id="al-inj"> <span>${trText('Someone was hurt')}</span></label>` : ''}
+    <p class="error" id="al-m" role="alert"></p><div class="row"><button type="button" class="link" id="al-no">${trText('Not now')}</button><span class="spacer"></span><button type="button" class="primary" id="al-yes">${trText('Also log it')}</button></div></div>`);
+  const drop = () => { sessionStorage.removeItem('alsolog'); $('#alsolog')?.remove(); };
+  $('#al-no').onclick = drop;
+  $('#al-yes').onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      for (const kind of [...o.kinds]) {
+        await q(sb.rpc('report_issue', { p_rid: o.rid, p_kind: kind, p_title: o.text.split('\n')[0].slice(0, 120), p_detail: o.text, p_injury: kind === 'incident' && !!$('#al-inj')?.checked }));
+        o.kinds = o.kinds.filter((x) => x !== kind); sessionStorage.setItem('alsolog', JSON.stringify(o));
+      }
+      $('#alsolog').innerHTML = `<div class="ok" role="status">${esc(trText('Reported. Thank you.'))}</div>`; sessionStorage.removeItem('alsolog');
+    } catch (err) { $('#al-m').textContent = trText(plainError(err)); e.target.disabled = false; }
+  };
+}
+
 // ------------------------------------------------------------------ audits (HR phase 4): Bottega's scored checklists
 // Yes = full points, Partly = half, No = 0, N/A left out; a No on a critical item makes its section 0.
 // Every Partly or No becomes a fix on Today until a manager marks it fixed. Scores feed Ranking.
@@ -7280,11 +7454,12 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/inbox': showInbox, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/checklists': showChecklists, '/issues': showIssues };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
+    if (path === '/end') alsoLogOffer();
     const flash = sessionStorage.getItem('flash');
     if (flash) { sessionStorage.removeItem('flash'); view.insertAdjacentHTML('afterbegin', `<div class="ok" role="status">${esc(flash)}</div>`); }
     afterPage(path);
@@ -7410,7 +7585,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 79;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 80;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
