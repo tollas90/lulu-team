@@ -2,7 +2,7 @@
 // background (stale-while-revalidate), so weak wifi never shows a white screen. A new version of this file brings a fresh copy.
 // Data (Supabase) is never cached: clock-ins, closes and hours always need the server.
 // app.js is not in the install list: the server gives it only to signed-in people, so it is kept once it has loaded.
-const CACHE = 'team-shell-v83';
+const CACHE = 'team-shell-v84';
 const SHELL = ['/', '/index.html', '/door.js', '/vendor/supabase-js-2.120.0.js', '/i18n.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
@@ -33,6 +33,18 @@ self.addEventListener('fetch', (e) => {
   // Fresh board M: an own file asked with ?v=N (or ?try=N) must be that exact copy, never last release's.
   // Only with no network at all does the last copy kept stand in for it.
   const exact = own && !!url.search && req.mode !== 'navigate';
+  // Board r5: the app itself comes from the network first, so a reload after a release runs the new one. After 4 s, or
+  // with no network, the copy kept on the phone opens instead (and the fetch still refreshes it).
+  if (own && url.pathname === '/app.js') {
+    const kept = () => caches.match(req, { ignoreSearch: true });
+    e.waitUntil(fresh.catch(() => {}));
+    e.respondWith(new Promise((done, fail) => {
+      const t = setTimeout(() => kept().then((hit) => { if (hit) done(hit); }), 4000);
+      fresh.then((res) => (res.ok ? res : kept().then((hit) => hit || res)), (err) => kept().then((hit) => { if (hit) return hit; throw err; }))
+        .then((res) => { clearTimeout(t); done(res); }, (err) => { clearTimeout(t); fail(err); });
+    }));
+    return;
+  }
   e.respondWith(caches.match(req, { ignoreSearch: own && !exact }).then((hit) => {
     if (hit) { e.waitUntil(fresh.catch(() => {})); return hit; }
     return fresh.catch(() => (req.mode === 'navigate' ? caches.match('/index.html')
