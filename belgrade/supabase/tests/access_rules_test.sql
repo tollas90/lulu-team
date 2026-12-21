@@ -3366,4 +3366,54 @@ select pg_temp.check((select coalesce(max(total), 0) from public.hr_alerts_top(n
 select pg_temp.check(coalesce((select bool_and(due is not null) from (select due from public.hr_alerts_top(null, 1000) limit 1) x), true)
   or not exists (select 1 from public.hr_alerts() where due is not null), 'dated deadlines come before missing papers');
 reset role; select set_config('request.jwt.claim.sub', '', false);
+-- Fresh board N: hours and cash integrity
+reset role; select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, no_show, note, confirmed_by, confirmed_at) values
+  ('40000000-0000-0000-0000-000000001541', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2034-06-05',
+   '2034-06-05 10:00', '2034-06-05 18:00', 30, 'rota', true, 'did not come', '10000000-0000-0000-0000-00000000000b', now());
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, clock_in, clock_out, rota_start) values
+  ('40000000-0000-0000-0000-000000001542', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2034-06-06',
+   '2034-06-06 10:30', '2034-06-06 18:00', 30, 'clock', '2034-06-06 10:30', '2034-06-06 18:00', '2034-06-06 10:00');
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+update public.hours set no_show = false, note = null where id = '40000000-0000-0000-0000-000000001541';
+select pg_temp.check((select not no_show and hand_made and confirmed_by is null and edited_by = '10000000-0000-0000-0000-00000000000b'
+                      from public.hours where id = '40000000-0000-0000-0000-000000001541'), 'undo no-show gives hand-made, unconfirmed hours (fresh board N1)');
+update public.hours set start_at = '2034-06-06 10:00' where id = '40000000-0000-0000-0000-000000001542';
+select pg_temp.check((select hand_made from public.hours where id = '40000000-0000-0000-0000-000000001542'), 'paying a late arrival from the rota start is hand-made (N3)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min)
+  values ('40000000-0000-0000-0000-000000001543', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2034-06-07', '2034-06-07 10:00', '2034-06-07 18:00', 30);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+update public.hours set end_at = '2034-06-07 18:01' where id = '40000000-0000-0000-0000-000000001543';
+reset role;
+select pg_temp.check((select editors @> array['10000000-0000-0000-0000-00000000000c', '10000000-0000-0000-0000-00000000000b']::uuid[] and hand_made
+                      from public.hours where id = '40000000-0000-0000-0000-000000001543'), 'every editor is remembered, so a GM edit still goes to owner or group HR (N4)');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check(exists (select 1 from public.hours_waiting_me() where id = '40000000-0000-0000-0000-000000001543'), 'the owner sees it waiting (N5)');
+select pg_temp.check((public.confirm_hours_v2('[{"id":"40000000-0000-0000-0000-000000001543"}]') ->> 'confirmed')::int = 1, 'and confirms it');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, cash_expected, cash_counted, closed_all_day, closed_reason, closed_by)
+  select id, '2034-06-09', 0, 0, 0, true, 'Holiday', '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only the GM'), 'a manager cannot mark a closed day');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, cash_expected, cash_counted, closed_all_day, closed_reason)
+  select id, '2034-06-09', 0, 0, 0, true, '' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Say why'), 'a closed day needs a reason');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, cash_expected, cash_counted, closed_all_day, closed_reason, closed_by)
+  select id, '2034-06-09', 0, 0, 0, true, 'Holiday', '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check(exists (select 1 from public.daily_closes where business_date = '2034-06-09' and closed_all_day and witness_id is null and report_file is null),
+  'the GM closes a closed day with a reason, no witness and no Z photo (N2)');
+reset role;
+update public.restaurants set standard_float = coalesce(standard_float, 0) + 1000 where code = 'BOTTEGA-GAL';
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'restaurant_control'), 'owners hear of a float change (N7)');
+update public.restaurants set standard_float = standard_float - 1000 where code = 'BOTTEGA-GAL';
+set session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, z_number, closed_by) select id, d, 100, z, '10000000-0000-0000-0000-00000000000c' from public.restaurants,
+  (values ('2034-07-01'::date, '501'), ('2034-07-02', '502'), ('2034-07-03', '502'), ('2034-07-04', '506')) v(d, z) where code = 'MIYA-GAL';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check((select string_agg(problem, ',' order by business_date) from public.z_gaps((select id from public.restaurants where code = 'MIYA-GAL'), '2034-07-01', '2034-07-04')) = 'repeat,gap',
+  'Z numbers repeated or skipped are found (N8)');
+reset role; select set_config('request.jwt.claim.sub', '', false);
 \echo ALL TESTS PASSED

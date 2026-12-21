@@ -372,6 +372,10 @@ async function loadMe() {
   me = who;
   // What this person can reach, per restaurant, from the access presets and any extra access.
   if (me) {
+    // Another person on this device: forget the last one's restaurant, page and "come back to" link.
+    const prev = localStorage.getItem('last_pid');
+    if (prev && prev !== me.person_id) { for (const k of ['hub_r', 'hub_p']) localStorage.removeItem(k); if (sessionStorage.getItem('after_login_pid') && sessionStorage.getItem('after_login_pid') !== me.person_id) sessionStorage.removeItem('after_login'); sessionStorage.removeItem('landed'); }
+    localStorage.setItem('last_pid', me.person_id);
     if (Array.isArray(rows)) { me.acc = {}; for (const x of rows) (me.acc[x.restaurant_id] ||= {})[x.area] = x.level; }
     // HR phase 4: which restaurants have audit checklists (Bottega first).
     me.audits = me.strong ? aud || [] : [];
@@ -1084,13 +1088,24 @@ async function showGroupToday() {
     me.person_id ? q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
       .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [],
     me.person_id ? q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role').eq('person_id', me.person_id).is('answer', null).order('asked_at')).catch(() => []) : []]);
+  // fresh board N5: hours a GM typed or changed wait for an owner or group HR
+  const waitH = (isOwner() || me.is_group_hr) ? await q(sb.rpc('hours_waiting_me', { lim: 30 })).catch(() => []) || [] : [];
+  const waitHtml = waitH.length ? `<section aria-labelledby="h-wait"><h2 id="h-wait">${trText('Hours waiting for you')} <span class="muted">(${waitH[0].total})</span></h2>
+    <p class="muted" style="font-size:13px">${trText('A GM typed or changed these hours, so an owner or group HR confirms them.')}</p>
+    <div class="list">${waitH.map((h) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h · ${trText('typed by')} <span data-raw>${esc(h.edited_by || '')}</span></span></div>
+      <a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>`).join('')}</div></section>` : '';
   const signHtml = (signs || []).length ? `<section aria-labelledby="h-sign"><h2 id="h-sign">${trText('Confirm the close')}</h2><div class="list">${signs.map((x) => `<a class="card item todo bad" href="#/signoff?id=${x.id}"><div class="t"><b>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</b><span class="muted">${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}</span></div><span class="pill declined">${trText('To confirm')}</span><span class="chev">›</span></a>`).join('')}</div></section>` : '';
   view.innerHTML = `<p class="eyebrow">Lafayette Group · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
     ${svs.length ? `<div class="list" style="margin-bottom:16px">${surveyCards(svs)}</div>` : ''}
-    ${signHtml}${newsSection(news || [])}
+    ${signHtml}${waitHtml}${newsSection(news || [])}
     ${brief}
     ${attention}`;
   wireNews();
+  view.querySelectorAll('.wh-c').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: b.dataset.id }] })); if (Number(r?.confirmed)) b.closest('.card').remove(); else { b.textContent = trText('Someone else must confirm'); } }
+    catch (err) { b.textContent = plainError(err); }
+  }; });
 }
 async function ownerAttention(managed) {
   const bd = businessDay(), y = addDays(bd, -1), ids = managed.map((r) => r.id);
@@ -1133,6 +1148,10 @@ async function ownerAttention(managed) {
   for (const id of ids) { const hs = hand.filter((x) => x.restaurant_id === id); if (hs.length)
     add(`#/handhours?from=${lastMon}&r=${id}`, `${rname(id)}: ${trText('{n} rows of hours typed by hand last week').replace('{n}', hs.length)}`,
       `${n2(hs.reduce((t, x) => t + Number(x.hours || 0), 0))} h · ${trText('who typed and who confirmed them')}`, hs.some((x) => !x.clocked && x.confirmed_by)); }
+  // fresh board N8: Z numbers repeated or skipped in the last 7 days
+  const zg = await Promise.all(ids.filter((id) => salesIds.has(id)).map((id) => q(sb.rpc('z_gaps', { rid: id, p_from: addDays(bd, -7), p_to: y })).then((r) => [id, r || []]).catch(() => [id, []])));
+  for (const [id, gs2] of zg) { const bad = gs2.filter((x) => x.problem !== 'missing'); if (bad.length)
+    add(`#/end?r=${id}&d=${bad[0].business_date}`, `${rname(id)}: ${trText('Z numbers repeated or skipped')}`, bad.map((x) => `${dayLabel(x.business_date)} Z ${esc(x.z_number || '')}`).join(' · '), true); }
   // Decisions only an owner or group HR takes.
   const myRates = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id).length;
   if (myRates) add('#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'), true);
@@ -2284,13 +2303,18 @@ async function showWeekHours(params) {
     allRows(() => sb.from('hours').select('id, person_id, work_date, start_at, end_at, break_min, no_show, source, confirmed_by, hand_made, clock_in, clock_out').eq('restaurant_id', rid).gte('work_date', w).lte('work_date', days[6]).order('work_date').order('id')),
     q(sb.from('rota_weeks').select('id, status').eq('restaurant_id', rid).eq('week_start', w)).then((r) => r?.[0] || null).catch(() => null),
   ]);
+  const shs = await allRows(() => sb.from('shifts').select('id, person_id, work_date, start_at, end_at, kind').eq('restaurant_id', rid).gte('work_date', w).lte('work_date', days[6]).order('id')).catch(() => []);
+  // fresh board N6: clean = on the rota and within 15 minutes of it
+  const rotaOff = (h) => { const ss = shs.filter((x) => x.person_id === h.person_id && x.work_date === h.work_date && (x.kind || 'work') === 'work');
+    if (!ss.length) return trText('not on the rota');
+    return ss.some((x) => Math.abs(tsMs(h.start_at) - tsMs(x.start_at)) <= 15 * 6e4 && tsMs(h.end_at) <= tsMs(x.end_at) + 15 * 6e4) ? '' : trText('outside the rota times'); };
   const pids = [...new Set(rows.map((h) => h.person_id))];
   const ppl = pids.length ? await inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')).catch(() => []) : [];
   const nm = (id) => ppl.find((p) => p.id === id)?.full_name || '';
   const net = (h) => Math.max(0, (tsMs(h.end_at) - tsMs(h.start_at)) / 36e5 - (h.break_min || 0) / 60);
   // fresh board I: only hours that came from the clock are clean; anything typed, filled from the rota or told afterwards needs a look
   const odd = (h) => h.person_id === me.person_id ? trText('your own hours') : h.no_show ? trText('no-show') : net(h) > 12 ? trText('over 12 h')
-    : (h.hand_made || !h.clock_in || !h.clock_out) ? trText('not from the clock') : '';
+    : (h.hand_made || !h.clock_in || !h.clock_out) ? trText('not from the clock') : rotaOff(h);
   const clean = rows.filter((h) => !h.confirmed_by && !odd(h));
   const waiting = rows.filter((h) => !h.confirmed_by && !h.no_show);
   const locked = wk?.status === 'locked';
@@ -2312,7 +2336,7 @@ async function showWeekHours(params) {
         return `<tr><td data-raw>${esc(p.full_name)}</td>${days.map((d) => { const hs = mineRows.filter((h) => h.work_date === d);
           return `<td>${hs.map((h) => { const o = odd(h); return `<a class="whc ${h.confirmed_by ? 'muted' : o ? 'bad' : ''}" href="#/end?r=${rid}&d=${d}&at=hours" title="${esc(o)}">${h.no_show ? trText('No-show') : `${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(net(h))} h`}${h.confirmed_by ? ' ✓' : o ? ' !' : ''}</a>`; }).join('<br>')}</td>`; }).join('')}
           <td class="n">${n2(mineRows.filter((h) => !h.no_show).reduce((a, h) => a + net(h), 0))}</td></tr>`; }).join('')}</tbody></table></div>
-      <p class="muted" style="font-size:13px">${trText('✓ confirmed · ! needs a look on End of day (not from the clock, over 12 hours, a no-show or your own hours). Tap a day to change times or breaks.')}</p>` : ''}`;
+      <p class="muted" style="font-size:13px">${trText('✓ confirmed · ! needs a look on End of day (not from the clock, not on the rota or outside its times, over 12 hours, a no-show or your own hours). Tap a day to change times or breaks.')}</p>` : ''}`;
   $('#wh-prev').onclick = () => go(`#/weekhours?r=${rid}&w=${addDays(w, -7)}`);
   $('#wh-next').onclick = () => go(`#/weekhours?r=${rid}&w=${addDays(w, 7)}`);
   if ($('#wh-ok')) $('#wh-ok').onclick = async (e) => {
@@ -2418,6 +2442,7 @@ async function showEnd(params) {
         ${c.terminal_file ? `<button class="link" id="tphoto" type="button">${trText('Card slip photo')}</button> ` : ''}
         ${Number(c.card_payments) > 0 && c.terminal_file ? (c.slip_checked_at ? (c.slip_ok ? `<span class="pill approved">${trText('Slip checked')}</span>` : `<span class="pill declined">${trText('Slip does not match')}${c.slip_note ? ` · ${esc(c.slip_note)}` : ''}</span>`)
           : c.closed_by !== me.person_id && c.witness_id !== me.person_id && !viewOnly ? `<button class="link" id="slipchk" type="button">${trText('Check the card slip')}</button> ` : `<span class="pill pending">${trText('Slip not checked yet')}</span> `) : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
+      ${c.closed_all_day ? `<p class="note"><b>${trText('Closed all day')}</b>: ${esc(c.closed_reason || '')}</p>` : ''}
       <div class="kvs">
         ${money('Sales incl. VAT', c.net_sales)}${Number(c.vat_20) ? money('VAT 20%', c.vat_20) : ''}${Number(c.vat_10) ? money('VAT 10%', c.vat_10) : ''}
         ${money('Sales without VAT', exVat(c), 'tot')}
@@ -2435,6 +2460,12 @@ async function showEnd(params) {
       ${filled.map(([k, t]) => `<div class="daynote"><b>${t}</b> <span class="muted">${esc(c[k])}</span></div>`).join('')}</div>`
     : `<div class="closewrap"><form id="f-close" class="card">
       <p class="muted" style="margin-top:0">${trText('Take a photo of the Z report, type sales and covers, then the POS cash and cards, and count the cash.')}</p>
+      ${!c && coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid) ? `<p style="margin:0 0 10px"><button type="button" class="link" id="c-closed">${trText('Closed all day? (holiday, private event, repairs)')}</button></p>
+      <div id="closedbox" class="card" hidden><label for="c-cwhy2">${trText('Why was the restaurant closed?')}</label>
+        <select id="c-cwhy2"><option value="">${trText('Choose')}</option>${['Public holiday', 'Private event', 'Repairs', 'Inspection or closure order', 'Other'].map((x) => `<option>${trText(x)}</option>`).join('')}</select>
+        <input id="c-cwhy3" placeholder="${trText('A few words (optional)')}" style="margin-top:6px">
+        <p class="muted" style="font-size:13px">${trText('No sales, no cash count, no witness and no Z photo. Owners see the reason.')}</p>
+        <button type="button" class="primary" id="c-closedok">${trText('Save as closed all day')}</button> <span id="c-closedm" class="err" role="alert"></span></div>` : ''}
       <h3>Z report</h3>
       <div><label for="c-zf">${trText('Photo of the Z report')}</label><input id="c-zf" type="file" accept="image/*" capture="environment">
         ${c?.report_file ? `<span class="muted" style="font-size:13px">${trText('A photo is saved. Choose one only to replace it.')}</span>` : ''}</div>
@@ -2676,6 +2707,19 @@ async function showEnd(params) {
   let typed = false;
   const closeDirty = () => typed && !!$('#f-close') && document.body.contains($('#f-close'));
   leaveGuard = closeDirty;
+  if ($('#c-closed')) {
+    $('#c-closed').onclick = () => { $('#closedbox').hidden = !$('#closedbox').hidden; };
+    $('#c-closedok').onclick = async (e) => {
+      const why = [$('#c-cwhy2').value, $('#c-cwhy3').value.trim()].filter(Boolean).join(': ');
+      if (!$('#c-cwhy2').value) { $('#c-closedm').textContent = trText('Say why the restaurant was closed (holiday, private event, repairs)'); return; }
+      e.target.disabled = true;
+      try {
+        await q(sb.from('daily_closes').insert({ restaurant_id: rid, business_date: day, net_sales: 0, covers: 0, cash_expected: 0, cash_counted: 0, card_payments: 0,
+          closed_all_day: true, closed_reason: why, closed_by: me.person_id }));
+        sessionStorage.setItem('flash', trText('Saved as closed all day.')); render();
+      } catch (err) { $('#c-closedm').textContent = plainError(err); e.target.disabled = false; }
+    };
+  }
   if ($('#f-close')) {
     // A draft on this device: kept as the manager types, put back if they are signed out or the page closes.
     const dKey = `close_draft:${rid}:${day}`;
@@ -6870,7 +6914,9 @@ async function renderOnce() {
     // HR phase 2: the privacy sheet at first sign-in, confirmed once with a tap and the PIN.
     if (me.privacy_seen === false && path !== '/privacy') { setChrome(true); $('#burger').hidden = true; showPrivacyFirst(); return; }
     const back = sessionStorage.getItem('after_login');
-    if (back) { sessionStorage.removeItem('after_login'); if (path === '/' && back !== location.hash) { go(back); return; } }
+    const backPid = sessionStorage.getItem('after_login_pid'); sessionStorage.removeItem('after_login_pid');
+    if (back && backPid && backPid !== me.person_id) sessionStorage.removeItem('after_login');
+    else if (back) { sessionStorage.removeItem('after_login'); if (path === '/' && back !== location.hash) { go(back); return; } }
     // Decision 9: owner, CEO and group HR open on the group page the first time, then wherever they were last.
     const landsOnGroup = me.strong && me.roles.some((r) => ['owner', 'ceo', 'group_hr'].includes(r.role) && r.restaurant_id === null);
     if (!sessionStorage.getItem('landed')) {
@@ -6958,8 +7004,10 @@ async function signOut(reason = '') {
   // Signed out for being away: say why, and come back to the same page after signing in.
   if (reason) {
     sessionStorage.setItem('door_note', reason);
-    if (location.hash && location.hash !== '#/' && location.hash !== '#') sessionStorage.setItem('after_login', location.hash);
-  }
+    if (location.hash && location.hash !== '#/' && location.hash !== '#') { sessionStorage.setItem('after_login', location.hash); if (me) sessionStorage.setItem('after_login_pid', me.person_id); }
+  } else { sessionStorage.removeItem('after_login'); sessionStorage.removeItem('after_login_pid'); }
+  // Only the same person comes back to the same restaurant and page.
+  localStorage.removeItem('hub_p');
   // This device only: signing out the till tablet must not sign a manager out on their phone.
   try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { console.error(e); }
   localStorage.removeItem('last_active');
@@ -7021,7 +7069,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 71;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 72;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
