@@ -93,7 +93,7 @@ function applyTheme(th, name) {
 function signedOutPage(path, params) {
   setChrome(false);
   // A link to a page (e.g. from a message) opens that page after sign-in.
-  if (!['/', '/pick', '/in', '/login/staff', '/login/manager', '/privacy'].includes(path)) sessionStorage.setItem('after_login', location.hash);
+  if (!['/', '/pick', '/in', '/login/staff', '/login/manager', '/privacy'].includes(path)) { sessionStorage.setItem('after_login', location.hash); const lp = localStorage.getItem('last_pid'); if (lp) sessionStorage.setItem('after_login_pid', lp); }
   applyTheme(LAF);
   if (path === '/privacy') { document.body.classList.remove('doors'); view.className = 'narrowpage'; return showPrivacy(false); }
   document.body.classList.add('doors');
