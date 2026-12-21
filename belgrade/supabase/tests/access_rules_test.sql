@@ -3457,4 +3457,19 @@ select pg_temp.check((select week_over_40 from public.evidencija((select id from
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-29') = 12, 'a week across two months and restaurants counts over 40 h (decision 4)');
 select pg_temp.check((select count(*) >= 0 from public.rota_changes((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-05-01')), 'rota changes load (O5)');
 reset role; select set_config('request.jwt.claim.sub', '', false);
+-- Fresh board Q: privacy
+reset role; select set_config('request.jwt.claim.sub', '', false);
+insert into public.person_checks (person_id, item, done_on) values ('10000000-0000-0000-0000-00000000000d', 'health_check', current_date) on conflict do nothing;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
+select pg_temp.check(pg_temp.refused($$select publish_warnings from public.rota_weeks$$), 'staff cannot read rota publish warnings (Q1)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check(not exists (select 1 from public.person_checks where person_id = '10000000-0000-0000-0000-00000000000d' and item = 'health_check'), 'an owner who is not group HR does not see health checks (Q2)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-00000000000c', 'group_hr', null)$$, 'Say why'),
+  'group HR is not given without a reason (Q3)');
+insert into public.role_assignments (person_id, role, restaurant_id, reason) values ('10000000-0000-0000-0000-00000000000c', 'group_hr', null, 'covers HR in January');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select pg_temp.check(exists (select 1 from public.person_checks where person_id = '10000000-0000-0000-0000-00000000000d' and item = 'health_check'), 'group HR does');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select count(*) from public.notifications where kind = 'group_hr_granted') >= 2, 'every owner and group HR is told');
+delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000c' and role = 'group_hr';
 \echo ALL TESTS PASSED
