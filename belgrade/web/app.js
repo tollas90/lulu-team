@@ -441,7 +441,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/letter': '/leave', '/person': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -599,6 +599,8 @@ function bindClock(st) {
   b.onclick = async () => {
     const rid = open?.restaurant_id || $('#c-r')?.value || (places.find((r) => r.id === currentRestaurant()?.id) || places.find((r) => r.id === me.restaurant_id) || places[0]).id;
     const place = places.find((r) => r.id === rid) || places[0];
+    const mins = open ? Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 6e4)) : null;
+    if (open && mins < 10 && !await askShortOut(mins)) return;
     b.disabled = true; $('#c-msg').textContent = '';
     try {
       // fresh board Q5: someone lent to a restaurant with clock-in photos reads its photo notice once first
@@ -635,6 +637,21 @@ function bindClock(st) {
     } catch (err) { $('#c-msg').textContent = plainError(err); b.disabled = false; b.textContent = open ? 'Clock out' : 'Clock in'; }
   };
 }
+
+// Package T: a clock-out right after a clock-in is usually a slip of the finger, so it is asked first.
+const askShortOut = (mins) => new Promise((resolve) => {
+  sheet.innerHTML = `<div class="card" role="dialog" aria-modal="true"><h2 style="margin-top:0">${trText(mins === 1 ? 'Clock out after 1 minute?' : 'Clock out after {n} minutes?').replace('{n}', mins)}</h2>
+    <div class="row end" style="margin-top:16px"><button type="button" id="so-no">${trText('Cancel')}</button><button type="button" class="primary" id="so-ok">${trText('Clock out')}</button></div></div>`;
+  sheet.hidden = false;
+  const end = (v) => { sheet.hidden = true; sheet.innerHTML = ''; sheet.onclick = null; resolve(v); };
+  $('#so-ok', sheet).onclick = () => end(true); $('#so-no', sheet).onclick = () => end(false);
+  sheet.onclick = (e) => { if (e.target === sheet) end(false); };
+  $('#so-no', sheet).focus();
+});
+const shortClock = (h) => !!(h.clock_in && h.clock_out && !h.no_show && tsMs(h.clock_out) - tsMs(h.clock_in) < 10 * 6e4);
+// Original against amended: the clocked times, shown only when what is paid differs from them.
+const clockedNote = (h, cin = h.clock_in, cout = h.clock_out) => (!h.no_show && cin && cout && (hhmm(cin) !== hhmm(h.start_at) || hhmm(cout) !== hhmm(h.end_at))
+  ? `${trText('Clocked')} ${hhmm(cin)}–${hhmm(cout)}` : '');
 
 // ------------------------------------------------------------------ requests: one way to decide, used on Today, Rota and Requests
 async function decideRequest(id, patch) {
@@ -750,6 +767,7 @@ async function showToday() {
       ${newsHtml}
       ${pushOffer}
       ${mine ? `<h2>Coming up</h2>${mine.upcoming}
+      ${myHoursLink()}
       <a class="card item linkcard" href="#/leave"><div class="t"><b>Days off and leave</b><span class="muted">${mine.left ?? '–'} annual leave days left this year</span></div><span class="chev">›</span></a>
       <a class="card item linkcard" href="#/me"><div class="t"><b>${trText('My documents and payslips')}</b><span class="muted">${trText('Payslips, contracts and leave decisions; your photo, phone and email')}</span></div><span class="chev">›</span></a>`
       : me.head_office ? `<div class="notice">${trText('You are recorded at head office: there is no clock-in, rota, leave or pay here.')}</div>`
@@ -764,7 +782,7 @@ async function showToday() {
       ${surveyHtml}
       ${newsHtml}
       ${glance.html}
-      ${todayCard ? `<details class="more myshift"${st && st !== 'failed' && (st.open || st.stale) ? ' open' : ''}><summary>${trText('My shift')}</summary>${todayCard}</details>` : ''}
+      ${todayCard ? `<details class="more myshift"${st && st !== 'failed' && (st.open || st.stale) ? ' open' : ''}><summary>${trText('My shift')}</summary>${todayCard}${myHoursLink()}</details>` : ''}
       <div class="goto"><h2>Go to</h2>${tiles(MANAGER_MAIN.slice(1))}</div>`;
     bindDecisions(view, () => render());
   }
@@ -813,6 +831,92 @@ async function myShifts() {
   const total = shifts.filter((s) => isPub(s.work_date)).reduce((a, s) => a + shiftHours(s), 0);
   if (total) upcoming += `<p class="muted" style="font-size:13px">${total.toFixed(1)} h published over these two weeks.</p>`;
   return { todayText, notesFor, upcoming, left };
+}
+
+// Package T: my own hours, by week or month, and "Ask to fix".
+const myHoursLink = () => `<a class="card item linkcard" href="#/myhours"><div class="t"><b>${trText('My hours')}</b><span class="muted">${trText('What you clocked, what is paid, and ask to fix a mistake')}</span></div><span class="chev">›</span></a>`;
+function askHoursFix(day, rid) {
+  const t = today();
+  sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Ask to fix'))}"><h2 style="margin-top:0">${trText('Ask to fix')}</h2>
+    ${day ? `<p class="muted">${dayLabel(day)}</p>` : `<label for="fx-d">${trText('Day')}</label><input type="date" id="fx-d" required min="${addDays(t, -35)}" max="${t}" value="${businessDay()}">`}
+    <label for="fx-n">${trText('What is wrong?')}</label><textarea id="fx-n" required maxlength="500" rows="3"></textarea>
+    <div class="two"><div><label for="fx-s">${trText('Right start (optional)')}</label>${timeField('id="fx-s"')}</div><div><label for="fx-e">${trText('Right end (optional)')}</label>${timeField('id="fx-e"')}</div></div>
+    <p class="error" id="fx-m" role="alert"></p>
+    <div class="row end sheetfoot"><button type="button" id="fx-c">${trText('Cancel')}</button><button class="primary" type="submit">${trText('Send to manager')}</button></div></form>`;
+  sheet.hidden = false; $('#fx-n', sheet).focus();
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+  $('#fx-c', sheet).onclick = close;
+  $('form', sheet).onsubmit = async (e) => {
+    e.preventDefault(); const btn = $('button[type=submit]', sheet); btn.disabled = true; $('#fx-m', sheet).textContent = '';
+    try {
+      const note = $('#fx-n', sheet).value.trim();
+      if (!note) throw new Error(trText('Say what is wrong'));
+      await q(sb.rpc('ask_hours_fix', { p_date: day || $('#fx-d', sheet).value, p_note: note, p_start: timeOf($('#fx-s', sheet)) || null, p_end: timeOf($('#fx-e', sheet)) || null, p_rid: rid || null }));
+      close(); sessionStorage.setItem('flash', trText('Sent to your manager.')); render();
+    } catch (err) { $('#fx-m', sheet).textContent = trText(plainError(err)); btn.disabled = false; }
+  };
+}
+const FIX_PILL = { open: ['pending', 'Waiting for your manager'], done: ['approved', 'Done'], declined: ['declined', 'Declined'] };
+async function showMyHours(params) {
+  view.className = 'narrowpage';
+  if (!me.person_id || !me.restaurant_id || me.head_office) return gonePage('No hours here', 'Hours are kept only for people who work shifts in a restaurant.', ['#/', 'Today']);
+  const month = params.get('v') === 'month';
+  const at = /^\d{4}-\d\d-\d\d$/.test(params.get('d') || '') ? params.get('d') : businessDay();
+  const from = month ? at.slice(0, 8) + '01' : monday(at);
+  const nextFrom = month ? addDays(from, 32).slice(0, 8) + '01' : addDays(from, 7);
+  const to = addDays(nextFrom, -1);
+  const [hours, clocks, asks] = await Promise.all([
+    q(sb.from('hours').select('id, restaurant_id, work_date, start_at, end_at, break_min, no_show, confirmed_by, hand_made, edited_by, editors, clock_in, clock_out').eq('person_id', me.person_id).gte('work_date', from).lte('work_date', to).order('work_date').order('start_at')),
+    q(sb.from('clock_entries').select('restaurant_id, work_date, in_at, out_at, hours_id').eq('person_id', me.person_id).gte('work_date', from).lte('work_date', to).order('in_at')).catch(() => []),
+    q(sb.from('hour_fix_requests').select('id, restaurant_id, work_date, note, suggested_start, suggested_end, status, answer, created_at').eq('person_id', me.person_id).order('created_at', { ascending: false }).limit(20)).then((r) => r || []).catch(() => []),
+  ]);
+  const editorOf = (h) => h.edited_by || (h.editors || [])[(h.editors || []).length - 1] || null;
+  const eids = [...new Set((hours || []).filter((h) => h.hand_made).map(editorOf).filter(Boolean))];
+  const editors = eids.length ? await q(sb.from('colleagues').select('id, full_name').in('id', eids)).catch(() => []) : [];
+  const rname = (id) => (me.restaurants || []).find((r) => r.id === id)?.name || '';
+  const net = (h) => (h.no_show ? 0 : Math.max(0, (tsMs(h.end_at) - tsMs(h.start_at)) / 36e5 - (h.break_min || 0) / 60));
+  const sum = (l) => l.reduce((a, h) => a + net(h), 0);
+  const openFor = (d) => asks.some((a) => a.work_date === d && a.status === 'open');
+  const canAsk = (d) => d >= addDays(today(), -35) && d <= today() && !openFor(d);
+  const fixBtn = (d, rid) => (openFor(d) ? `<span class="muted">${trText('You asked to fix this day')}</span>`
+    : canAsk(d) ? `<button type="button" class="link fixday" data-d="${d}" data-r="${rid}">${trText('Ask to fix')}</button>` : '');
+  const card = (d, rid, pill, lines, foot) => ({ d, html: `<div class="card myday"><div class="row"><b style="margin-right:auto">${dayLabel(d)}</b>${pill}</div>
+    <p class="muted" style="margin:4px 0" data-raw>${esc(rname(rid))}</p>${lines}<div class="row end">${foot}</div></div>` });
+  const days = (hours || []).map((h) => {
+    const es = clocks.filter((c) => c.hours_id === h.id);
+    const cin = h.clock_in ? hhmm(h.clock_in) : es[0] ? timeBG(es[0].in_at) : '';
+    const cout = h.clock_out ? hhmm(h.clock_out) : es.length && es[es.length - 1].out_at ? timeBG(es[es.length - 1].out_at) : '';
+    const pill = h.confirmed_by ? `<span class="pill approved">${trText('Confirmed')}</span>` : h.hand_made ? `<span class="pill pending">${trText('Typed by hand')}</span>` : `<span class="pill pending">${trText('Waiting for your manager')}</span>`;
+    const ed = editorOf(h), who = ed ? editors.find((x) => x.id === ed)?.full_name || trText('your manager') : '';
+    const hand = h.hand_made ? `<p class="muted" style="margin:4px 0">${ed ? `${esc(trText('Typed by {x}').replace('{x}', who))}` : `${trText('Typed by hand')}: ${trText('before change tracking')}`}</p>` : '';
+    const lines = h.no_show ? `<p>${trText('No-show')} · 0 h</p>`
+      : `<p style="margin:4px 0">${trText('Paid')}: <b>${hhmm(h.start_at)}–${hhmm(h.end_at)}</b> · ${trText('Break')} ${h.break_min || 0} min · <b>${n2(net(h))} h</b></p>
+        <p class="muted" style="margin:4px 0">${trText('Clocked')} ${cin ? `${cin}–${cout}` : '–'}</p>${hand}`;
+    return card(h.work_date, h.restaurant_id, pill, lines, fixBtn(h.work_date, h.restaurant_id));
+  });
+  // a clock-in with no hours row yet (still working)
+  clocks.filter((c) => !c.hours_id && !(hours || []).some((h) => h.work_date === c.work_date)).forEach((c) => days.push(card(c.work_date, c.restaurant_id,
+    `<span class="pill pending">${trText(c.out_at ? 'Waiting for your manager' : 'Still clocked in')}</span>`,
+    `<p style="margin:4px 0">${trText('Clocked')}: ${timeBG(c.in_at)}–${c.out_at ? timeBG(c.out_at) : ''}</p>`, fixBtn(c.work_date, c.restaurant_id))));
+  days.sort((a, b) => a.d.localeCompare(b.d));
+  const link = (v, d) => `#/myhours?v=${v}&d=${d}`;
+  view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('My hours')}</h1>
+    <div class="seg" style="margin-top:0"><button type="button" id="mh-w" class="${month ? '' : 'on'}">${trText('Week')}</button><button type="button" id="mh-m" class="${month ? 'on' : ''}">${trText('Month')}</button></div>
+    <div class="row weeknav" style="margin:12px 0"><button id="mh-prev" aria-label="${esc(trText(month ? 'Previous month' : 'Week before'))}">‹</button><b style="min-width:180px;text-align:center">${month ? monthName(from) : `${trText('Week of')} ${dayLabel(from)}`}</b>
+      <button id="mh-next" aria-label="${esc(trText(month ? 'Next month' : 'Next week'))}" ${nextFrom > today() ? 'disabled' : ''}>›</button></div>
+    <div class="kpis mini"><div class="kpi"><span class="k">${trText('Total')}</span><span class="v">${n2(sum(hours || []))} h</span></div>
+      <div class="kpi"><span class="k">${trText('Confirmed')}</span><span class="v">${n2(sum((hours || []).filter((h) => h.confirmed_by)))} h</span></div>
+      <div class="kpi"><span class="k">${trText('Not confirmed yet')}</span><span class="v">${n2(sum((hours || []).filter((h) => !h.confirmed_by)))} h</span></div></div>
+    <div class="list">${days.map((x) => x.html).join('') || `<p class="muted">${trText(month ? 'No hours this month' : 'No hours this week')}</p>`}</div>
+    <p><button type="button" class="link" id="mh-missing">${trText('A day is missing')}</button></p>
+    ${asks.length ? `<h2>${trText('My requests to fix hours')}</h2><div class="list">${asks.map((a) => `<div class="card item"><div class="t"><b>${dayLabel(a.work_date)}</b><span class="muted" data-raw>${esc(a.note)}${a.suggested_start || a.suggested_end ? ` (${esc(String(a.suggested_start || '').slice(0, 5))}–${esc(String(a.suggested_end || '').slice(0, 5))})` : ''}</span>${a.answer ? `<span><span>${trText('Answer')}</span>: <span data-raw>${esc(a.answer)}</span></span>` : ''}</div>
+      <span class="pill ${FIX_PILL[a.status]?.[0] || ''}">${trText(FIX_PILL[a.status]?.[1] || a.status)}</span></div>`).join('')}</div>` : ''}`;
+  $('#mh-w').onclick = () => go(link('week', at));
+  $('#mh-m').onclick = () => go(link('month', at));
+  $('#mh-prev').onclick = () => go(link(month ? 'month' : 'week', month ? addDays(from, -1).slice(0, 8) + '01' : addDays(from, -7)));
+  $('#mh-next').onclick = () => go(link(month ? 'month' : 'week', nextFrom));
+  view.querySelectorAll('.fixday').forEach((b) => { b.onclick = () => askHoursFix(b.dataset.d, b.dataset.r); });
+  $('#mh-missing').onclick = () => askHoursFix(null, null);
 }
 
 // Today at a glance: who is on, who is late, the forecast, today's notes and last night's handover.
@@ -1218,6 +1322,12 @@ async function managerTodo(managed, hrOnly = false) {
   const lines = [];
   const hrNow = Number(nowBG().slice(11, 13));
   const line = (href, title, sub, tag, lv = '') => lines.push(`<a class="card item todo ${lv}" href="${href}"><div class="t"><b>${title}</b><span class="muted">${sub}</span></div>${tag ? `<span class="pill ${lv === 'bad' ? 'declined' : 'pending'}">${tag}</span>` : ''}<span class="chev">›</span></a>`);
+  // Package T: people who asked to have their hours fixed.
+  if (!hrOnly) {
+    const fixes = await q(sb.from('hour_fix_requests').select('id, restaurant_id, person_id, work_date, note').in('restaurant_id', ids).eq('status', 'open').neq('person_id', me.person_id).order('work_date')).then((r) => r || []).catch(() => []);
+    const who = fixes.length ? await inChunks([...new Set(fixes.map((f) => f.person_id))], (c) => sb.from('people').select('id, full_name').in('id', c).order('id')).catch(() => []) : [];
+    for (const f of fixes) line(`#/end?r=${f.restaurant_id}&d=${f.work_date}&at=hours`, `${rn(f.restaurant_id)}${trText('Hours to fix')}: <span data-raw>${esc(who.find((p) => p.id === f.person_id)?.full_name || '')}</span>`, `${dayLabel(f.work_date)} · <span data-raw>${esc(f.note)}</span>`, trText('To answer'));
+  }
   // Closes where someone named me as witness or approver: confirm it was me (panel round 1).
   const mySigns = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(() => []);
   for (const x of mySigns) line(`#/signoff?id=${x.id}`, `${trText('Confirm the close')}: ${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}`, `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, trText('To confirm'), 'bad');
@@ -2369,7 +2479,7 @@ async function showWeekHours(params) {
   const net = (h) => Math.max(0, (tsMs(h.end_at) - tsMs(h.start_at)) / 36e5 - (h.break_min || 0) / 60);
   // fresh board I: only hours that came from the clock are clean; anything typed, filled from the rota or told afterwards needs a look
   const odd = (h) => h.person_id === me.person_id ? trText('your own hours') : h.no_show ? trText('no-show') : net(h) > 12 ? trText('over 12 h')
-    : (h.hand_made || !h.clock_in || !h.clock_out) ? trText('not from the clock') : rotaOff(h);
+    : (h.hand_made || !h.clock_in || !h.clock_out) ? trText('not from the clock') : shortClock(h) ? trText('very short') : rotaOff(h);
   const clean = rows.filter((h) => !h.confirmed_by && !odd(h));
   const waiting = rows.filter((h) => !h.confirmed_by && !h.no_show);
   const locked = wk?.status === 'locked';
@@ -2389,7 +2499,7 @@ async function showWeekHours(params) {
     ${rows.length ? `<div class="grid-wrap"><table class="board weekhours"><thead><tr><th>${trText('Name')}</th>${days.map((d) => `<th><a style="color:inherit" href="#/end?r=${rid}&d=${d}&at=hours">${dayLabel(d)}</a></th>`).join('')}<th class="n">${trText('Total')}</th></tr></thead><tbody>
       ${ppl.sort((a, b) => a.full_name.localeCompare(b.full_name)).map((p) => { const mineRows = rows.filter((h) => h.person_id === p.id);
         return `<tr><td data-raw>${esc(p.full_name)}</td>${days.map((d) => { const hs = mineRows.filter((h) => h.work_date === d);
-          return `<td>${hs.map((h) => { const o = odd(h); return `<a class="whc ${h.confirmed_by ? 'muted' : o ? 'bad' : ''}" href="#/end?r=${rid}&d=${d}&at=hours" title="${esc(o)}">${h.no_show ? trText('No-show') : `${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(net(h))} h`}${h.confirmed_by ? ' ✓' : o ? ' !' : ''}</a>`; }).join('<br>')}</td>`; }).join('')}
+          return `<td>${hs.map((h) => { const o = odd(h); return `<a class="whc ${h.confirmed_by ? 'muted' : o ? 'bad' : ''}" href="#/end?r=${rid}&d=${d}&at=hours" title="${esc(o)}">${h.no_show ? trText('No-show') : `${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(net(h))} h`}${h.confirmed_by ? ' ✓' : o ? ' !' : ''}</a>${shortClock(h) ? ` <span class="pill pending">${trText('Very short')}</span>` : ''}`; }).join('<br>')}</td>`; }).join('')}
           <td class="n">${n2(mineRows.filter((h) => !h.no_show).reduce((a, h) => a + net(h), 0))}</td></tr>`; }).join('')}</tbody></table></div>
       <p class="muted" style="font-size:13px">${trText('✓ confirmed · ! needs a look on End of day (not from the clock, not on the rota or outside its times, over 12 hours, a no-show or your own hours). Tap a day to change times or breaks.')}</p>` : ''}`;
   $('#wh-prev').onclick = () => go(`#/weekhours?r=${rid}&w=${addDays(w, -7)}`);
@@ -2434,7 +2544,7 @@ async function showEnd(params) {
   const [existing, people, hours, shifts, clocks, restRow, gs, wkRow] = await Promise.all([
     q(sb.from('daily_closes').select('*').eq('restaurant_id', rid).eq('business_date', day)),
     q(sb.from('people').select('id, full_name, department_id, end_date').eq('restaurant_id', rid).eq('off_rota', false).order('full_name')),
-    q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note, clock_in, rota_start, early_ok, hand_made, edited_by').eq('restaurant_id', rid).eq('work_date', day))
+    q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note, clock_in, clock_out, rota_start, early_ok, hand_made, edited_by, editors').eq('restaurant_id', rid).eq('work_date', day))
       .catch(() => q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note').eq('restaurant_id', rid).eq('work_date', day))),
     q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
     q(sb.from('clock_entries').select('id, person_id, in_at, out_at, in_photo, in_distance_m, in_accuracy_m, out_told, closed_by').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))
@@ -2444,6 +2554,7 @@ async function showEnd(params) {
     q(sb.from('rota_weeks').select('status').eq('restaurant_id', rid).eq('week_start', monday(day))).catch(() => []),
   ]);
   const c = existing[0];
+  const fixes = await q(sb.from('hour_fix_requests').select('id, person_id, note, suggested_start, suggested_end').eq('restaurant_id', rid).eq('work_date', day).eq('status', 'open').order('created_at')).then((r) => r || []).catch(() => []);
   // A day already closed: changing its figures needs a second manager and a reason (board 3).
   const approvers = c ? await q(sb.rpc('close_approvers', { rid })).catch(() => []) : [];
   // Named witnesses and approvers confirm the close themselves (panel round 1).
@@ -2456,7 +2567,7 @@ async function showEnd(params) {
   const locked = wkRow[0]?.status === 'locked';
   // fresh board I: people from another restaurant (borrowed) and whoever typed or closed something have names too
   const known = new Set(people.map((p) => p.id));
-  const others = [...new Set([...hours.map((h) => h.person_id), ...hours.map((h) => h.edited_by), ...shifts.map((x) => x.person_id),
+  const others = [...new Set([...hours.map((h) => h.person_id), ...hours.map((h) => h.edited_by), ...hours.flatMap((h) => h.editors || []), ...fixes.map((f) => f.person_id), ...shifts.map((x) => x.person_id),
     ...clocks.map((x) => x.person_id), ...clocks.map((x) => x.closed_by)].filter((id) => id && !known.has(id)))];
   const extra = others.length ? await q(sb.rpc('day_names', { rid, d: day })).catch(() => []) || [] : [];
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || extra.find((p) => p.id === id)?.full_name || '';
@@ -2609,7 +2720,9 @@ async function showEnd(params) {
     if (!ck) f.push([clocks.length ? 'Did not clock in' : 'No clock-in', clocks.length ? 'pending' : '']);
     if (ck?.open) f.push(['Still clocked in', 'declined']);
     if (ck?.by) f.push([trText('Clocked out by {x}').replace('{x}', nameOf(ck.by) || trText('someone else')), 'declined']);
-    if (h.hand_made) f.push([h.edited_by ? trText('Typed by {x}').replace('{x}', nameOf(h.edited_by) || trText('someone')) : trText('Not from the clock'), 'pending']);
+    const ed = h.edited_by || (h.editors || [])[(h.editors || []).length - 1];
+    if (h.hand_made) f.push([ed ? trText('Typed by {x}').replace('{x}', nameOf(ed) || trText('someone')) : `${trText('Typed by hand')}: ${trText('before change tracking')}`, 'pending']);
+    if (shortClock(h)) f.push([trText('Very short'), 'pending']);
     if (sft && ck) {
       const late = minsOf(ck.in) - minsOf(sft.start_at), early = minsOf(sft.end_at) - minsOf(ck.out);
       if (late > 5) f.push([`Late ${late} min`, 'pending']); else if (late < -15) f.push([`In ${-late} min early`, '']);
@@ -2617,6 +2730,11 @@ async function showEnd(params) {
     }
     return f.map(([t, cl]) => `<span class="pill ${cl}">${t}</span>`).join(' ');
   };
+  // Package T: what the person asked to have fixed, with Done and Decline, on their first row of the day.
+  const fixHtml = (f) => `<span class="fixask" style="display:block;margin-top:6px"><span class="pill declined">${trText('Asks to fix')}</span> <span data-raw>${esc(f.note)}</span>
+    ${f.suggested_start || f.suggested_end ? `<span class="muted">(${esc(String(f.suggested_start || '').slice(0, 5))}–${esc(String(f.suggested_end || '').slice(0, 5))})</span>` : ''}
+    ${viewOnly || f.person_id === me.person_id ? '' : `<button type="button" class="link" data-fixok="${f.id}">${trText('Done')}</button> <button type="button" class="link" data-fixno="${f.id}">${trText('Decline')}</button>`}</span>`;
+  const fixesElsewhere = fixes.filter((f) => !rows.some((h) => h.person_id === f.person_id));
   let sumRota = 0, sumClock = 0;
   const hoursRows = rows.map((h) => {
     const sft = planned.find((x) => x.person_id === h.person_id);
@@ -2633,10 +2751,11 @@ async function showEnd(params) {
         <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(noteTxt(h.note))}</span>` : flagsOf(h, sft, ck)}</span>
         ${!h.no_show && h.clock_in && h.rota_start && h.clock_in < h.rota_start && !h.early_ok && !own
           ? `<span class="earlynote">Pay starts at the rota time ${hhmm(h.rota_start)}. <button class="link early" type="button" data-early="${h.id}">Pay from ${hhmm(h.clock_in)}</button></span>`
-          : h.early_ok ? '<span class="pill approved">Early start approved</span>' : ''}</td>
+          : h.early_ok ? '<span class="pill approved">Early start approved</span>' : ''}${rows.find((x) => x.person_id === h.person_id) === h ? fixes.filter((f) => f.person_id === h.person_id).map(fixHtml).join('') : ''}</td>
       <td data-l="Rota" class="cmp">${sft ? `${hhmm(sft.start_at)}–${hhmm(sft.end_at)}` : '–'}</td>
       <td data-l="Clocked" class="cmp">${ck ? `${hhmm(ck.in)}–${ck.out ? hhmm(ck.out) : 'now'}` : '–'}${canUse ? '<br><button class="link useclock" type="button">Use clock times</button>' : ''}</td>
-      <td data-l="Start">${timeField(`aria-label="${who} start" ${dis}`, hhmm(h.start_at), 'hs')}</td>
+      <td data-l="Start">${timeField(`aria-label="${who} start" ${dis}`, hhmm(h.start_at), 'hs')}${(() => { const one = rows.filter((x) => x.person_id === h.person_id).length === 1;
+        const o = clockedNote(h, h.clock_in || (one && ck?.in), h.clock_out || (one && ck?.out)); return o ? `<small class="muted" style="display:block;white-space:nowrap">${o}</small>` : ''; })()}</td>
       <td data-l="End">${timeField(`aria-label="${who} end" ${dis}`, hhmm(h.end_at), 'he')}</td>
       <td data-l="Unpaid break" class="n"><input type="text" inputmode="numeric" class="hb" value="${h.break_min}" aria-label="${who} unpaid break in minutes" ${dis}></td>
       <td data-l="To pay" class="n hrs-v ${hrsOf(h) > 12 ? 'warn' : ''}"><b>${hrsOf(h).toFixed(2)}</b>${hrsOf(h) > 12 ? `<br><small>${trText('Over 12 h: the legal limit for one day')}</small>` : ''}</td>
@@ -2676,6 +2795,7 @@ async function showEnd(params) {
       <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
       ${clockNotesHtml}
+      ${fixesElsewhere.length ? `<div class="notice">${fixesElsewhere.map((f) => `<div><b data-raw>${esc(nameOf(f.person_id))}</b>${fixHtml(f)}</div>`).join('')}</div>` : ''}
       ${stillIn.length ? `<div class="notice">${trText('Still clocked in:')} ${stillIn.map((x) => `<span data-raw>${esc(nameOf(x.person_id))}</span> ${trText('since')} ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
       ${notIn.length ? `<div class="notice row">${notIn.length} ${notIn.length === 1 ? 'person was' : 'people were'} on the rota with no hours yet.<span class="spacer"></span><button id="fill">Fill from the rota</button></div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
@@ -3001,6 +3121,13 @@ async function showEnd(params) {
   // Step 2: hours
   // These reload the page, so unsaved takings are asked about before anything is saved.
   const okToLeave = () => !closeDirty() || (confirm(trText('Leave the page? What you typed is not saved yet.')) && ((typed = false), true));
+  const answerFix = async (id, ok, answer) => { await q(sb.rpc('answer_hours_fix', { id, ok, answer })); sessionStorage.setItem('flash', trText('Answered. The person is told.')); nav(day, rid, '&at=hours'); };
+  view.querySelectorAll('[data-fixok]').forEach((b) => { b.onclick = async () => {
+    if (!okToLeave()) return;
+    b.disabled = true;
+    try { await answerFix(b.dataset.fixok, true, null); } catch (err) { $('#h-msg').textContent = plainError(err); b.disabled = false; }
+  }; });
+  view.querySelectorAll('[data-fixno]').forEach((b) => { b.onclick = () => { if (okToLeave()) askDecline((why) => answerFix(b.dataset.fixno, false, why)); }; });
   view.querySelectorAll('button.ns').forEach((b) => { b.onclick = () => {
     if (!okToLeave()) return;
     const tr = b.closest('tr'), h = rows.find((x) => x.id === tr.dataset.id);
@@ -4862,7 +4989,7 @@ async function showHandHours(params) {
       <th>${trText('Clock-in')}</th><th>${trText('Typed by')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
       ${list.map((x) => `<tr><td data-raw>${esc(x.restaurant)}</td><td><a href="#/end?r=${x.restaurant_id}&d=${x.work_date}&at=hours">${dayLabel(x.work_date)}</a></td><td data-raw>${esc(x.person)}</td>
         <td>${hhmm(x.start_at)}–${hhmm(x.end_at)}</td><td class="n">${n2(x.hours)}</td><td>${x.clocked ? trText('Yes') : `<span class="pill pending">${trText('No')}</span>`}</td>
-        <td data-raw>${esc(x.edited_by || '–')}</td><td data-raw>${x.confirmed_by ? esc(x.confirmed_by) : `<span class="pill">${esc(trText('Not yet'))}</span>`}</td><td data-raw><small>${esc(noteTxt(x.note))}</small></td></tr>`).join('')}</tbody></table></div>`
+        <td data-raw>${esc(x.edited_by || trText('before change tracking'))}</td><td data-raw>${x.confirmed_by ? esc(x.confirmed_by) : `<span class="pill">${esc(trText('Not yet'))}</span>`}</td><td data-raw><small>${esc(noteTxt(x.note))}</small></td></tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('No hours typed by hand this week.')}</p></div>`}`;
   $('#hh-prev').onclick = () => go(`#/handhours?from=${addDays(from, -7)}${only ? '&r=' + only : ''}`);
   $('#hh-next').onclick = () => go(`#/handhours?from=${addDays(from, 7)}${only ? '&r=' + only : ''}`);
@@ -5069,10 +5196,14 @@ async function showInspect(params) {
   const hm = (ts) => (ts ? String(ts).slice(11, 16) : '');
   const num = (x) => (x == null || Number(x) === 0 ? '' : String(Math.round(Number(x) * 100) / 100));
   let body = '';
+  let refused = false;
   if (tab === 'today') {
-    const rows = (await q(sb.rpc('inspection_today', { rid }))) || [];
+    let rows = [];
+    try { rows = (await q(sb.rpc('inspection_today', { rid }))) || []; }
+    catch (err) { if (full || !(err?.code === '42501' || /Only a manager/.test(err?.message || ''))) throw err; refused = true; }
     const st = (d, soon = 30) => (!d ? `<span class="pill">${trText('Not on file')}</span>` : d < today() ? `<span class="pill declined">${trText('Expired')} ${srDate(d)}</span>` : `<span class="${d <= addDays(today(), soon) ? 'pill pending' : ''}">${srDate(d)}</span>`);
-    body = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Shift')}</th><th>${trText('Clocked')}</th><th>${trText('Contract')}</th><th>CROSO</th><th>${trText('Health certificate')}</th><th>${trText('Work permit')}</th></tr></thead><tbody>
+    body = refused ? `<div class="notice" role="status">${trText('Shift leads open Labour inspection only while clocked in. Clock in first, or ask your manager.')}</div>`
+      : rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Shift')}</th><th>${trText('Clocked')}</th><th>${trText('Contract')}</th><th>CROSO</th><th>${trText('Health certificate')}</th><th>${trText('Work permit')}</th></tr></thead><tbody>
       ${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}${x.agency ? `<br><span class="pill">${trText('Agency')}</span>` : ''}${x.under_18 ? `<br><span class="pill ${x.parental_consent && x.medical_fitness ? '' : 'declined'}">${trText('Under 18')}${x.parental_consent && x.medical_fitness ? '' : ': ' + trText('papers missing')}</span>` : ''}${x.blocked ? `<br><span class="pill declined">${esc(trText(x.blocked))}</span>` : ''}</td>
         <td>${x.shift_start ? `${hm(x.shift_start)}–${hm(x.shift_end)}` : '–'}</td>
         <td>${x.clocked_in ? `${timeBG(x.clocked_in)}–${x.clocked_out ? timeBG(x.clocked_out) : trText('now')}` : '–'}</td>
@@ -5302,6 +5433,7 @@ async function showMe() {
     <div class="card" id="me-push"><b>Notifications on this phone</b>
       <p class="muted" style="margin:4px 0 10px">A message when the rota is published, your shift changes or a request is decided.</p>
       <div id="push-st"></div></div>
+    ${me.restaurant_id && !me.head_office ? myHoursLink() : ''}
     <div class="list" style="margin-top:16px">${me.strong ? `<a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a>` : ''}
       <a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></div>`;
   mySurveys().then((l) => { if (l.length && $('#mysv')) $('#mysv').innerHTML = `<div class="list" style="margin-bottom:16px">${surveyCards(l)}</div>`; });
@@ -7064,7 +7196,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/settings': showSettings };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -7194,7 +7326,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 77;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 78;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
