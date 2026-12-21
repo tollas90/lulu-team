@@ -580,7 +580,12 @@ function bindClock(st) {
   const askPhoto = () => new Promise((resolve, reject) => {
     const inp = $('#c-photo') || Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', capture: 'user' });
     inp.value = '';
-    inp.onchange = () => (inp.files[0] ? resolve(inp.files[0]) : reject(new Error(trText('Take a photo to clock in.'))));
+    let done = false;
+    const no = () => { if (!done) { done = true; reject(new Error(trText('Take a photo to clock in.'))); } };
+    inp.onchange = () => { if (done) return; done = true; inp.files[0] ? resolve(inp.files[0]) : no(); };
+    // R: the camera closed without a photo. Browsers that know "cancel" say so; others only give the page focus back.
+    inp.oncancel = no;
+    window.addEventListener('focus', () => setTimeout(() => { if (!inp.files?.length) no(); }, 1500), { once: true });
     inp.click();
   });
   const uploadClockPhoto = async (rid, file) => {
@@ -816,7 +821,8 @@ const HANDOVER = [['note_incidents', 'Incidents'], ['note_maintenance', 'Mainten
 async function managerGlance(managed) {
   const t = businessDay(), y = addDays(t, -1), ids = managed.map((r) => r.id), multi = ids.length > 1;
   const nowMs = Date.now(), hour = Number(nowBG().slice(11, 13));
-  const [shifts, clocks, notes, last, tonight, plans, yrep] = await Promise.all([
+  // R: everything that does not need the shift list is asked at the same time (slow wifi: one wait, not three)
+  const [shifts, clocks, notes, last, tonight, plans, yrep, depts, noShows] = await Promise.all([
     allRows(() => sb.from('shifts').select('restaurant_id, person_id, department_id, start_at, end_at').in('restaurant_id', ids).eq('work_date', t).eq('kind', 'work').order('start_at').order('id')),
     allRows(() => sb.from('clock_entries').select('restaurant_id, person_id, in_at, out_at').in('restaurant_id', ids).eq('work_date', t).order('id')).catch(() => []),
     q(sb.from('rota_notes').select('restaurant_id, title, detail').in('restaurant_id', ids).eq('day', t).order('created_at')).catch(() => []),
@@ -824,14 +830,14 @@ async function managerGlance(managed) {
     q(sb.from('daily_closes').select('restaurant_id').in('restaurant_id', ids).eq('business_date', t)).catch(() => []),
     ids.length <= 3 ? Promise.all(ids.map((id) => q(sb.rpc('rota_plan', { rid: id, week: monday(t) })).then((rows) => (rows || []).find((x) => x.day === t)).catch(() => null))) : [],
     // Yesterday's sales against budget and labour %: what the old Report tab showed, now on Today.
-    q(sb.rpc('report', { d_from: y, d_to: y, only_rid: multi ? null : ids[0] })).catch(() => []),
+    loadFirstCloses().then(() => q(sb.rpc('report', { d_from: y, d_to: y, only_rid: multi ? null : ids[0] }))).catch(() => []),
+    q(sb.from('departments').select('id, name, sort_order').in('restaurant_id', ids).order('sort_order')),
+    q(sb.from('hours').select('person_id').in('restaurant_id', ids).eq('work_date', t).eq('no_show', true)).catch(() => []),
   ]);
   const pids = [...new Set(shifts.map((x) => x.person_id))];
-  const [people, depts, phones, noShows] = await Promise.all([
+  const [people, phones] = await Promise.all([
     pids.length ? inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [],
-    q(sb.from('departments').select('id, name, sort_order').in('restaurant_id', ids).order('sort_order')),
     pids.length ? inChunks(pids, (c) => sb.from('people').select('id, phone').in('id', c).order('id')).catch(() => []) : [],
-    q(sb.from('hours').select('person_id').in('restaurant_id', ids).eq('work_date', t).eq('no_show', true)).catch(() => []),
   ]);
   const lateCards = [];
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Someone';
@@ -953,7 +959,7 @@ function seriousAlerts() {
 async function ownerBrief(rests, mode = 'today') {
   const bd = businessDay(), y = addDays(bd, -1), ids = rests.map((r) => r.id);
   const [rows, notes, scores, alerts, sick, gs] = await Promise.all([
-    q(sb.rpc('report', { d_from: addDays(y, -56), d_to: y, only_rid: null })).catch((e) => { console.error(e); return null; }),
+    loadFirstCloses().then(() => q(sb.rpc('report', { d_from: addDays(y, -56), d_to: y, only_rid: null }))).catch((e) => { console.error(e); return null; }),
     q(sb.from('daily_closes').select('restaurant_id, note_service, note_kitchen, note_staff, note_maintenance, note_incidents').in('restaurant_id', ids).eq('business_date', y)).catch(() => []),
     q(sb.rpc('audit_scores', { d_from: addDays(bd, -30), d_to: bd })).catch(() => []),
     seriousAlerts(),
@@ -1123,7 +1129,7 @@ async function ownerAttention(managed) {
   const bd = businessDay(), y = addDays(bd, -1), ids = managed.map((r) => r.id);
   const rname = (id) => esc(managed.find((r) => r.id === id)?.name || '');
   const [yrep, rates, items, scores, fixes, alerts, wage, pclosed, gs, usage] = await Promise.all([
-    q(sb.rpc('report', { d_from: y, d_to: y, only_rid: null })).catch((e) => { console.error(e); return null; }),
+    loadFirstCloses().then(() => q(sb.rpc('report', { d_from: y, d_to: y, only_rid: null }))).catch((e) => { console.error(e); return null; }),
     q(sb.from('pay_rates').select('person_id, set_by').eq('status', 'pending')).catch(() => []),
     q(sb.from('pay_changes').select('person_id, requested_by').eq('status', 'pending')).catch(() => []),
     q(sb.rpc('audit_scores', { d_from: addDays(bd, -30), d_to: bd })).catch(() => []),
@@ -1953,6 +1959,28 @@ const delta = (now, before) => (now == null || !Number.isFinite(Number(now)) || 
 const sum = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
 let LABOUR_TARGET = 28;   // % of net sales; the group setting from the report replaces it
 
+// R (decision 5): labour cost counts only from a restaurant's first close in the app (days before that have
+// salaries but no sales). FIRST_CLOSE is filled by loadFirstCloses() before reports are drawn.
+let FIRST_CLOSE = null;
+async function loadFirstCloses() {
+  if (FIRST_CLOSE) return FIRST_CLOSE;
+  const r = await q(sb.rpc('first_closes')).catch(() => null);
+  if (!r) return {};
+  FIRST_CLOSE = Object.fromEntries(r.map((x) => [x.restaurant_id, x.first_day]));
+  return FIRST_CLOSE;
+}
+const sinceFirst = (r) => !FIRST_CLOSE || (FIRST_CLOSE[r.restaurant_id] != null && r.business_date >= FIRST_CLOSE[r.restaurant_id]);
+// Comparisons (ChatGPT review decision 3): only days closed on both sides, matched by restaurant and day in the period.
+function matchClosed(now, prev, from, pFrom) {
+  const off = (d, f) => Math.round((parseYmd(d) - parseYmd(f)) / 864e5);
+  const p = new Map(prev.map((r) => [r.restaurant_id + '|' + off(r.business_date, pFrom), r]));
+  const due = now.filter((r) => r.business_date < businessDay());
+  const a = [], b = [];
+  for (const r of due) { const o = p.get(r.restaurant_id + '|' + off(r.business_date, from)); if (r.closed && o?.closed) { a.push(r); b.push(o); } }
+  return { a, b, n: a.length, of: due.length };
+}
+const closedNote = (m) => m.n < m.of ? `${m.n} ${trText('of')} ${m.of} ${trText('closed')}` : '';
+
 function totals(rows) {
   const sales = sum(rows, 'net_sales'), covers = sum(rows, 'covers'), hours = sum(rows, 'hours');
   // Labour % (owner decision, 18 Dec): all labour cost of the period, every day closed or not (salaries, other labour
@@ -1961,7 +1989,7 @@ function totals(rows) {
   // Sales per hour stays on closed days with hours.
   const both = rows.filter((r) => r.closed && Number(r.hours) > 0);
   const bSales = sum(both, 'net_sales'), bHours = sum(both, 'hours');
-  const counted = rows.filter((r) => r.closed || r.business_date < businessDay());
+  const counted = rows.filter((r) => (r.closed || r.business_date < businessDay()) && sinceFirst(r));
   const costRows = counted.filter((r) => r.labour_cost != null);
   const cost = costRows.length ? sum(costRows, 'labour_cost') : null;
   const cSales = sum(rows.filter((r) => r.closed), 'net_sales');
@@ -1970,7 +1998,8 @@ function totals(rows) {
     labourPct: cost != null && cSales ? (100 * cost) / cSales : null,
     provisional: counted.some((r) => Number(r.unconfirmed_hours) > 0 || (!r.closed && r.labour_cost != null && Number(r.hours) > 0)),
     splh: bHours ? bSales / bHours : null,
-    incomplete: rows.filter((r) => r.business_date < businessDay() && r.closed !== Number(r.hours) > 0).length,
+    // a day with no close, or closed with sales but no hours, after the first close (a closed-all-day day has neither)
+    incomplete: rows.filter((r) => r.business_date < businessDay() && sinceFirst(r) && (!r.closed || (!(Number(r.hours) > 0) && Number(r.net_sales) > 0))).length,
     unconfirmed: sum(rows, 'unconfirmed_hours'),
     noRate: Math.max(0, ...rows.map((r) => Number(r.missing_rates) || 0)),
     // Differences either way add up (+500 and −500 are two problems, not none).
@@ -2032,6 +2061,8 @@ async function showCC(params) {
     const w = sum(withT, 'net_sales');
     if (withT.length) LABOUR_TARGET = Math.round(10 * (w ? withT.reduce((a, r) => a + tgtOf(r) * (Number(r.net_sales) || 0), 0) / w : tgtOf(withT[0]))) / 10; }
   const t = totals(now), tp = totals(prev);
+  // changes against before: only days closed on both sides
+  const m = matchClosed(now, prev, from, pFrom), mt = totals(m.a), mp = totals(m.b);
   const seesPay = now.some((r) => r.labour_cost != null);
 
   // one number per tile, the change against the period before underneath
@@ -2049,15 +2080,15 @@ async function showCC(params) {
   const openN = now.filter((r) => !r.closed && r.business_date < businessDay()).length;
   const openNote = openN ? (openN === 1 ? ' · 1 day not closed is left out' : ` · ${openN} days not closed are left out`) : '';
   const kpis = [
-    kpi('Sales without VAT, RSD', rsd(t.sales), delta(t.sales, tp.sales)),
+    kpi('Sales without VAT, RSD', rsd(t.sales), delta(mt.sales, mp.sales)),
     bud ? kpi('Against budget', pct(100 * budSales / bud, 0), null, 'up', `Budget ${rsd(bud)} RSD${openNote}`) : '',
     ly ? kpi('Against last year', `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%`, null, 'up', `Same weekdays, ${rsd(ly)} RSD${openNote}`) : '',
-    kpi('Covers', rsd(t.covers), delta(t.covers, tp.covers)),
-    kpi('Average spend, RSD', rsd(t.avg), delta(t.avg, tp.avg)),
+    kpi('Covers', rsd(t.covers), delta(mt.covers, mp.covers)),
+    kpi('Average spend, RSD', rsd(t.avg), delta(mt.avg, mp.avg)),
     seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `Target ${LABOUR_TARGET}%${t.provisional ? ` · ${trText('provisional')}` : ''}${t.incomplete ? ` · ${trText('Incomplete days')}: ${t.incomplete}` : ''}`)
-      .replace(/% vs/, ' pts vs') : kpi('Labour hours', rsd(t.hours), delta(t.hours, tp.hours), 'down'),
-    kpi('Sales per labour hour, RSD', rsd(t.splh), delta(t.splh, tp.splh)),
-  ].join('');
+      .replace(/% vs/, ' pts vs') : kpi('Labour hours', rsd(t.hours), delta(mt.hours, mp.hours), 'down'),
+    kpi('Sales per labour hour, RSD', rsd(t.splh), delta(mt.splh, mp.splh)),
+  ].join('') + (m.n < m.of ? `<p class="muted kpi-note">${trText('Changes compare only days closed on both sides')}: ${closedNote(m)}.</p>` : '');
 
   // daily sales, all chosen restaurants together
   const byDay = {};
@@ -2078,8 +2109,8 @@ async function showCC(params) {
     const cl = rows.filter((x) => x.closed);
     a.bud = sum(cl, 'budget_sales'); a.budSales = sum(cl, 'net_sales'); a.ly = sum(cl.filter((x) => x.ly_sales != null), 'ly_sales'); a.lySales = sum(cl.filter((x) => x.ly_sales != null), 'net_sales');
     a.target = rows.find((x) => x.labour_target != null) ? tgtOf(rows.find((x) => x.labour_target != null)) : LABOUR_TARGET;
-    const b = totals(allPrev.filter((x) => x.restaurant_id === r.id));
-    return { r, a, d: delta(a.sales, b.sales) };
+    const mm = matchClosed(rows, allPrev.filter((x) => x.restaurant_id === r.id), from, pFrom);
+    return { r, a, d: delta(totals(mm.a).sales, totals(mm.b).sales) };
   }).sort((x, y) => y.a.sales - x.a.sales);
 
   view.innerHTML = `<p class="eyebrow">${inGroup ? 'Lafayette Group' : esc(currentRestaurant()?.name || '')}</p>
@@ -2097,12 +2128,12 @@ async function showCC(params) {
         <td class="n ${a.ly && a.lySales < a.ly ? 'bad' : a.ly ? 'good' : ''}" data-v="${a.ly ? 100 * (a.lySales - a.ly) / a.ly : ''}">${a.ly ? `${a.lySales >= a.ly ? '+' : '−'}${Math.abs(100 * (a.lySales - a.ly) / a.ly).toFixed(1)}%` : '–'}</td><td class="n" data-v="${a.covers || 0}">${rsd(a.covers)}</td>
         <td class="n" data-v="${a.avg || 0}">${rsd(a.avg)}</td>${seesPay ? `<td class="n ${a.labourPct > a.target ? 'bad' : ''}" data-v="${a.labourPct ?? ''}">${pct(a.labourPct)}</td><td class="n" data-v="${a.target ?? ''}">${a.target != null ? a.target + '%' : '–'}</td>` : ''}
         <td class="n" data-v="${a.splh || 0}">${rsd(a.splh)}</td><td class="n ${a.missing ? 'bad' : ''}" data-v="${a.missing || 0}">${a.missing || ''}</td><td class="n ${a.cash ? 'bad' : ''}" data-v="${a.cash || 0}">${a.cash ? `${a.cashDays} ${a.cashDays === 1 ? 'day' : 'days'}, ${rsd(a.cash)}` : ''}</td></tr>`).join('')}</tbody>
-      ${boardRows.length > 1 ? `<tfoot><tr class="total"><td>Total</td><td class="n">${rsd(t.sales)}</td><td class="n">${(() => { const dd = delta(t.sales, tp.sales); return dd == null ? '–' : (dd > 0 ? '+' : '') + dd.toFixed(1) + '%'; })()}</td><td class="n">${bud ? rsd(bud) : '–'}</td><td class="n">${bud ? pct(100 * budSales / bud, 0) : '–'}</td><td class="n">${ly ? `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%` : '–'}</td>
+      ${boardRows.length > 1 ? `<tfoot><tr class="total"><td>Total</td><td class="n">${rsd(t.sales)}</td><td class="n">${(() => { const dd = delta(mt.sales, mp.sales); return dd == null ? '–' : (dd > 0 ? '+' : '') + dd.toFixed(1) + '%'; })()}</td><td class="n">${bud ? rsd(bud) : '–'}</td><td class="n">${bud ? pct(100 * budSales / bud, 0) : '–'}</td><td class="n">${ly ? `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%` : '–'}</td>
         <td class="n">${rsd(t.covers)}</td><td class="n">${rsd(t.covers ? t.sales / t.covers : null)}</td>${seesPay ? `<td class="n">${pct(t.labourPct)}</td><td class="n">${LABOUR_TARGET}%</td>` : ''}<td class="n"></td><td class="n">${boardRows.reduce((x, { a }) => x + (a.missing || 0), 0) || ''}</td><td class="n"></td></tr></tfoot>` : ''}</table></div>
     <p class="muted" style="font-size:13px">${trText('Sales without VAT, in RSD')}, ${esc(trText(st.label).toLowerCase())}. ${trText('Tap a column heading to sort.')}</p>
     <div id="cc-brief"></div>
     <h2>What needs a look</h2>
-    <div class="list" id="insights">${insights(now, prev, t, tp, mine, pending, seesPay).filter((i) => !st.only || ['bad', 'warn'].includes(i.level)).map((i) =>
+    <div class="list" id="insights">${insights(now, prev, t, tp, mine, pending, seesPay, mt, mp).filter((i) => !st.only || ['bad', 'warn'].includes(i.level)).map((i) =>
       `<div class="insight lv-${i.level}"><span class="tag">${i.tag}</span><span>${i.text}</span></div>`).join('') || '<div class="ok">Nothing unusual in this period.</div>'}</div>
     ${days.length > 1 ? `<div class="row" style="margin-top:32px"><h2 style="margin:0">Sales by day, without VAT</h2><span class="spacer"></span>
       <button class="link" id="tbl">Show as table</button></div>
@@ -2201,7 +2232,7 @@ function downloadCsv(name, head, rows) {
 }
 
 // Plain-language findings, worst first.
-function insights(now, prev, t, tp, mine, pending, seesPay) {
+function insights(now, prev, t, tp, mine, pending, seesPay, mt = t, mp = tp) {
   const out = [];
   const name = (id) => mine.length > 1 ? esc(mine.find((r) => r.id === id)?.name || '') + ': ' : '';
   const missing = now.filter((r) => !r.closed && r.business_date < businessDay());
@@ -2234,14 +2265,15 @@ function insights(now, prev, t, tp, mine, pending, seesPay) {
     const first = now.filter((r) => Number(r.unconfirmed_hours) > 0).sort((a, b) => a.business_date.localeCompare(b.business_date))[0];
     out.push({ level: 'warn', tag: 'Hours', text: `${t.unconfirmed.toFixed(1)} hours are not confirmed yet: labour cost counts them provisionally until they are. <a href="#/end?r=${first.restaurant_id}&d=${first.business_date}&at=hours">Confirm hours</a>` });
   }
-  const dSales = delta(t.sales, tp.sales);
+  // changes only over days closed on both sides
+  const dSales = delta(mt.sales, mp.sales);
   if (dSales != null && Math.abs(dSales) >= 5) out.push({ level: dSales < 0 ? 'warn' : 'good', tag: 'Sales',
-    text: `Sales ${dSales < 0 ? 'down' : 'up'} ${Math.abs(dSales).toFixed(1)}% on the period before (${rsd(t.sales)} against ${rsd(tp.sales)} RSD).` });
-  const dAvg = delta(t.avg, tp.avg), dCov = delta(t.covers, tp.covers);
+    text: `Sales ${dSales < 0 ? 'down' : 'up'} ${Math.abs(dSales).toFixed(1)}% on the period before (${rsd(mt.sales)} against ${rsd(mp.sales)} RSD).` });
+  const dAvg = delta(mt.avg, mp.avg), dCov = delta(mt.covers, mp.covers);
   if (dAvg != null && dCov != null && Math.sign(dAvg) !== Math.sign(dCov) && Math.abs(dAvg) >= 3) out.push({ level: 'info', tag: 'Spend',
     text: `Covers ${dCov >= 0 ? 'up' : 'down'} ${Math.abs(dCov).toFixed(0)}% but average spend ${dAvg >= 0 ? 'up' : 'down'} ${Math.abs(dAvg).toFixed(0)}%: worth a look at upselling.` });
   if (t.sales && t.voids / t.sales > 0.02) out.push({ level: 'warn', tag: 'Voids', text: `Voids and comps are ${pct(100 * t.voids / t.sales)} of sales (keep under 2%).` });
-  const dSplh = delta(t.splh, tp.splh);
+  const dSplh = delta(mt.splh, mp.splh);
   if (dSplh != null && dSplh <= -8) out.push({ level: 'warn', tag: 'Rota', text: `Sales per labour hour fell ${Math.abs(dSplh).toFixed(0)}%: more hours for less business. Check the rota against covers.` });
   const wk = {};
   for (const r of now.filter((x) => x.closed)) { const k = parseYmd(r.business_date).getDay(); (wk[k] ||= []).push(Number(r.net_sales)); }
@@ -5483,7 +5515,7 @@ const cashOff = (r) => Math.abs(Number(r.cash_diff) || 0) > CASH_TOL || Math.abs
 // Fresh board M: at most 3 restaurants at a time (10 restaurants no longer fire 30 calls at once), each tried twice.
 // A restaurant that still fails is listed in rows.failed and the others still show; only when all fail is it an error.
 async function reportRows(d_from, d_to, onlyIds = null) {
-  await loadCashTol();
+  await Promise.all([loadCashTol(), loadFirstCloses()]);
   const rs = (me?.restaurants || []).filter((r) => r.kind !== 'head_office' && (!onlyIds || onlyIds.includes(r.id)));
   const out = [], failed = [];
   let next = 0;
@@ -6537,11 +6569,12 @@ function weeklyDigest(rows, st, seesPay) {
   const mon = addDays(monday(businessDay()), -7), sun = addDays(mon, 6);
   const wk = rows.filter((r) => r.business_date >= mon && r.business_date <= sun), before = rows.filter((r) => r.business_date < mon);
   if (!wk.length) return '';
-  const a = totals(wk), b = totals(before), d = delta(a.sales, b.sales);
+  const pMon = addDays(mon, -7), mw = (x, y) => matchClosed(x, y.filter((r) => r.business_date >= pMon), mon, pMon);
+  const a = totals(wk), b = totals(before), wm = mw(wk, before), d = delta(totals(wm.a).sales, totals(wm.b).sales);
   const lines = [];
-  lines.push(`Sales ${rsd(a.sales)} RSD${d == null ? '' : `, ${d >= 0 ? 'up' : 'down'} ${Math.abs(d).toFixed(1)}% on the week before`}. ${rsd(a.covers)} covers, average spend ${rsd(a.avg)} RSD.`);
+  lines.push(`Sales ${rsd(a.sales)} RSD${d == null ? '' : `, ${d >= 0 ? 'up' : 'down'} ${Math.abs(d).toFixed(1)}% on the week before${wm.n < wm.of ? ` (${closedNote(wm)})` : ''}`}. ${rsd(a.covers)} covers, average spend ${rsd(a.avg)} RSD.`);
   if (st.chosen.length > 1) {
-    const per = st.chosen.map((r) => ({ r, d: delta(totals(wk.filter((x) => x.restaurant_id === r.id)).sales, totals(before.filter((x) => x.restaurant_id === r.id)).sales) })).filter((x) => x.d != null).sort((x, y) => y.d - x.d);
+    const per = st.chosen.map((r) => { const x = mw(wk.filter((z) => z.restaurant_id === r.id), before.filter((z) => z.restaurant_id === r.id)); return { r, d: delta(totals(x.a).sales, totals(x.b).sales) }; }).filter((x) => x.d != null).sort((x, y) => y.d - x.d);
     if (per.length > 1) lines.push(`Best: ${esc(per[0].r.name)} (${per[0].d >= 0 ? '+' : ''}${per[0].d.toFixed(1)}%). Weakest: ${esc(per[per.length - 1].r.name)} (${per[per.length - 1].d >= 0 ? '+' : ''}${per[per.length - 1].d.toFixed(1)}%).`);
   }
   if (seesPay && a.labourPct != null) lines.push(`Labour ${pct(a.labourPct)} of sales (target ${LABOUR_TARGET}%)${b.labourPct != null ? Math.abs(a.labourPct - b.labourPct) < 0.05 ? ', the same as the week before' : `, ${a.labourPct > b.labourPct ? 'up' : 'down'} from ${pct(b.labourPct)} the week before` : ''}.`);
@@ -6565,7 +6598,7 @@ async function showCCRank(params) {
   const rows = st.chosen.map((r) => {
     const now = rep.filter((x) => x.restaurant_id === r.id), a = totals(now), b = totals(prev.filter((x) => x.restaurant_id === r.id));
     const cl = now.filter((x) => x.closed), due = now.filter((x) => x.business_date < businessDay()).length;
-    const bud = sum(cl, 'budget_sales'), budPct = bud ? 100 * sum(cl, 'net_sales') / bud : null, growth = delta(a.sales, b.sales);
+    const bud = sum(cl, 'budget_sales'), budPct = bud ? 100 * sum(cl, 'net_sales') / bud : null, growth = (() => { const x = matchClosed(now, prev.filter((z) => z.restaurant_id === r.id), st.from, st.pFrom); return delta(totals(x.a).sales, totals(x.b).sales); })();
     const tgt = now.find((x) => x.labour_target != null)?.labour_target ?? LABOUR_TARGET;
     const issues = cl.filter((x) => cashOff(x) || Number(x.signoffs_refused)).length;
     const onTime = closes.filter((c) => c.restaurant_id === r.id && c.closed_at && belgradeTime(c.closed_at) <= `${addDays(c.business_date, 1)} 11:00:00`).length;
@@ -6961,7 +6994,10 @@ async function renderOnce() {
   try {
     closeDrawer();
     if (!sheet.hidden || sheet.innerHTML) { sheet.hidden = true; sheet.innerHTML = ''; }
-    const { data: { session } } = await sb.auth.getSession();
+    // R: a cold start with no signal gives up on the network after 5 s when this phone has a saved page to show.
+    const coldCap = (p) => { const k = !me && staffCacheKey(); return k && localStorage.getItem(k)
+      ? Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('network: timed out')), 5000))]) : p; };
+    const { data: { session } } = await coldCap(sb.auth.getSession());
     const { path, params } = route();
     if (!session) {
       // Offline with the sign-in still saved: show what was saved, never a reload loop (fresh board L).
@@ -6974,7 +7010,7 @@ async function renderOnce() {
     if (path === '/pick' || path === '/in' || path.startsWith('/login/')) { go('#/'); return; }
     document.body.classList.remove('doors');
     sessionStorage.removeItem('door_note');
-    if (!me) await loadMe();
+    if (!me) await coldCap(loadMe());
     if (!me) { showNotOnList(session.user.email); return; }
     if (await idleExpired()) { await signOut(idleNote()); return; }
     if (hasManagerRole() && !me.strong) {
@@ -7149,7 +7185,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 75;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 76;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

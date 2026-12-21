@@ -3227,6 +3227,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "closed": "zatvoreno",
+  "Changes compare only days closed on both sides": "Promene porede samo dane zatvorene u oba perioda",
   "Clock-in photos here": "Fotografija pri prijavi ovde",
   "This restaurant takes a photo when you clock in, to show it was you. Only its managers and group HR see it, and it is deleted after 90 days.": "Ovaj restoran pravi fotografiju kad se prijaviš na posao, da se vidi da si to ti. Vide je samo njegovi menadžeri i HR grupe, i briše se posle 90 dana.",
   "I understand": "Razumem",
