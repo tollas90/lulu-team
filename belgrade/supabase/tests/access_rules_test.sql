@@ -3481,4 +3481,27 @@ do $$ declare n int; begin
   if n = 0 then raise exception 'R: first_closes gave nothing to an owner'; end if;
 end $$;
 reset role;
+-- Package T: ask to fix hours
+reset role; select set_config('request.jwt.claim.sub', '', false);
+delete from public.notifications where kind in ('hours_fix', 'hours_fix_answer');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
+select pg_temp.check(public.ask_hours_fix((now() at time zone 'Europe/Belgrade')::date - 1, 'I left at 18:00', '10:00', '18:00') is not null, 'staff ask to fix a day (T1)');
+select pg_temp.check(pg_temp.refused_with($$select public.ask_hours_fix((now() at time zone 'Europe/Belgrade')::date - 1, 'again')$$, 'already asked'), 'asking twice for the same day is refused');
+select pg_temp.check(pg_temp.refused_with($$select public.ask_hours_fix((now() at time zone 'Europe/Belgrade')::date - 36, 'old')$$, '35 days'), 'a day older than 35 days is refused');
+select pg_temp.check(pg_temp.refused($$insert into public.hour_fix_requests (restaurant_id, person_id, work_date, note) select id, '10000000-0000-0000-0000-00000000000d', current_date, 'x' from public.restaurants limit 1$$), 'no direct insert');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- another staff member
+select pg_temp.check(not exists (select 1 from public.hour_fix_requests), 'another person does not see the request');
+reset role;
+create temp table t_fix as select id from public.hour_fix_requests where status = 'open';
+grant select on t_fix to authenticated;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);
+select pg_temp.check(pg_temp.refused_with($$select public.answer_hours_fix((select id from t_fix), true)$$, 'Only a manager'), 'another person cannot answer it');
+reset role;
+select pg_temp.check((select count(*) from public.notifications where kind = 'hours_fix') >= 1, 'the managers are told');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select pg_temp.check(pg_temp.refused_with($$select public.answer_hours_fix((select id from t_fix), false, ' ')$$, 'Say why'), 'declining needs a reason');
+select public.answer_hours_fix((select id from t_fix), true);
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'hours_fix_answer' and person_id = '10000000-0000-0000-0000-00000000000d'), 'the answer notifies the person');
+drop table t_fix;
 \echo ALL TESTS PASSED
