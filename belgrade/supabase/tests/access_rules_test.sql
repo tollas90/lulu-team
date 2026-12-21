@@ -3433,4 +3433,28 @@ select pg_temp.check((select count(*) >= 0 from public.sick_notes_missing((selec
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
 select pg_temp.check(pg_temp.refused($$select * from public.payroll_rate_periods((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-11-01')$$), 'staff do not read rate periods');
 reset role; select set_config('request.jwt.claim.sub', '', false);
+-- Fresh board O: inspector
+reset role; select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+select (select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', d::date, d + time '10:00', d + time '17:00', 0, 'rota'
+  from generate_series('2035-01-01'::date, '2035-01-07'::date, interval '1 day') d;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+values ((select id from public.restaurants where code = 'MIYA-GAL'), '10000000-0000-0000-0000-00000000000d', '2035-01-02', '2035-01-02 18:00', '2035-01-02 21:00', 0, 'rota'),
+       ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-00000000000d', '2035-01-29', '2035-01-29 08:00', '2035-01-29 18:00', 0, 'rota'),
+       ((select id from public.restaurants where code = 'MIYA-GAL'), '10000000-0000-0000-0000-00000000000d', '2035-02-01', '2035-02-01 08:00', '2035-02-01 22:00', 0, 'rota'),
+       ((select id from public.restaurants where code = 'MIYA-GAL'), '10000000-0000-0000-0000-00000000000d', '2035-02-02', '2035-02-02 08:00', '2035-02-02 22:00', 0, 'rota'),
+       ((select id from public.restaurants where code = 'MIYA-GAL'), '10000000-0000-0000-0000-00000000000d', '2035-02-03', '2035-02-03 08:00', '2035-02-03 22:00', 0, 'rota');
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check((select over_8 from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-02') = 2, 'over 8 h counts hours at another restaurant (O3)');
+select pg_temp.check((select weekly_rest_short from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-07'), 'seven days in a row flags weekly rest (O4)');
+select pg_temp.check(not coalesce((select weekly_rest_short from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-03'), false), 'three days do not');
+select pg_temp.check((select week_over_40 from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-29') = 12, 'a week across two months and restaurants counts over 40 h (decision 4)');
+select pg_temp.check((select count(*) >= 0 from public.rota_changes((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-05-01')), 'rota changes load (O5)');
+reset role; select set_config('request.jwt.claim.sub', '', false);
 \echo ALL TESTS PASSED

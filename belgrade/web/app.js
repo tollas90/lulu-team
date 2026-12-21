@@ -5018,7 +5018,7 @@ async function showInspect(params) {
         <td>${st(x.health_until)}</td><td>${x.permit_until ? st(x.permit_until, 60) : '–'}${x.permit_ok_until && x.permit_ok_until >= today() ? `<br><small>${trText('Allowed by HR until')} ${srDate(x.permit_ok_until)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('Nobody is on the rota or clocked in here today.')}</p></div>`;
   } else if (tab === 'hours') {
-    const [rows0, head] = await Promise.all([q(sb.rpc('evidencija', { rid, month: month + '-01' })), q(sb.rpc('evidencija_head', { rid })).catch(() => null)]);
+    const [rows0, head] = await Promise.all([allRows(() => sb.rpc('evidencija', { rid, month: month + '-01' })), q(sb.rpc('evidencija_head', { rid })).catch(() => null)]);
     const rows = rows0 || [];
     const people = [...new Map(rows.map((x) => [x.person_id, x])).values()];
     body = `<div class="row noprint"><label for="in-m" class="sr">${trText('Month')}</label><input type="month" id="in-m" value="${month}" max="${today().slice(0, 7)}" style="max-width:200px"></div>
@@ -5030,11 +5030,11 @@ async function showInspect(params) {
         <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th><th>${trText('Code')}</th><th>${trText('Paid from–to')}</th><th>${trText('Unpaid break')}</th><th>${trText('Hours')}</th><th>${trText('Night')}</th><th>${trText('Holiday')}</th><th>${trText('Day total')}</th><th>${trText('Over 8 h')}</th><th>${trText('Over 40 h a week')}</th><th>${trText('Rest before')}</th><th>${trText('Clocked in–out')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
         ${mine2.map((x) => `<tr><td>${srDate(x.work_date)}</td><td><b>${esc(x.code)}</b></td><td>${x.start_at ? `${hm(x.start_at)}–${hm(x.end_at)}` : ''}</td><td>${x.break_min ? x.break_min + '′' : ''}</td><td class="n">${num(x.hours)}</td><td class="n">${num(x.night_hours)}</td><td class="n">${num(x.holiday_hours)}</td>
           <td class="n">${x.day_hours != null && mine2.filter((y) => y.work_date === x.work_date && y.code === 'RAD').length > 1 ? `<b>${num(x.day_hours)}</b>` : ''}</td><td class="n">${num(x.over_8)}</td><td class="n">${num(x.week_over_40)}</td>
-          <td class="n">${x.rest_hours != null ? `<span class="pill pending">${num(x.rest_hours)} h</span>` : ''}</td>
-          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${srStamp(x.confirmed_at)}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td><small>${esc(x.code === 'DP' ? (x.note || '') : trText(x.note || ''))}</small></td></tr>`).join('')}
+          <td class="n">${x.rest_hours != null ? `<span class="pill pending">${num(x.rest_hours)} h</span>` : ''}${x.weekly_rest_short ? `<br><span class="pill declined">${trText('No weekly rest')}</span>` : ''}</td>
+          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}${x.hand_made ? `<br><small>✎ ${trText('typed or changed by')} <span data-raw>${esc(x.changed_by || '')}</span></small>` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${srStamp(x.confirmed_at)}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td><small>${esc(x.code === 'DP' ? (x.note || '') : trText(x.note || ''))}</small></td></tr>`).join('')}
         <tr class="tot"><td colspan="4"><b>${trText('Total')}</b></td><td class="n"><b>${num(tot('hours'))}</b></td><td class="n">${num(tot('night_hours'))}</td><td class="n">${num(tot('holiday_hours'))}</td><td></td><td class="n">${num(tot('over_8'))}</td><td class="n">${num(tot('week_over_40'))}</td><td class="n">${mine2.filter((x) => x.rest_hours != null).length || ''}</td><td colspan="3">${['GO', 'BO', 'PO', 'NO', 'PD', 'DP'].map((c) => { const n = mine2.filter((x) => x.code === c).length; return n ? `${c} ${n}` : ''; }).filter(Boolean).join(' · ')}</td></tr></tbody></table></div></section>`; }).join('')
       : `<div class="card"><p style="margin:0">${trText('No hours or absences this month.')}</p></div>`}
-      <p class="muted" style="font-size:13px">${trText('Rest before: hours since the last shift ended, shown when under 12. Over 8 h counts the whole day, split shifts together.')}</p>
+      <p class="muted" style="font-size:13px">${trText('Rest before: hours since the last shift ended, shown when under 12. Over 8 h counts the whole day, split shifts together.')} ${trText('Over 8 h and over 40 h count hours at every restaurant of the group, by the real week (Monday to Sunday, also across months). "No weekly rest": less than 36 hours off in a row (24 h + 12 h, Art. 67) in the 7 days to that day. ✎ = hours typed or changed by hand, not from the clock.')}</p>
       <div class="signline">${trText('For the employer')}: ____________________ &nbsp; ${trText('Date')}: ____________</div>`;
   } else if (tab === 'rota') {
     const rows = (await q(sb.rpc('raspored', { rid, p_month: month + '-01' }))) || [];
@@ -5042,9 +5042,9 @@ async function showInspect(params) {
     body = `<div class="row noprint"><label for="in-m" class="sr">${trText('Month')}</label><input type="month" id="in-m" value="${month}" style="max-width:200px"></div>
       ${rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Week')}</th><th>${trText('Status')}</th><th>${trText('Published')}</th><th>${trText('Warnings when published')}</th><th>${trText('Shift changes after publishing')}</th></tr></thead><tbody>
       ${rows.map((x) => `<tr><td><a href="#/rota?r=${rid}&w=${x.week_start}">${srDate(x.week_start)}–${srDate(addDays(x.week_start, 6))}</a></td><td>${trText(ST[x.status] || x.status)}</td>
-        <td>${x.published_at ? `${srStamp(x.published_at)}${x.published_by ? `<br><small class="muted" data-raw>${esc(x.published_by)}</small>` : ''}` : '–'}</td>
+        <td>${x.published_at ? `${srStamp(x.published_at)}${x.published_by ? `<br><small class="muted" data-raw>${esc(x.published_by)}</small>` : ''}${x.late_publish ? `<br><span class="pill pending">${trText('Published less than 5 days before')}</span>` : ''}` : '–'}</td>
         <td>${Array.isArray(x.warnings) && x.warnings.length ? `<details><summary>${x.warnings.length}</summary><small>${x.warnings.map((w) => `<span data-raw>${esc(w.person)}</span>, ${srDate(w.day)}: ${esc(trText(w.warning))}`).join('<br>')}</small></details>` : x.warnings ? '0' : '–'}</td>
-        <td>${x.changes_after ? `${x.changes_after}<br><small class="muted">${trText('last')} ${srStamp(x.last_change)}</small>` : '0'}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${x.changes_after ? `<details class="rc" data-w="${x.week_start}"><summary>${x.changes_after} · ${trText('last')} ${srStamp(x.last_change)}</summary><div class="rcl muted">…</div></details>` : '0'}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('No rota weeks this month.')}</p></div>`}
       <p class="muted" style="font-size:13px">${trText('Each change to a shift after publishing is kept with who made it and when, for 5 years.')}</p>`;
   } else {
@@ -5064,7 +5064,14 @@ async function showInspect(params) {
     <div class="row noprint"><span class="spacer"></span><button id="print">${trText('Print or save as PDF')}</button></div>
     ${body}
     <p class="muted noprint" style="font-size:13px">${trText('Read only. Contracts and the documents themselves stay with group HR, who can send copies at once.')}</p>`;
-  $('#print').onclick = () => window.print();
+  document.body.classList.toggle('evidprint', tab === 'hours');
+  $('#print').onclick = () => { view.querySelectorAll('details.rc').forEach((d) => { d.open = true; }); window.print(); };
+  // fresh board O5: each change after publishing, with who and when
+  view.querySelectorAll('details.rc').forEach((d) => { d.addEventListener('toggle', async () => {
+    if (!d.open || d.dataset.done) return; d.dataset.done = '1';
+    const rows = await q(sb.rpc('rota_changes', { rid, p_week: d.dataset.w })).catch(() => null);
+    d.querySelector('.rcl').innerHTML = rows ? rows.map((c) => `<small>${srStamp(c.at)} · <span data-raw>${esc(c.who)}</span>: <span data-raw>${esc(c.person || '')}</span> ${srDate(c.work_date)} ${c.was ? esc(c.was) : ''}${c.was && c.now_is ? ' → ' : ''}${c.now_is ? esc(c.now_is) : c.action === 'DELETE' ? trText('removed') : ''}</small>`).join('<br>') || '–' : trText('Could not load the changes.');
+  }); });
   if ($('#in-m')) $('#in-m').onchange = (e) => { if (e.target.value) location.hash = link(tab, '&m=' + e.target.value); };
 }
 
@@ -5353,6 +5360,7 @@ let rendering = null, renderAgain = false;
 let leaveGuard = null, shownHash = location.hash, restoring = false;
 window.addEventListener('beforeunload', (e) => { if (leaveGuard?.()) { e.preventDefault(); e.returnValue = ''; } });
 function render() {
+  document.body.classList.remove('evidprint');
   if (restoring) { restoring = false; return; }
   if (!rendering && leaveGuard?.()) {
     if (!confirm(trText('Leave the page? What you typed is not saved yet.'))) {
@@ -7118,7 +7126,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 73;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 74;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

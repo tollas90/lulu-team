@@ -469,6 +469,17 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
   main, #view { padding: 0 !important; margin: 0 !important; max-width: none !important; }
   .letter { border: 0; padding: 0; margin: 0; }
 }
+/* fresh board O1: the hours record prints on A4 landscape with every column */
+@media print {
+  @page evid { size: A4 landscape; margin: 8mm; }
+  body.evidprint #view { page: evid; }
+  .evid h2 { break-after: avoid; font-size: 13px; margin: 8px 0 4px; }
+  .evid .grid-wrap { overflow: visible !important; }
+  .evid table.board { font-size: 8.5px; width: 100%; min-width: 0 !important; }
+  .evid table.board th, .evid table.board td { padding: 2px 3px !important; white-space: normal; }
+  .evid table.board tr { break-inside: avoid; }
+  .evid .pill { padding: 0 3px; font-size: 8px; }
+}
 #sheet .card.wide { max-width: 860px; }
 .slips { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0; margin-top: 16px; }
 .slip { border: 1px dashed #999; padding: 18px; display: flex; flex-direction: column; gap: 4px; break-inside: avoid; }
