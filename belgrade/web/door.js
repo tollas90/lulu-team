@@ -364,8 +364,14 @@ function openApp() {
   return appLoading;
 }
 
-const { data: { session } } = await sb.auth.getSession();
-keepCookie(session);
+// Weak signal with a saved sign-in: wait at most 5 s, then open the app, which shows the saved shifts (board r4).
+let saved0 = false;
+try { saved0 = Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k) && !!localStorage.getItem(k)); } catch (_) { /* storage blocked */ }
+const got = sb.auth.getSession();
+const first = saved0 ? await Promise.race([got, new Promise((ok) => setTimeout(() => ok(null), 5000))]) : await got;
+if (!first) window.__slowNet = true;
+const session = first?.data?.session || null;
+if (first) keepCookie(session);
 sb.auth.onAuthStateChange((event, s) => {
   if (event === 'SIGNED_OUT') { keepCookie(null); return; }
   if (s) keepCookie(s);
@@ -376,6 +382,6 @@ sb.auth.onAuthStateChange((event, s) => {
 const savedSignIn = () => { try { return Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k) && !!localStorage.getItem(k)); } catch (_) { return false; } };
 // once a minute at most, so a sign-in that ended for another reason can never loop
 const savedTried = Date.now() - Number(sessionStorage.getItem('saved_try') || 0) < 60000;
-if (session) openApp();
+if (session || !first) openApp();
 else if (savedSignIn() && !savedTried) { sessionStorage.setItem('saved_try', String(Date.now())); openApp(); }
 else { window.addEventListener('hashchange', draw); draw(); }
