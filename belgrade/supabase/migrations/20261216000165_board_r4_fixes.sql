@@ -7,15 +7,6 @@
 --    titles only. A repair notifies the GM/managers and is in the inbox at once. Closed reports stay findable.
 -- R3 Closed all day: owners told, no future dates, no clock-in, a day with money cannot be switched, the GM can undo.
 -- R4 No-show over a clock-in needs an owner or group HR; the GM is told.
--- a typed decline reason stays in the app, never on the lock screen
-do $$
-declare def text := pg_get_functiondef('app.notify_request()'::regprocedure);
-begin
-  def := replace(def, $a$case when new.status = 'declined' and coalesce(new.decline_reason, '') <> '' then ': ' || new.decline_reason else '' end$a$,
-                      $a$case when new.status = 'declined' then '. Open the app to see why' else '' end$a$);
-  def := regexp_replace(def, '(odobren'' else ''odbijen'' end,\s+)case when new\.status = ''declined''[^\n]*else '''' end\),', '\1case when new.status = ''declined'' then ''. Otvori aplikaciju da vidiš zašto'' else '''' end),');
-  execute def;
-end $$;
 
 -- R5 "Done" on an hours request needs the hours to match, or a written answer.
 -- R6 Raspored: time changes and swaps after publishing are listed and counted.
@@ -33,6 +24,16 @@ do $guard$ declare newer boolean := false; begin
     raise exception 'Migration 20261216000165 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
+
+-- a typed decline reason stays in the app, never on the lock screen
+do $$
+declare def text := pg_get_functiondef('app.notify_request()'::regprocedure);
+begin
+  def := replace(def, $a$case when new.status = 'declined' and coalesce(new.decline_reason, '') <> '' then ': ' || new.decline_reason else '' end$a$,
+                      $a$case when new.status = 'declined' then '. Open the app to see why' else '' end$a$);
+  def := regexp_replace(def, '(odobren'' else ''odbijen'' end,\s+)case when new\.status = ''declined''[^\n]*else '''' end\),', '\1case when new.status = ''declined'' then ''. Otvori aplikaciju da vidiš zašto'' else '''' end),');
+  execute def;
+end $$;
 
 create or replace function pg_temp.patch(fn regprocedure, a text, b text) returns void language plpgsql as $$
 declare def text := pg_get_functiondef(fn);
