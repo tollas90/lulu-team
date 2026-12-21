@@ -872,3 +872,6 @@ table.svq td:last-child { text-align: right; padding-left: 12px; font-weight: 60
 .evid-head{margin:12px 0;font-size:14px;line-height:1.5}
 .signline{margin-top:36px;font-size:14px}
 .kpis .kpi-note { grid-column: 1 / -1; margin: 0; padding: 8px 12px; font-size: 12px; border-top: 1px solid var(--line); }
+/* package U: "Overdue" stays a word on phones, not a dot */
+.item .pill.over { flex: none; }
+@media (max-width: 640px) { .item.todo .pill.over, .item.todo .pill.declined.over { display: inline-block; width: auto; height: auto; font-size: 9px; letter-spacing: .06em; padding: 3px 6px; border-radius: 999px; border-width: 1px; background: var(--soft); } }

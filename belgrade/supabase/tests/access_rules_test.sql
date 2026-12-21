@@ -3504,4 +3504,24 @@ select public.answer_hours_fix((select id from t_fix), true);
 reset role;
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'hours_fix_answer' and person_id = '10000000-0000-0000-0000-00000000000d'), 'the answer notifies the person');
 drop table t_fix;
+-- Package U: inbox counts, the 07:00 digest and the owners' 8:30 message
+reset role; select set_config('request.jwt.claim.sub', '', false);
+delete from public.notifications where kind in ('inbox_digest', 'morning_brief');
+select pg_temp.check((select act >= 0 and today >= 0 and week >= 0 and act + today + week > 0 from app.inbox_counts('10000000-0000-0000-0000-00000000000c')), 'inbox counts for the GM (U1)');
+select pg_temp.check((select act + today + week = 0 from app.inbox_counts('10000000-0000-0000-0000-00000000000d')), 'staff have no inbox (U1)');
+select pg_temp.check(coalesce(current_setting('request.jwt.claim.sub', true), '') = '', 'counting puts the sign-in back (U1)');
+select pg_temp.check(app.inbox_digest_push(true) >= 1, 'the digest is sent (U2)');
+select pg_temp.check(not exists (select 1 from public.notifications n where n.kind = 'inbox_digest' and not exists (
+  select 1 from public.role_assignments ra where ra.person_id = n.person_id and ra.role::text in ('gm', 'manager'))), 'digest only to GMs and managers (U2)');
+select pg_temp.check(app.inbox_digest_push(true) = 0, 'once a day (U2)');
+select pg_temp.check(app.morning_brief_push(true) >= 1, 'the morning message is sent (U3)');
+select pg_temp.check(not exists (select 1 from public.notifications n where n.kind = 'morning_brief' and not exists (
+  select 1 from public.role_assignments ra where ra.person_id = n.person_id and ra.role::text in ('owner', 'ceo'))), 'morning message only to owners and the CEO (U3)');
+set role anon;
+select pg_temp.check(pg_temp.refused($$select app.inbox_counts('10000000-0000-0000-0000-00000000000c')$$), 'anon cannot count');
+select pg_temp.check(pg_temp.refused($$select app.inbox_digest_push(true)$$), 'anon cannot send the digest');
+select pg_temp.check(pg_temp.refused($$select app.morning_brief_push(true)$$), 'anon cannot send the morning message');
+reset role; set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused($$select app.morning_brief_push(true)$$), 'signed-in people cannot send it');
+reset role;
 \echo ALL TESTS PASSED
