@@ -5,6 +5,7 @@
 // these pages only show what the database returns.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { startI18n, tr as trText, lang as uiLang, srNums, srLabel, toSr, SERVER_NOTE } from './i18n.js';
+import { privacyHtml } from './privacy.js';
 startI18n();
 
 // Board r19: the app of a newer release can arrive on a page an older one kept on the phone (the v98 page has no More
@@ -1315,29 +1316,36 @@ async function showTasks(params) {
   const count = (k) => inTier(list, k).length;
   const where = group ? pickedRest()?.name || trText('All restaurants') : !boss ? currentRestaurant()?.name || '' : managed.length > 1 || !managed.length ? trText('All restaurants') : managed[0].name;
   // M25: a manager's list on a phone is one line a task, one button, the rest under "…".
-  const compact = boss && !only && window.matchMedia('(max-width: 640px)').matches;
+  const compact = !only;   // every role and width: one line, one button, the rest under "…"
   const canManage = team ? new Set(managed.map((r) => r.id)) : null;
   const card = only ? inboxCard : (x) => taskCard(x, { compact, canManage });
   const cards = (l) => `<div class="list">${l.map(card).join('')}</div>`;
   const block = (id, title, l) => (l.length ? `<section aria-labelledby="h-in-${id}"><h2 id="h-in-${id}">${trText(title)} <span class="muted" style="font-size:15px">(${l.length})</span></h2>${cards(l.slice(0, 15))}
       ${l.length > 15 ? `<details class="more"><summary>${trText('Show {n} more').replace('{n}', l.length - 15)}</summary>${cards(l.slice(15))}</details>` : ''}</section>` : '');
   const fold = (id, title, l, open) => (l.length ? `<details class="tiergroup"${open ? ' open' : ''}><summary id="h-in-${id}">${trText(title)} <span class="muted">(${l.length})</span></summary>${cards(l)}</details>` : '');
-  const sections = compact ? TIERS.map(([k, title]) => fold(k, title, inTier(list, k), k === 'act' || (k === 'today' && !count('act')))).join('') + fold('check', 'Waiting for check', team ? [] : tv.toCheck, false)
+  const sections = compact && boss && window.matchMedia('(max-width: 640px)').matches ? TIERS.map(([k, title]) => fold(k, title, inTier(list, k), k === 'act' || (k === 'today' && !count('act')))).join('') + fold('check', 'Waiting for check', team ? [] : tv.toCheck, false)
     : TIERS.map(([k, title]) => block(k, title, inTier(list, k))).join('') + block('check', 'Waiting for check', team ? [] : tv.toCheck);
   const missed = team ? tv.missed || [] : [];
   const done = team ? [] : tv.done;
+  // owners: what they were told about is here to open
+  const owners = isOwner() && !only && !team ? ((await q(sb.rpc('owner_tasks')).catch((e) => { console.error(e); itemsFailed = itemsFailed || 'error'; return []; })) || [])
+    .filter((t) => !group || !pickedRest() || t.restaurant_id === pickedRest().id) : [];
+  for (const t of owners) taskById.set(t.id, t);
+  const ownerBlock = owners.length ? `<section aria-labelledby="h-in-own"><h2 id="h-in-own">${trText('Needs owners')} <span class="muted" style="font-size:15px">(${owners.length})</span></h2><div class="list">${owners.map((t) => taskCard(taskItem(t), { compact: true, open: true })).join('')}</div></section>` : '';
+  const missedBy = [...missed.reduce((m, x) => m.set(x.row.owner || '', (m.get(x.row.owner || '') || 0) + 1), new Map())].map(([n, c]) => `${n}: ${c}`).join(' · ');
   const tab = (h, label, on) => `<a href="${h}" class="${on ? 'on' : ''}">${trText(label)}</a>`;
   const tabs = managed.length ? `<p class="subtabs">${[tab('#/tasks', 'Mine', !only && !team), teamAll.length ? tab('#/tasks?f=team', 'Team', team) : '', tab('#/tasks?f=requests', 'Requests', only)].filter(Boolean).join(' · ')}</p>` : '';
   const creator = !group && (managed.length > 0 || !!me.lead_department);
   view.innerHTML = `<p class="eyebrow">${esc(where)}</p><h1>${trText('Tasks')}</h1>
     ${tabs}
     ${creator && !only ? `<div class="row taskhead"><button type="button" class="primary" id="t-new">${trText('+ New task')}</button>${managed.length ? `<a class="btn" href="#/tasks/templates">${trText('Recurring')}</a>` : ''}</div>` : ''}
-    ${only ? `<p class="muted">${trText('Day-off and leave requests')} · <a href="#/tasks">${trText('Show all tasks')}</a></p>` : `<p class="muted">${trText('{a} now · {t} today · {w} later').replace('{a}', count('act')).replace('{t}', count('today')).replace('{w}', count('week'))}</p>`}
+    ${only ? `<p class="muted">${trText('Day-off and leave requests')} · <a href="#/tasks">${trText('Show all tasks')}</a></p>` : `<p class="muted">${trText('{a} now · {t} today · {w} later').replace('{a}', count('act')).replace('{t}', count('today')).replace('{w}', count('week'))}${missed.length ? ` · <a href="#/tasks?f=team" id="t-missed">${trText('{n} missed in 7 days').replace('{n}', missed.length)}</a>` : ''}</p>`}
     ${failedNote()}
     ${newsSection(news)}
     ${team ? '' : aud.html}
-    ${sections || ((aud.html && !team) || itemsFailed ? '' : `<div class="ok">${trText(only ? 'No requests waiting.' : team ? 'Nothing open in the team.' : 'All done. Nothing is waiting for you.')}</div>`)}
-    ${missed.length ? `<details class="more missed"><summary>${trText('Missed in the last 7 days')} (${missed.length})</summary>${cards(missed)}</details>` : ''}
+    ${ownerBlock}
+    ${sections || (ownerBlock || (aud.html && !team) || itemsFailed ? '' : `<div class="ok">${trText(only ? 'No requests waiting.' : team ? 'Nothing open in the team.' : 'All done. Nothing is waiting for you.')}</div>`)}
+    ${missed.length ? `<details class="more missed"><summary>${trText('Missed in the last 7 days')} (${missed.length})</summary><p class="muted" data-raw>${esc(missedBy)}</p>${cards(missed)}</details>` : ''}
     ${done.length ? `<details class="more donetoday"><summary>${trText('Done today')} (${done.length})</summary>${cards(done)}</details>` : ''}
     ${boss && !group ? `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>` : ''}`;
   bindDecisions(view, () => render());
@@ -1346,6 +1354,7 @@ async function showTasks(params) {
   bindSwapAnswers(view);
   bindTasks();
   wireNews();
+  if ($('#t-missed')) $('#t-missed').onclick = (e) => { e.preventDefault(); const d = view.querySelector('details.missed'); d.open = true; d.scrollIntoView(); };
   if ($('#t-new')) $('#t-new').onclick = () => newTaskSheet(managed);
   if ($('#aud-mine')) bindActions($('#aud-mine'), aud.list);
 }
@@ -1403,7 +1412,8 @@ async function taskView(found, { filter = false, computes = [], group = false, t
   for (const x of missed) taskById.set(x.row.id, x.row);
   return { mine: mine.filter((x) => !x.row || here(x.row)), team: teamList, toCheck, done, missed };
 }
-const EVENT_TEXT = { created: 'Given to {to} by {by}', handed: '{by} handed it to {to}', away_moved: 'Moved to {to}: away', done: '{by} marked it done', checked_ok: '{by} accepted it',
+const PAID_TIME = 'Do this during your shift (paid time).';
+const EVENT_TEXT = { owners_told: 'Owners told', created: 'Given to {to} by {by}', handed: '{by} handed it to {to}', away_moved: 'Moved to {to}: away', done: '{by} marked it done', checked_ok: '{by} accepted it',
   sent_back: '{by} sent it back', stuck: '{by}: stuck', unstuck: '{by}: no longer stuck', reminded: 'Overdue reminder sent', escalated: 'Overdue: passed up to {to}', missed: 'Missed: not done in time' };
 const eventLine = (e) => `<li><span class="muted">${dayLabel(belgradeTime(e.at).slice(0, 10))} ${hhmm(belgradeTime(e.at))}</span> <span>${esc(trText(e.what === 'escalated' && !e.to ? 'Overdue: noted' : EVENT_TEXT[e.what] || e.what))
   .replace('{by}', `<span data-raw>${esc(e.by || '')}</span>`).replace('{to}', `<span data-raw>${esc(e.to || '')}</span>`)}</span>${e.note && e.note !== 'away' ? ` <span data-raw>${esc(e.note)}</span>` : ''}</li>`;
@@ -1419,23 +1429,27 @@ function taskCard(x, o = {}) {
   const btn = (act, label, cls = '') => `<button type="button" data-task="${act}" data-ref="${esc(ref || '')}"${cls ? ` class="${cls}"` : ''}>${trText(label)}</button>`;
   const buttons = [];
   const live = !t || t.status === 'open' || t.status === 'stuck';
+  // a watch task closes only by signing off
+  const watch = !!t && String(t.key || '').startsWith('watch:');
+  const signOff = watch ? `<a class="btn primary" href="${esc(t.url)}">${trText('Sign off')}</a>` : '';
   if (t && t.to_check) buttons.push(btn('accept', 'Accept', 'primary'), btn('sendback', 'Send back'));
   else if (mine && !auto && t?.kind !== 'training' && live) {
-    if (t && t.kind !== 'derived') buttons.push(btn('done', 'Done', 'primary'));
+    if (watch) buttons.push(signOff);
+    else if (t && t.kind !== 'derived') buttons.push(btn('done', 'Done', 'primary'));
     if (t ? t.restaurant_id : x.hand) buttons.push(btn('hand', 'Hand over'));
     buttons.push(t?.status === 'stuck' ? btn('unstuck', 'Not stuck any more') : btn('stuck', 'Stuck'));
-  } else if (theirs && live) buttons.push(btn('done', 'Done', 'primary'));
+  } else if (theirs && live) buttons.push(watch ? signOff : btn('done', 'Done', 'primary'));
   else if (x.inTeam && t && live && o.canManage?.has(t.restaurant_id) && t.kind !== 'training' && !/^(reward|career):/.test(t.key || '') && t.holder_id !== me.person_id) {
     buttons.push(btn('take', 'Take it', t.status === 'stuck' ? 'primary' : ''), btn('give', 'Give to…'));
   }
   if (t?.photo) buttons.push(btn('photo', 'View photo'));
   const badge = owner ? `<span class="pill owner" data-raw>${esc(owner)}</span>` : '';
-  const stuck = t?.status === 'stuck' ? `<p class="stuckline"><span class="pill declined">${trText('Stuck')}</span> <span data-raw>${esc(t.stuck_reason || '')}</span></p>` : '';
+  const stuck = t?.status === 'stuck' || (t?.missed && t.stuck_reason) ? `<p class="stuckline"><span class="pill declined">${trText('Stuck')}</span> <span data-raw>${esc(t.stuck_reason || '')}</span></p>` : '';
   const history = t?.events?.length ? `<details class="history"><summary>${trText('History')}</summary><ul>${t.events.map(eventLine).join('')}</ul></details>` : '';
   // one button to see, the rest under "…"
   const bar = (list, extra, more = '') => {
     if (!o.compact || (list.length < 2 && !more)) return taskBar(list, extra + more);
-    const first = list.find((h) => h.includes('class="primary"')) || list[0] || '', rest = list.filter((h) => h !== first);
+    const first = list.find((h) => /class="(btn )?primary"/.test(h)) || list[0] || '', rest = list.filter((h) => h !== first);
     return `${extra}<div class="row taskbar">${first}<details class="taskmore"><summary aria-label="${esc(trText('More'))}">…</summary>${rest.length ? `<div class="taskbar row">${rest.join('')}</div>` : ''}${more}</details></div>`;
   };
   if (x.card || x.href) {   // worked out from a record: the card opens it
@@ -1447,9 +1461,9 @@ function taskCard(x, o = {}) {
     t.status === 'waiting_check' ? (t.to_check ? `${trText('Done by')} <span data-raw>${esc(t.owner || '')}</span>` : `${trText('Waiting for check by')} <span data-raw>${esc(t.checker || '')}</span>`) : '',
     theirs ? `${trText('With today:')} <span data-raw>${esc(t.holder || '')}</span>` : t.away && !x.inTeam ? `${trText('Owner away:')} <span data-raw>${esc(t.owner || '')}</span>` : '',
     t.checker && t.status !== 'waiting_check' ? `${trText('To be checked by')} <span data-raw>${esc(t.checker)}</span>` : '', t.needs_photo && t.status !== 'done' ? trText('Photo needed') : ''].filter(Boolean);
-  const href = t.url && !buttons.length && t.kind !== 'training' && !auto ? '' : t.url;
+  const href = watch && buttons.includes(signOff) ? '' : t.url && !buttons.length && t.kind !== 'training' && !auto && !o.open ? '' : t.url;
   return `<div class="card item taskrow${o.compact ? ' compact' : ''}${x.tier === 'act' && t.status !== 'done' ? ' bad' : ''}${t.status === 'stuck' ? ' isstuck' : ''}" data-tid="${t.id}">
-    <div class="t"><b data-raw>${esc(title)}</b><span class="muted">${bits.join(' · ')}</span>${t.note && !o.compact ? `<span class="muted" data-raw>${esc(t.note)}</span>` : ''}</div>
+    <div class="t"><b data-raw>${esc(title)}</b><span class="muted">${bits.join(' · ')}</span>${t.note && !o.compact ? `<span class="muted" data-raw>${esc(t.note)}</span>` : ''}${t.kind === 'training' && t.status !== 'done' ? `<span class="muted paidtime">${trText(PAID_TIME)}</span>` : ''}</div>
     ${t.missed ? `<span class="pill declined">${trText('Missed')}</span>` : x.overdue ? overPill() : ''}${badge}
     ${bar((href ? [`<a class="btn" href="${esc(href)}">${trText('Open')}</a>`] : []).concat(buttons), stuck, (o.compact && t.note ? `<p class="muted taskline" data-raw>${esc(t.note)}</p>` : '') + history)}</div>`;
 }
@@ -1498,7 +1512,7 @@ async function handSheet(ref, t, manage = false) {
   const form = openSheet(manage ? 'Give to…' : 'Hand over', !people.length ? `<p class="muted">${trText('There is nobody you can hand this to today.')}</p>` : `${title ? `<p class="muted" data-raw>${esc(title)}</p>` : ''}
     <fieldset class="people"><legend>${trText('To whom')}</legend>${people.map((p, i) => `<label class="person"><input type="radio" name="to" value="${p.id}" data-up="${p.up ? 1 : ''}">
       <span class="avatar empty" data-photo="${esc(p.photo || '')}" aria-hidden="true">${esc(initials(p.name))}</span>
-      <span class="who"><b data-raw>${esc(p.name)}</b><span class="muted">${trText(p.role)}</span></span>${p.on_shift ? `<span class="pill approved">${trText('On shift')}</span>` : ''}</label>`).join('')}</fieldset>
+      <span class="who"><b data-raw>${esc(p.name)}</b><span class="muted">${trText(p.role)}</span></span>${p.on_shift ? `<span class="pill approved">${trText('On shift')}</span>` : p.off ? `<span class="pill declined">${trText('Off today')}</span>` : ''}</label>`).join('')}</fieldset>
     ${manage ? '' : `<div id="ts-why" hidden><label for="ts-reason">${trText('Why are you passing this up?')}</label><input id="ts-reason" maxlength="200"></div>
     <label for="ts-note">${trText('Note (optional)')}</label><input id="ts-note" maxlength="300">`}
     ${!manage && t && t.kind !== 'derived' ? `<label class="check"><input type="checkbox" id="ts-check"> <span>${trText('Check it when done')}</span></label>` : ''}`);
@@ -7351,37 +7365,7 @@ async function showMe() {
 }
 
 // ------------------------------------------------------------------ privacy notice and my data
-// Wording 2 (fresh board, package C). Serbian is the legal text; English follows it. Tamara checks both before go-live.
-// n = privacy_notice(): the employer company, the restaurant and whether it takes clock-in photos.
-function privacyCo(n, sr) {
-  const c = n?.company;
-  if (!c?.name) return sr ? 'poslodavac naveden u tvom ugovoru o radu' : 'the employer named in your employment contract';
-  return `${esc(c.name)}${c.address ? `, ${esc(c.address)}` : ''}${c.pib ? `, PIB ${esc(c.pib)}` : ''}${c.mb ? `, MB ${esc(c.mb)}` : ''}`;
-}
-function privacyHtml(n, sr) {
-  const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
-  if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o svojim podacima obrati se HR-u grupe.</p>
-  <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodaš, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), tvoj PIN (samo šifrovan) i evidenciju ko je i kada otvorio tvoja dokumenta, doznake i fotografije incidenata i kontrola, prijave incidenata i kvarova sa fotografijama, fotografije sa kontrola i popravki i beleške uz zatvaranje dana.</p>
-  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Ako zatražiš verski praznik, njegov naziv otkriva tvoju veroispovest: koristi se samo da dobiješ taj plaćeni dan, a njegov naziv čitaš samo ti, onaj ko odlučuje o zahtevu i HR grupe; ostali vide samo „verski praznik“. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR, a vođa smene dok je prijavljen na posao vidi do kada važe za one koji tog dana rade. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
-  <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; tvoj pristanak za prijem obračuna zarade u aplikaciji, koji možeš povući u svakom trenutku (tada ih dobijaš na papiru).</p>
-  <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć. Fotografije pri prijavi na posao vide menadžeri tvog restorana. Šef odeljenja vidi raspored i sate svog tima, datume zdravstvenih i higijenskih potvrda, dane odsustva i kontrole svog odeljenja; vođa smene, dok je prijavljen na posao, otvara današnji spisak za inspekciju za one koji tog dana rade: datum ugovora i prijave (CROSO), do kada važe lekarsko uverenje i radna dozvola i, za mlađe od 18 godina, da li su potrebni papiri predati.</p>
-  <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova), a za obaveštenja na telefonu servis tvog telefona (Apple ili Google).</p>
-  <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Fotografije sa kontrola: ono što je bilo u redu 90 dana, nedostaci i popravke 3 godine. Prijave incidenata i kvarova, tekst i fotografije: 5 godina. Beleške uz zatvaranje dana i istorija njihovih izmena: 5 godina. Evidencija otvaranja fotografija: 5 godina. Posle 10 godina tvoje ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
-  <p><b>Priznanja.</b> XP, značke i zahvalnice koje dobiješ čuvaju se dok radiš kod nas; na timskom zidu vide se zahvalnice samo ako ih ti prikažeš, a značke i nivoi dok to ne isključiš. Posle odlaska XP, značke, zahvalnice i poeni brišu se posle 90 dana. Ako se prijaviš za sledeći korak, to vide samo ti, tvoj GM i HR grupe. Nagrade koje dobiješ upisuju se u registar nagrada (šta, stvarna vrednost, datum, ko je odobrio i predao) za obračun zarada.</p>
-  <p><b>Zadaci i obuka.</b> Tvoji zadaci i njihova istorija, rezultati testova (uz pitanja na koja si odgovarao), potvrđene veštine i razlozi za smenu bez potrebne veštine čuvaju se kao i ostala evidencija o zaposlenju: posle 10 godina se brišu ili se tvoje ime uklanja iz njih. Šef odeljenja vidi samo da li je test položen, ne i rezultat.</p>
-  <p><b>Tvoja prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obrati se HR-u.</p>`;
-  return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
-  <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents, doctor\'s notes and incident and audit photos and when, incident and repair reports with their photos, audit and fix photos, and the end-of-day notes.</p>
-  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. If you ask for a religious holiday, its name shows your faith: it is used only to give you that paid day, and its name is read only by you, whoever decides the request and group HR; others see only “religious holiday”. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR, and a shift lead, while clocked in, sees the expiry dates for the staff working that day. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
-  <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
-  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover. Clock-in photos are seen by the managers of your restaurant. A department lead sees their team's rota, hours, health and hygiene certificate dates, the dates of time off and their department's audits; a shift lead, while clocked in, opens today\'s labour inspection list for the staff working that day: the contract and registration (CROSO) dates, when the health certificate and work permit expire and, for under-18s, whether the required papers are in.</p>
-  <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts (fonts) and, for phone notifications, your phone's push service (Apple or Google).</p>
-  <p><b>How long.</b> Payroll and payslips: permanently, as the Accounting Act requires. Contracts, decisions and employment records: permanently, as the Act on Records in the Field of Labour requires. Hours and clock-ins: 5 years. The log of changes (pay, hours, rota, PIN): 5 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. Audit photos: of items that passed 90 days, of failures and fixes 3 years. Incident and repair reports, text and photos: 5 years. End-of-day notes and their change history: 5 years. The log of opened photos: 5 years. After 10 years your name is removed from everything except the records kept permanently.</p>
-  <p><b>Recognition.</b> XP, badges and thanks you receive are kept while you work with us; the team wall shows thanks only if you choose to show them, and badges and levels until you turn that off. After you leave, XP, badges, thanks and points are removed after 90 days. If you say you are interested in a next step, only you, your GM and group HR see it. Rewards you are given are entered in the rewards register (what, real value, date, who approved and handed it) for payroll.</p>
-  <p><b>Tasks and training.</b> Your tasks and their history, test results (with the questions you answered), signed-off skills and the reasons for a shift without a needed skill are kept like the rest of your employment record: after 10 years they are deleted or your name is removed from them. A department lead sees only whether a test is passed, not the score.</p>
-  <p><b>Your rights.</b> Access and download your data (button below), correction, erasure, restriction, objection, portability, withdrawing consent without affecting what was done before, and a complaint to the Commissioner for Information of Public Importance and Personal Data Protection (www.poverenik.rs). Ask HR to use any of them.</p>`;
-}
-const PRIVACY_WORDING = 6;
+const PRIVACY_WORDING = 7;
 async function showPrivacyFirst() {
   const pin = !hasManagerRole();
   const n = await q(sb.rpc('privacy_notice')).catch(() => null);
@@ -7631,7 +7615,7 @@ async function showSop(params) {
     <ol class="sopsteps">${(s.steps || []).map((x) => `<li class="card${x.critical ? ' crit' : ''}">${x.critical ? `<span class="pill declined">${trText('Critical')}</span>` : ''}
       <p data-raw>${esc(sopText(x))}</p>${x.photo ? `<img data-sop-photo="${esc(x.photo)}" alt="">` : ''}</li>`).join('')}</ol>
     ${published ? `<section class="sopsign noprint">${need
-      ? `${s.state === 'old' ? `<p class="muted">${trText('It changed since you last read it.')}</p>` : ''}<button type="button" class="primary" id="sop-ok">${trText('I have read and understood')}</button>`
+      ? `${s.state === 'old' ? `<p class="muted">${trText('It changed since you last read it.')}</p>` : ''}<p class="muted paidtime">${trText(PAID_TIME)}</p><button type="button" class="primary" id="sop-ok">${trText('I have read and understood')}</button>`
       : `<p class="ok">${esc(trText('You confirmed you read it on {d}.').replace('{d}', fullDate(isoBG(s.read_at))))}</p>`}</section>` : ''}
     ${published ? '<div id="sop-ck" class="noprint"></div>' : ''}
     ${boss ? '<section id="sop-who" class="noprint"></section>' : ''}
@@ -7888,7 +7872,7 @@ async function showCheck(params) {
     ${c.passed ? `<p class="ok">${esc(trText('Passed: {n}%').replace('{n}', c.last?.score ?? 100))}</p>` : published && !c.tries_left ? `<p class="notice">${trText('No tries left. Your lead will talk it through with you.')}</p>`
       : c.last ? `<p class="muted">${esc(trText('Last time: {n}%').replace('{n}', c.last.score))} · ${esc(trText('Tries left: {n}').replace('{n}', c.tries_left))}</p>` : ''}
     <div id="ck-result" role="status"></div>
-    ${open ? `<form id="ck-f" novalidate>${c.questions.map((x, i) => `<fieldset class="card ckq" data-q="${x.id}"><legend class="sr-only">${esc(trText('Question {n}').replace('{n}', i + 1))}</legend>
+    ${open ? `<p class="muted paidtime">${trText(PAID_TIME)}</p><form id="ck-f" novalidate>${c.questions.map((x, i) => `<fieldset class="card ckq" data-q="${x.id}"><legend class="sr-only">${esc(trText('Question {n}').replace('{n}', i + 1))}</legend>
         <p class="ckh"><b>${i + 1}.</b> <span data-raw>${esc(sopText(x))}</span></p>${x.critical ? `<span class="pill declined">${trText('Must be right')}</span>` : ''}
         ${x.photo ? `<img data-sop-photo="${esc(x.photo)}" alt="">` : ''}
         ${x.options.map((o) => `<label class="ckopt"><input type="radio" name="${x.id}" value="${o.id}"> <span data-raw>${esc(sopText(o))}</span></label>`).join('')}</fieldset>`).join('')}
@@ -8043,6 +8027,7 @@ async function showSkill(params) {
   view.innerHTML = `${acBack('#/academy/skills', 'Skills')}<h1 data-raw>${esc(sopTitle(s))}</h1>
     <p class="muted">${[trText(SOP_DEPT[s.dept]), sopWhere(s)].join(' · ')}</p>
     <p>${skillPill(s.my)}</p>
+    <p class="muted paidtime">${trText(PAID_TIME)}</p>
     ${s.can_edit ? `<div class="row sopbar"><a class="btn" href="#/academy/skill-edit?id=${s.id}">${trText('Edit')}</a></div>` : ''}
     <h2>${trText('What is watched')}</h2>${skillPoints(s.points)}
     ${s.people.length ? `<h2>${trText('Check someone off')}</h2><div class="list" id="sk-people">${s.people.map((p) => `<a class="card item linkcard" href="#/academy/signoff?skill=${s.id}&person=${p.id}"><div class="t"><b data-raw>${esc(p.name)}</b><span class="muted" data-raw>${esc([p.job_title, s.people.some((x) => x.restaurant !== p.restaurant) ? p.restaurant : ''].filter(Boolean).join(' · '))}</span></div>${skillPill(p.state)}<span class="chev">›</span></a>`).join('')}</div>` : ''}
@@ -8378,7 +8363,7 @@ async function showThanks(params) {
 const podium = (c) => (c.podium.length ? `<ol class="rcpodium">${c.podium.map((x) => `<li class="p${x.place}"><span class="n">${x.place}</span><b data-raw>${esc(x.name)}</b>${x.idx == null ? '' : `<span class="muted">${esc(trText('Index'))} ${srNums(n2(x.idx))}</span>`}</li>`).join('')}</ol>`
   : `<p class="muted">${trText('No results for this quarter yet.')}</p>`);
 const quarterName = (q0) => `${trText('Quarter')} ${Math.floor((Number(q0.slice(5, 7)) - 1) / 3) + 1}, ${q0.slice(0, 4)}`;
-const cupNums = (x) => [['XP per person', x.xp_avg], ['Audit score', x.audit], ['Training done %', x.training], ['Index', x.idx]].map(([l, v]) => `${trText(l)}: ${v == null ? '–' : srNums(n2(v))}`).join(' · ');
+const cupNums = (x) => [['XP per person', x.xp_avg], ['Audit score (40%)', x.audit], ['Training done % (40%)', x.training], ['Learning (20%)', x.xp_part], ['Index', x.idx]].filter(([, v]) => v !== undefined).map(([l, v]) => `${trText(l)}: ${v == null ? '–' : srNums(n2(v))}`).join(' · ');
 const CUP_WHY = { people: 'fewer than 5 active people', audit: 'no audit this quarter', training: 'no training data yet' };
 function cupBody(c) {
   const rows = [...c.podium.filter((x) => x.idx != null), ...c.mine.filter((x) => !c.podium.some((y) => y.name === x.name))];
@@ -8386,7 +8371,7 @@ function cupBody(c) {
     ${c.unranked?.length ? `<ul class="passlist">${c.unranked.map((u) => `<li><div class="t"><b data-raw>${esc(u.name)}</b><span class="muted">${trText('Not ranked yet:')} ${trText(CUP_WHY[u.why] || u.why)}</span></div></li>`).join('')}</ul>` : ''}
     ${c.teams.length ? `<h3>${trText('Leading team in each department')}</h3><ul class="passlist">${c.teams.map((t) => `<li><div class="t"><b data-raw>${esc(t.department)}</b></div><span data-raw>${esc(t.restaurant)}</span></li>`).join('')}</ul>` : ''}
     ${c.numbers ? `<div class="card rcformula">${rows.map((x) => `<p><b data-raw>${esc(x.name)}</b><br><span class="muted">${cupNums(x)}</span></p>`).join('')}
-      <p class="muted">${trText('Index = the average of three parts, each up to 100: XP per active person (the best restaurant is 100), average audit score, and training completion. A missing part counts as 0. A restaurant is ranked once it has 5 active people, an audit and training data. Loyalty XP and people away more than half the time are not counted.')}</p></div>` : ''}`;
+      <p class="muted">${trText('Index = audit 40%, training completion 40% and new learning 20%, each part up to 100: average audit score, the share of required training done, and XP per active person (the best restaurant is 100). A missing part counts as 0. A restaurant is ranked once it has 5 active people, an audit and training data. Loyalty XP and people away more than half the time are not counted.')}</p></div>` : ''}`;
 }
 async function showCup(params) {
   view.className = 'narrowpage';
@@ -8537,9 +8522,10 @@ async function showRewards() {
       });
     }
     if (what === 'dispute' || what === 'refund' || what === 'was') {
-      const form = openSheet(what === 'dispute' ? 'I did not get it' : what === 'refund' ? 'Give the points back' : 'It was received', `<label for="rw-d">${trText('A few words about what happened')}</label><input id="rw-d" maxlength="300">`);
+      const form = openSheet(what === 'dispute' ? 'I did not get it' : what === 'refund' ? 'Give the points back' : 'It was received', `<label for="rw-d">${trText(what === 'was' ? 'Why the points are not returned' : 'A few words about what happened')}</label><input id="rw-d" maxlength="300">`);
       return sheetSubmit(form, async () => {
         const note = $('#rw-d', sheet).value.trim();
+        if (what === 'was' && !note) throw new Error(trText('Say why the points are not returned'));
         await q(what === 'dispute' ? sb.rpc('dispute_reward', { p_id: id, p_note: note }) : sb.rpc('resolve_reward', { p_id: id, p_refund: what === 'refund', p_note: note }));
         closeSheet(); sessionStorage.setItem('flash', trText('Saved.')); render();
       });
@@ -8552,8 +8538,10 @@ async function showRewards() {
   }; });
 }
 
-const REG_HEAD = ['Who', 'What', 'Real cost RSD', 'Date given', 'Restaurant', 'Approved by', 'Handed over by'];
-const regRow = (g, raw) => [g.person, (srLang() && g.title_sr) || g.title, raw ? Number(g.cost_rsd || 0) : rsdL(g.cost_rsd), raw ? g.given : fullDate(g.given), g.restaurant, g.approved_by || '', g.handed_by || ''];
+const REG_HEAD = ['Who', 'What', 'Real cost RSD', 'Date given', 'Restaurant', 'Approved by', 'Handed over by', 'Status', 'Confirmed with PIN', 'Company'];
+const REG_STATUS = { handed: 'Waiting for their PIN', received: 'Received', disputed: 'Disputed' };
+const regRow = (g, raw) => [g.person, (srLang() && g.title_sr) || g.title, raw ? Number(g.cost_rsd || 0) : rsdL(g.cost_rsd), raw ? g.given : fullDate(g.given), g.restaurant, g.approved_by || '', g.handed_by || '',
+  raw ? REG_STATUS[g.status] : trText(REG_STATUS[g.status]), g.received ? (raw ? g.received : fullDate(g.received)) : raw ? 'No' : trText('No'), g.employer || ''];
 async function showRewardsAdmin(params) {
   view.className = 'narrowpage';
   const month = /^\d{4}-\d\d$/.test(params.get('m') || '') ? `${params.get('m')}-01` : monthStart(today());
@@ -9399,17 +9387,28 @@ async function otherLabourInto(el, restaurants, m0, payRows = []) {
 }
 
 // ---- Payroll: one month, ready for the accountant
-// Rewards handed over in the month are a benefit in kind: the accountant needs them per person.
-async function rewardsInto(slot, rests, m0) {
-  const all = (await Promise.all(rests.map((r) => q(sb.rpc('reward_register', { p_month: m0, p_rid: r.id })).catch(() => [])))).flat().filter((g) => g && g.person_id);
-  if (!slot?.isConnected || !all.length) return;
-  const by = new Map();
-  for (const g of all) { const x = by.get(g.person_id) || { name: g.person, no: g.payroll_no, sum: 0, items: [] }; x.sum += Number(g.cost_rsd || 0); x.items.push((srLang() && g.title_sr) || g.title); by.set(g.person_id, x); }
-  slot.innerHTML = `<h2 style="margin-top:28px">${trText('Rewards given: benefit in kind for payroll')}</h2><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Payroll no.')}</th><th>${trText('What')}</th><th class="n">${trText('Real cost RSD')}</th></tr></thead>
-    <tbody>${[...by.values()].map((x) => `<tr><td data-raw>${esc(x.name)}</td><td data-raw>${esc(x.no || '')}</td><td data-raw>${esc(x.items.join(', '))}</td><td class="n">${rsd(x.sum)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="row" style="margin-top:12px"><button type="button" id="pm-rwcsv">${trText('Download rewards (CSV)')}</button></div>`;
-  $('#pm-rwcsv', slot).onclick = () => downloadCsv(`rewards-benefit-in-kind-${m0.slice(0, 7)}.csv`, ['Month', 'Name', 'Payroll no.', 'What', 'Real cost RSD', 'Tax note'],
-    [...by.values()].map((x) => [m0.slice(0, 7), x.name, x.no, x.items.join(', '), x.sum, 'Benefit in kind for payroll']));
+// Rewards handed over in the month are a benefit in kind: the accountant needs them per person, one file a company.
+// The server keeps what was sent when the month was closed; a later refund shows as a correction line.
+async function rewardsInto(slot, rests, m0, emp) {
+  let failed = false;
+  const got = await Promise.all(rests.map((r) => q(sb.rpc('reward_payroll', { p_rid: r.id, p_month: m0 })).catch((e) => { console.error(e); failed = true; return null; })));
+  const lines = got.flatMap((x) => x?.lines || []).filter((g) => g && g.person_id && (emp === 'all' || g.employer_id === emp));
+  const waiting = got.reduce((n, x) => n + Number(x?.waiting || 0), 0);
+  if (!slot?.isConnected || (!lines.length && !waiting && !failed)) return;
+  const what = (g) => (srLang() && g.title_sr) || g.title;
+  const note = (g) => (g.kind === 'correction' ? trText('Refunded: correction for {m}').replace('{m}', monthName(g.for_month)) : g.for_month !== m0 ? trText('Given in {m}').replace('{m}', monthName(g.for_month)) : '');
+  const companies = [...new Map(lines.map((g) => [g.employer_id || '', g.employer || ''])).entries()];
+  slot.innerHTML = `<h2 style="margin-top:28px">${trText('Rewards given: benefit in kind for payroll')}</h2>
+    ${failed ? `<div class="notice warn">${trText('Rewards could not be loaded. Reload the page before you send the file.')}</div>` : ''}
+    ${waiting ? `<div class="notice warn">${esc(trText('{n} disputed rewards are left out until they are settled.').replace('{n}', waiting))}</div>` : ''}
+    ${lines.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Payroll no.')}</th><th>${trText('Company')}</th><th>${trText('What')}</th><th>${trText('Date given')}</th><th>${trText('Confirmed with PIN')}</th><th class="n">${trText('Real cost RSD')}</th></tr></thead>
+    <tbody>${lines.map((g) => `<tr><td data-raw>${esc(g.person)}</td><td data-raw>${esc(g.payroll_no || '')}</td><td data-raw>${esc(g.employer || '')}</td><td data-raw>${esc([what(g), note(g)].filter(Boolean).join(' · '))}</td><td data-raw>${fullDate(g.given)}</td><td data-raw>${g.received ? fullDate(g.received) : esc(trText('No'))}</td><td class="n">${rsd(g.amount)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="row" style="margin-top:12px">${companies.map(([id, n], i) => `<button type="button" id="${i ? '' : 'pm-rwcsv'}" data-co="${esc(id)}">${trText('Download rewards (CSV)')}${companies.length > 1 ? `: <span data-raw>${esc(n)}</span>` : ''}</button>`).join('')}</div>` : ''}`;
+  slot.querySelectorAll('[data-co]').forEach((b) => { b.onclick = () => {
+    const mine = lines.filter((g) => (g.employer_id || '') === b.dataset.co), name = fold(mine[0]?.employer || '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    downloadCsv(`rewards-benefit-in-kind-${m0.slice(0, 7)}${name ? `-${name}` : ''}.csv`, ['Month', 'Company', 'Restaurant', 'Name', 'Payroll no.', 'What', 'Real cost RSD', 'Date given', 'Confirmed with PIN', 'Correction for month', 'Tax note'],
+      mine.map((g) => [m0.slice(0, 7), g.employer || '', g.restaurant, g.person, g.payroll_no, g.title, Number(g.amount), g.given, g.received || 'No', g.kind === 'correction' ? g.for_month.slice(0, 7) : '', 'Benefit in kind for payroll']));
+  }; });
 }
 async function showHrPayroll(params) {
   if (!hrGuard()) return;
@@ -9525,7 +9524,7 @@ async function showHrPayroll(params) {
     view.querySelectorAll('#pm-t tbody tr').forEach((tr) => { tr.hidden = !w.every((x) => tr.dataset.name.includes(x)); }); };
   $('#pm-find').oninput = filt; if (find) filt();
   otherLabourInto($('#pm-other'), pick.chosen, m0, allPay);
-  rewardsInto($('#pm-rewards'), pick.chosen, m0);
+  rewardsInto($('#pm-rewards'), pick.chosen, m0, emp);
   labourBridgeInto($('#pm-bridge'), pick.chosen, m0, allPay);
   // Corrections are per employer, like the main file: each company's file carries only its own people.
   const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp);
@@ -9745,10 +9744,12 @@ async function logoData(file) {
 async function setupInto(slot, rid) {
   const d = await q(sb.rpc('restaurant_setup', { p_rid: rid })).catch(() => null);
   if (!slot?.isConnected || !d?.from) return;
-  const empty = !d.recurring && !d.needs;
-  if (!d.no_sop.length && !d.missing.length && !(empty && d.from.length)) return;
+  const empty = !d.recurring || !d.needs;   // copying skips what is already there
+  const label = (x) => trText(TPL_DEPT[x] || (x === 'stewarding' ? 'Stewarding' : x));
+  const missing = d.missing.filter((x) => !d.no_sop.some((n) => fold(n) === x));
+  if (!d.no_sop.length && !missing.length && !(empty && d.from.length)) return;
   slot.innerHTML = `<div class="notice warn setupbox">${d.no_sop.length ? `<p>${trText('No procedure reaches:')} <span data-raw>${esc(d.no_sop.join(', '))}</span></p>` : ''}
-    ${d.missing.length ? `<p>${trText('Procedures exist for a department this restaurant does not have:')} ${d.missing.map((x) => trText(TPL_DEPT[x] || (x === 'stewarding' ? 'Stewarding' : x))).join(', ')}</p>` : ''}
+    ${missing.length ? `<p>${trText('Procedures exist for a department this restaurant does not have:')} ${missing.map(label).join(', ')}</p>` : ''}
     ${empty && d.from.length ? `<label>${trText('Copy recurring tasks and skill needs from')}<select>${d.from.map((r) => `<option value="${r.id}" data-raw>${esc(r.name)}</option>`).join('')}</select></label><button type="button">${trText('Copy')}</button>` : ''}<p class="error" role="alert"></p></div>`;
   const b = slot.querySelector('button');
   if (b) b.onclick = async () => {
@@ -11026,7 +11027,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 105;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 106;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

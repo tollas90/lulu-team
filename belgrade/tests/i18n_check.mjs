@@ -8,4 +8,9 @@ const keys = new Set([...i18n.matchAll(/^\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\
 const used = new Set([...app.matchAll(/trText\(\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1\s*\)/g)].map((m) => m[2].replace(/\\(['"])/g, '$1')));
 const missing = [...used].filter((k) => !keys.has(k));
 if (missing.length) { console.error(`Missing Serbian for ${missing.length}:\n` + missing.map((k) => '  ' + k).join('\n')); process.exit(1); }
+// one privacy notice for the sign-in screen and the app
+for (const f of ['app.js', 'door.js']) {
+  const src = readFileSync(new URL(f, here), 'utf8');
+  if (!/from '\.\/privacy\.js'/.test(src) || /function privacyHtml\(/.test(src)) { console.error(`${f} must use the privacy notice from privacy.js`); process.exit(1); }
+}
 console.log(`i18n: all ${used.size} trText strings have Serbian.`);

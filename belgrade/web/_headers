@@ -14,6 +14,8 @@
   Cache-Control: no-cache
 /i18n.js
   Cache-Control: no-cache
+/privacy.js
+  Cache-Control: no-cache
 /config.js
   Cache-Control: no-cache
 /style.css
