@@ -22,11 +22,11 @@ a { color: var(--ink); }
 .top { position: sticky; top: 0; z-index: 10; background: var(--hd); color: var(--hd-fg);
        display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
        height: 84px; padding: 0 20px; padding-top: env(safe-area-inset-top); }
-.burger { justify-self: start; width: 44px; height: 44px; border: 0; background: none; padding: 0; cursor: pointer; display: grid; place-items: center; }
-.burger span { display: block; width: 32px; height: 1.5px; background: var(--hd-fg); position: relative; }
-.burger span::after { content: ""; position: absolute; left: 0; top: 7px; width: 32px; height: 1.5px; background: var(--hd-fg); transform: rotate(-3deg); }
-.burger[hidden] { visibility: hidden; display: grid; }
-.burger:hover:not(:disabled) { background: none; }
+.morebtn { justify-self: start; min-width: 44px; min-height: 44px; display: grid; justify-items: center; align-content: center; gap: 2px; color: var(--hd-fg); text-decoration: none; }
+.morebtn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.morebtn span { font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; }
+.morebtn.on span { font-weight: 600; text-decoration: underline; }
+.morebtn:focus-visible { outline-color: currentColor; }
 .logo { display: flex; flex-direction: column; align-items: center; text-decoration: none; color: var(--hd-fg); }
 .logo img { height: 64px; width: auto; display: block; }
 .logo .word { font-size: 24px; letter-spacing: .14em; font-weight: 400; line-height: 1; }
@@ -40,24 +40,6 @@ a { color: var(--ink); }
   .logo img { height: 50px; }
   .top .right .outline-w { padding: 10px 12px; font-size: 11px; }
 }
-
-/* menu drawer, like the website's side menu */
-.drawer { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.45); }
-.drawer[hidden] { display: none; }
-.drawer nav { position: absolute; inset: 0 auto 0 0; width: min(340px, 86vw); background: #1f2421; color: #fff;
-              padding: 20px 28px; display: flex; flex-direction: column; gap: 0; overflow-y: auto;
-              animation: slide .28s cubic-bezier(.22,1,.36,1); }
-@keyframes slide { from { transform: translateX(-100%); } to { transform: none; } }
-.drawer .close { align-self: flex-start; background: none; border: 0; color: #fff; font-size: 28px; line-height: 1; cursor: pointer; padding: 2px 8px 8px 0; }
-.drawer nav > * { flex-shrink: 0; }
-.drawer a, .drawer button.dl { color: #fff; text-decoration: none; text-transform: uppercase; letter-spacing: .12em; font-size: 14px;
-              padding: 11px 0; border: 0; background: none; text-align: left; font-family: inherit; cursor: pointer; }
-.drawer a.on { font-weight: 600; }
-.drawer .group { font-size: 11px; letter-spacing: .3em; color: #b9bfbb; margin-top: 14px; padding: 14px 0 4px; border-top: 1px solid rgba(255,255,255,.18); text-transform: uppercase; }
-.drawer .close + .group { margin-top: 0; }
-.drawer .dmore a { display: block; }
-.drawer .dmore summary { cursor: pointer; min-height: 32px; }
-@media (prefers-reduced-motion: reduce) { .drawer nav { animation: none; } }
 
 /* ---------------------------------------------------------------- page */
 main { padding: 40px 20px 64px; max-width: 1200px; margin: 0 auto; }
@@ -235,7 +217,7 @@ a.button:hover { background: var(--black); color: #fff; }
 .rota th:last-child { width: 70px; }
 
 /* ---------------------------------------------------------------- simpler layout (UX review, 15 Dec) */
-.top > .burger[hidden] { display: grid !important; visibility: hidden; }   /* keeps the logo centred when signed out */
+.top > .morebtn[hidden] { display: grid !important; visibility: hidden; }   /* keeps the logo centred when signed out */
 .tile .t .badge { display: inline-block; margin-top: 8px; }
 .tiles.small { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .tiles.small .tile { min-height: 72px; padding: 14px 16px; }
@@ -356,7 +338,7 @@ details.asks .list { margin-top: 10px; }
 @media (max-width: 640px) { .board.hours input.tm, .board.hours input.hb { width: 100%; min-width: 0; } }
 .item.todo { flex-wrap: nowrap; }
 .item.todo .t { min-width: 0; }
-@media (max-width: 640px) { .goto { display: none; } .item.todo .pill { display: none; } }
+@media (max-width: 640px) { .item.todo .pill { display: none; } }
 details.warnings ul { margin: 10px 0 0; padding-left: 18px; }
 details.warnings summary .muted { font-weight: 300; margin-left: 6px; }
 details.asks summary .muted { font-weight: 300; margin-left: 6px; }
@@ -392,7 +374,7 @@ details.more.note textarea { margin-top: 6px; }
 /* Inputs readable against white (3:1), and a clear focus ring everywhere. */
 input, select, textarea { border-color: #8a8a8a; }
 :focus-visible { outline: 2px solid var(--black); outline-offset: 2px; }
-button.primary:focus-visible, .drawer :focus-visible, .tabs :focus-visible { outline-color: #fff; outline-offset: -4px; }
+button.primary:focus-visible, .tabs :focus-visible { outline-color: #fff; outline-offset: -4px; }
 .daypick:focus-within { outline: 2px solid var(--black); outline-offset: 2px; }
 h1:focus { outline: 0; }
 /* Draft looks the same on every screen. */
@@ -471,7 +453,7 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 @media (max-width: 600px) { .letter .sign { flex-direction: column; gap: 32px; } }
 .list.checks .item.chk { flex-wrap: wrap; }
 @media print {
-  header, #tabs, #drawer, .noprint, #flash { display: none !important; }
+  header, #tabs, #pickbar, .noprint, #flash { display: none !important; }
   body { background: #fff; }
   main, #view { padding: 0 !important; margin: 0 !important; max-width: none !important; }
   .letter { border: 0; padding: 0; margin: 0; }
@@ -593,7 +575,7 @@ body .card, body .kpis, body .board, body .grid-wrap { background: var(--oat-car
 body .foot { background: var(--oat); }
 /* doors (signed out): no header, the frame fills the screen */
 body.doors { background: var(--oat); }
-body.doors .top, body.doors .foot, body.doors #tabs { display: none; }
+body.doors .top, body.doors .foot, body.doors #tabs, body.doors #pickbar { display: none; }
 main.doors { max-width: 1120px; padding: 0; min-height: 100vh; min-height: 100dvh; display: flex; }
 .nd { flex: 1; display: flex; flex-direction: column; background: var(--oat); color: #2b2f2c; letter-spacing: .02em; }
 .ndh { display: flex; justify-content: center; padding: 44px 24px 0; padding-top: calc(44px + env(safe-area-inset-top)); }
@@ -774,8 +756,11 @@ button .pill, a .pill { pointer-events: none; }
 }
 /* group line in the header for group users inside a restaurant */
 .top .right { justify-self: end; font-size: 12px; letter-spacing: .08em; }
-.top .right a { color: inherit; }
-@media (max-width: 640px) { .top .right .crumb { display: none; } }
+/* simplify: the restaurant picker, at the top of every page that has more than one restaurant */
+.pickbar { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 16px 0; }
+.pickbar label { margin: 0; }
+.pickbar select { width: auto; min-width: 190px; max-width: 100%; min-height: 44px; padding: 8px 12px; }
+.pickbar + main { padding-top: 22px; }
 a.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 /* Serbian is longer: designed at Serbian length on a 360 px phone */
 .seg { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
@@ -953,3 +938,12 @@ table.svq td:last-child { text-align: right; padding-left: 12px; font-weight: 60
 optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .pinhint { font-size: 13px; margin: 4px 0; }
 .ld-days .chipbtn.draft::after { content: " •"; font-weight: bold; }
+
+/* simplify */
+.placesel { margin: 0 0 14px; }
+.placesel select { width: auto; max-width: 100%; min-width: 200px; }
+.titlerow { align-items: center; margin-bottom: 4px; }
+.titlerow h1 { margin: 0; }
+.btn.expbtn, .peoplelinks .btn { min-height: 44px; display: inline-flex; align-items: center; }
+.peoplelinks { margin: 16px 0 0; }
+.plink { display: inline-block; padding: 10px 0; }

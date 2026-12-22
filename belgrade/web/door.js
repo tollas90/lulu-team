@@ -46,7 +46,7 @@ function route() {
 }
 function go(hash) { if (appLoading || location.hash !== hash) location.hash = hash; else draw(); }
 function setChrome() {
-  $('#burger').hidden = true; $('#tabs').hidden = true;
+  $('#more-btn').hidden = true; $('#tabs').hidden = true;
   document.body.classList.remove('has-tabs');
 }
 function draw() { const { path, params } = route(); signedOutPage(path, params); }
