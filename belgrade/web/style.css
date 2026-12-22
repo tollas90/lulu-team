@@ -988,3 +988,25 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
   .rcard .rchips a, .lang button { min-height: 44px; min-width: 40px; }
 }
 @media (max-width: 420px) { .hrtabs a { padding: 12px 8px; letter-spacing: .06em; } }
+
+/* step 2: tasks with an owner */
+.taskwrap > .card.item { margin: 0; }
+.taskbar { width: 100%; gap: 8px; margin: 0; }
+.taskwrap > .taskbar, .taskwrap > .ownerline, .taskwrap > .stuckline, .taskwrap > .history { border: 1px solid var(--line); border-top: 0; margin: 0; padding: 8px 12px; background: var(--card); }
+.taskbar button, .taskbar .btn { padding: 8px 14px; }
+.taskrow .stuckline, .taskrow .history { width: 100%; margin: 0; }
+.isstuck, .isstuck > .card { border-left: 3px solid var(--bad); }
+.history summary { cursor: pointer; font-size: 13px; }
+.history ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.pill.owner { letter-spacing: 0; text-transform: none; font-size: 13px; }
+.taskhead { margin: 0 0 12px; }
+.donetoday { margin-top: 16px; }
+.tasksheet { max-height: 92vh; overflow-y: auto; }
+.tasksheet fieldset.people { border: 0; padding: 0; margin: 0 0 10px; max-height: 38vh; overflow-y: auto; }
+.tasksheet label.person { display: flex; align-items: center; gap: 10px; padding: 8px 0; margin: 0; border-bottom: 1px solid var(--line); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.tasksheet label.person input { width: 20px; height: 20px; min-height: 0; flex: none; accent-color: var(--black); }
+.tasksheet label.person .avatar { width: 36px; height: 36px; border-radius: 50%; flex: none; object-fit: cover; display: flex; align-items: center; justify-content: center; font-size: 13px; }
+.tasksheet label.person .who { flex: 1; min-width: 0; }
+.tasksheet label.person .who b, .tasksheet label.person .who span { display: block; }
+#ts-days { flex-wrap: wrap; gap: 4px 14px; }
+.taskrow.bad { border-left: 3px solid var(--bad); }
