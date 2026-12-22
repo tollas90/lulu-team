@@ -7,6 +7,28 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { startI18n, tr as trText, lang as uiLang, srNums, srLabel, toSr, SERVER_NOTE } from './i18n.js';
 startI18n();
 
+// Board r19: the app of a newer release can arrive on a page an older one kept on the phone (the v98 page has no More
+// button). Fetch the new page and reload: first through the new service worker, then by dropping the kept copies.
+if (!document.getElementById('more-btn') || !document.getElementById('pickbar')) {
+  const tries = Number(sessionStorage.getItem('shell-reload') || 0);
+  if (tries < 2) {
+    sessionStorage.setItem('shell-reload', String(tries + 1));
+    const update = async () => {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update();
+      const w = reg?.installing || reg?.waiting;
+      if (w) await new Promise((ok) => w.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'redundant') ok(); }));
+      if (tries && navigator.onLine) for (const k of await caches.keys()) await caches.delete(k);
+    };
+    await Promise.race([update().catch((e) => console.error(e)), new Promise((ok) => setTimeout(ok, 8000))]);
+    location.reload();
+  } else {
+    document.querySelector('#view').innerHTML = `<div class="narrow" style="margin-top:4vh"><h1>${trText('The app was updated')}</h1><p class="lead">${trText('Close the app and open it again.')}</p><p><a href="">${trText('Try again')}</a></p></div>`;
+  }
+  await new Promise(() => {});   // nothing below may run on the old page
+}
+sessionStorage.removeItem('shell-reload');
+
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
 let lib = null;
 try { lib = window.__MOCK_SB__ || window.__SB__ ? null : await import('/vendor/supabase-js-2.120.0.js'); }
@@ -118,7 +140,8 @@ function fail(err, page = pageLoading) {
     <div class="row" style="margin:18px 0">${signin ? '<button type="button" class="primary signout-x">Sign in again</button>' : '<button type="button" class="primary retry">Try again</button>'}
       ${me && !signin ? '<a class="btn" href="#/">Go to Today</a>' : ''}${!me && !signin && !/fetch|network|load failed|timed out|abort/i.test(String(err?.message || err) + (err?.name || '')) ? '<button type="button" class="link signout-x">Sign out</button>' : ''}</div>
     <details class="muted"><summary>Details for support</summary><code data-raw>${esc(String(err?.message || err || ''))}</code></details></div>`;
-  view.querySelector('.retry')?.addEventListener('click', () => render());
+  // A network fault only needs the page drawn again; anything else may be an old copy of the app, so load it afresh.
+  view.querySelector('.retry')?.addEventListener('click', () => (/fetch|network|load failed|timed out|abort/i.test(String(err?.message || err) + (err?.name || '')) ? render() : location.reload()));
   view.querySelector('.signout-x')?.addEventListener('click', async () => { await dropPush(); await sb.auth.signOut({ scope: 'local' }).catch(() => {}); me = null; location.hash = '#/'; location.reload(); });
 }
 // What went wrong, as a person would say it.
@@ -472,11 +495,34 @@ function renderNav(path) {
 // people who work in more than one restaurant: which one). The logo always goes home: there is no other frame.
 const pickerRests = () => (me.restaurants || []).filter((r) => !r.closed && (groupKind() ? true : r.kind !== 'head_office'));
 const pickedRest = () => (me.restaurants || []).find((r) => r.id === localStorage.getItem('hub_r') && !r.closed) || null;
+// Board r19: the picker is the one source of the restaurant. An address that names one (a task or a link) sets it.
+function syncPick(want) {
+  if (want === 'all') { if (groupKind()) localStorage.setItem('hub_r', 'all'); return; }
+  const r = pickerRests().find((x) => x.id === want);
+  if (!r) return;
+  if (groupKind()) localStorage.setItem('hub_r', r.id);
+  if (r.kind !== 'head_office') localStorage.setItem('restaurant', r.code);
+}
+// The picker at the top already offers each of these: the page needs no selector of its own.
+const pickerCovers = (ids) => { const top = pickerRests(); return top.length > 1 && ids.every((id) => top.some((r) => r.id === id)); };
+// A page for one restaurant. With "All restaurants" picked (or one this page does not have) it says so and asks:
+// null. Otherwise the restaurant the address or the picker names (undefined: the page's own default).
+function oneRestaurant(places, want, title, el = view) {
+  if (places.some((p) => p.id === want)) return want;
+  if (!groupKind()) return want || undefined;
+  const top = pickedRest()?.id;
+  if (places.some((p) => p.id === top)) return top;
+  if (places.length < 2) return places[0]?.id;
+  el.innerHTML = `${el === view ? `<h1>${esc(trText(title))}</h1>` : ''}<p class="notice">${esc(trText('This page is for one restaurant. Pick one.'))}</p>
+    <div class="row pickone">${places.map((p) => `<button type="button" data-one="${esc(p.id)}" data-raw>${esc(p.name)}</button>`).join('')}</div>`;
+  el.querySelectorAll('[data-one]').forEach((b) => { b.onclick = () => { syncPick(b.dataset.one); render(); }; });
+  return null;
+}
 // A restaurant choice inside a page: a filter (never a second row of tabs), and left out when the picker at the top
 // already names one of these.
 function placePick(places, rid, href) {
   if (places.length < 2) return places.length ? `<p class="muted" data-raw>${esc(places[0][1])}</p>` : '';
-  const top = pickerRests(), covered = top.length > 1 && places.every(([id]) => top.some((r) => r.id === id)) && (!groupKind() || pickedRest()?.id === rid);
+  const covered = pickerCovers(places.map(([id]) => id)) && (!groupKind() || pickedRest()?.id === rid);
   return covered ? `<p class="muted" data-raw>${esc(places.find(([id]) => id === rid)?.[1] || '')}</p>`
     : `<div class="placesel noprint"><select data-places aria-label="${esc(trText('Restaurant'))}">${places.map(([id, n]) => `<option value="${esc(href(id))}"${id === rid ? ' selected' : ''} data-raw>${esc(n)}</option>`).join('')}</select></div>`;
 }
@@ -491,7 +537,11 @@ function renderPicker() {
   if (bar.dataset.opts !== opts) { bar.dataset.opts = opts; bar.innerHTML = `<label for="rpick">${esc(trText('Restaurant'))}</label><select id="rpick">${opts}</select>`; }
   const sel = bar.querySelector('select');
   sel.value = group ? (list.some((r) => r.id === localStorage.getItem('hub_r')) ? localStorage.getItem('hub_r') : 'all') : currentRestaurant()?.id;
+  const was = sel.value;
   sel.onchange = () => {
+    // Ask about unsaved typing before anything is written: on Cancel the picker keeps naming the page on screen.
+    if (leaveGuard?.('nav') && !confirm(trText('Leave the page? What you typed is not saved yet.'))) { sel.value = was; return; }
+    leaveGuard = null;
     const r = list.find((x) => x.id === sel.value);
     if (group) localStorage.setItem('hub_r', r ? r.id : 'all');
     if (r && r.kind !== 'head_office') localStorage.setItem('restaurant', r.code);
@@ -508,7 +558,7 @@ function renderPicker() {
 // Only what this role can open. Tile names are the page headings.
 function moreGroups() {
   const k = roleKind(), mgr = isManagerUser(), hr = groupHrRestaurants().length > 0, hrView = hrViewRestaurants().length > 0;
-  const rc = currentRestaurant(), rq = rc ? `?r=${rc.id}` : '';
+  const rc = currentRestaurant(), rq = rc && !groupKind() ? `?r=${rc.id}` : '';
   const tabs = new Set(mainPages().map(([h]) => h));
   const t = (h, name, icon, desc) => ({ h, name, icon, desc });
   const g = (name, list) => [name, list.filter(Boolean).filter((x) => !tabs.has(x.h.split('?')[0]))];
@@ -1809,7 +1859,9 @@ async function showRota(params) {
   const viewOnly = !mine.length && hrViewRestaurants().length > 0;
   if (viewOnly) mine = hrViewRestaurants();
   if (!mine.length) { return noAccess(); }
-  const rid = pageRestaurant(mine, params.get('r'));
+  const want = oneRestaurant(mine, params.get('r'), 'Rota');
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want);
   // Opens on this week (who is on today); planning next week is one tap away.
   const week = monday(/^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? params.get('w') : businessDay());
   const end = addDays(week, 6);
@@ -1944,7 +1996,7 @@ async function showRota(params) {
       ${list || '<p class="muted">No staff yet. People are added by group HR: ask HR to add them.</p>'}`;
   };
   const canSetUp = me?.acc ? canAt(rid, 'rota_edit', 2) : isManagerOf(rid);
-  const restaurantPicker = mine.length > 1
+  const restaurantPicker = mine.length > 1 && !pickerCovers(mine.map((r) => r.id))
     ? `<select id="pick-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : '';
   let actions = {
     none: `<button id="start">Start empty</button><button class="primary" id="startcopy">Start from last week</button>`,
@@ -2984,7 +3036,9 @@ async function markLocked(rid) {
 async function showWeekHours(params) {
   const mine = managedRestaurants();
   if (!mine.length) return noAccess();
-  const rid = pageRestaurant(mine, params.get('r'));
+  const want = oneRestaurant(mine, params.get('r'), 'Hours for the week');
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want);
   const w = /^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? monday(params.get('w')) : monday(addDays(businessDay(), -1));
   const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(w, i));
   const [rows, wk] = await Promise.all([
@@ -3050,7 +3104,9 @@ async function showEnd(params) {
   const viewOnly = !mine.length && hrViewRestaurants().length > 0;
   if (viewOnly) mine = hrViewRestaurants();
   if (!mine.length) { return noAccess(); }
-  const rid = pageRestaurant(mine, params.get('r'));
+  const want = oneRestaurant(mine, params.get('r'), 'End of day');
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want);
   let day = /^\d{4}-\d\d-\d\d$/.test(params.get('d') || '') ? params.get('d') : endOfDayDefault();
   if (day > businessDay()) day = businessDay();
   // Opened from the menu: start on the oldest day of the last week that still needs work (not closed, or hours to confirm).
@@ -3323,7 +3379,7 @@ async function showEnd(params) {
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
     ${olderNote ? `<div class="notice" role="status">${esc(olderNote)}</div>` : ''}
     <div class="row weekbar"><h1 style="margin:0">End of day</h1>${viewOnly && !(late && mayLate) ? viewOnlyPill() : ''}
-      ${mine.length > 1 ? `<div style="min-width:200px"><select id="e-r" aria-label="Restaurant">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+      ${mine.length > 1 && !pickerCovers(mine.map((r) => r.id)) ? `<div style="min-width:200px"><select id="e-r" aria-label="Restaurant">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
       <span class="spacer"></span>
       <button class="icon" id="prev" aria-label="Previous day">‹</button>
       <label class="daypick"><span class="sr">Day</span><input type="date" id="e-d" value="${day}" max="${businessDay()}"><strong>${dayLabel(day)}</strong></label>
@@ -3867,49 +3923,56 @@ const isOwner = () => me?.strong && me.roles.some((r) => r.role === 'owner');
 async function showPeople(params) {
   const mine = peopleRestaurants();
   if (!mine.length) { return noAccess(); }
-  const rid = [params.get('r'), groupKind() ? localStorage.getItem('hub_r') : null].find((x) => mine.some((r) => r.id === x)) || (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
+  // Board r19: the picker decides. "All restaurants" lists every one; adding, importing and budgets need one (rid null).
+  const sel = params.get('r') || (groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
+  const rid = mine.find((r) => r.id === sel)?.id || (groupKind() && mine.length > 1 ? null : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id);
+  const shown = rid ? mine.filter((r) => r.id === rid) : mine;
+  const rids = shown.map((r) => r.id);
   const [people, depts, pins] = await Promise.all([
-    allRows(() => sb.from('people').select('id, full_name, department_id, email, phone, employment_type, start_date, end_date, hr_pending, job_title').eq('restaurant_id', rid).eq('is_system', false).order('full_name').order('id')),
-    q(sb.from('departments').select('id, name, section').eq('restaurant_id', rid).order('sort_order')),
-    q(sb.rpc('pin_status', { rid })),
+    allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, email, phone, employment_type, start_date, end_date, hr_pending, job_title').in('restaurant_id', rids).eq('is_system', false).order('full_name').order('id')),
+    q(sb.from('departments').select('id, restaurant_id, name, section').in('restaurant_id', rids).order('sort_order')),
+    Promise.all(rids.map((r) => q(sb.rpc('pin_status', { rid: r })))).then((x) => x.flat()),
   ]);
-  const roles = isHrOf(rid) && people.length ? await inChunks(people.map((p) => p.id), (c) => sb.from('role_assignments').select('person_id, role').in('person_id', c).order('id')) : [];
+  const roles = rids.some((r) => isHrOf(r)) && people.length ? await inChunks(people.map((p) => p.id), (c) => sb.from('role_assignments').select('person_id, role').in('person_id', c).order('id')) : [];
   const showLeft = params.get('left') === '1';
   // From "Settings only you can fill": only the people whose šifra is missing.
   const noSifra = params.get('nosifra') === '1' && !showLeft;
-  const sifra = noSifra ? await allRows(() => sb.from('people').select('id, payroll_no, agency').eq('restaurant_id', rid).order('id')) : [];
+  const sifra = noSifra ? await allRows(() => sb.from('people').select('id, payroll_no, agency').in('restaurant_id', rids).order('id')) : [];
   const lacks = new Set(sifra.filter((x) => !x.agency && !String(x.payroll_no || '').trim()).map((x) => x.id));
   const list = people.filter((p) => showLeft ? p.end_date && p.end_date < today() : (!p.end_date || p.end_date >= today()) && (!noSifra || lacks.has(p.id)));
   const pin = (id) => pins.find((x) => x.person_id === id);
   const rolesOf = (id) => roles.filter((r) => r.person_id === id && r.role !== 'staff').map((r) => ROLE_LABEL[r.role]);
   const doneStarter = async (id, b) => { b.disabled = true; try { await q(sb.from('people').update({ hr_pending: false }).eq('id', id)); render(); } catch (e) { b.disabled = false; b.textContent = plainError(e); } };
   view.className = '';
-  const hr = isHrOf(rid);
+  const hr = rids.some((r) => isHrOf(r));
   let place = null;
   let budgets = [];
-  if (hr) [place, budgets] = await Promise.all([
+  if (rid && hr) [place, budgets] = await Promise.all([
     q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float').eq('id', rid)).then((r) => r[0] || null).catch(() => null),
     q(sb.from('restaurant_budgets').select('month, sales_budget, labour_target_pct').eq('restaurant_id', rid).gte('month', addDays(today().slice(0, 8) + '01', -62)).order('month')).catch(() => []),
   ]);
   const months = [0, 1, 2, 3].map((k) => { const d = parseYmd(today().slice(0, 8) + '01'); return ymd(new Date(d.getFullYear(), d.getMonth() + k, 1)); });
   const budgetShut = (m) => !isOwner() && m <= monthStart(today());   // board R11: this month is the owner's
-  view.innerHTML = `<p class="eyebrow">${hrRestaurants().length ? 'HR · ' : ''}${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
+  const rName = (id) => mine.find((r) => r.id === id)?.name || '';
+  const rq = rid ? `?r=${encodeURIComponent(rid)}` : '';
+  view.innerHTML = `<p class="eyebrow">${hrRestaurants().length ? 'HR · ' : ''}${rid ? esc(rName(rid)) : trText('All restaurants')}</p>
     <div class="row"><h1 style="margin:0">People</h1>
-      ${mine.length > 1 && !(groupKind() && pickedRest()?.id === rid) ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
-      <span class="spacer"></span>${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button></div>
-    ${hrRestaurants().length ? `<div class="row peoplelinks noprint"><a class="btn" href="#/hr/checks${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Contracts and checks')}</a><a class="btn" href="#/hr/leave${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Leave and absence')}</a><a class="btn" href="#/hr/forms${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Manager feedback')}</a>${canSurvey() ? `<a class="btn" href="#/hr/surveys">${trText('Staff surveys')}</a>` : ''}<span class="spacer"></span>${exportsBtn(rid)}</div>` : ''}
+      ${rid && mine.length > 1 && !pickerCovers(mine.map((r) => r.id)) ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+      <span class="spacer"></span>${rid ? `${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button>` : ''}</div>
+    ${rid ? '' : `<p class="muted">${trText('Pick one restaurant at the top to add a person, import a list or print PIN slips.')}</p>`}
+    ${hrRestaurants().length ? `<div class="row peoplelinks noprint"><a class="btn" href="#/hr/checks${rq}">${trText('Contracts and checks')}</a><a class="btn" href="#/hr/leave${rq}">${trText('Leave and absence')}</a><a class="btn" href="#/hr/forms${rq}">${trText('Manager feedback')}</a>${canSurvey() ? `<a class="btn" href="#/hr/surveys">${trText('Staff surveys')}</a>` : ''}<span class="spacer"></span>${exportsBtn(rid || 'all')}</div>` : ''}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
-    ${noSifra ? `<div class="notice">${trText('Only people without a payroll number (šifra) are shown.')} <a href="#/people?r=${esc(rid)}">${trText('Show everyone')}</a></div>` : ''}
+    ${noSifra ? `<div class="notice">${trText('Only people without a payroll number (šifra) are shown.')} <a href="#/people${rq}">${trText('Show everyone')}</a></div>` : ''}
     ${(() => { const waiting = list.filter((p) => p.hr_pending); const canDo = me.strong && (me.is_group_hr || isOwner());
       return waiting.length ? `<section class="card" style="margin:0 0 16px"><h2 style="margin-top:0">${trText('New starters waiting for HR')} <span class="muted" style="font-weight:300">${waiting.length}</span></h2>
         <p class="muted" style="margin-top:-8px">${trText('Added by the GM. Complete the contract, CROSO and pay, then mark them done.')}</p>
         <div class="list">${waiting.map((p) => `<div class="card item"><div class="t"><a href="#/person?id=${p.id}"><b data-raw>${esc(p.full_name)}</b></a><span class="muted">${esc(p.job_title || '')}${p.start_date ? ' · ' + trText('first day') + ' ' + dayLabel(p.start_date) : ''}</span></div>
           ${canDo ? `<button class="link" data-done="${p.id}">${trText('Done')}</button>` : `<span class="pill pending">${trText('Waiting for HR')}</span>`}</div>`).join('')}</div></section>` : ''; })()}
     <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code. Only problems are flagged.</p>
-    ${depts.concat([{ id: null, name: 'No department' }]).map((d) => {
-      const ps = list.filter((p) => (p.department_id || null) === d.id);
-      return ps.length ? `<section class="dept"><h2><span data-raw>${esc(d.name)}</span> <span class="muted" style="font-weight:300">${ps.length}</span></h2><div class="list">${ps.map((p) => {
+    ${shown.flatMap((r) => depts.filter((d) => d.restaurant_id === r.id || !d.restaurant_id).concat([{ id: null, name: 'No department' }]).map((d) => ({ ...d, r }))).map((d) => {
+      const ps = list.filter((p) => (p.department_id || null) === d.id && (!p.restaurant_id || p.restaurant_id === d.r.id));
+      return ps.length ? `<section class="dept"><h2>${rid ? '' : `<span data-raw>${esc(d.r.name)}</span> · `}<span${d.id ? ' data-raw' : ''}>${esc(d.name)}</span> <span class="muted" style="font-weight:300">${ps.length}</span></h2><div class="list">${ps.map((p) => {
         const pi = pin(p.id), rl = rolesOf(p.id);
         return `<a class="card item person" href="#/person?id=${p.id}" data-name="${esc(fold(p.full_name))}" style="text-decoration:none">
           <div class="t"><b>${esc(p.full_name)}</b><span class="muted">${p.employment_type === 'casual' ? 'Casual' : ''}${p.start_date ? `${p.employment_type === 'casual' ? ', since' : 'Since'} ` + parseYmd(p.start_date).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : ''}</span></div>
@@ -3919,6 +3982,7 @@ async function showPeople(params) {
     }).join('')}
     <p class="muted" id="nomatch" hidden></p>
     <section id="elsewhere" hidden></section>
+    ${!rid && hr ? `<h2>${trText('Budgets')}</h2><p class="muted">${trText('Budgets are set for one restaurant. Pick one.')}</p><div class="row">${shown.filter((r) => r.kind !== 'head_office').map((r) => `<a class="btn" href="#/people?r=${r.id}&budget=1" data-raw>${esc(r.name)}</a>`).join('')}</div>` : ''}
     ${hr && place ? `<h2>${trText('Budgets')}</h2><p class="muted">Clock-in location, card terminals and the float are set by the GM in <a href="#/settings">Settings</a> at restaurant level.</p>
       <details class="card fold"><summary>Budget and labour target <span class="muted">${budgets.some((b) => b.month === months[0]) ? 'This month set' : 'This month not set'}</span></summary>
         <p class="muted">Monthly sales budget without VAT, and the labour target for the month. The control centre and the rota compare against them. Leave the target empty to use the group's ${LABOUR_TARGET}%.</p>
@@ -3945,15 +4009,15 @@ async function showPeople(params) {
     } catch (err) { $('#b-msg').textContent = plainError(err); e.target.disabled = false; }
   };
   if ($('#p-r')) $('#p-r').onchange = (e) => go(`#/people?r=${e.target.value}`);
-  $('#left').onclick = () => go(`#/people?r=${rid}${showLeft ? '' : '&left=1'}`);
+  $('#left').onclick = () => go(`#/people${rq}${showLeft ? '' : `${rq ? '&' : '?'}left=1`}`);
   view.querySelectorAll('[data-done]').forEach((b) => { b.onclick = () => doneStarter(b.dataset.done, b); });
-  $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
+  if ($('#add')) $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
   if ($('#imp')) $('#imp').onclick = () => importPeople(rid, depts, people);
   if ($('#slips')) $('#slips').onclick = () => pinSlips(rid, people.filter((p) => (!p.end_date || p.end_date >= today()) && !rolesOf(p.id).length && !pin(p.id)?.has_pin));
   // Someone in another restaurant you manage: searched too, loaded once on the first search.
   let others = null;
   const loadOthers = async () => {
-    if (others || mine.length < 2) return others || [];
+    if (others || !rid || mine.length < 2) return others || [];
     const ids = mine.filter((r) => r.id !== rid).map((r) => r.id), out = [];
     for (let from = 0; ; from += 1000) {
       const page = await q(sb.from('people').select('id, full_name, restaurant_id, end_date').in('restaurant_id', ids).order('full_name').range(from, from + 999));
@@ -3964,7 +4028,7 @@ async function showPeople(params) {
   };
   const showElsewhere = async (words) => {
     const box = $('#elsewhere');
-    if (!words.length || mine.length < 2) { box.hidden = true; return 0; }
+    if (!words.length || !rid || mine.length < 2) { box.hidden = true; return 0; }
     const list = (await loadOthers()).filter((p) => words.every((w) => p.key.includes(w)) && (showLeft ? p.end_date && p.end_date < today() : !p.end_date || p.end_date >= today())).slice(0, 30);
     box.hidden = !list.length;
     box.innerHTML = list.length ? `<h2>In your other restaurants</h2><div class="list">${list.map((p) => `<a class="card item" href="#/person?id=${p.id}" style="text-decoration:none"><div class="t"><b>${esc(p.full_name)}</b><span class="muted">${esc(mine.find((r) => r.id === p.restaurant_id)?.name || '')}</span></div><span class="chev">›</span></a>`).join('')}</div>` : '';
@@ -3979,7 +4043,7 @@ async function showPeople(params) {
     try { n += await showElsewhere(words); } catch (err) { console.error(err); }
     nm.hidden = n > 0;
     nm.innerHTML = n ? '' : `Nobody called "${esc(e.target.value.trim())}"${showLeft ? '.' : ` here. <button class="link" id="nm-left">Search people who left</button>`}`;
-    if ($('#nm-left')) $('#nm-left').onclick = () => go(`#/people?r=${rid}&left=1`);
+    if ($('#nm-left')) $('#nm-left').onclick = () => go(`#/people${rq}${rq ? '&' : '?'}left=1`);
   };
 }
 
@@ -5256,8 +5320,9 @@ async function showChecklists(params) {
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Checklists')}</h1>`;
   if (!all.length) { view.innerHTML = `${head}<div class="notice">${trText('Checklists are for people on shift today and for managers.')}</div>`; return; }
   const places = [...new Map(all.map((c) => [c.restaurant_id, c.restaurant]))];
-  const want = params.get('r') || currentRestaurant()?.id;
-  const rid = places.some(([id]) => id === want) ? want : places[0][0];
+  const want = oneRestaurant(places.map(([id, name]) => ({ id, name })), params.get('r'), 'Checklists');
+  if (want === null) return;
+  const rid = [want, currentRestaurant()?.id].find((x) => places.some(([id]) => id === x)) || places[0][0];
   const k = CHECK_KINDS.includes(params.get('k')) ? params.get('k') : checklistNow() || (Number(nowBG().slice(11, 13)) < 15 ? 'opening' : 'closing');
   const c = all.find((x) => x.restaurant_id === rid && x.which === k);
   if (!c) return gonePage('This checklist is not available', 'It is not set up for this restaurant.', ['#/', 'Today']);
@@ -5344,7 +5409,9 @@ async function showCheckHistory(params) {
   view.className = 'narrowpage checkhist';
   const places = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && canSeeChecks(r.id));
   if (!places.length) return noAccessPage();
-  const rid = places.find((r) => r.id === params.get('r'))?.id || places.find((r) => r.id === currentRestaurant()?.id)?.id || places[0].id;
+  const want = oneRestaurant(places, params.get('r'), 'Checklist history');
+  if (want === null) return;
+  const rid = places.find((r) => r.id === want)?.id || places.find((r) => r.id === currentRestaurant()?.id)?.id || places[0].id;
   const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : businessDay().slice(0, 7);
   const h = await q(sb.rpc('checklist_history', { p_rid: rid, p_month: `${month}-01` }));
   const lists = h?.lists || [], days = h?.days || [];
@@ -5377,8 +5444,9 @@ async function showIssues(params) {
   const { places, issues, hidden } = await myIssues();
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Incidents and repairs')}</h1>`;
   if (!places.length && !issues.length && !Object.keys(hidden).length) { view.innerHTML = `${head}<div class="notice">${trText('There is no restaurant for you to report about.')}</div>`; return; }
-  const want = params.get('r') || currentRestaurant()?.id;
-  const rid = places.find((p) => p.id === want)?.id || places[0]?.id;
+  const want = places.length ? oneRestaurant(places, params.get('r'), 'Incidents and repairs') : undefined;
+  if (want === null) return;
+  const rid = places.find((p) => p.id === want)?.id || places.find((p) => p.id === currentRestaurant()?.id)?.id || places[0]?.id;
   const list = issues.filter((i) => !rid || i.restaurant_id === rid);
   const mgr = !!places.find((p) => p.id === rid)?.manager;
   const open = list.filter((i) => i.status === 'open');
@@ -5634,7 +5702,9 @@ async function showAudits(params) {
   view.className = 'narrowpage';
   const list = auditRestaurants();
   if (!list.length) return outcomePage('Audits', trText('No audits here yet'), trText('Audits are set up for each restaurant by an owner or group HR.'));
-  const rid = list.some((r) => r.id === params.get('r')) ? params.get('r') : (list.find((r) => r.id === currentRestaurant()?.id) || list[0]).id;
+  const want = oneRestaurant(list, params.get('r'), 'Audits');
+  if (want === null) return;
+  const rid = list.some((r) => r.id === want) ? want : (list.find((r) => r.id === currentRestaurant()?.id) || list[0]).id;
   const place = auditPlace(rid), canDo = place.self || place.independent;
   // an independent audit is voided only by an owner or its auditor; a self-assessment by group HR or an owner who did not do it
   const canVoid = (h) => !!(me.strong && (h.independent ? isOwner() || h.filled_by === me.person_id : (me.hr_role || isOwner()) && h.filled_by !== me.person_id));
@@ -6494,7 +6564,9 @@ async function showInspect(params) {
   view.className = '';
   const mine = inspectRestaurants();
   if (!mine.length) return noAccess();
-  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
+  const want = oneRestaurant(mine, params.get('r'), 'Labour inspection');
+  if (want === null) return;
+  const rid = mine.some((r) => r.id === want) ? want : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
   const full = inspectFull(rid);
   const tab = full && ['today', 'certs', 'hours', 'leave', 'rota'].includes(params.get('t')) ? params.get('t') : 'today';
   const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : today().slice(0, 7);
@@ -6595,7 +6667,9 @@ async function showDocDates(params) {
   view.className = 'narrowpage';
   const mine = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && isHrOf(r.id));
   if (!mine.length) return noAccess();
-  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
+  const want = oneRestaurant(mine, params.get('r'), 'Documents: valid until');
+  if (want === null) return;
+  const rid = mine.some((r) => r.id === want) ? want : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
   const rows = await q(sb.rpc('doc_valid_until', { rid })).catch(() => []);
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Documents: valid until')}</h1>
     <p class="muted" data-raw>${esc(mine.find((r) => r.id === rid)?.name || '')} · ${fullDate(today())}</p>
@@ -6878,7 +6952,7 @@ async function showPrivacyFirst() {
       <div class="row end"><button class="primary" type="submit">${esc(trText('Confirm'))}</button></div></form>`;
   $('#pv-f').onsubmit = async (e) => {
     e.preventDefault(); const b = $('#pv-f button[type=submit]'); b.disabled = true; $('#pv-m').textContent = '';
-    try { if (!(await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null, wording: PRIVACY_WORDING })))) throw new Error(trText('Wrong PIN.')); me.privacy_seen = true; $('#burger').hidden = false; render(); }
+    try { if (!(await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null, wording: PRIVACY_WORDING })))) throw new Error(trText('Wrong PIN.')); me.privacy_seen = true; render(); }
     catch (err) { $('#pv-m').textContent = plainError(err); b.disabled = false; }
   };
 }
@@ -6986,9 +7060,9 @@ function hrPeriod(params, def = 'm') {
 // Which restaurants: one, or all you do HR for ('all' only when there is more than one).
 function hrPick(params) {
   const mine = hrRestaurants();
-  const want = params.get('r') || localStorage.getItem('hub_r');
-  if (params.get('r')) localStorage.setItem('hub_r', params.get('r'));
-  const rsel = mine.some((r) => r.id === want) ? want : (want === 'all' && mine.length > 1) ? 'all'
+  // the picker: group users see all until they pick one; others the restaurant named at the top
+  const want = params.get('r') || (groupKind() ? localStorage.getItem('hub_r') || 'all' : currentRestaurant()?.id);
+  const rsel = mine.some((r) => r.id === want) ? want : ((groupKind() || want === 'all') && mine.length > 1) ? 'all'
     : (mine.find((r) => r.id === me.restaurant_id) || mine[0])?.id;
   return { mine, rsel, chosen: mine.filter((r) => rsel === 'all' || r.id === rsel), rn: (id) => mine.find((r) => r.id === id)?.name || '' };
 }
@@ -7724,6 +7798,7 @@ async function showHrPayroll(params) {
   // Head office is not a restaurant: nobody there is paid through this file (round 12).
   const pick0 = hrPick(params), noHo = (r) => r.kind !== 'head_office';
   const pick = { ...pick0, mine: pick0.mine.filter(noHo), chosen: pick0.chosen.filter(noHo) };
+  if (!pick.chosen.length && pick.mine.length) { view.innerHTML = `${hrHead('Payroll', '/hr/payroll', pick0)}<p class="notice">${esc(trText('Head office has no payroll here. Pick a restaurant at the top, or all restaurants.'))}</p>`; return; }
   // Payroll is done after the month ends, so last month opens first.
   const mParam = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') + '-01' : addMonths(today(), -1);
   const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
@@ -8145,8 +8220,7 @@ async function showExports(params) {
   const cc = ccRestaurants(), hr = hrRestaurants();
   const all = cc.concat(hr.filter((r) => !cc.some((x) => x.id === r.id)));
   if (!all.length) { noAccessPage('Exports are for reporting and HR.'); return; }
-  const want = params.get('r') || localStorage.getItem('hub_r');
-  if (params.get('r')) localStorage.setItem('hub_r', params.get('r'));
+  const want = params.get('r') || (groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
   const rsel = all.some((r) => r.id === want) ? want : (all.length > 1 ? 'all' : all[0].id);
   const pick = { mine: all, rsel, chosen: all.filter((r) => rsel === 'all' || r.id === rsel), rn: (id) => all.find((r) => r.id === id)?.name || '' };
   const per = hrPeriod(params, 'pm');
@@ -8276,7 +8350,7 @@ async function ccState(params) {
   const saved = params.get('p') ? null : localStorage.getItem('hub_p');
   const p = CC_PERIODS.some(([k]) => k === (params.get('p') || saved)) ? (params.get('p') || saved) : 'lw';
   if (params.get('p') && params.get('p') !== 'c') localStorage.setItem('hub_p', params.get('p'));
-  const wantR = params.get('r') || (params.has('r') ? null : localStorage.getItem('hub_r'));
+  const wantR = params.get('r') || (params.has('r') ? null : groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
   const rsel = mine.some((r) => r.id === wantR) ? wantR : 'all';
   if (params.has('r')) localStorage.setItem('hub_r', params.get('r'));
   const vs = params.get('vs') === 'ly' ? 'ly' : 'prev';
@@ -8902,8 +8976,9 @@ async function showCCPayroll(params, slot) {
 // Budgets and labour targets stay with the group (HR › People).
 async function showRestaurantSettings(params, slot) {
   const mine = (me?.restaurants || []).filter((r) => isHrOf(r.id));
-  const cur = currentRestaurant();
-  const rid = pageRestaurant(mine, params?.get('r') || cur?.id);
+  const want = oneRestaurant(mine.filter((r) => r.kind !== 'head_office'), params?.get('r'), 'Settings', slot);
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want || currentRestaurant()?.id);
   if (!rid) return;
   const place = await q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float, clock_photo').eq('id', rid)).then((r) => r[0] || null);
   if (!place) { slot.innerHTML = `<p class="muted">${trText('This restaurant is not available')}</p>`; return; }
@@ -9131,6 +9206,7 @@ async function renderOnce() {
     const moved = OLD_ROUTES[path]?.();
     if (moved) { const [to, extra] = moved; const qs = [params.toString(), extra].filter(Boolean).join('&'); location.replace(`#${to}${qs ? '?' + qs : ''}`); return; }
     // Account pages (my details, security, your data) stay in the group frame for group users: the frame never flips.
+    if (params.get('r')) syncPick(params.get('r'));
     inGroup = groupKind() || (GROUP_PATHS.test(path) && isGroupUser());
     document.body.classList.toggle('grp', inGroup);
     const cur = currentRestaurant();
@@ -9139,7 +9215,7 @@ async function renderOnce() {
     view.className = '';
     if (path === '/endofday') { go(`#/end?${params.toString()}`); return; }
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
-    if (path === '/report') { go(ccRestaurants().length ? `#/cc${currentRestaurant() ? '?r=' + currentRestaurant().id : ''}` : '#/'); return; }
+    if (path === '/report') { go(ccRestaurants().length ? `#/cc${currentRestaurant() && !groupKind() ? '?r=' + currentRestaurant().id : ''}` : '#/'); return; }
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
@@ -9307,7 +9383,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 99;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 100;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
@@ -9319,7 +9395,7 @@ if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol ===
   window.addEventListener('hashchange', () => { if (fresh) location.reload(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (fresh) { location.reload(); return; }
+    if (fresh) { if (!leaveGuard?.()) location.reload(); return; }
     navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
     checkAppVersion();
   });
