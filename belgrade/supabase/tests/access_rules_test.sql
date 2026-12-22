@@ -1266,8 +1266,17 @@ select public.approve_early_start('60000000-0000-0000-0000-000000000001');
 select pg_temp.check((select start_at = '2027-11-23 09:45' and early_ok from public.hours where id = '60000000-0000-0000-0000-000000000001'), 'an approved early start is paid from the rounded clock-in');
 -- split shifts get one hours row each
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
-select public.hours_from_rota((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-09');
-select pg_temp.check((select count(*) from public.hours where person_id = '10000000-0000-0000-0000-00000000000e' and work_date = '2027-04-09') = 2, 'a split shift gives two hours rows');
+-- round 5: only shifts that are over are filled, so the split pair is copied to a past Friday
+reset role; set session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind)
+  select restaurant_id, person_id, date '2019-04-12', start_at - interval '2919 days', end_at - interval '2919 days', break_min, kind from public.shifts where person_id = '10000000-0000-0000-0000-00000000000e' and work_date = '2027-04-09';
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check(public.hours_from_rota((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-04-09') = 0, 'shifts that have not ended are not filled (R5)');
+select public.hours_from_rota((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2019-04-12');
+select pg_temp.check((select count(*) from public.hours where person_id = '10000000-0000-0000-0000-00000000000e' and work_date = '2019-04-12') = 2, 'a split shift gives two hours rows');
+reset role; delete from public.hours where work_date = '2019-04-12'; delete from public.shifts where work_date = '2019-04-12';
+set role authenticated;
 -- open shifts and cover
 select pg_temp.check(exists (select 1 from public.cover_candidates((select id from public.open_shifts where work_date = '2027-04-07' limit 1))), 'cover candidates are listed');
 select public.fill_open_shift((select id from public.open_shifts where work_date = '2027-04-07' limit 1), '10000000-0000-0000-0000-00000000000e');
@@ -1744,8 +1753,9 @@ reset role; select set_config('request.jwt.claim.sub', '', false);
 -- ---------------------------------------------------------------- HR phase 4: Bottega's scored audits
 reset role; select set_config('request.jwt.claim.sub', '', false);
 -- on live the checklists are seeded for Bottega; here the restaurants are made after the migrations
-update public.form_templates set restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') where kind = 'audit';
-select pg_temp.check((select count(*) from public.form_templates where kind = 'audit') = 3, 'the three checklists are there');
+update public.form_templates set restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') where key in ('audit_kitchen', 'audit_bar', 'audit_pastry');
+select pg_temp.check((select count(*) from public.form_templates where kind = 'audit') = 6, 'the six checklists are there');
+select pg_temp.check((select count(*) from public.form_templates where key in ('audit_foh', 'audit_clean', 'audit_openclose') and restaurant_id is null) = 3, 'the new ones are for every restaurant');
 set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
 select pg_temp.check(pg_temp.refused_with($$select public.start_audit('audit_bar', (select id from public.restaurants where code = 'BOTTEGA-GAL'))$$, 'Only the restaurant'), 'staff cannot start an audit');
@@ -1756,14 +1766,14 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b
 select public.start_audit('audit_bar', (select id from public.restaurants where code = 'BOTTEGA-GAL'));
 select pg_temp.check(public.start_audit('audit_bar', (select id from public.restaurants where code = 'BOTTEGA-GAL'))
                      = (select id from public.form_entries where kind = 'audit' and status = 'open'), 'an open audit is carried on, not doubled');
-select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where kind = 'audit'), '{"b01": "yes"}')$$, 'and 24 more'), 'every item must be answered');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where kind = 'audit'), '{"b01": "yes"}')$$, 'and 27 more'), 'every item must be answered');
 select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where kind = 'audit'), '{"b01": "maybe"}', false)$$, 'Pick Yes'), 'answers are Yes, Partly, No or N/A');
 select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where kind = 'audit'), '{"b01_photo": "x/y/b01-1.jpg"}', false)$$, 'does not belong'), 'a photo path must be this audit''s');
--- all yes, except: b01 (20) partly, b02 (30) no, b05 (50) n/a  -> max 770, earned 820-20-30-50+10 = 730 -> 94.8
+-- all yes, except: b01 (20) partly, b02 (30) no, b05 (50) n/a  -> max 850, earned 810 -> 95.3
 select public.save_form((select id from public.form_entries where kind = 'audit'),
   (select jsonb_object_agg(f ->> 'id', case f ->> 'id' when 'b01' then 'partly' when 'b02' then 'no' when 'b05' then 'na' else 'yes' end)
-   from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_bar' and f ->> 'type' = 'check') || '{"b02_note": "Fridge door seal dirty"}'::jsonb);
-select pg_temp.check((select score from public.form_entries where kind = 'audit') = 94.8, 'the score counts partly as half and leaves N/A out');
+   from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_bar' and f ->> 'type' = 'check') || '{"b02_note": "Fridge door seal dirty", "b05_note": "none here"}'::jsonb);
+select pg_temp.check((select score from public.form_entries where kind = 'audit') = 95.3, 'the score counts partly as half and leaves N/A out');
 select pg_temp.check((select count(*) from public.audit_fixes) = 2, 'partly and no become fixes');
 select pg_temp.check((select note from public.audit_fixes where item_id = 'b02') = 'Fridge door seal dirty', 'the note goes with the fix');
 select public.fix_audit_item((select id from public.audit_fixes where item_id = 'b02'), 'Seal cleaned');
@@ -1771,13 +1781,15 @@ select pg_temp.check((select status from public.audit_fixes where item_id = 'b02
 select pg_temp.check(pg_temp.refused($$update public.audit_fixes set status = 'open'$$) or not exists (select 1 from public.audit_fixes where item_id = 'b02' and status = 'open'), 'fixes are not changed directly');
 select pg_temp.check((select audits from public.audit_scores(current_date - 1, current_date + 1) where key = 'audit_bar') = 1, 'the score is in the audit scores');
 -- critical: kitchen out-of-use label No zeroes "Skladištenje namirnica"
-select public.save_form(public.start_audit('audit_kitchen', (select id from public.restaurants where code = 'BOTTEGA-GAL')),
+select public.start_audit('audit_kitchen', (select id from public.restaurants where code = 'BOTTEGA-GAL'));
+select public.save_form((select id from public.form_entries where kind = 'audit' and status = 'open'),
   (select jsonb_object_agg(f ->> 'id', case when f ->> 'id' = 'k41' then 'no' else 'yes' end)
-   from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_kitchen' and f ->> 'type' = 'check'));
-select pg_temp.check((select (s ->> 'earned')::numeric from public.form_entries e, jsonb_array_elements(e.sections) s
-                      where e.kind = 'audit' and s ->> 'name' = 'Skladištenje namirnica') = 0, 'a critical No makes its section 0');
-select pg_temp.check((select score from public.form_entries e join public.form_templates t on t.id = e.template_id where t.key = 'audit_kitchen') = 0, 'a critical No fails the whole audit (round 3)');
-select pg_temp.check((select sum((s ->> 'max')::numeric) from public.form_entries e join public.form_templates t on t.id = e.template_id, jsonb_array_elements(e.sections) s where t.key = 'audit_kitchen') = 1500, 'the kitchen total is out of 1500');
+   from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_kitchen' and f ->> 'type' = 'check' and not coalesce((f ->> 'retired')::boolean, false))
+  || (select jsonb_build_object('k41_photo', e.restaurant_id || '/' || e.id || '/k41-1.jpg') from public.form_entries e where e.kind = 'audit' and e.status = 'open'));
+select pg_temp.check((select s ->> 'crit' from public.form_entries e, jsonb_array_elements(e.sections) s
+                      where e.kind = 'audit' and s ->> 'name' = 'Skladištenje namirnica') = 'true', 'a critical No marks its section');
+select pg_temp.check((select crit_fail and score > 90 from public.form_entries e join public.form_templates t on t.id = e.template_id where t.key = 'audit_kitchen'), 'a critical No is Failed - critical whatever the percentage');
+select pg_temp.check((select sum((s ->> 'max')::numeric) from public.form_entries e join public.form_templates t on t.id = e.template_id, jsonb_array_elements(e.sections) s where t.key = 'audit_kitchen') = 1630, 'the kitchen total is out of 1630');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant
 select pg_temp.check((select count(*) from public.form_entries where kind = 'audit') = 0 and (select count(*) from public.audit_fixes) = 0, 'another restaurant sees no audits');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
@@ -2371,7 +2383,8 @@ delete from public.rule_pack_versions where code = (select rule_pack from public
    and effective_from = date_trunc('month', (now() at time zone 'Europe/Belgrade'))::date;
 insert into public.rule_pack_versions select * from r6_keep;
 -- audits: a critical Partly fails; mostly N/A is refused
-select pg_temp.check(exists (select 1 from pg_proc where proname = 'save_form' and prosrc like '%crit and a in (''no'', ''partly'')%' and prosrc like '%More than half of the items%'),
+select pg_temp.check(exists (select 1 from pg_proc where proname = 'save_form' and prosrc like '%More than half of the items%')
+  and exists (select 1 from pg_proc where proname = 'audit_result' and prosrc like '%crit and a in (''no'', ''partly'')%'),
   'a critical Partly fails the audit and a mostly N/A audit is refused');
 select pg_temp.check((select bool_and(coalesce((f ->> 'critical')::boolean, false)) from public.form_templates t, jsonb_array_elements(t.fields) f
                       where t.kind = 'audit' and f ->> 'id' in ('k61', 'k62', 'b24', 'b25', 'p08')), 'chemical items are critical');
@@ -3460,8 +3473,8 @@ select pg_temp.check(not coalesce((select weekly_rest_short from public.evidenci
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-03'), false), 'three days do not');
 select pg_temp.check((select week_over_40 from public.evidencija((select id from public.restaurants where code = 'MIYA-GAL'), '2035-02-01')
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-02-03') = 12, 'a week across two months and restaurants counts over 40 h (decision 4)');
-select pg_temp.check((select bool_and(week_over_40 is null) from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
-                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-29'), 'over 40 h is printed only on the last worked day of the week (R7)');
+select pg_temp.check((select week_over_40 = 12 and week_hours = 52 and week_elsewhere = 42 from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+                      where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-29'), 'the home sheet has the week total when the week ended elsewhere (R5)');
 select pg_temp.check((select count(*) >= 0 from public.rota_changes((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-05-01')), 'rota changes load (O5)');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 -- Fresh board Q: privacy
@@ -3537,7 +3550,7 @@ reset role; select set_config('request.jwt.claim.sub', '', false);
 delete from public.notifications where kind = 'incident';
 create temp table t_v as select (select id from public.restaurants where code = 'BOTTEGA-GAL') as b, (select id from public.restaurants where code = 'OTHER') as o;
 grant select on t_v to authenticated, anon;
-select pg_temp.check((select count(*) from public.form_templates, t_v where kind = 'checklist' and restaurant_id in (b, o)) = 4, 'every restaurant has two checklists (V1)');
+select pg_temp.check((select count(*) from public.form_templates, t_v where kind = 'checklist' and restaurant_id in (b, o)) = 8, 'every restaurant has a floor and a kitchen pair (V1)');
 select pg_temp.check(not exists (select 1 from public.form_templates t join public.restaurants r on r.id = t.restaurant_id where t.kind = 'checklist' and r.kind = 'head_office'), 'head office has none (V1)');
 delete from public.form_entries where kind = 'checklist';
 -- two fresh staff of Bottega only (the older ones have moved around by now)
@@ -3552,13 +3565,13 @@ select b, '10000000-0000-0000-0000-000000000d01', app.business_day(), 0 from t_v
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000d01', false);   -- staff, clocked in
 select pg_temp.check(pg_temp.refused($$select public.save_checklist((select o from t_v), 'opening', '{"o01":"yes"}')$$), 'staff cannot fill another restaurant''s checklist (V1)');
 select public.save_checklist((select b from t_v), 'opening', '{"o01":"yes"}');
-select public.save_checklist((select b from t_v), 'opening', '{"o02":"no"}');
+select public.save_checklist((select b from t_v), 'opening', '{"o04":"no"}');
 reset role;
-select pg_temp.check((select count(*) = 1 and bool_and(answers ? 'o01' and answers ? 'o02') from public.form_entries where kind = 'checklist'), 'one entry per day, ticks add up (V1)');
+select pg_temp.check((select count(*) = 1 and bool_and(answers ? 'o01' and answers ? 'o04') from public.form_entries where kind = 'checklist'), 'one entry per day, ticks add up (V1)');
 set role authenticated;
 select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t_v), 'opening', '{}', true)$$, 'every item'), 'cannot finish with items left (V1)');
-select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t_v), 'opening', (select jsonb_object_agg('o' || lpad(i::text, 2, '0'), case when i = 2 then 'no' else 'yes' end) from generate_series(1, 10) i), true)$$, 'short note'), 'No without a note is refused (V1)');
-select public.save_checklist((select b from t_v), 'opening', (select jsonb_object_agg('o' || lpad(i::text, 2, '0'), case when i = 2 then 'no' else 'yes' end) || '{"o02_note":"fridge 3 not logged"}' from generate_series(1, 10) i), true);
+select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t_v), 'opening', (select jsonb_object_agg(f ->> 'id', case when f ->> 'id' = 'o04' then 'no' else 'yes' end) from public.form_templates t, jsonb_array_elements(t.fields) f where t.restaurant_id = (select b from t_v) and t.key like 'open\_%'), true)$$, 'short note'), 'No without a note is refused (V1)');
+select public.save_checklist((select b from t_v), 'opening', (select jsonb_object_agg(f ->> 'id', case when f ->> 'id' = 'o04' then 'no' else 'yes' end) || '{"o04_note":"float not counted"}' from public.form_templates t, jsonb_array_elements(t.fields) f where t.restaurant_id = (select b from t_v) and t.key like 'open\_%'), true);
 select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t_v), 'opening', '{"o01":"yes"}')$$, 'already finished'), 'staff cannot change a finished checklist (V1)');
 select pg_temp.check(pg_temp.refused($$select public.set_checklist_items((select b from t_v), 'opening', '[{"label":"Only this"}]')$$), 'staff cannot edit the items (V1)');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- manager of the other restaurant
@@ -3610,7 +3623,7 @@ select pg_temp.check(pg_temp.refused($$select * from public.headcount_report()$$
 reset role;
 -- ---------------------------------------------------------------- package X: health_report, setup list
 reset role; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); set role authenticated;
-select pg_temp.check((select count(*) = 6 from public.health_report()), 'owner gets the health rows (X1)');
+select pg_temp.check((select count(*) = 7 from public.health_report()), 'owner gets the health rows (X1)');
 select pg_temp.check((select ok is null and detail_en = 'scheduler not available' from public.health_report() h where h."check" = 'jobs'), 'no scheduler locally (X1)');
 select pg_temp.check((select count(*) > 0 from public.setup_report()), 'owner sees the setup list (X3)');
 select public.set_setup_flag('pro_plan_confirmed', true);
@@ -3720,4 +3733,199 @@ select pg_temp.check(exists (select 1 from app.storage_delete_queue where bucket
 select app.clean_leavers();
 select pg_temp.check(not exists (select 1 from pg_proc where prosrc ~* 'delete from storage\.objects' and pronamespace in ('app'::regnamespace, 'public'::regnamespace)), 'nothing deletes storage rows (R9)');
 drop table t_r4;
+-- ---------------------------------------------------------------- board round 5
+reset role; select set_config('request.jwt.claim.sub', '', false);
+create temp table t5 as select (select id from public.restaurants where code = 'BOTTEGA-GAL') as b; grant select on t5 to authenticated;
+delete from public.form_entries where kind = 'checklist';
+set session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind)
+  select b, '10000000-0000-0000-0000-00000000000d', app.business_day(), app.business_day() + time '10:00', app.business_day() + time '18:00', 0, 'work' from t5 on conflict do nothing;
+set session_replication_role = origin;
+-- checklists: value items, corrections, history
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select count(*) = 4 from jsonb_array_elements(public.today_checklists()) x where x ->> 'restaurant_id' = (select b::text from t5)), 'floor and kitchen pairs (R5)');
+select pg_temp.check(pg_temp.refused_with($$select public.save_checklist((select b from t5), 'kitchen_opening',
+  '{"k01":"9","k02":"-20","k03":"yes","k04":"yes","k06":"yes","k07":"yes","k08":"yes"}', true)$$, 'short note'), 'a fridge out of range needs a note (R5)');
+select public.save_checklist((select b from t5), 'kitchen_opening', '{"k01":"9","k01_note":"door was open","k02":"-20","k03":"yes","k04":"yes","k06":"yes","k07":"yes","k08":"yes"}', true);
+select public.save_checklist((select b from t5), 'kitchen_opening', '{"k01":"3"}');
+select pg_temp.check((select x ->> 'corrected_by' is not null and x -> 'original' ->> 'k01' = '9' and x -> 'answers' ->> 'k01' = '3' from jsonb_array_elements(public.today_checklists()) x
+  where x ->> 'which' = 'kitchen_opening' and x ->> 'restaurant_id' = (select b::text from t5)), 'a correction is shown and the first answer kept (R5)');
+select pg_temp.check((select jsonb_array_length(public.checklist_history((select b from t5), app.business_day()) -> 'days') >= 1), 'history loads (R5)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(pg_temp.refused($$select public.checklist_history((select b from t5), current_date)$$), 'staff see no history (R5)');
+-- incidents: once per key, category, reporter told
+select pg_temp.check(public.report_issue((select b from t5), 'maintenance', 'R5 walk-in warm', null, false, 'food_safety', true, null, '70000000-0000-0000-0000-000000000001')
+  = public.report_issue((select b from t5), 'maintenance', 'R5 walk-in warm', null, false, 'food_safety', true, null, '70000000-0000-0000-0000-000000000001'), 'a retry makes one report (R5)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select public.close_issue((select id from public.ops_issues where title = 'R5 walk-in warm'), 'compressor reset');
+select pg_temp.check((select jsonb_array_length(public.issues_register((select b from t5), current_date - 1, current_date + 1)) >= 1), 'register by dates (R5)');
+reset role; select pg_temp.check(exists (select 1 from public.notifications where kind = 'issue_closed' and person_id = '10000000-0000-0000-0000-00000000000d'), 'reporter told when closed (R5)');
+-- hours: a change after confirmation is marked and re-opened; delete only HR/owner with a reason
+select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, confirmed_at, clock_in, clock_out, rota_start)
+  select '70000000-0000-0000-0000-000000000002', b, '10000000-0000-0000-0000-00000000000d', '2018-06-04', '2018-06-04 10:00', '2018-06-04 18:00', 30, 'clock',
+         '10000000-0000-0000-0000-00000000000c', now(), '2018-06-04 09:00', '2018-06-04 18:00', '2018-06-04 10:00' from t5;
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+update public.hours set end_at = '2018-06-04 11:00' where id = '70000000-0000-0000-0000-000000000002';
+select pg_temp.check((select hand_made and confirmed_by is null and edited_by = '10000000-0000-0000-0000-00000000000b' from public.hours where id = '70000000-0000-0000-0000-000000000002'), 'a change to confirmed clocked hours is marked and re-opened (R5)');
+select pg_temp.check(pg_temp.refused_with($$delete from public.hours where id = '70000000-0000-0000-0000-000000000002'$$, 'with a reason'), 'a manager cannot delete clocked hours (R5)');
+select pg_temp.check(pg_temp.refused($$select public.delete_hours('70000000-0000-0000-0000-000000000002', 'test')$$), 'not through the function either (R5)');
+reset role; select pg_temp.check(exists (select 1 from public.notifications where kind = 'hours_changed' and person_id = '10000000-0000-0000-0000-00000000000d'), 'the person is told (R5)');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.delete_hours('70000000-0000-0000-0000-000000000002', 'entered twice');
+select pg_temp.check(exists (select 1 from public.hours_deletions where reason = 'entered twice') and not exists (select 1 from public.hours where id = '70000000-0000-0000-0000-000000000002'), 'group HR deletes with a logged reason (R5)');
+-- no-show, then they arrive: the cover disappears
+reset role; select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, no_show, note)
+  select '70000000-0000-0000-0000-000000000003', b, '10000000-0000-0000-0000-00000000000d', '2018-06-05', '2018-06-05 10:00', '2018-06-05 18:00', 0, 'rota', true, 'x' from t5;
+insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, from_person, reason) select b, '2018-06-05', '2018-06-05 10:00', '2018-06-05 18:00', '10000000-0000-0000-0000-00000000000d', 'no_show' from t5;
+set session_replication_role = origin;
+update public.hours set no_show = false where id = '70000000-0000-0000-0000-000000000003';
+select pg_temp.check(not exists (select 1 from public.open_shifts where work_date = '2018-06-05' and reason = 'no_show'), 'no cover for someone who is here (R5)');
+delete from public.hours where id = '70000000-0000-0000-0000-000000000003';
+-- money
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, cash_expected, cash_counted, card_payments, card_terminal, terminal_file, card_tips, tips_paid_cash, card_diff_reason, report_file, float_amount, closed_by, covers)
+  select b, app.business_day() - 2, 100000, 0, coalesce((select standard_float from public.restaurants where id = t5.b), 0) - 20000, 100000, 100000, b::text || '/c.jpg', 20000, 20000, 'ok', b::text || '/z.jpg',
+         (select standard_float from public.restaurants where id = t5.b), '10000000-0000-0000-0000-00000000000b', 5 from t5$$, 'witness'), 'made-up card tips need a witness (R5)');
+-- minimum wage and warnings
+reset role; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false); set role authenticated;
+select public.set_min_wage(371, '2036-01-01');
+select pg_temp.check(public.rate_below_min('10000000-0000-0000-0000-00000000000d', '2036-02-01', 300, null) = 371
+  and public.rate_below_min('10000000-0000-0000-0000-00000000000d', '2036-02-01', 500, null) is null, 'a rate below the minimum is named (R5)');
+select pg_temp.check(public.payroll_close_warnings((select b from t5), '2026-11-01') ? 'pending', 'close warnings load (R5)');
+select pg_temp.check((select count(*) >= 0 from public.cert_register((select b from t5))), 'certificate register loads (R5)');
+select pg_temp.check(exists (select 1 from public.hr_alerts() where what = 'No hygiene minimum'), 'a missing hygiene minimum is flagged (R5)');
+-- certificates: own dates and a reminder
+reset role; select set_config('request.jwt.claim.sub', '', false);
+insert into public.person_checks (person_id, item, done_on, expires_on) values ('10000000-0000-0000-0000-00000000000d', 'hygiene_minimum', current_date - 300, current_date + 20)
+  on conflict (person_id, item) do update set expires_on = excluded.expires_on, done_on = excluded.done_on;
+select pg_temp.check(app.cert_reminders() >= 1 and app.cert_reminders() = 0, 'one reminder per certificate (R5)');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(exists (select 1 from public.my_certificates() where item = 'hygiene_minimum'), 'own certificates (R5)');
+-- kitchen lead
+select pg_temp.check(pg_temp.refused($$select public.lead_week(current_date)$$), 'no lead, no department week (R5)');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.people set lead_department = department_id where id = '10000000-0000-0000-0000-00000000000d';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(public.lead_week(current_date) ? 'people' and public.whoami() ->> 'lead_department' is not null, 'the lead sees their department (R5)');
+select pg_temp.check(pg_temp.refused($$select public.lead_save_shift('10000000-0000-0000-0000-00000000000c', current_date + 40, '10:00', '18:00')$$), 'not the GM''s shifts (R5)');
+select pg_temp.check(public.lead_confirm_hours(array['70000000-0000-0000-0000-000000000009'::uuid]) = 0, 'nothing to confirm is nothing (R5)');
+select pg_temp.check(pg_temp.refused($$select * from public.daily_closes limit 1$$) or not exists (select 1 from public.daily_closes), 'the lead reads no cash (R5)');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.people set lead_department = null where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.morning_brief_push(true) >= 0, 'the owners'' message runs (R5)');
+drop table t5;
+-- ---------------------------------------------------------------- audits, smarter (167)
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+insert into public.restaurants (code, name) values ('AUD1', 'Audit One'), ('AUD2', 'Audit Two');
+alter table auth.users disable trigger only_known_emails;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000e1', 'gm1@aud.test'), ('00000000-0000-0000-0000-0000000000e2', 'gm2@aud.test'),
+  ('00000000-0000-0000-0000-0000000000e3', 'mgr1@aud.test'), ('00000000-0000-0000-0000-0000000000e4', 'cook1@aud.test');
+alter table auth.users enable trigger only_known_emails;
+insert into public.people (id, user_id, restaurant_id, full_name)
+select p.id::uuid, p.uid::uuid, r.id, p.name from (values
+  ('10000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000e1', 'AUD1', 'Aud GM One'),
+  ('10000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000e2', 'AUD2', 'Aud GM Two'),
+  ('10000000-0000-0000-0000-0000000000e3', '00000000-0000-0000-0000-0000000000e3', 'AUD1', 'Aud Manager One'),
+  ('10000000-0000-0000-0000-0000000000e4', '00000000-0000-0000-0000-0000000000e4', 'AUD1', 'Aud Cook One')) p(id, uid, code, name)
+  join public.restaurants r on r.code = p.code;
+insert into public.role_assignments (person_id, role, restaurant_id)
+select p::uuid, role::public.app_role, (select id from public.restaurants where code = c) from (values
+  ('10000000-0000-0000-0000-0000000000e1', 'gm', 'AUD1'), ('10000000-0000-0000-0000-0000000000e2', 'gm', 'AUD2'),
+  ('10000000-0000-0000-0000-0000000000e3', 'manager', 'AUD1'), ('10000000-0000-0000-0000-0000000000e4', 'staff', 'AUD1')) x(p, role, c);
+create temp table t_aud as select (select id from public.restaurants where code = 'AUD1') r1, (select id from public.restaurants where code = 'AUD2') r2;
+grant select on t_aud to public;
+-- all yes, with overrides; photos for every failed item that needs one unless told otherwise
+create function pg_temp.fill(e uuid, over jsonb default '{}', photos boolean default true) returns jsonb language sql as $$
+  with a as (select f ->> 'id' as id, coalesce(over ->> (f ->> 'id'), 'yes') as v, (f ->> 'photo_required')::boolean as ph, x.restaurant_id as rid
+               from public.form_entries x, jsonb_array_elements(x.fields) f where x.id = e and f ->> 'type' = 'check')
+  select jsonb_object_agg(k, val) from (
+    select id as k, v as val from a
+    union all select id || '_note', 'a short reason' from a where v <> 'yes'
+    union all select id || '_photo', rid || '/' || e || '/' || id || '-1.jpg' from a where photos and ph and v in ('no', 'partly')) z
+$$;
+grant execute on all functions in schema pg_temp to public;
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e2', false);   -- GM two, no flag
+select pg_temp.check(pg_temp.refused_with($$select public.start_audit('audit_clean', (select r1 from t_aud))$$, 'Only the restaurant'), 'a GM without the flag cannot audit another restaurant');
+select pg_temp.check(pg_temp.refused_with($$select public.set_auditor('10000000-0000-0000-0000-0000000000e2', true, 'reason here')$$, 'Only an owner'), 'a GM cannot give himself the flag');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
+select pg_temp.check(pg_temp.refused_with($$select public.set_auditor('10000000-0000-0000-0000-0000000000e2', true, '')$$, 'reason'), 'the flag needs a reason');
+select pg_temp.check(pg_temp.refused_with($$select public.set_auditor('10000000-0000-0000-0000-0000000000e4', true, 'why not')$$, 'for GMs'), 'only a GM can be an auditor');
+select public.set_auditor('10000000-0000-0000-0000-0000000000e2', true, 'Audits the sister restaurant');
+-- self-assessment at AUD1, then the auditor's independent audit: never the same form
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select set_config('t.self', public.start_audit('audit_clean', (select r1 from t_aud))::text, false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e2', false);
+select set_config('t.ind', public.start_audit('audit_clean', (select r1 from t_aud))::text, false);
+select pg_temp.check(current_setting('t.self') <> current_setting('t.ind'), 'self-assessment and independent audit are separate forms');
+select pg_temp.check((select independent from public.form_entries where id = current_setting('t.ind')::uuid), 'the auditor''s audit is independent');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.ind')::uuid, '{"c01": "yes"}', false)$$, 'cannot fill'), 'the restaurant cannot edit an independent audit');
+select pg_temp.check(not (select independent from public.form_entries where id = current_setting('t.self')::uuid), 'a GM never audits their own restaurant independently');
+-- N/A needs a reason; flagged failures need a photo
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.self')::uuid, pg_temp.fill(current_setting('t.self')::uuid, '{"c03": "na"}') - 'c03_note')$$, 'why it is not applicable'), 'N/A needs a reason');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.self')::uuid, pg_temp.fill(current_setting('t.self')::uuid, '{"c01": "no"}', false))$$, 'photo is needed'), 'a flagged failure needs a photo');
+select public.save_form(current_setting('t.self')::uuid, pg_temp.fill(current_setting('t.self')::uuid, '{"c10": "na", "c11": "na"}'));
+select pg_temp.check((select low_coverage and not crit_fail from public.form_entries where id = current_setting('t.self')::uuid), 'over 30% N/A in a section is low coverage');
+select pg_temp.check((select rank_audits = 0 and rank_score is null from public.audit_scores(current_date - 1, current_date + 1) where restaurant_id = (select r1 from t_aud)), 'low coverage is not ranked');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e2', false);
+select public.save_form(current_setting('t.ind')::uuid, pg_temp.fill(current_setting('t.ind')::uuid, '{"c06": "no", "c01": "no"}')
+  || '{"c01_who": "10000000-0000-0000-0000-0000000000e4"}');
+select pg_temp.check((select crit_fail and score > 80 from public.form_entries where id = current_setting('t.ind')::uuid), 'a critical failure shows beside a high percentage');
+select pg_temp.check((select rank_score = 0 from public.audit_scores(current_date - 1, current_date + 1) where restaurant_id = (select r1 from t_aud) and not self_check), 'Ranking counts a critical failure as a fail');
+reset role;
+select pg_temp.check((select severity = 'critical' and due_at between now() + interval '23 hours' and now() + interval '25 hours' and assignee = '10000000-0000-0000-0000-0000000000e1'
+                        from public.audit_fixes where entry_id = current_setting('t.ind')::uuid and item_id = 'c06'), 'a critical action: GM, 24 hours');
+select pg_temp.check((select severity = 'minor' and due_at > now() + interval '6 days' and assignee = '10000000-0000-0000-0000-0000000000e4'
+                        from public.audit_fixes where entry_id = current_setting('t.ind')::uuid and item_id = 'c01'), 'the picked person, 7 days');
+-- the cook (PIN sign-in) sees and does his own action, nothing else
+set role authenticated; select set_config('request.jwt.claims', '{}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false);
+select pg_temp.check(jsonb_array_length(public.my_audit_actions()) = 1, 'the assignee sees their action');
+select public.fix_audit_item((public.my_audit_actions() -> 0 ->> 'id')::uuid, 'mopped');
+select pg_temp.check(jsonb_array_length(public.my_audit_actions()) = 0, 'done actions leave the list');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+-- critical: done, then verified by someone else
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select set_config('t.fix', (select id::text from public.audit_fixes where entry_id = current_setting('t.ind')::uuid and item_id = 'c06'), false);
+select public.fix_audit_item(current_setting('t.fix')::uuid, 'deep cleaned');
+select pg_temp.check((select status from public.audit_fixes where id = current_setting('t.fix')::uuid) = 'verify', 'a critical action waits for verification');
+select pg_temp.check(pg_temp.refused_with($$select public.verify_audit_action(current_setting('t.fix')::uuid, true)$$, 'Someone else'), 'not verified by who fixed it');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e3', false);
+select pg_temp.check(pg_temp.refused_with($$select public.verify_audit_action(current_setting('t.fix')::uuid, true)$$, 'Only the auditor'), 'a manager cannot verify');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e2', false);
+select public.verify_audit_action(current_setting('t.fix')::uuid, true);
+select pg_temp.check((select status = 'done' and verified_by is not null from public.audit_fixes where id = current_setting('t.fix')::uuid), 'the auditor closes it');
+-- repeat and recurring
+select set_config('t.ind2', public.start_audit('audit_clean', (select r1 from t_aud))::text, false);
+select public.save_form(current_setting('t.ind2')::uuid, pg_temp.fill(current_setting('t.ind2')::uuid, '{"c01": "no"}'));
+select pg_temp.check((select is_repeat from public.audit_fixes where entry_id = current_setting('t.ind2')::uuid and item_id = 'c01'), 'failed twice in three audits is a repeat');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select set_config('t.o', public.start_audit('audit_clean', (select r2 from t_aud))::text, false);
+select public.save_form(current_setting('t.o')::uuid, pg_temp.fill(current_setting('t.o')::uuid, '{"c01": "partly"}'));
+select pg_temp.check((select n = 2 from public.audit_recurring() where key = 'audit_clean' and item_id = 'c01'), 'the same failure at two restaurants is recurring');
+select pg_temp.check(exists (select 1 from public.audit_attention() where kind = 'critical' and restaurant_id = (select r1 from t_aud))
+  and exists (select 1 from public.audit_attention() where kind = 'repeat') and exists (select 1 from public.audit_attention() where kind = 'recurring')
+  and not exists (select 1 from public.audit_attention() where kind = 'stale' and restaurant_id in (select r1 from t_aud union select r2 from t_aud)), 'owners are told only what needs them');
+select pg_temp.check((select count(*) from public.audit_trend(3) where restaurant_id = (select r1 from t_aud)) = 2, 'the trend has a self and an independent line');
+-- central templates, versioned
+select pg_temp.check(pg_temp.refused($$update public.form_templates set title = 'x y' where key = 'audit_clean'$$), 'no direct template edits');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check(pg_temp.refused_with($$select public.save_audit_template('audit_clean', 'Clean', 'Čisto', null, '[]')$$, 'Only an owner'), 'restaurants cannot edit templates');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
+select public.save_audit_template('audit_clean', 'Cleanliness audit', 'Kontrola: čistoća', null,
+  (select jsonb_agg(case when f ->> 'id' = 'c02' then f || '{"retired": true}' else f end) from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_clean' and f ->> 'type' = 'check'));
+reset role;
+select pg_temp.check((select version = 2 from public.form_templates where key = 'audit_clean')
+  and exists (select 1 from public.form_entries e, jsonb_array_elements(e.fields) f where e.id = current_setting('t.ind2')::uuid and f ->> 'id' = 'c02'), 'finished audits keep their items');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select set_config('t.v2', public.start_audit('audit_clean', (select r1 from t_aud))::text, false);
+select pg_temp.check((select template_version = 2 and not exists (select 1 from jsonb_array_elements(fields) f where f ->> 'id' = 'c02') from public.form_entries where id = current_setting('t.v2')::uuid), 'a new audit leaves retired items out');
+select pg_temp.check((select count(*) from public.checklist_days((select r1 from t_aud), 14)) = 28, 'checklist history for the opening and closing audit');
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 \echo ALL TESTS PASSED
