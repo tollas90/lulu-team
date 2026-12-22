@@ -11,6 +11,8 @@ update public.restaurants set active = false where code = 'MIYA-GAL' or kind = '
 -- older close tests do not photograph the terminal slip: a test-only trigger fills it in (dropped for the slip test)
 create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, new.restaurant_id::text || '/slip.jpg'); new.report_file := coalesce(new.report_file, case when new.z_number is not null then new.restaurant_id::text || '/z.jpg' end); return new; end $$;
 create trigger aa_test_slip before insert or update on public.daily_closes for each row execute function pg_temp.test_slip();
+-- older close tests use fixed days, past and future: the date rule (172) is switched on for its own test at the end
+alter table public.daily_closes disable trigger guard_old_close;
 alter table auth.users disable trigger only_known_emails;   -- fixture users are made before their people rows
 insert into auth.users (id, email) values
  ('00000000-0000-0000-0000-00000000000a', 'owner@test'),
@@ -869,6 +871,8 @@ select pg_temp.check(exists (select 1 from public.rota_warnings((select id from 
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
 select pg_temp.check((select (public.my_data() -> 'person' ->> 'full_name')) = 'Staff One', 'staff download their own data');
 select pg_temp.check((select count(*) from public.person_checks) = 3, 'staff see their own checks (health certificate and the two under-18 papers)');
+reset role; select set_config('request.jwt.claim.sub', '', false); update public.people set contract_end = null, contract_type = 'indefinite' where id = '10000000-0000-0000-0000-00000000000d';   -- shifts below are far ahead (an ended contract blocks them, 172)
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(pg_temp.refused($$select public.anonymise_leavers(3)$$), 'only an owner anonymises');
 -- an agreed swap moves the shift when approved
 reset role;
@@ -4202,6 +4206,7 @@ select pg_temp.check(public.whoami() -> 'restaurants' @> jsonb_build_array(jsonb
   and exists (select 1 from public.report(current_date - 1, current_date - 1, current_setting('t.r8')::uuid)) , 'a closed restaurant keeps its history for the owner (R8)');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 -- ---------------------------------------------------------------- board round 9
+alter table public.daily_closes disable trigger guard_old_close;   -- a retention job above switches every trigger back on
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 create temp table t9 as select (select id from public.restaurants where code = 'BOTTEGA-GAL') as b, current_date - 9 as d; grant select on t9 to authenticated;
 delete from public.daily_closes where restaurant_id = (select b from t9) and business_date = (select d from t9);
@@ -4294,4 +4299,93 @@ set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select pg_temp.check((select cardinality(restaurants) = 2 and home = '90000000-0000-0000-0000-0000000000b2' from public.payroll_homes('2026-10-01', array['90000000-0000-0000-0000-0000000000a1']::uuid[])), 'two rows, one home (R9)');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+-- ---------------------------------------------------------------- board round 10
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+delete from public.ops_issues where restaurant_id = (select b from t9);
+delete from public.notifications;
+delete from public.form_entries where restaurant_id = (select b from t9) and kind = 'checklist' and due_on = app.business_day();
+create function pg_temp.r10(t text) returns public.ops_issues language sql security definer as $$ select * from public.ops_issues where restaurant_id = (select b from t9) and title like t order by created_at desc limit 1 $$;
+create function pg_temp.as_(u text) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when u = '' then '' else '00000000-0000-0000-0000-0000000000' || u end, false), set_config('request.jwt.claims', '{"aal": "aal2"}', false) $$;
+set role authenticated;
+-- a food-safety report cannot be relabelled away by the restaurant; group HR may, and the second check stays
+select pg_temp.as_('0b');
+select public.report_issue((select b from t9), 'incident', 'R10 pests in store', null, false, 'food_safety', true);
+select pg_temp.check(pg_temp.refused_with($$select public.incident_details((pg_temp.r10('R10 pests%')).id, false, 'other')$$, 'Only group HR or an owner'), 'the manager cannot relabel food safety (R10)');
+select pg_temp.check((pg_temp.r10('R10 pests%')).category = 'food_safety', 'still food safety');
+select pg_temp.as_('10');
+select public.incident_details((pg_temp.r10('R10 pests%')).id, false, 'other');
+select pg_temp.as_('0b');
+select pg_temp.check(pg_temp.refused_with($$select public.close_issue((pg_temp.r10('R10 pests%')).id, 'ok')$$, '10 characters'), 'closing uses the strictest kind it ever had (R10)');
+select pg_temp.check(public.close_issue((pg_temp.r10('R10 pests%')).id, 'traps set and store cleaned') = 'check', 'and still needs a second person (R10)');
+-- the owner sees what was done and may confirm, but is not asked for details
+select pg_temp.as_('0a');
+select pg_temp.check(exists (select 1 from jsonb_array_elements(public.issues_list() -> 'issues') x where x ->> 'title' like '%' and x ->> 'done_note' = 'traps set and store cleaned'
+  and (x ->> 'can_verify')::boolean and not (x ->> 'can_details')::boolean), 'owner: fix note, confirm, no details form (R10)');
+-- a new bad reading while a fix waits reopens it
+select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k13": "5"}');
+select public.close_issue((pg_temp.r10('Out of range: Freezer%')).id, 'door closed properly again', '-20');
+reset role;
+select pg_temp.check((pg_temp.r10('Out of range: Freezer%')).done_by is not null, 'waiting for the second check');
+delete from public.notifications;
+set role authenticated; select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k13": "8"}');
+reset role;
+select pg_temp.check((pg_temp.r10('Out of range: Freezer%')).done_by is null and (pg_temp.r10('Out of range: Freezer%')).closed_reading is null
+  and exists (select 1 from public.notifications where kind = 'checklist_out' and person_id = '10000000-0000-0000-0000-00000000000c'), 'a new bad reading reopens it and alerts again (R10)');
+set role authenticated; select pg_temp.as_('0c');
+select pg_temp.check(pg_temp.refused($$select public.verify_issue((pg_temp.r10('Out of range: Freezer%')).id, true)$$), 'nothing to confirm until it is closed again (R10)');
+-- a mis-tapped No put right within 10 minutes withdraws itself
+select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k16": "no"}');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k16": "yes"}');
+reset role;
+select pg_temp.check((select status = 'done' and closed_note = 'Withdrawn: mis-tap' from public.ops_issues where id = (pg_temp.r10('Answered No%')).id)
+  and not exists (select 1 from public.notifications where ref = (pg_temp.r10('Answered No%')).id::text), 'a mis-tap is withdrawn with its alert (R10)');
+set role authenticated; select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k16": "no"}');
+reset role; select pg_temp.as_('');
+update public.ops_issues set created_at = now() - interval '11 minutes' where id = (pg_temp.r10('Answered No%')).id;
+set role authenticated; select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k16": "yes"}');
+select pg_temp.check(exists (select 1 from public.ops_issues where restaurant_id = (select b from t9) and title like 'Answered No%, now Yes' and status = 'open'), 'after 10 minutes it needs the normal close (R10)');
+-- an ended fixed-term contract keeps alerting and blocks the rota until extended
+reset role; select pg_temp.as_('');
+update public.people set contract_type = 'fixed_term', contract_end = current_date - 10, end_date = null where id = '10000000-0000-0000-0000-00000000000d';
+select app.contract_end_tell();
+select pg_temp.check(not exists (select 1 from public.notifications where kind = 'contract_ended'), 'told the day after, not for old ones every night');
+update public.people set contract_end = (now() at time zone 'Europe/Belgrade')::date - 1 where id = '10000000-0000-0000-0000-00000000000d';
+select app.contract_end_tell(); select app.contract_end_tell();
+select pg_temp.check((select count(*) from public.notifications where kind = 'contract_ended' and person_id = '10000000-0000-0000-0000-00000000000c') = 1
+  and exists (select 1 from public.notifications where kind = 'contract_ended' and person_id = '10000000-0000-0000-0000-000000000010'), 'GM and group HR told once (R10)');
+set role authenticated; select pg_temp.as_('0c');
+select pg_temp.check(exists (select 1 from public.hr_alerts_serious() where what like 'Fixed-term contract has ended%' and person_id = '10000000-0000-0000-0000-00000000000d'), 'it stays on the serious list (R10)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at) select b, '10000000-0000-0000-0000-00000000000d', current_date + 30, current_date + 30 + time '10:00', current_date + 30 + time '18:00' from t9$$, 'art\. 37'),
+  'no shift after an ended contract (R10)');
+reset role; select pg_temp.as_('');
+select pg_temp.check(app.contract_block('10000000-0000-0000-0000-00000000000d', current_date + 30) is not null, 'blocked');
+update public.people set contract_end = current_date + 200 where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.contract_block('10000000-0000-0000-0000-00000000000d', current_date + 30) is null, 'extended: allowed again (R10)');
+update public.people set contract_end = null, contract_type = 'indefinite' where id = '10000000-0000-0000-0000-00000000000d';
+-- sickness recorded after a month was sent: its dates are in the corrections, once
+insert into public.payroll_snapshots (restaurant_id, month, rows_json, spells_json) values ('90000000-0000-0000-0000-0000000000b2', '2026-11-01', '[]', '[]');
+set session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status)
+  values ('90000000-0000-0000-0000-000000000010', '90000000-0000-0000-0000-0000000000b2', '90000000-0000-0000-0000-0000000000a1', 'sick', '2026-11-03', '2026-11-05', 'approved');
+set session_replication_role = origin;
+set role authenticated; select pg_temp.as_('0a');
+select pg_temp.check((select string_agg(code || ' ' || d_from || ' ' || d_to || ' ' || pct::int || ' ' || removed, ',') = 'illness 2026-11-03 2026-11-05 65 false'
+  from public.payroll_adj_spells('90000000-0000-0000-0000-0000000000b2', '2026-12-01')), 'late sickness has dates and reason (R10)');
+reset role; select pg_temp.as_('');
+insert into public.payroll_adjustments_sent (restaurant_id, for_month, reported_in, person_id, spells_json)
+  select '90000000-0000-0000-0000-0000000000b2', '2026-11-01', '2026-12-01', '90000000-0000-0000-0000-0000000000a1', jsonb_agg(to_jsonb(s)) from app.adj_spells_calc('90000000-0000-0000-0000-0000000000b2', '2026-12-01') s;
+select pg_temp.check(not exists (select 1 from app.adj_spells_calc('90000000-0000-0000-0000-0000000000b2', '2027-01-01')), 'what was sent is not sent again (R10)');
+delete from public.requests where id = '90000000-0000-0000-0000-000000000010';
+select pg_temp.check((select bool_and(removed) and count(*) = 1 from app.adj_spells_calc('90000000-0000-0000-0000-0000000000b2', '2027-01-01')), 'a sickness taken back is marked removed (R10)');
+-- no close for a day not begun; a week late is for group HR or an owner
+alter table public.daily_closes enable trigger guard_old_close;
+set role authenticated; select pg_temp.as_('0b');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by) select b, app.business_day() + 24, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r10.jpg', app.me() from t9$$, 'has not happened'), 'no future close (R10)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by) select b, app.business_day() - 90, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r10.jpg', app.me() from t9$$, 'more than 7 days'), 'an old day is group HR''s (R10)');
+reset role; select pg_temp.as_('');
 \echo ALL TESTS PASSED
