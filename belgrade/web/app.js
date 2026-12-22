@@ -236,8 +236,13 @@ function calmVars(t, acc) {
   const group = t.logo === LAF.logo;
   const dark = lum(acc) < 0.02;
   const sec = hex(t.secondary) ? t.secondary : /miya/i.test(t.logo || '') ? '#b6a424' : null;
+  const onWhite = (x) => 1.05 / (lum(x) + 0.05);
+  let hero = acc;
+  while (onWhite(hero) < 8.5) hero = mixHex('#14131a', hero, 0.1);
+  let kicker = sec ? mixHex(sec, '#ffffff', 0.55) : '#d6d6d6';
+  while (hex(kicker) && (lum(kicker) + 0.05) / (lum(hero) + 0.05) < 5) kicker = mixHex('#ffffff', kicker, 0.2);
   const v = group ? { hero: '#1d1b18', 'hero-fg': '#faf7f1', 'hero-k': '#c9a96a', cta: '#c9a96a', 'cta-fg': '#1d1b18', em: '#7a5c2e', hl: '#efe7da', bar: '#d9c49a' }
-    : { hero: acc, 'hero-fg': '#ffffff', 'hero-k': sec ? mixHex(sec, '#ffffff', 0.55) : 'rgba(255,255,255,.62)', cta: sec || '#ffffff',
+    : { hero, 'hero-fg': '#ffffff', 'hero-k': kicker, cta: sec || '#ffffff',
       'cta-fg': sec ? (lum(sec) > 0.18 ? '#1d1b18' : '#ffffff') : acc, em: dark ? '#5c5852' : acc,
       hl: dark ? '#ebe7df' : mixHex(acc, '#ffffff', 0.12), bar: dark ? '#cfcac2' : mixHex(acc, '#ffffff', 0.35) };
   v['acc-fg'] = '#ffffff';
@@ -794,7 +799,7 @@ function bindClock(st) {
         already_in: `You are already clocked in since ${r.in_at ? timeBG(r.in_at) : 'earlier'}.`,
         not_in: 'You are not clocked in.',
       }[r.status];
-      if (r.status === 'already_in' || r.status === 'not_in') { sessionStorage.setItem('flash', msg); render(); return; }
+      if (r.status === 'already_in' || r.status === 'not_in') { stayNote(msg, 'notice'); render(); return; }
       if (msg) throw new Error(msg);
       sessionStorage.setItem('flash', r.status === 'in' ? `Clocked in at ${timeBG(r.at)}. Have a good shift.` : `Clocked out at ${timeBG(r.at)}: ${r.hours} hours. Your manager will confirm them.`);
       render();
@@ -2060,8 +2065,9 @@ async function managerTodo(managed, hrOnly = false) {
     line('hours', since, `#/weekhours?r=${id}&w=${w}`, `${rn(id)}${trText('Confirm hours for the week of')} ${dayLabel(w)}`, `${ds.length} ${trText('days')} · ${n} ${trText('rows to check')}`, `${n} ${trText('to check')}`, `hours:${id}:${w}`);
   });
   // Card slips to compare with the typed terminal total: someone other than the closer (fresh board A).
-  const slips = hrOnly ? [] : await q(sb.rpc('slips_to_check')).catch(() => []);
-  for (const x of (slips || []).filter((z) => z.can_check && ids.includes(z.restaurant_id)))
+  // group HR is the fallback checker: theirs are the ones left over two days
+  const slips = await q(sb.rpc('slips_to_check')).catch(() => []);
+  for (const x of (slips || []).filter((z) => z.can_check && ids.includes(z.restaurant_id) && (!hrOnly || z.business_date <= addDays(bd, -2))))
     line('slip', addDays(x.business_date, 1), `#/end?r=${x.restaurant_id}&d=${x.business_date}&at=takings`, `${rn(x.restaurant_id)}${trText(Number(x.card_payments) > 0 ? 'Check the card slip' : 'Check the Z report')}: ${dayLabel(x.business_date)}`, `${trText('Closed by')} ${esc(x.closer || '')} · ${rsd(Number(x.card_payments) > 0 ? x.card_terminal : x.net_sales)} RSD`, trText('To check'), `slip:${x.restaurant_id}:${x.business_date}`);
   // Shifts freed by approved leave in the next two weeks: someone has to cover them.
   const openS = hrOnly ? [] : await q(sb.from('open_shifts').select('restaurant_id, work_date').in('restaurant_id', ids).is('filled_at', null)
@@ -2145,7 +2151,7 @@ async function managerTodo(managed, hrOnly = false) {
 // A shift worked in another position than the person's usual one shows it.
 function shiftText(s, title) {
   const pos = s.job_title && s.job_title !== (typeof title === 'string' ? title : s.job_title) ? ` <small class="pos">${esc(s.job_title)}</small>` : '';
-  if (s.kind === 'work') return `<span class="shift">${hhmm(s.start_at)}–${hhmm(s.end_at)}${pos}</span>`;
+  if (s.kind === 'work') return `<span class="shift">${hhmm(s.start_at)}–<wbr>${hhmm(s.end_at)}${pos}</span>`;
   if (s.kind === 'annual_leave') return '<span class="shift al">Leave</span>';
   return `<span class="shift off">${KIND_LABEL[s.kind]}</span>`;
 }
@@ -3864,6 +3870,7 @@ async function showEnd(params) {
     if (c.terminal_file) try { const { data } = await sb.storage.from('z-reports').download(c.terminal_file); if (data) url = URL.createObjectURL(data); } catch (err) { console.error(err); }
     // fresh board I: the Z photo is compared with the typed sales in the same check
     if (c.report_file) try { const { data } = await sb.storage.from('z-reports').download(c.report_file); if (data) zurl = URL.createObjectURL(data); } catch (err) { console.error(err); }
+    const blind = (cards && !url) || !zurl;   // a photo to compare with is missing: nothing can "match"
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${title}"><h2 style="margin-top:0">${title}</h2>
       <div class="kvs"><div class="kv"><span>${trText('Cash counted, float included')}</span><b>${rsd(c.cash_counted)} RSD</b></div>
         <div class="kv"><span>${trText('Cards')}</span><b>${rsd(c.card_payments)} RSD</b></div><div class="kv"><span>${trText('Card tips')}</span><b>${rsd(c.card_tips)} RSD</b></div></div>
@@ -3875,7 +3882,8 @@ async function showEnd(params) {
       ${zurl ? `<img src="${zurl}" alt="${trText('Z report photo')}" style="max-width:100%;display:block;margin-bottom:12px">` : `<p class="muted">${trText('The photo could not be loaded.')}</p>`}
       <label for="sl-n">${trText('If something does not match: what do the photos show?')}</label><input id="sl-n" maxlength="300">
       <p class="error" id="sl-m" role="alert"></p>
-      <div class="row end sheetfoot"><button type="button" id="sl-c">${trText('Cancel')}</button><button type="button" id="sl-no">${trText('Does not match')}</button><button class="primary" type="submit"${off ? ' disabled' : ''}>${trText('Matches')}</button></div></form>`;
+      ${blind ? `<p class="note error" id="sl-blind">${trText('"Matches" is off: a photo could not be opened, so there is nothing to compare. Try again, or add the missing photo.')}</p>` : ''}
+      <div class="row end sheetfoot"><button type="button" id="sl-c">${trText('Cancel')}</button><button type="button" id="sl-no">${trText('Does not match')}</button><button class="primary" type="submit"${off || blind ? ' disabled' : ''}>${trText('Matches')}</button></div></form>`;
     sheet.hidden = false;
     const close = () => { sheet.hidden = true; sheet.innerHTML = ''; if (url) URL.revokeObjectURL(url); if (zurl) URL.revokeObjectURL(zurl); e.target.disabled = false; };
     $('#sl-c', sheet).onclick = close;
@@ -4165,7 +4173,7 @@ async function showEnd(params) {
         typed = false; localStorage.removeItem(`close_draft:${rid}:${day}`);
         // the database logs the incident and the repair; the incident can have details added now or later
         if (row.note_incidents && row.note_incidents !== c?.note_incidents && !c?.note_incidents) sessionStorage.setItem('alsolog', JSON.stringify({ rid, day, text: row.note_incidents }));
-        sessionStorage.setItem('flash', unconfirmed ? `${dayLabel(day)} is closed. Now confirm the hours below.` : `${dayLabel(day)} is closed. The control centre has the new figures.`);
+        if (unconfirmed) stayNote(`${dayLabel(day)} is closed. Now confirm the hours below.`); else sessionStorage.setItem('flash', `${dayLabel(day)} is closed. The control centre has the new figures.`);
         nav(day, rid, unconfirmed ? '&at=hours' : '');
       } catch (err) {
         if (err.list?.length > 1) $('#c-msg').innerHTML = `${esc(trText('{n} things to fix:').replace('{n}', err.list.length))}<ol>${err.list.map((x) => `<li><a href="${x.id}" data-go="${x.id}">${esc(trText(x.msg))}</a></li>`).join('')}</ol>`;
@@ -4353,9 +4361,9 @@ async function showEnd(params) {
       const wait = res?.waiting || [];
       hoursSaved();
       // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner or group HR when you are the GM)
-      sessionStorage.setItem('flash', wait.length
-        ? trText('Hours saved. Waiting for someone else to confirm what was typed: {x}').replace('{x}', wait.map((w) => w.person).join(', '))
-        : rows.some((h) => h.person_id === me.person_id) ? `Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.` : `Hours for ${dayLabel(day)} confirmed.`);
+      if (wait.length) stayNote(trText('Hours saved. Waiting for someone else to confirm what was typed: {x}').replace('{x}', wait.map((w) => w.person).join(', ')), 'notice');
+      else if (rows.some((h) => h.person_id === me.person_id)) stayNote(`Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.`);
+      else sessionStorage.setItem('flash', `Hours for ${dayLabel(day)} confirmed.`);
       nav(day);
     } catch (err) { $('#h-msg').textContent = plainError(err); e.target.disabled = false; }
   };
@@ -4595,7 +4603,7 @@ function importPeople(rid, depts, existing) {
         if (r.rate) await q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: r.start_date || today(), hourly_rate: r.rate }));
         done++; go1.textContent = `Importing ${done} of ${ok.length}…`;
       }
-      close(); sessionStorage.setItem('flash', `${done} people imported. Next: Print PIN slips so they can sign in.`); render();
+      close(); stayNote(`${done} people imported. Next: Print PIN slips so they can sign in.`); render();
     } catch (err) {
       // Drop the rows already saved, so pressing Import again carries on from the one that stopped.
       const saved = ok.slice(0, done);
@@ -4756,6 +4764,13 @@ async function showPerson(params) {
       <p class="error" id="msg"></p>
       <div class="row end"><button class="primary" type="submit">${isNew ? 'Add' : 'Save'}</button></div>
     </form>
+    ${!isNew && hr && !ho && (p.id !== me.person_id || isOwner()) ? `<details class="card fold" id="parentbox"><summary>${trText('Young child and night work')} <span class="muted">${p.night_consent_at ? trText('Consent signed {d}').replace('{d}', srDate(p.night_consent_at)) : ''}</span></summary>
+      <form id="f-parent"><p class="muted" style="margin-top:0;font-size:13px">${trText('A parent of a child under 3, or a single parent of a child under 7, works nights (22:00 to 06:00) only with their written consent (Art. 91). A birth date entered with maternity leave counts by itself.')}</p>
+      <div class="two"><div><label for="pcb">${trText('Youngest child born on')}</label><input id="pcb" type="date" max="${today()}" value="${p.child_born || ''}"></div>
+        <div><label for="pnc">${trText('Written consent for night work signed on')}</label><input id="pnc" type="date" max="${today()}" value="${p.night_consent_at || ''}"></div></div>
+      <label class="check"><input type="checkbox" id="psp" ${p.single_parent ? 'checked' : ''}> ${trText('Single parent')}</label>
+      <p class="error" id="pcm" role="alert"></p>
+      <div class="row end"><button type="submit">${trText('Save')}</button></div></form></details>` : ''}
     ${isNew ? '' : `
     <details class="card fold" ${!above.length && (!pin?.has_pin || pin?.locked) ? 'open' : ''}><summary>Sign-in <span class="muted">${above.length ? 'Email and 2-step' : pin?.locked ? 'PIN locked' : pin?.has_pin ? 'PIN set' : 'No PIN yet'}</span></summary>${above.length ? `<p>Signs in as a manager with <b>${esc(p.email || 'no email yet')}</b>, a strong password and a 2-step code. ${p.email ? '' : '<span class="error">Add an email above first.</span>'}</p>
       ${hr ? `<div class="row"><button type="button" id="mk-login">Make a temporary password</button></div>
@@ -4880,7 +4895,7 @@ async function showPerson(params) {
       if (isNew) {
         const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id'));
         if (hr) await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));
-        sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]} is added. ${hr ? 'Now set a PIN and a pay rate below.' : 'Ask HR to set a pay rate.'}`);
+        stayNote(`${row.full_name.split(' ')[0]} is added. ${hr ? 'Now set a PIN and a pay rate below.' : 'Ask HR to set a pay rate.'}`);
         go(`#/person?id=${made.id}`);
       } else {
         if (newEnd !== undefined && newEnd !== (p.end_date || null) && !(await confirmLastDay(p, newEnd))) { btn.disabled = false; return; }
@@ -4955,6 +4970,13 @@ async function showPerson(params) {
     } catch (err) { m.textContent = plainError(err); }
     b.disabled = false;
   };
+  if ($('#f-parent')) $('#f-parent').onsubmit = async (e) => {
+    e.preventDefault(); const b = e.submitter; if (b) b.disabled = true; $('#pcm').textContent = '';
+    try {
+      await q(sb.rpc('set_night_consent', { pid: p.id, p_child_born: $('#pcb').value || null, p_single: $('#psp').checked, p_consent: $('#pnc').value || null }));
+      sessionStorage.setItem('flash', trText('Saved.')); render();
+    } catch (err) { $('#pcm').textContent = trText(plainError(err)); if (b) b.disabled = false; }
+  };
   if ($('#f-carry')) $('#f-carry').onsubmit = async (e) => {
     e.preventDefault(); const m = $('#cymsg'); m.className = 'error'; m.textContent = '';
     const raw = $('#cy').value.trim();
@@ -4997,11 +5019,13 @@ async function showPerson(params) {
       }
     }
     view.querySelectorAll('input[name=lvl]').forEach((x) => { x.disabled = true; });
+    let given = false;
     try {
       // Give the new level first, so a refusal never leaves the person with less than before; then take away the old one here.
       const at = ['group_hr', 'ceo', 'owner'].includes(role) ? null : rid;
       if (role !== 'staff' && !above.some((r) => r.role === role && r.restaurant_id === at)) {
         await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: at, ...(why ? { reason: why } : {}) }));
+        given = true;
       }
       for (const r of above.filter((x) => !(x.role === role && x.restaurant_id === at) && (x.restaurant_id === rid || x.restaurant_id === null))) {
         let del = sb.from('role_assignments').delete().eq('person_id', p.id).eq('role', r.role);
@@ -5011,7 +5035,11 @@ async function showPerson(params) {
       }
       sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} is now ${ROLE_LABEL[role]}.`);
       render();
-    } catch (err) { sessionStorage.setItem('flash', err.message); render(); }
+    } catch (err) {
+      console.error(err);
+      stayNote([plainError(err), given ? trText('{x} now holds both levels. Change it again, or ask someone above that level.').replace('{x}', p.full_name.split(' ')[0]) : trText('The access was not changed.')], 'error');
+      render();
+    }
   }; });
   const decideRate = async (id, status, b) => {
     b.disabled = true;
@@ -5140,7 +5168,7 @@ function personSections(p, info) {
   const notices = [...view.children].filter((el) => el.matches('.notice'));
   const foldOf = (inner) => $(inner)?.closest('details.fold');
   const parts = {
-    contract: [form, foldOf('#pinmsg'), foldOf('#rmsg'), $('#rehire'), ...view.querySelectorAll(':scope > p.muted')],
+    contract: [form, $('#parentbox'), foldOf('#pinmsg'), foldOf('#rmsg'), $('#rehire'), ...view.querySelectorAll(':scope > p.muted')],
     pay: [foldOf('#paymsg'), foldOf('#f-item')],
     leave: [foldOf('#f-carry'), foldOf('#f-hrx'), $('#wol-slot'), $('#hrx-more')],
     docs: [$('#docs-slot'), $('#hx-export')?.closest('.card')],
@@ -5284,7 +5312,7 @@ function starterSheet(r, depts) {
         department_id: $('#st-d', sheet).value || null, start_date: start, date_of_birth: $('#st-b', sheet).value || null }).select('id'));
       await q(sb.from('pay_rates').insert({ restaurant_id: r.id, person_id: made.id, effective_from: start,
         ...($('#st-k', sheet).value === 'm' ? { monthly_gross: amt } : { hourly_rate: amt }) }));
-      close(); sessionStorage.setItem('flash', trText('{x} is added and waits for group HR. Give them a PIN with "New PIN".').replace('{x}', name.split(' ')[0])); render();
+      close(); stayNote(trText('{x} is added and waits for group HR. Give them a PIN with "New PIN".').replace('{x}', name.split(' ')[0])); render();
     } catch (err) { $('#st-m', sheet).textContent = plainError(err); b.disabled = false; }
   };
 }
@@ -5503,7 +5531,7 @@ async function showLeave(params) {
       await q(sb.from('requests').insert({ restaurant_id: me.restaurant_id, person_id: me.person_id, kind,
         start_date: $('#rs').value, end_date: $('#re').value, note: $('#rn').value.trim() || null,
         reason: kind === 'paid_leave' ? $('#pl-r').value : null }));
-      sessionStorage.setItem('flash', kind === 'sick' ? trText('Sickness recorded. Your manager is told. Bring the doctor\'s note (doznaka) when you have it.') : 'Request sent. You will see the answer here.');
+      if (kind === 'sick') stayNote('Sickness recorded. Your manager is told. Bring the doctor\'s note (doznaka) when you have it.'); else sessionStorage.setItem('flash', 'Request sent. You will see the answer here.');
       render();
     } catch (err) { $('#rmsg').textContent = plainError(err); btn.disabled = false; }
   };
@@ -6022,7 +6050,7 @@ async function showIssues(params) {
     e.preventDefault(); const b = $('button', f); b.disabled = true;
     try {
       const r = await q(sb.rpc('close_issue', { p_id: f.dataset.close, p_note: $('[data-done]', f).value.trim(), p_reading: $('[data-reading]', f)?.value.trim() || null }));
-      sessionStorage.setItem('flash', trText(r === 'check' ? 'Saved. A second person has to check it before it closes.' : 'Closed.')); render();
+      if (r === 'check') stayNote('Saved. A second person has to check it before it closes.'); else sessionStorage.setItem('flash', trText('Closed.')); render();
     } catch (err) { fail(err); b.disabled = false; }
   }; });
   view.querySelectorAll('[data-verify]').forEach((row) => { const send = (ok) => async (e) => {
@@ -10949,13 +10977,16 @@ async function renderOnce() {
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
     if (path === '/end') alsoLogOffer();
-    const flash = sessionStorage.getItem('flash');
-    if (flash) { sessionStorage.removeItem('flash'); calmToast(flash); }
+    const flash = sessionStorage.getItem('flash'), kept = sessionStorage.getItem('notice');
+    sessionStorage.removeItem('flash'); sessionStorage.removeItem('notice');
     afterPage(path);
     cachePage(path);
     helpCard(path);
     if (inGroup && GROUP_PATHS.test(path)) tableDownloads(path);
     renderPicker();
+    // a long confirmation is read on the page, not in five seconds
+    if (kept) { const n = JSON.parse(kept); showNotice(n.kind, n.lines); }
+    if (flash) { if (flash.length > 90) showNotice('ok', [flash]); else calmToast(flash); }
   } catch (e) { if (!showCached(e)) fail(e, true); }
   finally { pageLoading = false; clearTimeout(slowTimer); document.body.classList.remove('loading'); calmSkeletonDone(); }
 }
@@ -11040,6 +11071,7 @@ function afterPage(path) {
 const personalPhone = () => ownPhone() || (hasManagerRole() && localStorage.getItem('my_phone') !== '0'
   && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600);
 async function signOut(reason = '') {
+  sessionStorage.removeItem('flash'); sessionStorage.removeItem('notice'); document.getElementById('toast')?.remove();
   if (!reason || !personalPhone()) await dropPush();
   localStorage.removeItem('last_staff_pid');
   // Signed out for being away: say why, and come back to the same page after signing in.
@@ -11219,7 +11251,17 @@ function calmIndicator() {
 let calmResizeT = null;
 window.addEventListener('resize', () => { clearTimeout(calmResizeT); calmResizeT = setTimeout(calmIndicator, 120); });
 document.fonts?.ready.then(() => calmIndicator()).catch(() => {});
-// Toast: one line above the tabs, gone after a few seconds (replaces the line that was pushed into the top of the page).
+// Errors, refusals and "do this next" lines stay on the page until OK (round 23); only short confirmations are toasts.
+function stayNote(lines, kind = 'ok') { sessionStorage.setItem('notice', JSON.stringify({ kind, lines: [].concat(lines) })); }
+function showNotice(kind, lines) {
+  view.querySelector(':scope > .stay')?.remove();
+  const box = document.createElement('div'); box.className = `stay ${kind === 'error' ? 'error fail' : kind}`; box.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  box.innerHTML = `<span>${lines.map((l) => esc(trText(l))).join('<br>')}</span> <button type="button" class="link">OK</button>`;
+  box.querySelector('button').onclick = () => box.remove();
+  view.prepend(box);
+  setTimeout(() => box.isConnected && box.scrollIntoView({ block: 'center' }), 80);   // after a section link has scrolled
+}
+// Toast: one line above the tabs, gone after a few seconds. It takes no taps.
 let calmToastT = null;
 function calmToast(msg) {
   let t = document.getElementById('toast');
@@ -11294,7 +11336,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 108;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 109;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
