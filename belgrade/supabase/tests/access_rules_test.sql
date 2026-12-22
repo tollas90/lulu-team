@@ -4579,7 +4579,7 @@ rollback;
 begin;
 set local session_replication_role = replica;
 insert into public.daily_closes (restaurant_id, business_date, net_sales, z_number, report_file, closed_by)
-  select t9.b, v.d::date, 100, v.z, t9.b || '/p' || v.d || '.jpg', '10000000-0000-0000-0000-00000000000c' from t9, (values ('2035-03-01', '101'), ('2035-03-02', null), ('2035-03-03', '103')) v(d, z);
+  select t9.b, v.d::date, 100, v.z, t9.b || '/p' || v.d || '.jpg', '10000000-0000-0000-0000-00000000000c' from t9, (values ('2035-03-01', '101'), ('2035-03-02', null), ('2035-03-03', '104')) v(d, z);
 set local session_replication_role = origin;
 set local role authenticated; select pg_temp.as_('0a');
 select pg_temp.check((select string_agg(problem, ',' order by business_date) from public.z_gaps((select b from t9), '2035-03-01', '2035-03-03')) = 'missing,gap', 'an empty Z number does not hide a skipped one (R13)');
@@ -4601,5 +4601,52 @@ select pg_temp.check((select status = 'published' from public.rota_weeks, t9, w1
 update public.rota_weeks set reopened_at = null, reopened_by = null where week_start = (select wk from w13);
 select app.auto_lock_weeks();
 select pg_temp.check((select status = 'locked' from public.rota_weeks, t9, w13 where restaurant_id = t9.b and week_start = w13.wk), 'any other week still locks (R13)');
+rollback;
+-- ---------------------------------------------------------------- board round 14
+-- a skipped insert does not rename a holiday, so there is no second paid one
+begin;
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and end_date >= '2027-01-01';
+set local role authenticated; select pg_temp.as_('0d');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, reason) select 'aaaaaaaa-0000-0000-0000-000000000014', b, app.me(), 'paid_leave', '2027-02-02', '2027-02-02', 'Religious holiday: Krsna slava' from t9;
+select pg_temp.as_('0c');
+update public.requests set status = 'approved' where id = 'aaaaaaaa-0000-0000-0000-000000000014';
+select pg_temp.as_('0d');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, reason) select 'aaaaaaaa-0000-0000-0000-000000000014', b, app.me(), 'paid_leave', '2027-12-25', '2027-12-25', 'Religious holiday: Catholic and Protestant Christmas' from t9 on conflict do nothing;
+select pg_temp.check((select holiday = 'Krsna slava' from public.request_faith where request_id = 'aaaaaaaa-0000-0000-0000-000000000014'), 'a repeated insert keeps the name (R14)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-02-09', '2027-02-09', 'Religious holiday: Krsna slava' from t9$$, 'one request per holiday'), 'still one slava a year (R14)');
+select pg_temp.check(not has_function_privilege('authenticated', 'app.hand_hours_weekly()', 'execute'), 'the weekly job is not callable (R14)');
+rollback;
+-- a worked day in the middle of a 4-day holiday comes out, by the GM and by group HR
+begin;
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and end_date >= '2026-04-01' and start_date <= '2026-04-30';
+delete from public.payroll_closes where month = '2026-04-01';
+set local role authenticated; select pg_temp.as_('0c');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, reason) select 'aaaaaaaa-0000-0000-0000-000000000015', b, '10000000-0000-0000-0000-00000000000d', 'paid_leave', '2026-04-03', '2026-04-06', 'approved', 'Religious holiday: Catholic and Protestant Easter' from t9;
+reset role; select pg_temp.as_('');
+set local session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2026-04-03' and '2026-04-06';
+delete from public.rota_weeks where week_start in ('2026-03-30', '2026-04-06');
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday) select b, '10000000-0000-0000-0000-00000000000d', '2026-04-04', timestamp '2026-04-04 10:00', timestamp '2026-04-04 18:00', 30, 7.5, 0, 0 from t9;
+set local session_replication_role = origin;
+savepoint s;
+set local role authenticated; select pg_temp.as_('0c');
+select pg_temp.check(public.take_day_out_of_leave('aaaaaaaa-0000-0000-0000-000000000015', '2026-04-04') = 'split', 'the GM takes the day out (R14)');
+rollback to s;
+set local role authenticated; select pg_temp.as_('10');
+select pg_temp.check(public.take_day_out_of_leave('aaaaaaaa-0000-0000-0000-000000000015', '2026-04-04') = 'split', 'group HR takes the day out (R14)');
+reset role; select pg_temp.as_('');
+select pg_temp.check((select string_agg(q.start_date || '..' || q.end_date || ' ' || q.reason || ' ' || f.holiday, ',' order by q.start_date)
+    from public.requests q join public.request_faith f on f.request_id = q.id
+   where q.person_id = '10000000-0000-0000-0000-00000000000d' and q.status = 'approved' and q.start_date between '2026-04-01' and '2026-04-30')
+  = '2026-04-03..2026-04-03 Religious holiday Catholic and Protestant Easter,2026-04-05..2026-04-06 Religious holiday Catholic and Protestant Easter', 'both parts keep the holiday (R14)');
+rollback;
+-- one day without a Z number does not make the next one look skipped
+begin;
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, z_number, closed_by)
+  select t9.b, v.d::date, 100, v.z, '10000000-0000-0000-0000-00000000000c' from t9, (values ('2035-04-01', '100'), ('2035-04-02', null), ('2035-04-03', '102'), ('2035-04-04', null), ('2035-04-05', '103'), ('2035-04-06', '105')) v(d, z);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.as_('0a');
+select pg_temp.check((select string_agg(to_char(business_date, 'DD') || problem, ',' order by business_date) from public.z_gaps((select b from t9), '2035-04-01', '2035-04-06')) = '02missing,04missing,06gap', 'only the blank days and the real gap (R14)');
 rollback;
 \echo ALL TESTS PASSED

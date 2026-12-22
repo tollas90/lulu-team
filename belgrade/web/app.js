@@ -88,6 +88,7 @@ function plainError(err) {
   }
   if (/JWT expired|invalid JWT|Auth session missing/i.test(m)) return 'Your sign-in has ended. Sign in again.';
   if (/row-level security|permission denied for/i.test(m)) return "You don't have access to this.";
+  if (/people_email_unique/i.test(m)) return 'Someone already has this email. If it is this person’s old record, do not add them again: open it and use New start.';
   if (/duplicate key value/i.test(m)) return 'This already exists.';
   if (/violates check constraint/i.test(m)) return 'Some of what you typed is not allowed. Check the fields and try again.';
   if (/violates foreign key constraint/i.test(m)) return 'This is still used somewhere else, so it cannot be changed.';
@@ -1102,7 +1103,7 @@ function inboxItem(kind, since, it) {
   return { ...it, kind, age, overdue, tier: TIERS[overdue ? Math.max(0, i - 1) : i][0] };
 }
 const dayOf = (ts) => (ts ? belgradeTime(ts).slice(0, 10) : null);
-const ageText = (n) => (n == null ? '' : n === 0 ? trText('From today') : n === 1 ? trText('1 day old') : trText('{n} days old').replace('{n}', n));
+const ageText = (n) => (n == null ? '' : n === 0 ? trText('Received today') : n === 1 ? trText('1 day old') : trText('{n} days old').replace('{n}', n));
 const overPill = () => `<span class="pill declined over">${trText('Overdue')}</span>`;
 function inboxCard(it) {
   if (it.card) return it.card(it);
@@ -1472,7 +1473,7 @@ async function ownerAttention(managed) {
   const myItemList = (items || []).filter((r) => r.requested_by !== me.person_id && r.person_id !== me.person_id), myItems = myItemList.length;
   if (myItems) add('approve', oldest(myItemList, 'created_at'), '#/hr/pay', myItems === 1 ? trText('1 advance or deduction waits for approval') : trText('{n} advances or deductions wait for approval').replace('{n}', myItems), trText('Approve or reject'));
   const day = Number(bd.slice(8, 10));
-  const open = managed.filter((r) => r.kind !== 'head_office' && !(pclosed || []).some((c) => c.restaurant_id === r.id));
+  const open = managed.filter((r) => r.kind !== 'head_office' && !notYet(r.id, addDays(bd.slice(0, 8) + '01', -1)) && !(pclosed || []).some((c) => c.restaurant_id === r.id));
   if (day >= 5 && open.length) add(day >= 10 ? 'pay_blocked' : 'approve', addDays(bd.slice(0, 8) + '01', 4), '#/hr/payroll', trText('Last month\'s payroll is not closed'), open.map((r) => rname(r.id)).join(', '));
   if (wage && wage.amount == null) add('approve', null, '#/hr/settings', trText('The minimum hourly wage is not set'), trText('Payroll cannot check pay against the legal minimum'));
   // Audits: one line, and only when something needs an owner.
@@ -4559,12 +4560,13 @@ function askReason(title, label, done) {
 // Transfer: one record moves, so years of service, leave and pay items stay with the person.
 function transferSheet(p, companies) {
   const others = (me.restaurants || []).filter((r) => r.id !== p.restaurant_id);
-  sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Transfer'))}"><h2 style="margin-top:0">Transfer ${esc(p.full_name)}</h2>
+  sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Transfer'))}"><h2 style="margin-top:0">${esc(trText('Transfer {x}').replace('{x}', p.full_name))}</h2>
     <label for="t-r">To</label><select id="t-r">${others.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
     <label for="t-d">Department</label><select id="t-d"><option value="">None</option></select>
     <label for="t-f">From</label><input id="t-f" type="date" value="${today()}" max="${today()}" required>
     <p class="muted" style="font-size:13px">${trText('Within the same company, dated today or earlier: one record moves, years of service, leave and pay items stay. Their access in the old restaurant ends the day before; past hours stay where they were worked.')}</p>
-    <p class="muted" style="font-size:13px">${trText('To another company: put a last day on this person, then add them as a new starter there.')}</p>
+    <p class="muted" style="font-size:13px">${trText('To another company: put a last day on this person here. From the next day use New start on this page: their email, PIN, documents and years of service go with them. Do not add them as a new starter.')}</p>
+    <p><button type="button" class="link" id="t-new">${p.end_date && p.end_date < today() ? trText('Open New start') : trText('Put in the last day')}</button></p>
     <p class="error" id="t-m" role="alert"></p>
     <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">Back</button><button class="primary" type="submit">Transfer</button></div></form>`;
   sheet.hidden = false;
@@ -4574,6 +4576,17 @@ function transferSheet(p, companies) {
     $('#t-d', sheet).innerHTML = `<option value="">None</option>${ds.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}`;
   };
   $('#t-r', sheet).onchange = loadDeps; loadDeps();
+  $('#t-new', sheet).onclick = () => {
+    close();
+    const fold = p.end_date && p.end_date < today() ? $('#rehire') : null, el = fold || $('#px');
+    if (!el) return;
+    // after the closing sheet has handed focus back to the Transfer button
+    setTimeout(() => {
+      if (fold) fold.open = true;
+      (fold ? $('summary', fold) : el).focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'center' });
+    }, 60);
+  };
   $('#no', sheet).onclick = close;
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
   $('form', sheet).onsubmit = async (e) => {
@@ -5811,7 +5824,7 @@ function hrExtrasInto(slot, p) {
       <div id="hx-bb" hidden><label for="hx-b">${trText('Child\'s birth date (once born)')}</label><input id="hx-b" type="date" max="${today()}">
         <p class="muted" style="font-size:13px;margin:2px 0 0">${esc(trText('The leave lasts at least until the child is 3 months old.'))}</p></div>
       <p class="error" id="hx-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Record')}</button></div></form></details>
-    ${left ? `<details class="card fold"><summary>${trText('New start')}</summary>
+    ${left ? `<details class="card fold" id="rehire"><summary>${trText('New start')}</summary>
       <p class="muted" style="font-size:13px">${esc(trText('For a rehire, a move to another company, or agency to employee. A new record starts; their sign-in moves to it and the old record keeps the history. Set pay and the starter list on the new record.'))}</p>
       <form id="f-rh"><div class="two"><div><label for="rh-r">${trText('Restaurant')}</label><select id="rh-r">${rs.map((r) => `<option value="${r.id}" ${r.id === p.restaurant_id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
         <div><label for="rh-s">${trText('First day')}</label><input id="rh-s" type="date" min="${addDays(p.end_date, 1)}" required></div></div>
@@ -6420,7 +6433,7 @@ async function showLetter(params) {
       <p>2. ${paid ? `Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.` : `Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).`}</p>
       <h3>Obrazloženje</h3>
       <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa ${relig ? 'Zakonom o državnim i drugim praznicima u Republici Srbiji i članom 114. Zakona o radu' : `članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca`}. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
-    en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)} 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
+    en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} ${Number(d.days) === 1 ? 'day' : 'days'}, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)} 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText(kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</h1>
     ${L.voided_at ? `<div class="notice noprint" role="status">${trText('This letter was replaced')}: ${esc(trText(L.void_reason || ''))}.</div>` : ''}
@@ -6975,6 +6988,7 @@ async function showHrSettings(params) {
     if (!el) return;
     el.innerHTML = list.map((h) => `<div class="card item row"><div class="t"><b data-raw>${esc(srLang() ? h.name_sr : h.name_en)}</b><span class="muted">${esc(holidayDates(h))}</span></div>${canSwitch ? `<span class="spacer"></span><button type="button" class="link" data-rhx="${h.id}">${trText('Remove')}</button>` : ''}</div>`).join('') || `<div class="card">${trText('Nothing here yet.')}</div>`;
     el.querySelectorAll('[data-rhx]').forEach((b) => { b.onclick = async () => {
+      if (!confirm(trText('Remove this holiday?'))) return;
       b.disabled = true;
       try { await q(sb.from('religious_holidays').delete().eq('id', b.dataset.rhx)); await drawHolidays(true); } catch (err) { fail(err); b.disabled = false; }
     }; });
@@ -8848,7 +8862,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 93;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 94;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
