@@ -1121,3 +1121,10 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .rcpodium .n { font-size: 26px; font-weight: 300; } .rcpodium b { flex: 1; min-width: 0; }
 .rcformula { margin-top: 12px; }
 .rctoday { margin: 14px 0; }
+/* round 21: compact rows on a desktop too: one line, the button at the right */
+@media (min-width: 641px) {
+  .taskrow.compact .t { flex: 1 1 280px; }
+  .taskrow.compact > .taskbar { width: auto; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .taskrow.compact > .taskbar:has(> .taskmore[open]) { width: 100%; }
+}
+.paidtime { font-size: 13px; }
