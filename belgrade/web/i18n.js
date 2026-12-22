@@ -3225,6 +3225,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Last day {d}": "Poslednji dan {d}",
   "Who started, who left, sickness and no-shows": "Ko je došao, ko je otišao, bolovanja i nedolasci",
   "Budgets": "Budžeti",
   "Search settings": "Pretraži podešavanja",

@@ -265,8 +265,17 @@ a.item:hover { border-color: var(--black); }
 .stepper li.now span { border-color: var(--black); }
 .stepper li.done span { background: var(--black); border-color: var(--black); color: #fff; font-size: 0; }
 .stepper li.done span::after { content: "✓"; font-size: 13px; }
+.stepper li button { display: flex; align-items: center; gap: 10px; min-height: 44px; width: 100%; padding: 0 2px; background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; }
+.stepper li button[aria-current="step"] { border-bottom-color: var(--black); color: var(--ink); }
+.endgrid[data-step="1"] > #hours, .endgrid[data-step="2"] > section:not(#hours), .endgrid[data-step="1"] ~ #h-bar { display: none; }
+.psum { display: flex; gap: 14px; align-items: center; }
+.psum > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.psum .row { gap: 6px; }
+.psum .row:empty { display: none; }
+.psec .psec-b > details.fold, .psec .psec-b > .card { margin-top: 12px; border-width: 0; border-top-width: 1px; border-radius: 0; padding-left: 0; padding-right: 0; box-shadow: none; }
+.psec .psec-b > form#f-p { border-top: 0; margin-top: 4px; }
+.psec:not(:has(.psec-b > :not(:empty))) { display: none; }
 .endgrid { display: grid; gap: 8px; }
-@media (min-width: 1000px) { .endgrid { grid-template-columns: minmax(340px, 420px) 1fr; gap: 32px; align-items: start; } }
 .card.done .t b { display: block; }
 details.more { margin-top: 14px; }
 details.more summary, details.fold summary, details.asks summary { cursor: pointer; font-size: 13px; letter-spacing: .08em; color: var(--ink); }
@@ -332,7 +341,8 @@ details.asks .list { margin-top: 10px; }
   .weekbar h1 { flex-basis: 100%; }
   .weekbar .spacer { display: none; }
   .weekbar strong { flex: 1; text-align: center; }
-  .stepper { display: none; }
+  .stepper { gap: 8px; }
+  .stepper li { flex: 1; }
   details.asks:not([open]) { padding-bottom: 12px; }
 }
 @media (max-width: 640px) { .board.hours input.tm, .board.hours input.hb { width: 100%; min-width: 0; } }
@@ -360,10 +370,8 @@ details.more.note textarea { margin-top: 6px; }
 .board.hours tr.changed .tm { border-color: var(--black); background: var(--soft); }
 .kpis.cmpk { margin-bottom: 0; }
 .endgrid > section:first-child { min-width: 0; }
-@media (min-width: 1000px) { .endgrid { grid-template-columns: minmax(340px, 400px) 1fr; } }
 @media (max-width: 640px) { .board.hours td.cmp { white-space: normal; } }
 /* one column: the takings card, then the hours table at full width */
-@media (min-width: 1000px) { .endgrid { grid-template-columns: 1fr; gap: 16px; } }
 .endgrid > section { min-width: 0; }
 #f-close, .card.done { max-width: 640px; }
 

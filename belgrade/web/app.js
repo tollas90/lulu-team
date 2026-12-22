@@ -3329,8 +3329,8 @@ async function showEnd(params) {
       <button class="icon" id="next" aria-label="Next day" ${day >= today() ? 'disabled' : ''}>›</button></div>
     ${viewOnly && !c ? `<div class="notice" role="status">${trText('This day is not closed yet.')}</div>` : ''}
     <ol class="stepper">
-      <li class="${c ? 'done' : 'now'}"><span>1</span>Takings and cash</li>
-      <li class="${c && !unconfirmed && rows.length ? 'done' : c ? 'now' : ''}"><span>2</span>Confirm hours</li>
+      <li class="${c ? 'done' : 'now'}"><button type="button" data-step="1"><span>1</span>Takings and cash</button></li>
+      <li class="${c && !unconfirmed && rows.length ? 'done' : c ? 'now' : ''}"><button type="button" data-step="2"><span>2</span>Confirm hours</button></li>
     </ol>
     <div class="endgrid">
     <section aria-labelledby="h-s1"><h2 id="h-s1">1 · Takings and cash</h2>${step1}</section>
@@ -3436,7 +3436,16 @@ async function showEnd(params) {
     } catch (err) { fail(err); }
   };
   if ($('#c-cancel')) $('#c-cancel').onclick = () => { typed = false; nav(day); };
-  if (params.get('at') === 'hours' && !sessionStorage.getItem('alsolog')) requestAnimationFrame(() => $('#hours')?.scrollIntoView());
+  // Two steps, one on screen at a time. Both stay in the page, so nothing typed is lost when switching.
+  const stepKey = `${rid}:${day}`;
+  const showStep = (n) => {
+    $('.endgrid').dataset.step = n;
+    view.querySelectorAll('[data-step]').forEach((b) => { if (b.tagName === 'BUTTON') b.setAttribute('aria-current', b.dataset.step === String(n) ? 'step' : 'false'); });
+    sessionStorage.setItem('end_step', `${stepKey}:${n}`);
+  };
+  const kept = (sessionStorage.getItem('end_step') || '').startsWith(`${stepKey}:`) ? Number(sessionStorage.getItem('end_step').split(':').pop()) : 0;
+  showStep(params.get('at') === 'hours' ? 2 : params.get('edit') === '1' ? 1 : kept || (c && unconfirmed ? 2 : 1));
+  view.querySelectorAll('.stepper [data-step]').forEach((b) => { b.onclick = () => showStep(Number(b.dataset.step)); });
 
   markLocked(rid);
   // Step 1: takings, payments, money checks, tips and notes
@@ -4558,6 +4567,16 @@ async function showPerson(params) {
       } catch (err) { $('#hist-b').innerHTML = `<p class="error">${esc(plainError(err))}</p>`; }
     });
   }
+  if (!isNew) {
+    const pills = [];
+    if (missingStart.length) pills.push(['declined', 'Cannot work yet']);
+    if (!above.length && pin?.locked) pills.push(['declined', 'PIN locked']);
+    else if (!above.length && !pin?.has_pin) pills.push(['pending', 'No PIN yet']);
+    if (p.shift_lead) pills.push(['', 'Shift lead']);
+    if (p.agency) pills.push(['', 'Agency staff']);
+    if (p.end_date) pills.push(['pending', trText('Last day {d}').replace('{d}', dayLabel(p.end_date))]);
+    personSections(p, { restaurant: restName(rid), contract: ho ? 'Head office' : CONTRACT_LABEL[p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')], pills, photo, open: missingStart.length ? 'checks' : 'contract' });
+  }
   if ($('#f-rate')) $('#f-rate').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -4568,6 +4587,45 @@ async function showPerson(params) {
       sessionStorage.setItem('flash', groupHr ? trText('New rate from {d} saved. A second person (group HR or an owner) approves it on Payroll.').replace('{d}', dayLabel($('#rf').value)) : `New rate from ${dayLabel($('#rf').value)} sent to group HR for approval.`); render(); }
     catch (err) { $('#paymsg').textContent = plainError(err); }
   };
+}
+
+// The person page: a summary card, then six sections. The forms are built above and moved into their section here.
+const PSECTIONS = [['contract', 'Contract'], ['pay', 'Pay'], ['leave', 'Leave'], ['docs', 'Documents'], ['checks', 'Checks'], ['history', 'History']];
+function personSections(p, info) {
+  const form = $('#f-p');
+  const h1 = view.querySelector('h1');
+  $('.avatar', h1)?.remove();
+  h1.insertAdjacentHTML('afterend', `<div class="card psum">${info.photo ? `<img class="avatar" src="${esc(info.photo)}" alt="">` : ''}<div>
+    <b data-raw>${esc(p.job_title || '')}</b>
+    <span class="muted"><span data-raw>${esc(info.restaurant)}</span> · <span>${esc(info.contract)}</span></span>
+    <div class="row">${info.pills.map(([cl, t]) => `<span class="pill ${cl}">${esc(t)}</span>`).join('')}</div></div></div>`);
+  const notices = [...view.children].filter((el) => el.matches('.notice'));
+  const foldOf = (inner) => $(inner)?.closest('details.fold');
+  const parts = {
+    contract: [form, foldOf('#pinmsg'), foldOf('#rmsg'), $('#rehire'), ...view.querySelectorAll(':scope > p.muted')],
+    pay: [foldOf('#paymsg'), foldOf('#f-item')],
+    leave: [foldOf('#f-carry'), foldOf('#f-hrx'), $('#wol-slot'), $('#hrx-more')],
+    docs: [$('#docs-slot'), $('#hx-export')?.closest('.card')],
+    checks: [foldOf('#f-chk')],
+    history: [$('#hist')],
+  };
+  const box = document.createElement('div'); box.className = 'psecs';
+  const kept = (sessionStorage.getItem('psec') || '').split(':');
+  const first = kept[0] === p.id ? kept[1] : info.open;
+  for (const [key, title] of PSECTIONS) {
+    const d = document.createElement('details'); d.className = 'card fold psec'; d.dataset.sec = key;
+    d.innerHTML = `<summary>${trText(title)}</summary><div class="psec-b"></div>`;
+    d.lastElementChild.append(...parts[key].filter(Boolean));
+    d.open = key === first;
+    d.addEventListener('toggle', () => {
+      if (d.open) sessionStorage.setItem('psec', `${p.id}:${key}`);
+      if (d.open && matchMedia('(max-width: 640px)').matches) box.querySelectorAll('.psec[open]').forEach((o) => { if (o !== d) o.open = false; });
+      if (key === 'history' && d.open && $('#hist')) $('#hist').open = true;
+    });
+    box.append(d);
+  }
+  $('#hrx-slot')?.remove();
+  view.append(...notices, box);
 }
 
 // A rate under the legal minimum hourly wage is shown before it is saved or approved.
@@ -5980,10 +6038,10 @@ function hrExtrasInto(slot, p) {
         <p class="error" id="rh-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Make the new start')}</button></div></form></details>` : ''}
     <div id="hrx-more"></div>
     ${me.hr_role ? `<div class="card"><p class="muted" style="margin-top:0;font-size:13px">${trText('For a request to see one\'s data, also from someone who has left. The download is recorded.')}</p><button type="button" id="hx-export">${trText('Download this person\'s data')}</button><p class="error" id="hx-em" role="alert"></p></div>` : ''}`;
-  if ($('#hx-export', slot)) $('#hx-export', slot).onclick = async (e) => {
-    e.target.disabled = true; $('#hx-em', slot).textContent = '';
+  if ($('#hx-export')) $('#hx-export').onclick = async (e) => {
+    e.target.disabled = true; $('#hx-em').textContent = '';
     try { downloadJson(await q(sb.rpc('person_export', { p_person: p.id })), `person-data-${today()}.json`); }
-    catch (err) { $('#hx-em', slot).textContent = trText(plainError(err)); }
+    catch (err) { $('#hx-em').textContent = trText(plainError(err)); }
     e.target.disabled = false;
   };
   // pending requests HR can approve late (locked week or closed month), and the extra hours they agreed to
@@ -5992,7 +6050,7 @@ function hrExtrasInto(slot, p) {
     q(sb.from('extra_hours').select('id, week_start, hours, agreed_at, declined_at, withdrawn_at').eq('person_id', p.id).order('week_start', { ascending: false }).limit(20)).catch(() => []),
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, status, start_date, end_date').eq('person_id', p.id).eq('kind', 'sick').eq('status', 'approved').order('start_date', { ascending: false }).limit(10)).then(withHealth).catch(() => []),
   ]).then(([pend, xh, sickList]) => {
-    const box = $('#hrx-more', slot); if (!box) return;
+    const box = $('#hrx-more'); if (!box) return;
     box.innerHTML = `${sickList.length && lawOn('sicknote') ? `<div class="card"><b>${trText('Sick days and doctor\'s notes')}</b>
       ${sickList.map((r) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap"><span>${dayLabel(r.start_date)}${r.end_date !== r.start_date ? ` – ${dayLabel(r.end_date)}` : ''}</span>${sickNoteHtml(r)}</div>`).join('')}
       ${me.is_group_hr || p.id === me.person_id ? '' : `<p class="muted" style="font-size:13px">${trText('Only the person or group HR can upload or open the note.')}</p>`}</div>` : ''}${pend.length ? `<div class="card"><b>${trText('Waiting for approval')}</b> <span class="muted">${pend.length}</span>
@@ -6017,38 +6075,38 @@ function hrExtrasInto(slot, p) {
       catch (err) { $('#hra-m', box).textContent = plainError(err); b.disabled = false; }
     }; });
   });
-  loadHolidays().then((l) => { const d = $('#hx-rl', slot); if (d) d.innerHTML = [...new Set(l.map((h) => (srLang() ? `Verski praznik: ${h.name_sr}` : `Religious holiday: ${h.name_en}`)))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
-  $('#hx-k', slot).onchange = (e) => { $('#hx-rb', slot).hidden = e.target.value !== 'paid_leave'; $('#hx-bb', slot).hidden = e.target.value !== 'maternity'; };
-  $('#hx-s', slot).onchange = () => { if (!$('#hx-e', slot).value || $('#hx-e', slot).value < $('#hx-s', slot).value) $('#hx-e', slot).value = $('#hx-s', slot).value; };
-  $('#f-hrx', slot).onsubmit = async (ev) => {
-    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#hx-m', slot).textContent = '';
+  loadHolidays().then((l) => { const d = $('#hx-rl'); if (d) d.innerHTML = [...new Set(l.map((h) => (srLang() ? `Verski praznik: ${h.name_sr}` : `Religious holiday: ${h.name_en}`)))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
+  $('#hx-k').onchange = (e) => { $('#hx-rb').hidden = e.target.value !== 'paid_leave'; $('#hx-bb').hidden = e.target.value !== 'maternity'; };
+  $('#hx-s').onchange = () => { if (!$('#hx-e').value || $('#hx-e').value < $('#hx-s').value) $('#hx-e').value = $('#hx-s').value; };
+  $('#f-hrx').onsubmit = async (ev) => {
+    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#hx-m').textContent = '';
     try {
-      await q(sb.rpc('hr_record_absence', { pid: p.id, p_kind: $('#hx-k', slot).value, d_from: $('#hx-s', slot).value, d_to: $('#hx-e', slot).value,
-        note_text: $('#hx-n', slot).value.trim(), reason_text: $('#hx-r', slot).value.trim() || null,
-        p_birth: $('#hx-k', slot).value === 'maternity' ? ($('#hx-b', slot).value || null) : null }));
-      $('#hx-m', slot).className = 'ok'; $('#hx-m', slot).textContent = trText('Recorded. If that month is already closed for payroll, it goes into the next file as a correction.'); ev.target.reset();
-    } catch (err) { $('#hx-m', slot).className = 'error'; $('#hx-m', slot).textContent = plainError(err); }
+      await q(sb.rpc('hr_record_absence', { pid: p.id, p_kind: $('#hx-k').value, d_from: $('#hx-s').value, d_to: $('#hx-e').value,
+        note_text: $('#hx-n').value.trim(), reason_text: $('#hx-r').value.trim() || null,
+        p_birth: $('#hx-k').value === 'maternity' ? ($('#hx-b').value || null) : null }));
+      $('#hx-m').className = 'ok'; $('#hx-m').textContent = trText('Recorded. If that month is already closed for payroll, it goes into the next file as a correction.'); ev.target.reset();
+    } catch (err) { $('#hx-m').className = 'error'; $('#hx-m').textContent = plainError(err); }
     b.disabled = false;
   };
-  if ($('#rh-e', slot)) Promise.all([q(sb.from('companies').select('id, name').order('name')), q(sb.from('restaurants').select('id, company_id'))]).then(([cs, rr]) => {
-    const el = $('#rh-e', slot); if (!el) return;
+  if ($('#rh-e')) Promise.all([q(sb.from('companies').select('id, name').order('name')), q(sb.from('restaurants').select('id, company_id'))]).then(([cs, rr]) => {
+    const el = $('#rh-e'); if (!el) return;
     const coOf = (rid) => (rr || []).find((r) => r.id === rid)?.company_id || null;
     el.innerHTML = `${p.employer_id ? '' : `<option value="">${trText('The new restaurant\'s company')}</option>`}`
       + (cs || []).map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
     el.insertAdjacentHTML('afterend', '<p class="notice" id="rh-w" hidden style="font-size:13px"></p>');
     const check = () => {
-      const co = coOf($('#rh-r', slot).value), pick = el.value || co, w = $('#rh-w', slot);
+      const co = coOf($('#rh-r').value), pick = el.value || co, w = $('#rh-w');
       w.hidden = !(co && pick && pick !== co);
       w.textContent = w.hidden ? '' : trText('This employer is not the company of the restaurant you picked. Check it is right: payroll and the recharge between companies follow the employer.');
     };
-    el.onchange = check; $('#rh-r', slot).addEventListener('change', check); check();
+    el.onchange = check; $('#rh-r').addEventListener('change', check); check();
   }).catch(() => {});
-  if ($('#f-rh', slot)) $('#f-rh', slot).onsubmit = async (ev) => {
-    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#rh-m', slot).textContent = '';
+  if ($('#f-rh')) $('#f-rh').onsubmit = async (ev) => {
+    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#rh-m').textContent = '';
     try {
-      const nid = await q(sb.rpc('rehire_person', { old_id: p.id, new_rid: $('#rh-r', slot).value, new_start: $('#rh-s', slot).value, new_agency: $('#rh-a', slot).checked, new_employer: $('#rh-e', slot).value || null }));
+      const nid = await q(sb.rpc('rehire_person', { old_id: p.id, new_rid: $('#rh-r').value, new_start: $('#rh-s').value, new_agency: $('#rh-a').checked, new_employer: $('#rh-e').value || null }));
       go(`#/person?id=${nid}`);
-    } catch (err) { $('#rh-m', slot).textContent = plainError(err); b.disabled = false; }
+    } catch (err) { $('#rh-m').textContent = plainError(err); b.disabled = false; }
   };
 }
 async function personDocsInto(slot, p) {
