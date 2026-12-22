@@ -1010,6 +1010,24 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .tasksheet label.person .who b, .tasksheet label.person .who span { display: block; }
 #ts-days { flex-wrap: wrap; gap: 4px 14px; }
 .taskrow.bad { border-left: 3px solid var(--bad); }
+/* a manager's list on a phone: one line a task, one button, the rest under "…" */
+.tiergroup { margin: 12px 0; }
+.tiergroup .list { grid-template-columns: minmax(0, 1fr); }
+.tiergroup .list > * { min-width: 0; max-width: 100%; }
+.tiergroup > summary { cursor: pointer; padding: 12px 0; font-size: 18px; min-height: 44px; }
+.taskrow.compact { gap: 6px; padding-block: 10px; }
+.taskrow.compact .t { min-width: 0; flex: 1 1 100%; }
+.taskrow.compact .t > b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.taskrow.compact .t > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.taskmore { margin-left: auto; }
+.taskmore[open] { flex-basis: 100%; }
+.taskmore .history { border: 0; }
+.taskmore > summary { cursor: pointer; list-style: none; min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); margin-left: auto; width: 44px; }
+.taskmore > summary::-webkit-details-marker { display: none; }
+.taskmore .taskbar { justify-content: flex-end; margin-top: 8px; }
+.taskline { margin: 0; width: 100%; }
+.setupbox select { max-width: 100%; }
+.rcmoney { display: block; }
 
 /* Academy: the SOP library */
 .sopfind { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
@@ -1096,6 +1114,7 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .rcitem { display: flex; flex-direction: column; gap: 6px; padding: 14px; overflow-wrap: anywhere; }
 .rcitem button { margin-top: auto; }
 .rcphoto { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--soft); display: block; }
+.rcitem .rcphoto.none { display: none; }
 .rcpodium { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .rcpodium li { display: flex; align-items: center; gap: 14px; border: 1px solid var(--line); padding: 12px 16px; border-left: 5px solid #b28a2e; }
 .rcpodium li.p2 { border-left-color: #8b9197; } .rcpodium li.p3 { border-left-color: #9a6434; }
