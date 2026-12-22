@@ -713,8 +713,12 @@ function bindDecisions(root, after) {
 // Annual leave decided less than 15 days before it starts (Art. 75): said on the card where the decision is made (fresh board B).
 const lateLeave = (r) => { if (r.kind !== 'annual_leave' || (r.status && r.status !== 'pending')) return ''; const n = Math.round((parseYmd(r.start_date) - parseYmd(businessDay())) / 864e5);
   return n < 15 ? `<span class="pill pending">${trText('Starts in {n} days: the law wants the decision 15 days before. Approve only if the person asked for these dates.').replace('{n}', Math.max(n, 0))}</span>` : ''; };
+// Why paid leave is asked, said where it is decided (round 13): the law gives it, so it is not declined blind.
+const WHY_CARD = { 'Your wedding': 'Wedding', 'Birth of your child': 'Birth of their child' };
+const leaveWhy = (r) => (r.kind === 'paid_leave' && r.reason && r.reason !== '-'
+  ? `<span class="leavewhy">${trText('Reason')}: <span data-raw style="display:inline">${esc(srLang() ? reasonTxt(r.reason) : WHY_CARD[r.reason] || r.reason)}</span>${/^Religious holiday/.test(r.reason) ? ` · ${trText('Paid holiday by law')}` : ''}</span>` : '');
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
-  <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
+  <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${leaveWhy(r)}${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
   <div class="row">${readOnly ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
 
 // ------------------------------------------------------------------ Today: the home page for everyone
@@ -1460,8 +1464,8 @@ async function ownerAttention(managed) {
       `${n2(hs.reduce((t, x) => t + Number(x.hours || 0), 0))} h · ${trText('who typed and who confirmed them')}`); }
   // fresh board N8: Z numbers repeated or skipped in the last 7 days
   const zg = await zgP;
-  for (const [id, gs2] of zg) { const bad = gs2.filter((x) => x.problem !== 'missing'); if (bad.length)
-    add('cash', addDays(bad[0].business_date, 1), `#/end?r=${id}&d=${bad[0].business_date}`, `${rname(id)}: ${trText('Z numbers repeated or skipped')}`, bad.map((x) => `${dayLabel(x.business_date)} Z ${esc(x.z_number || '')}`).join(' · ')); }
+  for (const [id, bad] of zg) { if (bad.length)
+    add('cash', addDays(bad[0].business_date, 1), `#/end?r=${id}&d=${bad[0].business_date}`, `${rname(id)}: ${trText('Z numbers missing, repeated or skipped')}`, bad.map((x) => `${dayLabel(x.business_date)} ${x.problem === 'missing' ? trText('no Z number') : `Z ${esc(x.z_number || '')}`}`).join(' · ')); }
   // Decisions only an owner or group HR takes.
   const myRateList = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id), myRates = myRateList.length;
   if (myRates) add('approve', oldest(myRateList, 'set_at'), '#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'));
@@ -1510,8 +1514,8 @@ async function managerTodo(managed, hrOnly = false) {
     allRows(() => sb.from('hours').select('restaurant_id, work_date, person_id, edited_by, editors').in('restaurant_id', ids).is('confirmed_by', null)
       .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id).order('id')),
     q(sb.from('rota_weeks').select('restaurant_id, status').in('restaurant_id', ids).eq('week_start', nextWeek)),
-    allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, swap_agreed_at, swap_person_id, created_at').in('restaurant_id', ids)
-      .eq('status', 'pending').neq('person_id', me.person_id).order('start_date').order('id')),
+    allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, swap_agreed_at, swap_person_id, created_at').in('restaurant_id', ids)
+      .eq('status', 'pending').neq('person_id', me.person_id).order('start_date').order('id')).then(withFaith),
     alertsP,
   ]);
   const names = reqs.length ? await inChunks([...new Set(reqs.flatMap((r) => [r.person_id, r.swap_person_id]).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
@@ -1756,8 +1760,8 @@ async function showRota(params) {
     q(sb.rpc('rota_warnings', { rid, week })).catch((e) => { console.error(e); warnFailed = true; return []; }),
     q(sb.from('rota_notes').select('id, day, kind, title, detail, department_id').eq('restaurant_id', rid).gte('day', week).lte('day', end).order('created_at')),
     q(sb.rpc('rota_plan', { rid, week })).catch((e) => { console.error(e); return []; }),
-    q(sb.from('requests').select('id, person_id, kind, start_date, end_date, status, note').eq('restaurant_id', rid)
-      .in('kind', ['day_off', 'annual_leave', 'sick', 'paid_leave', 'unpaid_leave', 'maternity']).in('status', ['approved', 'pending']).lte('start_date', end).gte('end_date', week)),
+    q(sb.from('requests').select('id, person_id, kind, start_date, end_date, status, note, reason').eq('restaurant_id', rid)
+      .in('kind', ['day_off', 'annual_leave', 'sick', 'paid_leave', 'unpaid_leave', 'maternity']).in('status', ['approved', 'pending']).lte('start_date', end).gte('end_date', week)).then(withFaith),
     // rota order: department, then group, then highest position first (empty until the tables exist)
     keep(8, () => q(sb.from('positions').select('id, name, rank').eq('restaurant_id', rid)).catch(() => [])),
     keep(9, () => q(sb.from('rota_groups').select('id, department_id, name, sort_order').eq('restaurant_id', rid).order('sort_order').order('name')).catch(() => [])),
@@ -2312,6 +2316,9 @@ async function saveDoctorNote(r, file) {
   if (error) throw new Error(`${trText('The photo could not be saved')}: ${error.message}`);
   await q(sb.rpc('set_doctor_note_file', { req: r.id, path }));
 }
+// A photo taken before the day began cannot be that day's slip.
+const OLD_PHOTO = 'That photo is older than the day you are closing. Take a new photo for this day';
+const oldPhoto = (f, day) => !!f?.lastModified && f.lastModified < new Date(`${day}T00:00:00`).getTime();
 async function uploadZ(rid, day, file) {
   if (file.size > 25e6) throw new Error('That photo is too large. Take it again with the camera.');
   const blob = await shrinkImage(file).catch(() => { throw new Error('This file is not a photo the app can read. Take the photo with the camera.'); });
@@ -3021,10 +3028,10 @@ async function showEnd(params) {
       <h3>Z report</h3>
       <div><label for="c-zf">${trText('Photo of the Z report')}</label><input id="c-zf" type="file" accept="image/*" capture="environment">
         ${c?.report_file ? `<span class="muted" style="font-size:13px">${trText('A photo is saved. Choose one only to replace it.')}</span>` : ''}</div>
+      <div><label for="c-z">${trText('Z report number')}</label><input id="c-z" autocomplete="off" inputmode="numeric" value="${esc(c?.z_number || '')}"></div>
       <div class="two">${num('c-sales', 'Sales incl. VAT, RSD', c?.net_sales, 'required')}${num('c-covers', 'Covers', c?.covers, 'required')}</div>
-      <details class="fold"${Number(c?.vat_10) || (c?.vat_20 != null && Math.abs(Number(c.vat_20) - Number(c.net_sales) * 20 / 120) > 1) ? ' open' : ''}><summary>${trText('VAT and Z number')} <span class="muted">${trText('optional: VAT is worked out at 20% if left empty')}</span></summary>
-        <div class="two">${num('c-v20', 'VAT 20%', c?.vat_20 ?? '')}${num('c-v10', 'VAT 10%', c?.vat_10 ?? '')}</div>
-        <div><label for="c-z">${trText('Z report number')}</label><input id="c-z" autocomplete="off" value="${esc(c?.z_number || '')}"></div></details>
+      <details class="fold"${Number(c?.vat_10) || (c?.vat_20 != null && Math.abs(Number(c.vat_20) - Number(c.net_sales) * 20 / 120) > 1) ? ' open' : ''}><summary>${trText('VAT')} <span class="muted">${trText('optional: VAT is worked out at 20% if left empty')}</span></summary>
+        <div class="two">${num('c-v20', 'VAT 20%', c?.vat_20 ?? '')}${num('c-v10', 'VAT 10%', c?.vat_10 ?? '')}</div></details>
       <h3>Payments (POS report)</h3>
       <div class="two">${num('c-exp', 'Cash', c?.cash_expected, 'required')}${num('c-card', 'Cards', c?.card_payments ?? '', 'required')}</div>
       ${terms.length ? `<div class="two">${terms.map((t, i) => num(`t-${i}`, `${esc(t)}, batch total`, (Array.isArray(c?.terminals) ? c.terminals.find((x) => x.name === t)?.amount : null) ?? '')).join('')}</div>`
@@ -3240,6 +3247,7 @@ async function showEnd(params) {
       ${off ? `<p class="note error">${trText('The terminal total is not the card sales plus tips ({n} RSD off). Say what does not match.').replace('{n}', rsd(Math.abs(gap)))}</p>` : ''}
       ${url ? `<img src="${url}" alt="${trText('Card slip photo')}" style="max-width:100%;display:block;margin-bottom:12px">` : `<p class="muted">${trText('The photo could not be loaded.')}</p>`}` : ''}
       <p>${trText('Typed sales with VAT')}: <b>${rsd(c.net_sales)} RSD</b>. ${trText('Does the Z report photo show the same sales?')}</p>
+      <p>${(c.z_number ? trText('Is the slip dated {d}, with Z number {n}?').replace('{n}', esc(c.z_number)) : trText('Is the slip dated {d}? No Z number was typed.')).replace('{d}', dayLabel(day))}</p>
       ${zurl ? `<img src="${zurl}" alt="${trText('Z report photo')}" style="max-width:100%;display:block;margin-bottom:12px">` : `<p class="muted">${trText('The photo could not be loaded.')}</p>`}
       <label for="sl-n">${trText('If something does not match: what do the photos show?')}</label><input id="sl-n" maxlength="300">
       <p class="error" id="sl-m" role="alert"></p>
@@ -3274,6 +3282,7 @@ async function showEnd(params) {
   if ($('#zfile')) $('#zfile').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try {
+      if (oldPhoto(f, day)) throw new Error(trText(OLD_PHOTO));
       const path = await uploadZ(rid, day, f);
       await q(sb.from('daily_closes').update({ report_file: path }).eq('id', c.id));
       sessionStorage.setItem('flash', 'Z report photo saved.'); nav(day);
@@ -3398,6 +3407,10 @@ async function showEnd(params) {
         else if (val('#c-v20') > val('#c-sales') * 20 / 120 + 1 || val('#c-v10') > val('#c-sales') * 10 / 110 + 1) flag('#c-v20', 'Enter the VAT amounts from the Z report, not the sales they are charged on: VAT 20% is at most a sixth of the sales.');
         const photo = $('#c-zf').files[0];
         if (!photo && !c?.report_file) flag('#c-zf', 'Add a photo of the Z report.');
+        if (oldPhoto(photo, day)) flag('#c-zf', OLD_PHOTO);
+        if (oldPhoto($('#c-tf').files[0], day)) flag('#c-tf', OLD_PHOTO);
+        // a day with takings has a Z number (round 13): without it the number sequence cannot be checked
+        if ((val('#c-sales') > 0 || val('#c-card') > 0) && !/\d/.test($('#c-z').value) && (!c || c.z_number)) flag('#c-z', 'Enter the number printed on the Z report.');
         if (val('#c-paid') > 0 && !$('#c-pwhy').value.trim()) flag('#c-pwhy', 'Say what the paid-outs were for.');
         if (!$('#floatbox').hidden && !$('#c-fwhy').value.trim()) flag('#c-fwhy', 'Say why the float is different from usual.');
         if (!$('#pobox').hidden && !$('#c-pap').value) flag('#c-pap', `Paid-outs over ${rsd(paidLimit)} RSD need the name of a second person who approved them.`);
@@ -4632,7 +4645,7 @@ async function showLeave() {
   const [left, mine, askedOfMe, myShiftsAhead, allMates, leftNext] = await Promise.all([
     q(sb.rpc('leave_left', { pid: me.person_id, yr })).catch((e) => { console.error(e); return undefined; }),
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, status, decline_reason, swap_person_id, swap_agreed_at, created_at')
-      .eq('person_id', me.person_id).order('start_date', { ascending: false }).limit(30)),
+      .eq('person_id', me.person_id).order('start_date', { ascending: false }).limit(30)).then(withFaith),
     q(sb.from('requests').select('id, person_id, start_date, end_date, note, swap_agreed_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').order('start_date')).catch(() => []),
     me.restaurant_id ? q(sb.from('shifts').select('work_date, start_at, end_at').eq('person_id', me.person_id).eq('kind', 'work').gt('work_date', t).lte('work_date', addDays(t, 27)).order('work_date')).catch(() => []) : [],
     me.restaurant_id ? q(sb.from('colleagues').select('id, full_name, department_id').eq('restaurant_id', me.restaurant_id).order('full_name')).catch(() => []) : [],
@@ -4771,7 +4784,7 @@ async function showRequests(params) {
   let query = sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, status, decline_reason, swap_agreed_at, swap_person_id, created_at')
     .in('restaurant_id', mine.map((r) => r.id)).neq('person_id', me.person_id);
   query = showAll ? query.order('created_at', { ascending: false }).limit(50) : query.eq('status', 'pending').order('start_date');
-  const reqs = await withHealth(await q(query));
+  const reqs = await withFaith(await withHealth(await q(query)));
   const pids = [...new Set(reqs.map((r) => r.person_id))];
   const allIds = [...new Set(pids.concat(reqs.map((r) => r.swap_person_id).filter(Boolean)))];
   const people = allIds.length ? await inChunks(allIds, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
@@ -4881,6 +4894,21 @@ const noteTxt = (n) => (SERVER_NOTE.test(n || '') ? trText(n) : n || '');
 // The stored paid-leave reason (a form option) in the screen language; anything typed stays as it is.
 const REASON_SR = { 'Your wedding': 'Venčanje', 'Birth of your child': 'Rođenje deteta', 'Death in the family': 'Smrt u porodici', 'Moving house': 'Selidba', 'Blood donation': 'Davanje krvi', Other: 'Drugo' };
 const reasonTxt = (r) => (srLang() && REASON_SR[r]) || r;
+// The name of a religious holiday shows a faith, so it is kept apart: the database gives it to the person, to whoever
+// decides the request and to group HR. Everyone else sees "Religious holiday".
+REASON_SR['Religious holiday'] = 'Verski praznik';
+async function withFaith(rows) {
+  const ids = (rows || []).filter((r) => r.reason === 'Religious holiday').map((r) => r.id);
+  if (!ids.length) return rows;
+  const got = await inChunks(ids, (c) => sb.from('request_faith').select('request_id, holiday, holiday_sr').in('request_id', c).order('request_id')).catch(() => []);
+  for (const r of rows) {
+    const f = got.find((x) => x.request_id === r.id);
+    if (!f) continue;
+    r.reason = `Religious holiday: ${f.holiday}`;
+    REASON_SR[r.reason] = `Verski praznik: ${f.holiday_sr}`;
+  }
+  return rows;
+}
 // Religious holidays (paid, outside the 5 days): HR's list, read once.
 let holidayList = null;
 async function loadHolidays(again) {
@@ -5802,7 +5830,7 @@ function hrExtrasInto(slot, p) {
   };
   // pending requests HR can approve late (locked week or closed month), and the extra hours they agreed to
   Promise.all([
-    q(sb.from('requests').select('id, kind, start_date, end_date, note').eq('person_id', p.id).eq('status', 'pending').neq('kind', 'swap').order('start_date')).catch(() => []),
+    q(sb.from('requests').select('id, kind, start_date, end_date, note, reason').eq('person_id', p.id).eq('status', 'pending').neq('kind', 'swap').order('start_date')).then(withFaith).catch(() => []),
     q(sb.from('extra_hours').select('id, week_start, hours, agreed_at, declined_at, withdrawn_at').eq('person_id', p.id).order('week_start', { ascending: false }).limit(20)).catch(() => []),
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, status, start_date, end_date').eq('person_id', p.id).eq('kind', 'sick').eq('status', 'approved').order('start_date', { ascending: false }).limit(10)).then(withHealth).catch(() => []),
   ]).then(([pend, xh, sickList]) => {
@@ -5811,7 +5839,7 @@ function hrExtrasInto(slot, p) {
       ${sickList.map((r) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap"><span>${dayLabel(r.start_date)}${r.end_date !== r.start_date ? ` – ${dayLabel(r.end_date)}` : ''}</span>${sickNoteHtml(r)}</div>`).join('')}
       ${me.is_group_hr || p.id === me.person_id ? '' : `<p class="muted" style="font-size:13px">${trText('Only the person or group HR can upload or open the note.')}</p>`}</div>` : ''}${pend.length ? `<div class="card"><b>${trText('Waiting for approval')}</b> <span class="muted">${pend.length}</span>
       <p class="muted" style="font-size:13px;margin:4px 0 8px">${esc(trText('If the week is locked or the month closed, approve it here with a note (e.g. the sick note number).'))}</p>
-      ${pend.map((r) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0"><span>${esc(trText(REQ_LABEL[r.kind] || r.kind))} · ${dayLabel(r.start_date)}${r.end_date !== r.start_date ? ` – ${dayLabel(r.end_date)}` : ''}</span>
+      ${pend.map((r) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap"><span>${esc(trText(REQ_LABEL[r.kind] || r.kind))} · ${dayLabel(r.start_date)}${r.end_date !== r.start_date ? ` – ${dayLabel(r.end_date)}` : ''}</span>${leaveWhy(r)}
         <input data-hrn="${r.id}" maxlength="200" placeholder="${esc(trText('Note'))}" style="max-width:200px"><button type="button" data-hra="${r.id}">${trText('Approve late')}</button></div>`).join('')}
       <p class="error" id="hra-m" role="alert"></p></div>` : ''}
       ${xh.length ? `<details class="card fold"><summary>${trText('Extra hours agreed')} <span class="muted">${xh.filter((x) => x.agreed_at).length}</span></summary>
@@ -6377,11 +6405,16 @@ async function showLetter(params) {
   const zIns = gf('zaposlenim', 'zaposlenom', 'zaposlenim/om'), zDatL = zDat.toLowerCase();
   const kind = d.kind || 'annual_leave', paid = kind === 'paid_leave';
   const LETTER_WHY = { 'Your wedding': 'zaključenja braka', 'Birth of your child': 'rođenja deteta', 'Death in the family': 'smrti člana uže porodice', 'Moving house': 'selidbe', 'Blood donation': 'dobrovoljnog davanja krvi', Other: 'drugih ličnih razloga' };
-  const relig = /^Religious holiday: /.test(d.reason || '');
-  if (relig) { await loadHolidays(); LETTER_WHY[d.reason] = `praznovanja verskog praznika (${(REASON_SR[d.reason] || d.reason).replace(/^[^:]*: /, '')})`; }
+  const relig = /^Religious holiday/.test(d.reason || '');
+  if (relig) {
+    // the name is printed for those who may read it (round 13); it is kept with its Serbian form, also if the list changed
+    const [w] = await withFaith([{ id, reason: 'Religious holiday' }]);
+    d.reason = w.reason;
+    LETTER_WHY[d.reason] = `praznovanja verskog praznika${d.reason.includes(':') ? ` (${REASON_SR[d.reason].replace(/^[^:]*: /, '')})` : ''}`;
+  }
   const why = d.reason ? `, radi${LETTER_WHY[d.reason] ? '' : ':'} <b>${esc(LETTER_WHY[d.reason] || srLabel(d.reason))}</b>` : '';
   const other = kind === 'annual_leave' ? null : {
-    law: relig ? 'člana 192. a u vezi sa članom 114. Zakona o radu i Zakonom o državnim i drugim praznicima u Republici Srbiji, a na osnovu' : paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
+    law: relig ? 'člana 192. a u vezi sa članom 114.' : paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
     title: paid ? 'REŠENJE<br>o korišćenju plaćenog odsustva' : 'REŠENJE<br>o neplaćenom odsustvu',
     body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : calDaysSr(Number(d.days))}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>2. ${paid ? `Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.` : `Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).`}</p>
@@ -6397,7 +6430,7 @@ async function showLetter(params) {
       <button id="print">Print or save as PDF</button></div>
     <article class="letter" data-raw>
       <p>${co.name ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}` : ''}${esc(d.restaurant || '')}<br>Broj: ${esc(L.number)}<br>Datum: ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</p>
-      <p>Na osnovu ${other ? other.law : 'člana 192. a u vezi sa članovima 68. do 76.'} Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje), poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
+      <p>Na osnovu ${other ? other.law : 'člana 192. a u vezi sa članovima 68. do 76.'} Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje)${relig ? ' i Zakona o državnim i drugim praznicima u Republici Srbiji' : ''}, poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
       <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. godinu`}</h2>
       ${other ? other.body : `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}.</p>
       <p>2. ${zNom} će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
@@ -6561,7 +6594,7 @@ function privacyHtml(n, sr) {
   const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
   if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o svojim podacima obrati se HR-u grupe.</p>
   <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodaš, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), tvoj PIN (samo šifrovan) i evidenciju ko je i kada otvorio tvoja dokumenta, doznake i fotografije incidenata i kontrola, prijave incidenata i kvarova sa fotografijama, fotografije sa kontrola i popravki i beleške uz zatvaranje dana.</p>
-  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Ako zatražiš verski praznik, njegov naziv otkriva tvoju veroispovest: koristi se samo da dobiješ taj plaćeni dan i čitaš ga ti, oni koji ga odobravaju i HR. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Ako zatražiš verski praznik, njegov naziv otkriva tvoju veroispovest: koristi se samo da dobiješ taj plaćeni dan, a njegov naziv čitaš samo ti, onaj ko odlučuje o zahtevu i HR grupe; ostali vide samo „verski praznik“. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
   <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; tvoj pristanak za prijem obračuna zarade u aplikaciji, koji možeš povući u svakom trenutku (tada ih dobijaš na papiru).</p>
   <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć. Fotografije pri prijavi na posao vide menadžeri tvog restorana. Šef odeljenja vidi raspored i sate svog tima, datume zdravstvenih i higijenskih potvrda, dane odsustva i kontrole svog odeljenja; vođa smene vidi ko radi tog dana.</p>
   <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova), a za obaveštenja na telefonu servis tvog telefona (Apple ili Google).</p>
@@ -6569,7 +6602,7 @@ function privacyHtml(n, sr) {
   <p><b>Tvoja prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obrati se HR-u.</p>`;
   return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
   <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents, doctor\'s notes and incident and audit photos and when, incident and repair reports with their photos, audit and fix photos, and the end-of-day notes.</p>
-  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. If you ask for a religious holiday, its name shows your faith: it is used only to give you that paid day, and is read by you, those who approve it and HR. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
+  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. If you ask for a religious holiday, its name shows your faith: it is used only to give you that paid day, and its name is read only by you, whoever decides the request and group HR; others see only “religious holiday”. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
   <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
   <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover. Clock-in photos are seen by the managers of your restaurant. A department lead sees their team's rota, hours, health and hygiene certificate dates, the dates of time off and their department's audits; a shift lead sees who is working that day.</p>
   <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts (fonts) and, for phone notifications, your phone's push service (Apple or Google).</p>
@@ -8815,7 +8848,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 92;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 93;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

@@ -9,7 +9,7 @@ insert into public.restaurants (code, name) values ('OTHER', 'Other restaurant')
 update public.restaurants set active = false where code = 'MIYA-GAL' or kind = 'head_office';   -- the older tests count two restaurants; Miya is tested at the end
 
 -- older close tests do not photograph the terminal slip: a test-only trigger fills it in (dropped for the slip test)
-create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, new.restaurant_id::text || '/slip.jpg'); new.report_file := coalesce(new.report_file, case when new.z_number is not null then new.restaurant_id::text || '/z.jpg' end); return new; end $$;
+create function pg_temp.test_slip() returns trigger language plpgsql as $$ begin new.terminal_file := coalesce(new.terminal_file, new.restaurant_id::text || '/slip-' || new.business_date || '.jpg'); new.report_file := coalesce(new.report_file, case when new.z_number is not null then new.restaurant_id::text || '/z-' || new.business_date || '.jpg' end); return new; end $$;
 create trigger aa_test_slip before insert or update on public.daily_closes for each row execute function pg_temp.test_slip();
 -- older close tests use fixed days, past and future: the date rule (172) is switched on for its own test at the end
 alter table public.daily_closes disable trigger guard_old_close;
@@ -1087,6 +1087,7 @@ select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id) select '10000000-0000-0000-0000-00000000000e', 'manager', id from public.restaurants where code = 'BOTTEGA-GAL'$$), 'acting manager needs an end date');
 select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until) select '10000000-0000-0000-0000-00000000000e', 'manager', id, current_date, current_date + 200 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'acting manager for at most 3 months');
+delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and restaurant_id = (select id from public.restaurants where code = 'OTHER');
 insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until)
 select '10000000-0000-0000-0000-00000000000e', 'manager', id, current_date, current_date + 14 from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check(exists (select 1 from public.loans() where person_id = '10000000-0000-0000-0000-00000000000e' and role = 'manager'), 'the GM makes an acting manager, and it shows in the loans list');
@@ -1551,6 +1552,7 @@ select id as miya from public.restaurants where code = 'MIYA-GAL' \gset
 insert into public.people (id, restaurant_id, full_name) select '10000000-0000-0000-0000-0000000000b8', id, 'Loan Person' from public.restaurants where code = 'BOTTEGA-GAL';
 insert into public.role_assignments (person_id, role, restaurant_id) select '10000000-0000-0000-0000-0000000000b8', 'staff', id from public.restaurants where code = 'BOTTEGA-GAL';
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- Bottega GM
+delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and restaurant_id = (select id from public.restaurants where code = 'OTHER');
 insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until)
   values ('10000000-0000-0000-0000-0000000000b8', 'staff', :'miya', current_date, current_date + 10);
 select pg_temp.check(exists (select 1 from public.role_assignments where person_id = '10000000-0000-0000-0000-0000000000b8'
@@ -4398,7 +4400,7 @@ select pg_temp.as_('10');
 select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by) select b, app.business_day() - 40, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r11.jpg', app.me() from t9$$, 'closed late'), 'group HR says why (R11)');
 reset role; select pg_temp.as_('');
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by)
-  select b, app.business_day() - 60, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r11.jpg', '10000000-0000-0000-0000-00000000000c' from t9 on conflict do nothing;
+  select b, app.business_day() - 60, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r11a.jpg', '10000000-0000-0000-0000-00000000000c' from t9 on conflict do nothing;
 set role authenticated; select pg_temp.as_('10');
 select pg_temp.check(exists (select 1 from public.unclosed_days() u, t9 where u.restaurant_id = t9.b and u.business_date = app.business_day() - 40), 'the missed day stays on the list (R11)');
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by, late_reason)
@@ -4473,7 +4475,8 @@ delete from public.requests where person_id = '10000000-0000-0000-0000-000000000
 set local role authenticated; select pg_temp.as_('0d');
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason)
   select b, app.me(), 'paid_leave', '2027-12-25', '2027-12-25', 'Religious holiday: Katolički i protestantski Božić' from t9;
-select pg_temp.check((select reason = 'Religious holiday: Catholic and Protestant Christmas' from public.requests where person_id = app.me() and start_date = '2027-12-25'), 'kept under one name (R12)');
+select pg_temp.check((select q.reason = 'Religious holiday' and f.holiday = 'Catholic and Protestant Christmas' from public.requests q join public.request_faith f on f.request_id = q.id
+  where q.person_id = app.me() and q.start_date = '2027-12-25'), 'kept under one name, apart from the request (R12, R13)');
 select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-03-12', '2027-03-12', 'Religious holiday: Ramadan Bajram, first day' from t9$$, 'That holiday is from'), 'only on its date (R12)');
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-12-06', '2027-12-10', 'Moving house' from t9;
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-11-21', '2027-11-21', 'Religious holiday: Krsna slava' from t9;
@@ -4530,5 +4533,73 @@ set local session_replication_role = origin;
 set local role authenticated; select pg_temp.as_('0d');
 select pg_temp.check(public.lead_week('2027-02-01') -> 'away' @> '[{"what": "away", "pending": false}]' and (public.lead_week('2027-02-01') -> 'away')::text !~* 'sick', 'away, without the reason (R12)');
 select pg_temp.check(pg_temp.refused_with($$select public.lead_save_shift((select id from r12p), '2027-02-01', '10:00', '18:00', 0)$$, 'approved leave'), 'no shift on approved leave (R12)');
+rollback;
+-- ---------------------------------------------------------------- board round 13
+-- the name of a religious holiday: the person, whoever decides and group HR; owners see only "religious holiday"
+begin;
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and end_date >= '2027-01-01';
+set local role authenticated; select pg_temp.as_('0d');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-12-25', '2027-12-25', 'Religious holiday: Catholic and Protestant Christmas' from t9;
+select pg_temp.check((select count(*) = 1 from public.request_faith), 'the person reads it (R13)');
+select pg_temp.check(pg_temp.refused($$update public.request_faith set holiday = 'x'$$), 'and cannot write it (R13)');
+select pg_temp.as_('0c');
+select pg_temp.check((select count(*) = 1 from public.request_faith), 'the GM who decides reads it (R13)');
+select pg_temp.as_('10');
+select pg_temp.check((select count(*) = 1 from public.request_faith), 'group HR reads it (R13)');
+select pg_temp.as_('0a');
+select pg_temp.check((select count(*) = 0 from public.request_faith), 'the owner does not (R13)');
+select pg_temp.check(not exists (select 1 from public.audit_log where (coalesce(new_row, '{}') || coalesce(old_row, '{}'))::text like '%Christmas%' and table_name = 'requests'), 'nor in the log (R13)');
+insert into public.religious_holidays (year, name_en, name_sr) values (2028, 'Test day', 'Probni dan');
+delete from public.religious_holidays where name_en = 'Test day';
+select pg_temp.check((select count(*) = 2 from public.audit_log where table_name = 'religious_holidays' and actor = app.me()), 'adding and removing a holiday is logged (R13)');
+reset role; select pg_temp.as_('');
+delete from public.notifications;
+select app.holiday_reminder('2027-11-30');
+select pg_temp.check(not exists (select 1 from public.notifications where kind = 'holidays_next_year'), 'no reminder before December (R13)');
+select app.holiday_reminder('2027-12-01');
+update public.notifications set read_at = now() where kind = 'holidays_next_year';
+select app.holiday_reminder('2027-12-02');
+select pg_temp.check((select count(*) = 1 from public.notifications where kind = 'holidays_next_year' and person_id = '10000000-0000-0000-0000-000000000010'), 'group HR is reminded once (R13)');
+rollback;
+-- a move to a restaurant where they already have access
+begin;
+update public.restaurants set company_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where code = 'OTHER';
+update public.people set employer_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where id = '10000000-0000-0000-0000-00000000000d';
+delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and restaurant_id = (select id from public.restaurants where code = 'OTHER');
+insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until)
+  select '10000000-0000-0000-0000-00000000000d', 'staff', id, current_date - 20, current_date - 10 from public.restaurants where code = 'OTHER';
+delete from public.payroll_closes where month >= date_trunc('month', current_date)::date;
+set local role authenticated; select pg_temp.as_('10');
+select public.transfer_person('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'OTHER'), null, current_date, null);
+reset role; select pg_temp.as_('');
+select pg_temp.check((select count(*) = 1 and bool_and(ra.valid_until is null and r.code = 'OTHER') from public.role_assignments ra join public.restaurants r on r.id = ra.restaurant_id
+  where ra.person_id = '10000000-0000-0000-0000-00000000000d' and ra.role = 'staff'), 'moved despite the old "Also works at" line (R13)');
+rollback;
+-- Z checks: a day without a number is flagged, the sequence is compared with the last number; a photo is not used twice
+begin;
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, z_number, report_file, closed_by)
+  select t9.b, v.d::date, 100, v.z, t9.b || '/p' || v.d || '.jpg', '10000000-0000-0000-0000-00000000000c' from t9, (values ('2035-03-01', '101'), ('2035-03-02', null), ('2035-03-03', '103')) v(d, z);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.as_('0a');
+select pg_temp.check((select string_agg(problem, ',' order by business_date) from public.z_gaps((select b from t9), '2035-03-01', '2035-03-03')) = 'missing,gap', 'an empty Z number does not hide a skipped one (R13)');
+select pg_temp.as_('0b');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by)
+  select b, '2035-03-04', 1000, 1, 1000, 6000, 5000, 'none today', b || '/p2035-03-01.jpg', app.me() from t9$$, 'already saved on another day'), 'an old Z photo is refused (R13)');
+rollback;
+-- a week reopened by group HR is not locked again by the night job
+begin;
+create temp table w13 on commit drop as select (current_date - 70 - (extract(isodow from current_date - 70)::int - 1))::date as wk;
+set local session_replication_role = replica;
+delete from public.hours where work_date between (select wk from w13) and (select wk + 6 from w13);
+delete from public.rota_weeks where week_start = (select wk from w13);
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, confirmed_by) select b, '10000000-0000-0000-0000-00000000000d', wk, wk + time '10:00', wk + time '18:00', '10000000-0000-0000-0000-00000000000c' from t9, w13;
+insert into public.rota_weeks (restaurant_id, week_start, status, reopened_at, reopened_by, reopen_reason) select b, wk, 'published', now(), '10000000-0000-0000-0000-000000000010', 'a fix' from t9, w13;
+set local session_replication_role = origin;
+select app.auto_lock_weeks();
+select pg_temp.check((select status = 'published' from public.rota_weeks, t9, w13 where restaurant_id = t9.b and week_start = w13.wk), 'the reopened week stays open (R13)');
+update public.rota_weeks set reopened_at = null, reopened_by = null where week_start = (select wk from w13);
+select app.auto_lock_weeks();
+select pg_temp.check((select status = 'locked' from public.rota_weeks, t9, w13 where restaurant_id = t9.b and week_start = w13.wk), 'any other week still locks (R13)');
 rollback;
 \echo ALL TESTS PASSED
