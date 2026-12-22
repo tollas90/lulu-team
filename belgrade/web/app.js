@@ -393,6 +393,7 @@ async function loadMe() {
   }
   // "This is my phone" belongs to the person who ticked it, not to the device.
   if (me && localStorage.getItem('my_phone') === '1' && !localStorage.getItem('my_phone_pid')) localStorage.setItem('my_phone_pid', me.person_id);
+  if (me) dropForeignPush();
   return me;
 }
 
@@ -1417,7 +1418,7 @@ async function ownerAttention(managed) {
   const lastMon = addDays(monday(bd), -7), salesIds = new Set(reportRestaurants().map((r) => r.id));
   const slipsP = q(sb.rpc('slips_to_check')).catch(() => []);
   const handP = allRows(() => sb.rpc('hand_hours', { p_from: lastMon, p_to: addDays(lastMon, 6) })).catch(() => []);
-  const zgP = Promise.all(ids.filter((id) => salesIds.has(id)).map((id) => q(sb.rpc('z_gaps', { rid: id, p_from: addDays(bd, -7), p_to: y })).then((r) => [id, r || []]).catch(() => [id, []])));
+  const zgP = Promise.all(ids.filter((id) => salesIds.has(id)).map((id) => q(sb.rpc('z_gaps', { rid: id, p_from: isOwner() ? Z_SINCE : addDays(bd, -7), p_to: y })).then((r) => [id, r || []]).catch(() => [id, []])));
   const [yrep, rates, items, audit, alerts, wage, pclosed, gs, usage] = await Promise.all([
     loadFirstCloses().then(() => q(sb.rpc('report', { d_from: y, d_to: y, only_rid: null }))).catch((e) => { console.error(e); return null; }),
     q(sb.from('pay_rates').select('person_id, set_by, set_at').eq('status', 'pending')).catch(() => []),
@@ -1463,10 +1464,10 @@ async function ownerAttention(managed) {
   for (const id of ids) { const hs = hand.filter((x) => x.restaurant_id === id); if (hs.length)
     add('other', addDays(lastMon, 7), `#/handhours?from=${lastMon}&r=${id}`, `${rname(id)}: ${trText('{n} rows of hours typed by hand last week').replace('{n}', hs.length)}`,
       `${n2(hs.reduce((t, x) => t + Number(x.hours || 0), 0))} h · ${trText('who typed and who confirmed them')}`); }
-  // fresh board N8: Z numbers repeated or skipped in the last 7 days
+  // fresh board N8: Z numbers repeated or skipped. Owners keep the line until one of them explains it.
   const zg = await zgP;
   for (const [id, bad] of zg) { if (bad.length)
-    add('cash', addDays(bad[0].business_date, 1), `#/end?r=${id}&d=${bad[0].business_date}`, `${rname(id)}: ${trText('Z numbers missing, repeated or skipped')}`, bad.map((x) => `${dayLabel(x.business_date)} ${x.problem === 'missing' ? trText('no Z number') : `Z ${esc(x.z_number || '')}`}`).join(' · ')); }
+    add('cash', addDays(bad[0].business_date, 1), isOwner() ? `#/cc/cash?r=${id}` : `#/end?r=${id}&d=${bad[0].business_date}`, `${rname(id)}: ${trText('Z numbers missing, repeated or skipped')}`, bad.slice(0, 5).map((x) => `${dayLabel(x.business_date)} ${x.problem === 'missing' ? trText('no Z number') : `Z ${esc(x.z_number || '')}`}`).join(' · ') + (bad.length > 5 ? ` · +${bad.length - 5}` : '')); }
   // Decisions only an owner or group HR takes.
   const myRateList = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id), myRates = myRateList.length;
   if (myRates) add('approve', oldest(myRateList, 'set_at'), '#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'));
@@ -2794,7 +2795,7 @@ async function showLead(params) {
       <p class="error" id="ld-hm" role="alert"></p>
       ${can.length ? `<div class="row end"><button type="button" class="primary" id="ld-ok">${trText('Confirm {n} clocked rows').replace('{n}', can.length)}</button></div>` : ''}</section>
     ${certs.length ? `<section aria-labelledby="h-ld-c"><h2 id="h-ld-c">${trText('Certificates')}</h2><div class="list">${certs.map((c) => { const one = (t, until) => `${trText(t)}: ${until ? `<span class="${until < today() ? 'bad' : ''}">${srDate(until)}${until < today() ? ` (${trText('Expired')})` : ''}</span>` : `<span class="bad">${trText('Missing')}</span>`}`;
-      return `<div class="card item"><div class="t"><b data-raw>${esc(c.full_name)}</b><span class="muted">${one('Health certificate', c.health_until)} · ${one('Hygiene minimum', c.hygiene_until)}</span></div></div>`; }).join('')}</div></section>` : ''}
+      return `<div class="card item"><div class="t"><b data-raw>${esc(c.full_name)}</b>${c.home_name ? `<small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(c.home_name)}</span></small>` : ''}<span class="muted">${one('Health certificate', c.health_until)} · ${one('Hygiene minimum', c.hygiene_until)}</span></div></div>`; }).join('')}</div></section>` : ''}
     ${auditPlace(rid) ? `<p><a href="#/audits?r=${rid}">${trText('Audits')} ›</a>${canSeeChecks(rid) ? ` · <a href="#/checkhistory?r=${rid}">${trText('Kitchen checklists, past days')} ›</a>` : ''}</p>` : ''}`;
   const to = (ww, d) => go(`#/lead?w=${ww}${d ? `&d=${d}` : ''}`);
   $('#ld-prev').onclick = () => to(addDays(w, -7));
@@ -3203,7 +3204,7 @@ async function showEnd(params) {
       ${addable.length && !locked ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
       <p class="error" id="h-msg" role="alert"></p>
     </section></div>
-    ${rows.some((h) => h.person_id !== me.person_id) && !locked ? `<div class="stickybar" id="h-bar"${unconfirmed ? '' : ' hidden'}><span id="bar-t">${unconfirmed ? `${unconfirmed} to check for ${dayLabel(day)}` : trText('Changed hours are not saved yet')}</span><button class="primary" id="confirm">${unconfirmed ? `Confirm hours (${unconfirmed})` : trText('Save changes')}</button></div>` : ''}`;
+    ${rows.some((h) => h.person_id !== me.person_id) && !locked ? `<div class="stickybar${c ? '' : ' nofloat'}" id="h-bar"${unconfirmed ? '' : ' hidden'}><span id="bar-t">${unconfirmed ? `${unconfirmed} to check for ${dayLabel(day)}` : trText('Changed hours are not saved yet')}</span><button class="primary" id="confirm">${unconfirmed ? `Confirm hours (${unconfirmed})` : trText('Save changes')}</button></div>` : ''}`;
 
   $('#prev').onclick = () => nav(addDays(day, -1));
   $('#next').onclick = () => nav(addDays(day, 1));
@@ -5872,7 +5873,7 @@ function hrExtrasInto(slot, p) {
       catch (err) { $('#hra-m', box).textContent = plainError(err); b.disabled = false; }
     }; });
   });
-  loadHolidays().then((l) => { const d = $('#hx-rl', slot); if (d) d.innerHTML = [...new Set(l.map((h) => `Religious holiday: ${h.name_en}`))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
+  loadHolidays().then((l) => { const d = $('#hx-rl', slot); if (d) d.innerHTML = [...new Set(l.map((h) => (srLang() ? `Verski praznik: ${h.name_sr}` : `Religious holiday: ${h.name_en}`)))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
   $('#hx-k', slot).onchange = (e) => { $('#hx-rb', slot).hidden = e.target.value !== 'paid_leave'; $('#hx-bb', slot).hidden = e.target.value !== 'maternity'; };
   $('#hx-s', slot).onchange = () => { if (!$('#hx-e', slot).value || $('#hx-e', slot).value < $('#hx-s', slot).value) $('#hx-e', slot).value = $('#hx-s', slot).value; };
   $('#f-hrx', slot).onsubmit = async (ev) => {
@@ -6305,7 +6306,7 @@ async function showInspect(params) {
   } else if (tab === 'certs') {
     const rows = (await q(sb.rpc('cert_register', { rid }))) || [];
     const cell = (done, until) => (until ? (until < today() ? `<span class="pill declined">${trText('Expired')} ${srDate(until)}</span>` : `<span class="${until <= addDays(today(), 30) ? 'pill pending' : ''}">${srDate(until)}</span>`) : done ? `${trText('Done')} ${srDate(done)}` : `<span class="pill declined">${trText('Not on file')}</span>`);
-    body = rows.length ? `<section class="evid"><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Department')}</th><th>${trText('Health certificate valid until')}</th><th>${trText('Hygiene minimum valid until')}</th></tr></thead><tbody>${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}</td><td data-raw>${esc(x.department || '')}</td><td>${cell(x.health_done, x.health_until)}</td><td>${cell(x.hygiene_done, x.hygiene_until)}</td></tr>`).join('')}</tbody></table></div></section>`
+    body = rows.length ? `<section class="evid"><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Department')}</th><th>${trText('Health certificate valid until')}</th><th>${trText('Hygiene minimum valid until')}</th></tr></thead><tbody>${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}${x.home_name ? `<br><small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(x.home_name)}</span></small>` : ''}</td><td data-raw>${esc(x.department || '')}</td><td>${cell(x.health_done, x.health_until)}</td><td>${cell(x.hygiene_done, x.hygiene_until)}</td></tr>`).join('')}</tbody></table></div></section>`
       : `<div class="card"><p style="margin:0">${trText('No staff on file.')}</p></div>`;
   } else if (tab === 'hours') {
     const [rows0, head] = await Promise.all([allRows(() => sb.rpc('evidencija', { rid, month: month + '-01' })), q(sb.rpc('evidencija_head', { rid })).catch(() => null)]);
@@ -6491,6 +6492,24 @@ function b64urlBytes(s) {
   const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4));
   return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
+// The server row for this phone's subscription belongs to the person signed in (null: could not ask).
+const pushIsMine = (endpoint) => q(sb.from('push_subscriptions').select('id').eq('endpoint', endpoint)).then((r) => (r || []).length > 0).catch(() => null);
+async function phonePush() {
+  const reg = await navigator.serviceWorker?.getRegistration().catch(() => null);
+  return (await reg?.pushManager?.getSubscription().catch(() => null)) || null;
+}
+// Signing out: this device stops receiving, so the next person on it gets nothing of yours.
+async function dropPush() {
+  try {
+    const sub = await phonePush(); if (!sub) return;
+    await Promise.race([sb.rpc('delete_push_subscription', { p_endpoint: sub.endpoint }), new Promise((r) => setTimeout(r, 4000))]);
+    await sub.unsubscribe();
+  } catch (e) { console.error(e); }
+}
+// Someone else's subscription left on this device (their sign-in ran out without a Sign out): turn it off.
+async function dropForeignPush() {
+  try { const sub = await phonePush(); if (sub && (await pushIsMine(sub.endpoint)) === false) await sub.unsubscribe(); } catch (e) { console.error(e); }
+}
 async function pushCard() {
   const box = $('#push-st'); if (!box) return;
   const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:';
@@ -6501,8 +6520,9 @@ async function pushCard() {
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
   const denied = Notification.permission === 'denied';
+  const on = !!sub && (await pushIsMine(sub.endpoint)) !== false;
   box.innerHTML = denied ? '<p class="muted">Notifications are blocked for this site. Allow them in the phone settings, then come back here.</p>'
-    : sub ? '<p><span class="pill approved">On</span></p><button type="button" id="push-off">Turn off</button>'
+    : on ? '<p><span class="pill approved">On</span></p><button type="button" id="push-off">Turn off</button>'
     : '<button type="button" class="primary" id="push-on">Turn on</button>';
   if ($('#push-on')) $('#push-on').onclick = async (e) => {
     e.target.disabled = true;
@@ -6607,22 +6627,22 @@ function privacyHtml(n, sr) {
   const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
   if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o svojim podacima obrati se HR-u grupe.</p>
   <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodaš, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), tvoj PIN (samo šifrovan) i evidenciju ko je i kada otvorio tvoja dokumenta, doznake i fotografije incidenata i kontrola, prijave incidenata i kvarova sa fotografijama, fotografije sa kontrola i popravki i beleške uz zatvaranje dana.</p>
-  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Ako zatražiš verski praznik, njegov naziv otkriva tvoju veroispovest: koristi se samo da dobiješ taj plaćeni dan, a njegov naziv čitaš samo ti, onaj ko odlučuje o zahtevu i HR grupe; ostali vide samo „verski praznik“. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Ako zatražiš verski praznik, njegov naziv otkriva tvoju veroispovest: koristi se samo da dobiješ taj plaćeni dan, a njegov naziv čitaš samo ti, onaj ko odlučuje o zahtevu i HR grupe; ostali vide samo „verski praznik“. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR, a vođa smene dok je prijavljen na posao vidi do kada važe za one koji tog dana rade. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
   <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; tvoj pristanak za prijem obračuna zarade u aplikaciji, koji možeš povući u svakom trenutku (tada ih dobijaš na papiru).</p>
-  <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć. Fotografije pri prijavi na posao vide menadžeri tvog restorana. Šef odeljenja vidi raspored i sate svog tima, datume zdravstvenih i higijenskih potvrda, dane odsustva i kontrole svog odeljenja; vođa smene vidi ko radi tog dana.</p>
+  <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć. Fotografije pri prijavi na posao vide menadžeri tvog restorana. Šef odeljenja vidi raspored i sate svog tima, datume zdravstvenih i higijenskih potvrda, dane odsustva i kontrole svog odeljenja; vođa smene, dok je prijavljen na posao, otvara današnji spisak za inspekciju za one koji tog dana rade: datum ugovora i prijave (CROSO), do kada važe lekarsko uverenje i radna dozvola i, za mlađe od 18 godina, da li su potrebni papiri predati.</p>
   <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova), a za obaveštenja na telefonu servis tvog telefona (Apple ili Google).</p>
   <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Fotografije sa kontrola: ono što je bilo u redu 90 dana, nedostaci i popravke 3 godine. Prijave incidenata i kvarova, tekst i fotografije: 5 godina. Beleške uz zatvaranje dana i istorija njihovih izmena: 5 godina. Evidencija otvaranja fotografija: 5 godina. Posle 10 godina tvoje ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
   <p><b>Tvoja prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obrati se HR-u.</p>`;
   return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
   <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents, doctor\'s notes and incident and audit photos and when, incident and repair reports with their photos, audit and fix photos, and the end-of-day notes.</p>
-  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. If you ask for a religious holiday, its name shows your faith: it is used only to give you that paid day, and its name is read only by you, whoever decides the request and group HR; others see only “religious holiday”. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
+  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. If you ask for a religious holiday, its name shows your faith: it is used only to give you that paid day, and its name is read only by you, whoever decides the request and group HR; others see only “religious holiday”. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR, and a shift lead, while clocked in, sees the expiry dates for the staff working that day. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
   <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
-  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover. Clock-in photos are seen by the managers of your restaurant. A department lead sees their team's rota, hours, health and hygiene certificate dates, the dates of time off and their department's audits; a shift lead sees who is working that day.</p>
+  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover. Clock-in photos are seen by the managers of your restaurant. A department lead sees their team's rota, hours, health and hygiene certificate dates, the dates of time off and their department's audits; a shift lead, while clocked in, opens today\'s labour inspection list for the staff working that day: the contract and registration (CROSO) dates, when the health certificate and work permit expire and, for under-18s, whether the required papers are in.</p>
   <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts (fonts) and, for phone notifications, your phone's push service (Apple or Google).</p>
   <p><b>How long.</b> Payroll and payslips: permanently, as the Accounting Act requires. Contracts, decisions and employment records: permanently, as the Act on Records in the Field of Labour requires. Hours and clock-ins: 5 years. The log of changes (pay, hours, rota, PIN): 5 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. Audit photos: of items that passed 90 days, of failures and fixes 3 years. Incident and repair reports, text and photos: 5 years. End-of-day notes and their change history: 5 years. The log of opened photos: 5 years. After 10 years your name is removed from everything except the records kept permanently.</p>
   <p><b>Your rights.</b> Access and download your data (button below), correction, erasure, restriction, objection, portability, withdrawing consent without affecting what was done before, and a complaint to the Commissioner for Information of Public Importance and Personal Data Protection (www.poverenik.rs). Ask HR to use any of them.</p>`;
 }
-const PRIVACY_WORDING = 5;
+const PRIVACY_WORDING = 6;
 async function showPrivacyFirst() {
   const pin = !hasManagerRole();
   const n = await q(sb.rpc('privacy_notice')).catch(() => null);
@@ -8346,7 +8366,7 @@ async function showCCForecast(params) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, net_sales, cash_counted, card_payments, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, net_sales, cash_counted, card_payments, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')).catch(() => []),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -8356,6 +8376,9 @@ async function showCCCash(params) {
   const signs = await inChunks(closes.map((c) => c.id), (ch) => sb.from('close_signoffs').select('close_id, role, person_id, answer, note').in('close_id', ch).or('answer.is.null,answer.eq.no')).catch(() => []);
   const who = await inChunks([...new Set(closes.flatMap((c) => [c.closed_by, c.paid_out_approver_id, c.edit_approver_id]).concat(signs.map((x) => x.person_id)).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []);
   const nm = (id) => who.find((p) => p.id === id)?.full_name || '–';
+  const zOpen = (await Promise.all(st.ids.map((id) => q(sb.rpc('z_gaps', { rid: id, p_from: Z_SINCE, p_to: today() })).then((r) => (r || []).map((x) => ({ ...x, rid: id }))).catch(() => null)))).flatMap((x) => x || [null]);
+  const zSaid = await q(sb.from('z_explained').select('restaurant_id, business_date, z_number, reason, explained_by').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to)).catch(() => []);
+  const zWho = await inChunks([...new Set((zSaid || []).map((x) => x.explained_by).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []);
   const LIMIT = gapTol;   // the same cash tolerance as Today and Reporting (fresh board E)
   const isDiff = (c) => Math.abs(Number(c.cash_diff) || 0) > LIMIT || Math.abs(Number(c.card_diff) || 0) > LIMIT || isGap(c);
   const agg = (rs) => ({ n: rs.length, days: rs.filter(isDiff).length, net: sum(rs, 'cash_diff'), abs: rs.reduce((a, c) => a + Math.abs(Number(c.cash_diff) || 0), 0),
@@ -8376,6 +8399,7 @@ async function showCCCash(params) {
     ${(() => { const lt = closes.filter((c) => c.late_reason).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return lt.length ? `<h2>${trText('Closed late')} <span class="muted" style="font-weight:300">${lt.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th class="n">${trText('Sales incl. VAT')}</th><th>${trText('Why')}</th></tr></thead><tbody>
       ${lt.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td class="n">${rsd(c.net_sales)}</td><td class="wrap" data-raw>${esc(c.late_reason)}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
+    ${zSection(st, closes, zOpen, zSaid || [], (id) => zWho.find((p) => p.id === id)?.full_name || nm(id))}
     ${perR.length > 1 ? `<h2>By restaurant</h2><div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">Closes</th><th class="n">Days with a difference</th><th class="n">Cash net, RSD</th><th class="n">Cash either way</th><th class="n">Cards either way</th></tr></thead><tbody>
       ${perR.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${x.n}</td><td class="n ${x.days ? 'bad' : ''}">${x.days}</td><td class="n">${sgn(x.net)}</td><td class="n">${rsd(x.abs)}</td><td class="n">${rsd(x.card)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <h2>By who closed</h2>
@@ -8407,6 +8431,32 @@ async function showCCCash(params) {
       ${ch.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}
         <td class="n">${c.original_sales == null ? '–' : rsd(c.original_sales)}</td><td class="n">${rsd(c.net_sales)}</td><td class="n">${c.original_cash == null ? '–' : rsd(c.original_cash)}</td><td class="n">${rsd(c.cash_counted)}</td><td class="n">${c.original_card == null ? '–' : `${rsd(c.original_card)} → ${rsd(c.card_payments)}`}</td><td class="n">${c.original_cash_diff == null ? '–' : sgn(Number(c.original_cash_diff))}</td><td class="n">${sgn(Number(c.cash_diff) || 0)}</td><td class="wrap" data-raw>${esc(c.edit_reason || '')}</td><td data-raw>${esc(c.edit_approver_id ? nm(c.edit_approver_id) : '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
   bindCcBar('/cc/cash', st);
+  view.querySelectorAll('[data-zx]').forEach((b) => { b.onclick = async () => {
+    const [rid, d] = b.dataset.zx.split('|');
+    const why = prompt(trText('Why is the Z number for {d} missing or skipped? The line leaves Today.').replace('{d}', dayLabel(d)));
+    if (!why?.trim()) return;
+    b.disabled = true;
+    try { await q(sb.rpc('explain_z', { rid, p_date: d, p_reason: why.trim() })); render(); } catch (err) { fail(err); b.disabled = false; }
+  }; });
+}
+// Z numbers: what is still unexplained (from any time), then one line per day of the period.
+const Z_SINCE = '2026-01-01';
+const Z_PROBLEM = { missing: 'No Z number', repeat: 'Repeated', back: 'Lower than before', gap: 'Numbers skipped' };
+function zSection(st, closes, open, said, nm) {
+  const many = st.chosen.length > 1, rows = open.filter(Boolean).sort((a, b) => b.business_date.localeCompare(a.business_date));
+  const days = closes.filter((c) => !c.closed_all_day).sort((a, b) => b.business_date.localeCompare(a.business_date));
+  const end = (rid, d) => `<a href="#/end?r=${rid}&d=${d}">${dayLabel(d)}</a>`;
+  const head = `<th>${trText('Day')}</th>${many ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Z number')}</th>`;
+  const state = (c) => { const x = said.find((y) => y.restaurant_id === c.restaurant_id && y.business_date === c.business_date && (y.z_number || '') === (c.z_number || ''));
+    if (x) return `${trText('Explained')}: <span data-raw>${esc(x.reason)} (${esc(nm(x.explained_by))})</span>`;
+    const g = rows.find((y) => y.rid === c.restaurant_id && y.business_date === c.business_date);
+    return g ? `<span class="pill declined">${trText(Z_PROBLEM[g.problem] || g.problem)}</span>` : ''; };
+  return `<h2 id="h-z">${trText('Z numbers')}</h2>
+    ${open.includes(null) ? `<div class="notice" role="alert">${trText('The Z number check could not load. Try again in a minute.')}</div>` : ''}
+    ${rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr>${head}<th>${trText('Problem')}</th></tr></thead><tbody>
+      ${rows.map((x) => `<tr><td>${end(x.rid, x.business_date)}</td>${many ? `<td>${esc(st.rn(x.rid))}</td>` : ''}<td data-raw>${esc(x.z_number || '–')}</td><td><span class="pill declined">${trText(Z_PROBLEM[x.problem] || x.problem)}</span><br>${isOwner() ? `<button type="button" data-zx="${x.rid}|${x.business_date}">${trText('Mark explained')}</button>` : `<span class="muted">${trText('An owner marks it explained')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${days.length ? `<details class="card fold"><summary>${trText('Z number per day')}</summary><div class="grid-wrap"><table class="board"><thead><tr>${head}<th></th></tr></thead><tbody>
+      ${days.map((c) => `<tr><td>${end(c.restaurant_id, c.business_date)}</td>${many ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(c.z_number || '–')}</td><td class="wrap">${state(c)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
 }
 
 // ---- Team: people coming and going, sickness and no-shows
@@ -8791,8 +8841,12 @@ function afterPage(path) {
   if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft += on.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - on.offsetWidth) / 2;
 }
 
+// Kept on for the 30-minute sign-out only on a person's own phone (managers: a phone not marked as shared).
+const personalPhone = () => ownPhone() || (hasManagerRole() && localStorage.getItem('my_phone') !== '0'
+  && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600);
 async function signOut(reason = '') {
   closeDrawer();
+  if (!reason || !personalPhone()) await dropPush();
   localStorage.removeItem('last_staff_pid');
   // Signed out for being away: say why, and come back to the same page after signing in.
   if (reason) {
@@ -8862,7 +8916,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 94;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 95;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

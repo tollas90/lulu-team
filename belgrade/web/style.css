@@ -305,6 +305,8 @@ details.fold > summary .muted { font-weight: 300; text-transform: none; letter-s
 .stickybar { position: sticky; bottom: 0; z-index: 5; background: #fff; border-top: 1px solid var(--black); display: flex; align-items: center;
   gap: 12px; padding: 12px 0; margin-top: 16px; }
 .stickybar span { flex: 1; color: var(--ink); }
+/* before the close is saved, Confirm hours stays in its place: floating over the takings form it looked like Save */
+.stickybar.nofloat, body.has-tabs .stickybar.nofloat { position: static; }
 input.bad-input { border-color: var(--bad); }
 input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input[type=number] { -moz-appearance: textfield; }

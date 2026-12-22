@@ -1717,7 +1717,7 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(not (public.whoami() ->> 'privacy_seen')::boolean, 'the privacy sheet shows until confirmed');
 select pg_temp.check(public.confirm_privacy('000000') is null, 'a wrong PIN does not confirm the privacy sheet');
-select public.confirm_privacy('482916', 5);
+select public.confirm_privacy('482916', 6);
 select pg_temp.check((public.whoami() ->> 'privacy_seen')::boolean, 'the right PIN confirms the privacy sheet');
 select pg_temp.check(pg_temp.refused($$update public.people set privacy_seen_at = null where id = '10000000-0000-0000-0000-00000000000d'$$), 'nobody resets it by hand');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -4648,5 +4648,107 @@ insert into public.daily_closes (restaurant_id, business_date, net_sales, z_numb
 set local session_replication_role = origin;
 set local role authenticated; select pg_temp.as_('0a');
 select pg_temp.check((select string_agg(to_char(business_date, 'DD') || problem, ',' order by business_date) from public.z_gaps((select b from t9), '2035-04-01', '2035-04-06')) = '02missing,04missing,06gap', 'only the blank days and the real gap (R14)');
+rollback;
+-- ---------------------------------------------------------------- fresh board round 15
+-- a December-only job is not missed outside its month; a job of this month is
+begin;
+create schema cron;
+create table cron.job (jobid bigint primary key, jobname text, schedule text);
+create table cron.job_run_details (runid bigint primary key, jobid bigint, status text, start_time timestamptz);
+insert into cron.job values (1, 'belgrade-autolock', '15 4 * * *'),
+  (2, 'belgrade-holiday-reminder', '20 6 * ' || (extract(month from now())::int % 12 + 1) || ' *'), (3, 'belgrade-leaver-cleanup', '30 3 1 * *');
+insert into cron.job_run_details values (1, 1, 'succeeded', now() - interval '40 days'), (2, 1, 'succeeded', now() - interval '1 hour'),
+  (3, 2, 'succeeded', now() - interval '340 days'), (4, 3, 'succeeded', now() - interval '20 days');
+select pg_temp.check((select ok and detail_en = 'All 2 scheduled jobs are running' from app.health_check() where "check" = 'jobs'), 'an out-of-season job is not failed (R15)');
+update cron.job set schedule = '20 6 * * *' where jobid = 2;
+select pg_temp.check((select not ok and detail_en like '%holiday%' from app.health_check() where "check" = 'jobs'), 'in season it is judged (R15)');
+-- history: 14 days, but the last run of each job stays
+select pg_temp.check(app.trim_cron_history() = 1, 'old run history is removed (R15)');
+select pg_temp.check((select string_agg(runid::text, ',' order by runid) from cron.job_run_details) = '2,3,4', 'the last run of each job stays (R15)');
+rollback;
+
+-- New start: the old record is cleaned as a leaver, and is in the person's download
+begin;
+create temp table t15 as select (select id from public.restaurants where code = 'BOTTEGA-GAL') b;
+grant select on t15 to authenticated;
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, phone, date_of_birth, start_date, end_date, photo_path)
+  select '15000000-0000-0000-0000-000000000001', b, 'Rehired Person', '+38164111111', '1990-01-01', '2019-01-01', (current_date - interval '2 years')::date, '15000000-0000-0000-0000-000000000001/p.jpg' from t15;
+insert into public.people (id, restaurant_id, full_name, phone, start_date, previous_id, photo_path)
+  select '15000000-0000-0000-0000-000000000002', b, 'Rehired Person', '+38164111111', (current_date - interval '1 year')::date, '15000000-0000-0000-0000-000000000001', '15000000-0000-0000-0000-000000000001/p.jpg' from t15;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
+  select b, '15000000-0000-0000-0000-000000000001', 'sick', '2020-02-01', '2020-02-02', 'approved', null from t15;
+set local session_replication_role = origin;
+select pg_temp.check(jsonb_array_length(app.earlier_records('15000000-0000-0000-0000-000000000002')) = 1
+  and jsonb_array_length(app.earlier_records('15000000-0000-0000-0000-000000000002') -> 0 -> 'requests') = 1, 'the download includes the earlier record (R15)');
+select app.clean_leavers();
+select pg_temp.check((select phone is null and contacts_removed_at is not null from public.people where id = '15000000-0000-0000-0000-000000000001'), 'the old record is cleaned a year after its last day (R15)');
+select pg_temp.check((select phone is not null and photo_path is not null from public.people where id = '15000000-0000-0000-0000-000000000002'), 'the current record is untouched (R15)');
+select pg_temp.check(not exists (select 1 from app.storage_delete_queue where path = '15000000-0000-0000-0000-000000000001/p.jpg'), 'the photo still in use stays (R15)');
+rollback;
+
+-- Z numbers: open until an owner explains; certificate register; maternity carry-over
+begin;
+create temp table t15 as select (select id from public.restaurants where code = 'BOTTEGA-GAL') b, (select id from public.restaurants where code = 'MIYA-GAL') m;
+grant select on t15 to authenticated;
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, z_number, closed_by)
+  select t15.b, v.d::date, 100, v.z, '10000000-0000-0000-0000-00000000000c' from t15, (values ('2035-06-01', '100'), ('2035-06-02', null), ('2035-06-03', '102')) v(d, z);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.as_('0c');
+select pg_temp.check(pg_temp.refused_with($$select public.explain_z((select b from t15), '2035-06-02', 'printer was broken')$$, 'Only an owner'), 'only an owner explains a Z number (R15)');
+select pg_temp.as_('0a');
+select pg_temp.check(pg_temp.refused_with($$select public.explain_z((select b from t15), '2035-06-02', ' ')$$, 'Say why'), 'a reason is needed (R15)');
+select pg_temp.check((select count(*) = 1 from public.z_gaps((select b from t15), '2035-06-01', '2035-06-03')), 'open (R15)');
+select public.explain_z((select b from t15), '2035-06-02', 'Fiscal printer was broken, service called');
+select pg_temp.check((select count(*) = 0 from public.z_gaps((select b from t15), '2035-06-01', '2035-06-03'))
+  and (select reason like 'Fiscal%' from public.z_explained where business_date = '2035-06-02'), 'explained: gone from the open list, reason kept (R15)');
+reset role; select pg_temp.as_('');
+insert into public.role_assignments (person_id, role, restaurant_id) select '10000000-0000-0000-0000-00000000000d', 'staff', m from t15 on conflict do nothing;
+set local role authenticated; select pg_temp.as_('0a');
+select pg_temp.check(exists (select 1 from public.cert_register((select m from t15)) where person_id = '10000000-0000-0000-0000-00000000000d' and home_name is not null), '"also works at" staff are in the register (R15)');
+reset role; select pg_temp.as_('');
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d';
+delete from public.leave_balances where person_id = '10000000-0000-0000-0000-00000000000d';
+update public.people set annual_leave_days = 20, start_date = '2020-01-01', end_date = null, contract_type = 'indefinite', probation_end = null where id = '10000000-0000-0000-0000-00000000000d';
+set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select b, '10000000-0000-0000-0000-00000000000d', 'annual_leave', '2027-06-07', '2027-06-11', 'approved' from t15;
+set local session_replication_role = origin;
+select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2028) = 10, 'without maternity: at most full minus 10 (R15)');
+set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select b, '10000000-0000-0000-0000-00000000000d', 'maternity', '2027-09-01', '2028-08-31', 'approved' from t15;
+set local session_replication_role = origin;
+select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2028) = 16, 'maternity: all unused days carry (R15)');
+select pg_temp.check(app.carry_until('10000000-0000-0000-0000-00000000000d', 2028) = '2028-12-31'
+  and app.carry_until('10000000-0000-0000-0000-00000000000d', 2027) = '2027-06-30', 'usable all year (R15)');
+select pg_temp.check((select days_left from public.leave_left_many(array['10000000-0000-0000-0000-00000000000d'::uuid], 2028))
+  = public.leave_left('10000000-0000-0000-0000-00000000000d', 2028), 'one and many agree (R15)');
+select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2028) = 36, '20 + 16 (R15)');
+rollback;
+
+-- a reset PIN cannot confirm a close; owners are told
+begin;
+create temp table t15 as select (select id from public.restaurants where code = 'BOTTEGA-GAL') b;
+grant select on t15 to authenticated;
+delete from public.notifications where kind = 'pin_witness';
+set local session_replication_role = replica;
+insert into public.daily_closes (id, restaurant_id, business_date, net_sales, closed_by)
+  select '15000000-0000-0000-0000-00000000000c', b, '2035-07-01', 100, '10000000-0000-0000-0000-00000000000c' from t15;
+set local session_replication_role = origin;
+insert into public.close_signoffs (id, close_id, restaurant_id, business_date, role, person_id, named_by)
+  select '15000000-0000-0000-0000-0000000000a1', '15000000-0000-0000-0000-00000000000c', b, '2035-07-01', 'witness', '10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000c' from t15;
+insert into public.staff_pins (person_id, pin_hash, must_change, set_at, set_by, is_reset)
+  values ('10000000-0000-0000-0000-00000000000d', crypt('482915', gen_salt('bf', 8)), false, clock_timestamp(), '10000000-0000-0000-0000-00000000000c', true)
+  on conflict (person_id) do update set pin_hash = excluded.pin_hash, must_change = false, set_at = excluded.set_at, set_by = excluded.set_by, is_reset = true, failed = 0, locked_until = null;
+select pg_temp.check((select docs_locked from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'the reset locks (R15)');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'pin_witness' and person_id = '10000000-0000-0000-0000-00000000000a'), 'owners are told of the reset after naming (R15)');
+set local role authenticated; select pg_temp.as_('0d');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff('15000000-0000-0000-0000-0000000000a1', true, '482915')$$, 'reset by someone else'), 'a reset PIN cannot confirm (R15)');
+reset role; select pg_temp.as_('');
+update public.people set docs_locked = false where id = '10000000-0000-0000-0000-00000000000d';
+set local role authenticated; select pg_temp.as_('0d');
+select pg_temp.check(public.answer_close_signoff('15000000-0000-0000-0000-0000000000a1', true, '482915'), 'after group HR''s code it can (R15)');
 rollback;
 \echo ALL TESTS PASSED
