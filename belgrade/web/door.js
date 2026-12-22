@@ -54,7 +54,7 @@ function draw() { const { path, params } = route(); signedOutPage(path, params);
 
 // ------------------------------------------------------------------ one Lafayette environment, each restaurant in its own colours
 // The frame (oat page, Lafayette logo, footer) never changes; a restaurant brings only its logo and colours.
-const LAF = { logo: '/logos/lafayette.png', header: '#f4f1ec', text: '#1f2421', accent: '#1f2421', tone: 'light' };
+const LAF = { logo: '/logos/lafayette.png', header: '#efe9df', text: '#1d1b18', accent: '#1d1b18', tone: 'light' };
 // A QR code or bookmark can open one restaurant directly: team.lafayette.rs/bottega
 const PATH_SLUG = (location.pathname.match(/^\/([a-z0-9-]{1,32})\/?$/) || [])[1] || null;
 if (PATH_SLUG && PATH_SLUG !== 'index') localStorage.setItem('door_slug', PATH_SLUG);

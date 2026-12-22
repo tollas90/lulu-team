@@ -187,7 +187,7 @@ function noAccessPage(text = 'Your access does not cover this page. Ask your GM 
 
 // ------------------------------------------------------------------ one Lafayette environment, each restaurant in its own colours
 // The frame (oat page, Lafayette logo, footer) never changes; a restaurant brings only its logo and colours.
-const LAF = { logo: '/logos/lafayette.png', header: '#f4f1ec', text: '#1f2421', accent: '#1f2421', tone: 'light' };
+const LAF = { logo: '/logos/lafayette.png', header: '#efe9df', text: '#1d1b18', accent: '#1d1b18', tone: 'light' };
 // A QR code or bookmark can open one restaurant directly: team.lafayette.rs/bottega
 const PATH_SLUG = (location.pathname.match(/^\/([a-z0-9-]{1,32})\/?$/) || [])[1] || null;
 if (PATH_SLUG && PATH_SLUG !== 'index') localStorage.setItem('door_slug', PATH_SLUG);
@@ -216,11 +216,32 @@ function applyTheme(th, name) {
   const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
   const hdFg = ok6(t.header) && ok6(t.text) && ratio(t.header, t.text) < 3 ? (ratio(t.header, '#ffffff') >= ratio(t.header, '#0b0b0b') ? '#ffffff' : '#0b0b0b') : t.text;
   st.setProperty('--hd', t.header); st.setProperty('--hd-fg', hdFg); st.setProperty('--accent', acc); st.setProperty('--black', acc);
+  calmVars(t, acc);
   document.body.classList.toggle('hd-light', t.tone === 'light');
   const img = $('#logo-img');
   if (img && img.getAttribute('src') !== t.logo) img.src = t.logo;
   if (img) img.alt = name || 'Lafayette Group';
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.header);
+}
+// Calm paper (v108): the hero card, its button, the highlight behind the chosen menu item and the chart tints, from the
+// restaurant's own colours. Group level is the Lafayette look: ink hero with the gold. A restaurant's second colour
+// (theme.secondary; Miya's gold until the database carries it) lights the button on its hero.
+function mixHex(a, b, p) {
+  const h = (x) => x.replace('#', '').match(/../g).map((v) => parseInt(v, 16));
+  const A = h(a), B = h(b);
+  return '#' + A.map((v, i) => Math.round(v * p + B[i] * (1 - p)).toString(16).padStart(2, '0')).join('');
+}
+function calmVars(t, acc) {
+  const hex = (x) => /^#[0-9a-f]{6}$/i.test(x || '');
+  const group = t.logo === LAF.logo;
+  const dark = lum(acc) < 0.02;
+  const sec = hex(t.secondary) ? t.secondary : /miya/i.test(t.logo || '') ? '#b6a424' : null;
+  const v = group ? { hero: '#1d1b18', 'hero-fg': '#faf7f1', 'hero-k': '#c9a96a', cta: '#c9a96a', 'cta-fg': '#1d1b18', em: '#7a5c2e', hl: '#efe7da', bar: '#d9c49a' }
+    : { hero: acc, 'hero-fg': '#ffffff', 'hero-k': sec ? mixHex(sec, '#ffffff', 0.55) : 'rgba(255,255,255,.62)', cta: sec || '#ffffff',
+      'cta-fg': sec ? (lum(sec) > 0.18 ? '#1d1b18' : '#ffffff') : acc, em: dark ? '#5c5852' : acc,
+      hl: dark ? '#ebe7df' : mixHex(acc, '#ffffff', 0.12), bar: dark ? '#cfcac2' : mixHex(acc, '#ffffff', 0.35) };
+  v['acc-fg'] = '#ffffff';
+  for (const [k, x] of Object.entries(v)) document.documentElement.style.setProperty('--' + k, x);
 }
 // The restaurant a signed-in person is working in now: the one they picked, else their home restaurant.
 function currentRestaurant() {
@@ -483,11 +504,20 @@ function renderNav(path) {
   setChrome(true);
   const main = mainPages();
   const here = SECTION_OF[path] && main.some(([h]) => h === SECTION_OF[path]) ? SECTION_OF[path] : path;
-  $('#tabs').innerHTML = main.map(([h, t, ic]) =>
-    `<a href="#${h}" class="${here === h ? 'on' : ''}" ${here === h ? 'aria-current="page"' : ''}>${ICON[ic]}<span>${t}</span></a>`).join('');
   // Every role gets the More button in the header; group HR has More as a tab instead.
+  // Calm paper: on a desktop the tabs are the side menu, and More is its last item there (the header button is for phones).
+  const withMore = !main.some(([h]) => h === '/more');
+  const items = main.concat(withMore ? [['/more', 'More', 'more', 'tab-more']] : []);
+  const tabs = $('#tabs'), key = items.map(([h, t]) => h + ':' + t).join('|');
+  // The same tabs as before: only the chosen one changes, so the indicator slides to it.
+  if (tabs.dataset.key !== key) {
+    tabs.dataset.key = key;
+    tabs.innerHTML = '<span class="tabind" aria-hidden="true"></span>' + items.map(([h, t, ic, cls]) => `<a href="#${h}"${cls ? ` class="${cls}"` : ''}>${ICON[ic]}<span>${t}</span></a>`).join('');
+  }
+  tabs.querySelectorAll('a').forEach((a) => { const on = a.getAttribute('href') === '#' + here; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  calmIndicator();
   const mb = $('#more-btn');
-  mb.hidden = main.some(([h]) => h === '/more');
+  mb.hidden = !withMore;
   mb.classList.toggle('on', path === '/more');
   $('header.top .logo')?.setAttribute('href', '#' + homePath());
   renderPicker();
@@ -811,11 +841,12 @@ function askDecline(done) {
 function bindDecisions(root, after) {
   root.querySelectorAll('[data-ok]').forEach((b) => { b.onclick = async (e) => {
     e.stopPropagation(); b.disabled = true;
-    try { await decideRequest(b.dataset.ok, { status: 'approved' }); sessionStorage.setItem('flash', 'Approved. The person can see it now.'); after(); } catch (err) { fail(err); b.disabled = false; }
+    try { await decideRequest(b.dataset.ok, { status: 'approved' }); sessionStorage.setItem('flash', 'Approved. The person can see it now.'); await calmLeave(b.closest('.item, .card')); after(); } catch (err) { fail(err); b.disabled = false; }
   }; });
   root.querySelectorAll('[data-dec]').forEach((b) => { b.onclick = (e) => {
     e.stopPropagation();
-    askDecline(async (why) => { await decideRequest(b.dataset.dec, { status: 'declined', decline_reason: why }); sessionStorage.setItem('flash', 'Declined. The person sees your reason.'); after(); });
+    askDecline(async (why) => { await decideRequest(b.dataset.dec, { status: 'declined', decline_reason: why }); sessionStorage.setItem('flash', 'Declined. The person sees your reason.');
+      sheet.hidden = true; sheet.innerHTML = ''; await calmLeave(b.closest('.item, .card')); after(); });
   }; });
 }
 // Annual leave decided less than 15 days before it starts (Art. 75): said on the card where the decision is made (fresh board B).
@@ -1641,7 +1672,7 @@ async function showTaskTemplates(params) {
 function bindWaiting() {
   view.querySelectorAll('.wh-c').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
-    try { const r = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: b.dataset.id }] })); if (Number(r?.confirmed)) b.closest('.card').remove(); else { b.textContent = trText('Someone else must confirm'); } }
+    try { const r = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: b.dataset.id }] })); if (Number(r?.confirmed)) { const c = b.closest('.card'); await calmLeave(c); c.remove(); } else { b.textContent = trText('Someone else must confirm'); } }
     catch (err) { b.textContent = plainError(err); }
   }; });
 }
@@ -10854,6 +10885,7 @@ async function renderOnce() {
       ? Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('network: timed out')), window.__slowNet ? 500 : 5000))]) : p; };
     const { data: { session } } = await coldCap(sb.auth.getSession());
     const { path, params } = route();
+    if (session && path !== lastPath) calmSkeleton();
     if (!session) {
       // Offline with the sign-in still saved: show what was saved, never a reload loop (fresh board L).
       const saved = (() => { try { return Object.keys(localStorage).some((k) => /^sb-.+-auth-token$/.test(k) && !!localStorage.getItem(k)); } catch (_) { return false; } })();
@@ -10918,14 +10950,14 @@ async function renderOnce() {
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
     if (path === '/end') alsoLogOffer();
     const flash = sessionStorage.getItem('flash');
-    if (flash) { sessionStorage.removeItem('flash'); view.insertAdjacentHTML('afterbegin', `<div class="ok" role="status">${esc(flash)}</div>`); }
+    if (flash) { sessionStorage.removeItem('flash'); calmToast(flash); }
     afterPage(path);
     cachePage(path);
     helpCard(path);
     if (inGroup && GROUP_PATHS.test(path)) tableDownloads(path);
     renderPicker();
   } catch (e) { if (!showCached(e)) fail(e, true); }
-  finally { pageLoading = false; clearTimeout(slowTimer); document.body.classList.remove('loading'); }
+  finally { pageLoading = false; clearTimeout(slowTimer); document.body.classList.remove('loading'); calmSkeletonDone(); }
 }
 // Offline staff still see their last shifts and the team rota, marked with when they were saved.
 const CACHE_PATHS = ['/', '/team', '/leave'];
@@ -10984,6 +11016,8 @@ new MutationObserver(() => markDanger(sheet)).observe(sheet, { childList: true }
 // Each screen gets its own tab title, and screen readers start at its heading (not the whole page read out again).
 let lastPath = null, lastHash = null;
 function afterPage(path) {
+  const fresh = path !== lastPath;
+  queueMicrotask(() => calmEnter(fresh));   // after the help card and the picker are in
   markDanger(view);
   view.querySelectorAll('.subtabs a.on').forEach((x) => x.setAttribute('aria-current', 'page'));
   const h1 = view.querySelector('h1');
@@ -11073,9 +11107,194 @@ sb.auth.onAuthStateChange((event) => {
   if (event === 'SIGNED_IN' && !me) setTimeout(render, 0);
   if (event === 'SIGNED_OUT') { me = null; setTimeout(render, 0); }
 });
+// ------------------------------------------------------------------ Calm motion (v108)
+// One easing for everything, short and quiet; nothing loops but the skeleton while a page loads. No library: CSS and
+// the Web Animations API. Asked for less motion on the device: everything is near-instant.
+const C_EASE = 'cubic-bezier(.2,.8,.2,1)', C_SHEET = 'cubic-bezier(.32,.72,0,1)';
+const calmStill = () => !document.body.animate || matchMedia('(prefers-reduced-motion: reduce)').matches;
+const shown = (el) => !!(el && el.getClientRects().length);
+// A page that takes a moment: the shape of a page at once (shimmer blocks), never a blank or dimmed one.
+let calmSkT = null, calmViewStamp = 0, calmSkWriting = false;
+new MutationObserver(() => { if (!calmSkWriting) calmViewStamp++; }).observe(view, { childList: true });
+function calmSkeleton() {
+  clearTimeout(calmSkT);
+  const stamp = calmViewStamp;
+  // 60 ms: a page that is already there never flashes a skeleton first
+  calmSkT = setTimeout(() => {
+    if (calmViewStamp !== stamp || !pageLoading) return;
+    const wide = matchMedia('(min-width: 1024px)').matches;
+    calmSkWriting = true;
+    view.innerHTML = `<div class="skel" aria-hidden="true"><div class="skb s1"></div><div class="skb s2"></div>${wide
+      ? '<div class="skk"><div class="skb"></div><div class="skb"></div><div class="skb"></div><div class="skb"></div></div>' : '<div class="skb s3"></div>'}
+      <div class="skb s4"></div><div class="skb s5"></div><div class="skb s5"></div><div class="skb s5"></div></div>`;
+    view.setAttribute('aria-busy', 'true');
+    document.body.classList.add('skel-on');
+    queueMicrotask(() => { calmSkWriting = false; });
+  }, 60);
+}
+function calmSkeletonDone() {
+  clearTimeout(calmSkT);
+  document.body.classList.remove('skel-on');
+  view.removeAttribute('aria-busy');
+  if (view.querySelector(':scope > .skel')) view.querySelector(':scope > .skel').remove();
+}
+// A new page: its blocks fade up one after another, the title's words come into focus, big numbers count up.
+function calmEnter(fresh) {
+  calmSkeletonDone();
+  if (!fresh || calmStill()) return;
+  let blocks = [...view.children].filter(shown);
+  // a page drawn inside one wrapper: its parts are the blocks
+  for (let i = 0; i < 2 && blocks.length <= 2; i++) {
+    const big = blocks.find((b) => b.children.length > 2 && !b.matches('table, form, ul, ol, .grid-wrap, .card, .tiles, .list, .kpis'));
+    if (!big) break;
+    blocks.splice(blocks.indexOf(big), 1, ...[...big.children].filter(shown));
+  }
+  blocks.forEach((el, i) => el.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 400, delay: Math.min(i, 9) * 42, easing: C_EASE, fill: 'backwards' }));
+  const h1 = view.querySelector('h1');
+  if (h1 && shown(h1) && [...h1.children].every((c) => c.matches('span'))) {
+    const parts = [];
+    for (const n of [...h1.childNodes]) {
+      if (n.nodeType === 1) { n.classList.add('cw'); parts.push(n); continue; }
+      if (n.nodeType !== 3 || !n.nodeValue.trim()) continue;
+      const frag = document.createDocumentFragment();
+      for (const w of n.nodeValue.split(/(\s+)/)) {
+        if (!w) continue;
+        if (/^\s+$/.test(w)) { frag.append(w); continue; }
+        const s = document.createElement('span'); s.className = 'cw'; s.dataset.raw = ''; s.textContent = w; frag.append(s); parts.push(s);
+      }
+      n.replaceWith(frag);
+    }
+    parts.forEach((w, i) => w.animate([{ opacity: 0, filter: 'blur(6px)', transform: 'translateY(6px)' }, { opacity: 1, filter: 'blur(0)', transform: 'none' }],
+      { duration: 520, delay: 60 + Math.min(i, 7) * 65, easing: C_EASE, fill: 'backwards' }));
+  }
+  [...view.querySelectorAll('.kpi .v:not(.lights), .gl-row b, .stat .n, .rcpoints b, .rcard .rsales, .audscore .big')].filter(shown).slice(0, 12).forEach(calmCount);
+}
+// Count a number up from zero in its own format ("1,284", "714.000", "26.0%"), 700 ms, easing out.
+function calmCount(el) {
+  if (el.querySelector('input, select, button')) return;
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n; while ((n = w.nextNode()) && !/\d/.test(n.nodeValue));
+  if (!n) return;
+  const text = n.nodeValue;
+  const m = text.match(/\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?/);
+  if (!m || /\d[:/]\d|\d[:/]|[:/]\d/.test(text)) return;
+  const run = m[0], digits = run.replace(/\D/g, '');
+  const sep = run.match(/[^\d](\d+)$/);
+  const decimals = sep && sep[1].length !== 3 ? sep[1].length : 0;
+  const target = Number(digits);
+  if (!(target >= 2) || digits.length > 12) return;
+  const fmt = (v) => {
+    const s = String(v).padStart(decimals + 1, '0').split('');
+    let out = '';
+    for (let i = run.length - 1; i >= 0 && s.length; i--) out = (/\d/.test(run[i]) ? s.pop() : run[i]) + out;
+    return s.join('') + out;
+  };
+  const before = text.slice(0, m.index), after = text.slice(m.index + run.length);
+  el.setAttribute('data-raw', '');   // the Serbian pass must not read "1.284" again while it counts
+  const t0 = performance.now() + 180, d = 700;
+  const step = (t) => {
+    if (!n.isConnected) return;
+    const p = Math.min(1, Math.max(0, (t - t0) / d)), e = 1 - Math.pow(1 - p, 3);
+    n.nodeValue = p >= 1 ? text : before + fmt(Math.round(target * e)) + after;
+    if (p < 1) requestAnimationFrame(step); else el.removeAttribute('data-raw');
+  };
+  n.nodeValue = before + fmt(0) + after;
+  requestAnimationFrame(step);
+}
+// The chosen tab: the indicator slides to it (under it on phones, a soft highlight behind it in the side menu).
+function calmIndicator() {
+  const tabs = $('#tabs'), ind = tabs && tabs.querySelector('.tabind');
+  if (!ind) return;
+  const on = tabs.querySelector('a.on');
+  if (!on || !shown(on) || tabs.hidden) { ind.style.opacity = '0'; return; }
+  const side = matchMedia('(min-width: 1024px)').matches;
+  const first = ind.dataset.placed !== (side ? 'side' : 'bar') || ind.style.opacity !== '1';
+  if (first) ind.style.transition = 'none';
+  if (side) { ind.style.width = ''; ind.style.height = on.offsetHeight + 'px'; ind.style.transform = `translateY(${on.offsetTop}px)`; }
+  else { ind.style.height = ''; ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translateX(${on.offsetLeft}px)`; }
+  ind.style.opacity = '1';
+  if (first) { void ind.offsetWidth; ind.style.transition = ''; ind.dataset.placed = side ? 'side' : 'bar'; }
+}
+let calmResizeT = null;
+window.addEventListener('resize', () => { clearTimeout(calmResizeT); calmResizeT = setTimeout(calmIndicator, 120); });
+document.fonts?.ready.then(() => calmIndicator()).catch(() => {});
+// Toast: one line above the tabs, gone after a few seconds (replaces the line that was pushed into the top of the page).
+let calmToastT = null;
+function calmToast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'ctoast'; t.setAttribute('role', 'status'); document.body.append(t); }
+  t.textContent = msg;
+  t.classList.remove('on'); void t.offsetWidth; t.classList.add('on');
+  clearTimeout(calmToastT);
+  calmToastT = setTimeout(() => t.classList.remove('on'), 5200);
+}
+// A decided item leaves: it slides a little to the right and fades, then its place closes.
+function calmLeave(el) {
+  if (!el || calmStill() || !shown(el)) return Promise.resolve();
+  const h = el.offsetHeight;
+  el.style.overflow = 'hidden'; el.style.pointerEvents = 'none';
+  const a = el.animate([
+    { opacity: 1, transform: 'none', height: h + 'px' },
+    { opacity: 0, transform: 'translateX(24px)', height: h + 'px', offset: 0.45 },
+    { opacity: 0, transform: 'translateX(24px)', height: '0px', paddingTop: '0px', paddingBottom: '0px', marginTop: '0px', marginBottom: '0px' },
+  ], { duration: 440, easing: C_EASE, fill: 'forwards' });
+  return a.finished.then(() => {}, () => {});
+}
+// Sheets slide up over a fading scrim and slide away again. Every sheet is opened and closed with sheet.hidden, so
+// that one property carries the motion: on close a copy (no ids, no names, out of reach) leaves while the real one
+// is already empty.
+const calmHidden = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidden');
+const calmPhoneSheet = () => matchMedia('(max-width: 699px)').matches;
+Object.defineProperty(sheet, 'hidden', {
+  configurable: true,
+  get() { return calmHidden.get.call(this); },
+  set(v) {
+    if (v && !calmHidden.get.call(this) && this.firstElementChild && !calmStill()) calmSheetOut(this);
+    calmHidden.set.call(this, v);
+  },
+});
+function calmSheetOut(el) {
+  const ghost = el.cloneNode(true);
+  ghost.removeAttribute('id'); ghost.classList.add('ghost'); ghost.inert = true; ghost.setAttribute('aria-hidden', 'true');
+  ghost.querySelectorAll('[id], [name], [for]').forEach((x) => { x.removeAttribute('id'); x.removeAttribute('name'); x.removeAttribute('for'); });
+  document.body.append(ghost);
+  const card = ghost.firstElementChild;
+  ghost.animate([{ backgroundColor: 'rgba(29,27,24,.32)' }, { backgroundColor: 'rgba(29,27,24,0)' }], { duration: 260, easing: C_EASE, fill: 'forwards' });
+  const a = card.animate(calmPhoneSheet() ? [{ transform: 'none' }, { transform: 'translateY(105%)' }]
+    : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(10px) scale(.98)' }], { duration: calmPhoneSheet() ? 300 : 200, easing: C_SHEET, fill: 'forwards' });
+  a.finished.then(() => ghost.remove(), () => ghost.remove());
+}
+let calmSheetOpen = false;
+new MutationObserver(() => {
+  const open = !calmHidden.get.call(sheet) && !!sheet.firstElementChild;
+  if (open && !calmSheetOpen && !calmStill()) {
+    document.querySelectorAll('.sheet.ghost').forEach((g) => g.remove());
+    const card = sheet.firstElementChild;
+    sheet.animate([{ backgroundColor: 'rgba(29,27,24,0)' }, { backgroundColor: 'rgba(29,27,24,.32)' }], { duration: 300, easing: C_EASE });
+    card.animate(calmPhoneSheet() ? [{ transform: 'translateY(105%)' }, { transform: 'none' }]
+      : [{ opacity: 0, transform: 'translateY(14px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: calmPhoneSheet() ? 420 : 320, easing: C_SHEET });
+    [...card.children].slice(0, 8).forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 380, delay: 120 + i * 40, easing: C_EASE, fill: 'backwards' }));
+  }
+  calmSheetOpen = open;
+}).observe(sheet, { attributes: true, attributeFilter: ['hidden'], childList: true });
+// Menus and folds opened by a tap grow from their button.
+let calmTapAt = 0;
+document.addEventListener('click', (e) => { if (e.target.closest?.('summary')) calmTapAt = performance.now(); }, true);
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.open || calmStill() || performance.now() - calmTapAt > 800) return;
+  const pop = d.matches('.taskmore, .chipmore');
+  [...d.children].filter((c) => c.tagName !== 'SUMMARY').forEach((c) => {
+    if (pop) c.style.transformOrigin = 'top right';
+    c.animate(pop ? [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }] : [{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }],
+      { duration: pop ? 200 : 260, easing: C_EASE });
+  });
+}, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 107;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 108;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
