@@ -4860,4 +4860,85 @@ select pg_temp.check((select count(*) from public.notifications where kind = 'ch
 select pg_temp.check((select string_agg(ref, ',') from public.notifications where kind = 'checklist_out' and person_id = '17000000-0000-0000-0000-000000000002')
   = '17000000-0000-0000-0000-0000000000f3', 'the bar lead gets their own list only (R17)');
 rollback;
+-- round 18: codes die with a new PIN; an acting manager needs group HR's code and keeps the PIN; leads record the fix
+begin;
+create temp table t18 as select (select id from public.restaurants where code = 'BOTTEGA-GAL') b;
+grant select on t18 to authenticated;
+set local session_replication_role = replica;
+insert into public.daily_closes (id, restaurant_id, business_date, net_sales, closed_by)
+  select '18000000-0000-0000-0000-00000000000c', b, '2035-10-01', 100, '10000000-0000-0000-0000-00000000000c' from t18;
+insert into public.extra_hours (id, person_id, restaurant_id, week_start, hours, asked_by)
+  select '18000000-0000-0000-0000-0000000000e1', '10000000-0000-0000-0000-00000000000d', b, '2035-10-01', 2, '10000000-0000-0000-0000-00000000000c' from t18;
+set local session_replication_role = origin;
+insert into public.close_signoffs (id, close_id, restaurant_id, business_date, role, person_id, named_by)
+  select '18000000-0000-0000-0000-0000000000a1', '18000000-0000-0000-0000-00000000000c', b, '2035-10-01', 'witness', '10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000c' from t18;
+delete from public.staff_pins where person_id = '10000000-0000-0000-0000-00000000000d';
+update public.people set docs_locked = false where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.staff_pins (person_id, pin_hash, must_change, set_at, set_by)
+  values ('10000000-0000-0000-0000-00000000000d', crypt('482915', gen_salt('bf', 8)), false, now(), '10000000-0000-0000-0000-00000000000c');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true), set_config('request.jwt.claims', '{"aal":"aal2"}', true);
+select set_config('t.codes', (select jsonb_object_agg(person_id, code)::text from public.hr_make_codes((select b from t18))), true);
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from app.doc_codes where person_id = '10000000-0000-0000-0000-00000000000d'), 'a code waits (R18)');
+update public.staff_pins set pin_hash = crypt('615283', gen_salt('bf', 8)), must_change = true, set_at = clock_timestamp(), set_by = '10000000-0000-0000-0000-00000000000c'
+ where person_id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(not exists (select 1 from app.doc_codes where person_id = '10000000-0000-0000-0000-00000000000d'), 'a reset by someone else voids the code (R18)');
+update public.staff_pins set must_change = false where person_id = '10000000-0000-0000-0000-00000000000d';
+-- the GM makes the witness acting manager
+delete from public.notifications where kind = 'acting_manager';
+set local role authenticated; select pg_temp.as_('0c');
+insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until)
+  select '10000000-0000-0000-0000-00000000000d', 'manager', b, current_date, current_date + 3 from t18;
+reset role; select pg_temp.as_('');
+select pg_temp.check((select granted_by from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and role = 'manager') = '10000000-0000-0000-0000-00000000000c', 'who gave the level is kept (R18)');
+select pg_temp.check(exists (select 1 from public.staff_pins where person_id = '10000000-0000-0000-0000-00000000000d'), 'acting manager keeps the PIN (R18)');
+select pg_temp.check((select count(*) from public.notifications n join public.role_assignments ra on ra.person_id = n.person_id and ra.role = 'owner' where n.kind = 'acting_manager') >= 1, 'owners are told (R18)');
+select pg_temp.check(app.pin_locked('10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000c'), 'an acting manager still needs the code (R18)');
+set local role authenticated; select pg_temp.as_('0d');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff('18000000-0000-0000-0000-0000000000a1', true, '615283')$$, 'group HR for your code'), 'acting: no close confirmation (R18)');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_extra_hours('18000000-0000-0000-0000-0000000000e1', true, '615283')$$, 'group HR for your code'), 'acting: no extra hours (R18)');
+-- a temporary password from the GM locks even someone who had entered the code
+reset role; select pg_temp.as_('');
+update public.people set docs_locked = false, email = 'r18@example.invalid' where id = '10000000-0000-0000-0000-00000000000d';
+set local role authenticated; select pg_temp.as_('0c');
+select pg_temp.check(public.start_login_reset('10000000-0000-0000-0000-00000000000d'), 'the GM may issue the sign-in (R18)');
+reset role; select pg_temp.as_('');
+select pg_temp.check((select docs_locked from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'and it locks (R18)');
+-- signing in with email and the second step: no PIN asked, though one is kept
+select pg_temp.as_('0d');
+select pg_temp.check(app.check_my_pin(null), 'acting manager by email needs no PIN (R18)');
+reset role; select pg_temp.as_('');
+-- a standing level given by the closer does not exempt; given by someone else it does
+set local session_replication_role = replica;
+update public.role_assignments set valid_until = null where person_id = '10000000-0000-0000-0000-00000000000d' and role = 'manager';
+set local session_replication_role = origin;
+select pg_temp.check(app.pin_locked('10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000c')
+  and not app.pin_locked('10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-000000000010'), 'standing level: exempt unless the closer gave it (R18)');
+-- the cover ends: the PIN works again
+set local session_replication_role = replica;
+update public.role_assignments set valid_from = current_date - 10, valid_until = current_date - 1 where person_id = '10000000-0000-0000-0000-00000000000d' and role = 'manager';
+set local session_replication_role = origin;
+select pg_temp.check(public.pin_login((select code from public.restaurants r join t18 on r.id = t18.b), (select full_name from public.people where id = '10000000-0000-0000-0000-00000000000d'), '615283') ->> 'status' = 'ok', 'PIN sign-in works after the cover (R18)');
+set local role authenticated; select pg_temp.as_('0c');
+select public.set_pin('10000000-0000-0000-0000-00000000000d', '739204');
+reset role; select pg_temp.as_('');
+-- a kitchen lead reads the note and records the fix
+delete from public.notifications where kind in ('issue_check', 'issue_closed');
+set local session_replication_role = replica;
+insert into public.departments (id, restaurant_id, name, section) select '18000000-0000-0000-0000-0000000000d1', b, 'Kitchen 18', (select section from public.departments limit 1) from t18;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000180', 'staff-18000000-0000-0000-0000-000000000001@pin.lafayette.rs');
+insert into public.people (id, restaurant_id, full_name, department_id, lead_department, user_id)
+  select '18000000-0000-0000-0000-000000000001', b, 'Chef Eighteen', '18000000-0000-0000-0000-0000000000d1'::uuid, '18000000-0000-0000-0000-0000000000d1'::uuid, '00000000-0000-0000-0000-000000000180'::uuid from t18;
+set local session_replication_role = origin;
+insert into public.ops_issues (id, restaurant_id, kind, title, detail, category, urgent, check_item)
+  select ('18000000-0000-0000-0000-0000000000' || n)::uuid, b, 'incident', 'No: pests', 'droppings in dry store', 'food_safety', n = 'f1',
+         jsonb_build_object('id', 'k' || n, 'type', 'yesno', 'label', 'No pests', 'kitchen', true, 'list', 'L1')
+    from t18, unnest(array['f1', 'f2']) n;
+set local role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000180', true), set_config('request.jwt.claims', '{}', true);
+select pg_temp.check((select x ->> 'detail' = 'droppings in dry store' and (x ->> 'can_close')::boolean from jsonb_array_elements(public.issues_list() -> 'issues') x where x ->> 'id' = '18000000-0000-0000-0000-0000000000f1'), 'the lead reads the note (R18)');
+select pg_temp.check(public.close_issue('18000000-0000-0000-0000-0000000000f1', 'Stock binned, pest control called') = 'check', 'critical: a manager still checks (R18)');
+select pg_temp.check(pg_temp.refused_with($$select public.verify_issue('18000000-0000-0000-0000-0000000000f1', true)$$, 'Only a manager'), 'the lead cannot verify (R18)');
+select pg_temp.check(public.close_issue('18000000-0000-0000-0000-0000000000f2', 'Stock binned, pest control called') = 'done', 'not critical: the lead closes (R18)');
+rollback;
 \echo ALL TESTS PASSED
