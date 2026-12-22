@@ -1496,9 +1496,10 @@ function photoSheet(t, done) {
   });
 }
 async function taskPhoto(t) {
-  const { data, error } = await sb.storage.from('task-photos').createSignedUrl(t.photo, 120);
+  // downloaded and shown from the phone's copy: the page's safety rules allow no pictures from the server's address
+  const { data, error } = await sb.storage.from('task-photos').download(t.photo);
   if (error) throw error;
-  openSheet('Photo', `<img src="${esc(data.signedUrl)}" alt="" style="max-width:100%;display:block">`);
+  openSheet('Photo', `<img src="${URL.createObjectURL(data)}" alt="" style="max-width:100%;display:block">`);
   $('#ts-ok', sheet).hidden = true;
 }
 const WHEN_FIELDS = () => `<label for="ts-date">${trText('Due date')}</label><input type="date" id="ts-date" min="${businessDay()}" value="${businessDay()}">
