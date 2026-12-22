@@ -5261,4 +5261,209 @@ select pg_temp.check(pg_temp.tasks('Fridge labels') = '' and not exists (select 
 reset role;
 select pg_temp.check(not has_function_privilege('anon', 'public.sop_list()', 'execute') and not has_function_privilege('anon', 'public.confirm_sop_read(uuid,text,int)', 'execute'), 'nothing for anon (182)');
 rollback;
+-- Step 4, Academy 2+3: checks, check-off, paths, passport, cover (migration 183) -------------------------------------------
+begin;
+select pg_temp.as_('');
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18300000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0183-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', case when n in (1, 2, 7, 8) then '{"aal": "aal2"}' else '{"aal": "aal1"}' end, true) $$;
+create function pg_temp.open(pid uuid) returns text language sql security definer as $$
+  select coalesce(string_agg(split_part(source_key, ':', 1), ',' order by split_part(source_key, ':', 1)), '') from public.tasks where status <> 'done' and owner_id = pid $$;
+create function pg_temp.q(sql text) returns text language plpgsql security definer as $$ declare r text; begin execute sql into r; return r; end $$;
+create temp table ids (k text primary key, v uuid);
+grant all on ids to public;
+create function pg_temp.id(t text) returns uuid language sql as $$ select v from ids where k = t $$;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'ACA', 'Ac A'), (pg_temp.k(95), 'ACB', 'Ac B');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH'), (pg_temp.k(96), pg_temp.k(95), 'Kitchen', 'BOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0183-0000000000' || lpad(n::text, 2, '0'))::uuid,
+  case when n in (1, 2, 7, 8) then 'ac' || n || '@test' else 'staff-' || pg_temp.k(n) || '@pin.lafayette.rs' end from generate_series(1, 11) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, job_title, work_days)
+select pg_temp.k(n), ('00000000-0000-0000-0183-0000000000' || lpad(n::text, 2, '0'))::uuid, r, nm, dp, ld, job, '{1,2,3,4,5,6,7}'
+  from (values (1, 'A GM', pg_temp.k(90), pg_temp.k(92), null::uuid, 'General manager'), (2, 'A Manager', pg_temp.k(90), pg_temp.k(92), null, 'Manager'),
+               (3, 'A Chef', pg_temp.k(90), pg_temp.k(91), pg_temp.k(91), 'Head chef'), (4, 'A Cook', pg_temp.k(90), pg_temp.k(91), null, 'Cook'),
+               (5, 'A Waiter', pg_temp.k(90), pg_temp.k(92), null, 'Waiter'), (6, 'B Cook', pg_temp.k(95), pg_temp.k(96), null, 'Cook'),
+               (7, 'A Ghr', pg_temp.k(90), null, null, 'HR'), (8, 'B Gm', pg_temp.k(95), null, null, 'General manager'), (9, 'A Cook2', pg_temp.k(90), pg_temp.k(91), null, 'Cook')) v(n, nm, r, dp, ld, job);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(95)), (7, 'group_hr', null::uuid), (8, 'gm', pg_temp.k(95)), (9, 'staff', pg_temp.k(90))) v(n, r, rid);
+insert into public.staff_pins (person_id, pin_hash, set_by) select pg_temp.k(n), crypt('482916', gen_salt('bf', 4)), pg_temp.k(n) from unnest('{3,4,5,6,9}'::int[]) n;
+set local session_replication_role = origin;
+set local role authenticated;
+
+-- checks: who writes, and the answers never leave the database
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with($$select public.save_check('{}')$$, 'cannot write'), 'staff cannot write checks (183)');
+select pg_temp.be(1);
+insert into ids select 'quiz', public.save_check(jsonb_build_object('title', 'Allergens', 'title_sr', 'Alergeni', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)),
+  'questions', (select jsonb_agg(jsonb_build_object('type', case when n = 1 then 'tf' else 'single' end, 'en', 'Q' || n, 'sr', 'P' || n, 'critical', n = 1, 'correct', 0,
+                 'options', jsonb_build_array(jsonb_build_object('en', 'yes'), jsonb_build_object('en', 'no')))) from generate_series(1, 5) n)));
+select pg_temp.check(pg_temp.refused_with($$select public.save_check('{"title":"Big","dept":"kitchen","restaurant_ids":["18300000-0000-0000-0000-000000000090"],"questions":[{"en":"x","type":"single","options":[{"en":"a"},{"en":"b"}]}]}')$$, 'right answer'), 'a question needs its right answer (183)');
+select public.publish_check(pg_temp.id('quiz'));
+select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused($$select questions from public.checks$$) and pg_temp.refused($$select * from public.check_results$$), 'the check tables cannot be read directly (183)');
+select pg_temp.check(public.check_get(pg_temp.id('quiz'))::text !~ 'correct' and jsonb_array_length(public.check_get(pg_temp.id('quiz')) -> 'questions') = 5, 'taking it: no right answers sent (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.check_edit('%s')$$, pg_temp.id('quiz')), 'cannot write'), 'staff cannot open the editor (183)');
+-- scoring: q1 is critical
+create temp table r1 as select public.submit_check(pg_temp.id('quiz'), '{"q1":"b","q2":"a","q3":"a","q4":"a","q5":"a"}') j;
+grant select on r1 to public;
+select pg_temp.check((select (j ->> 'score')::int = 80 and not (j ->> 'passed')::boolean and (j ->> 'critical_wrong')::boolean and j -> 'wrong' = '["q1"]' and j::text !~ 'correct' and (j ->> 'tries_left')::int = 2 from r1),
+  '80% with a critical question wrong fails, and the right answer is not given (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.submit_check('%s', '{"q1":"a"}')$$, pg_temp.id('quiz')), 'Answer every'), 'every question is answered (183)');
+select public.submit_check(pg_temp.id('quiz'), '{"q1":"a","q2":"b","q3":"b","q4":"a","q5":"a"}');
+select public.submit_check(pg_temp.id('quiz'), '{"q1":"a","q2":"b","q3":"b","q4":"a","q5":"a"}');
+select pg_temp.check(pg_temp.refused_with(format($$select public.submit_check('%s', '{"q1":"a","q2":"a","q3":"a","q4":"a","q5":"a"}')$$, pg_temp.id('quiz')), 'No tries left'), 'three tries (183)');
+reset role;
+select pg_temp.check((select owner_id from public.tasks where source_key = 'tries:' || pg_temp.id('quiz') || ':' || pg_temp.k(4)) = pg_temp.k(3), 'after the third miss the department lead gets a task (183)');
+set local role authenticated; select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused_with(format($$select public.reset_check_tries('%s', '%s')$$, pg_temp.id('quiz'), pg_temp.k(4)), 'manager or department lead'), 'nobody gives themselves new tries (183)');
+select pg_temp.be(3);
+select public.reset_check_tries(pg_temp.id('quiz'), pg_temp.k(4));
+select pg_temp.be(4);
+select pg_temp.check((public.submit_check(pg_temp.id('quiz'), '{"q1":"a","q2":"a","q3":"a","q4":"a","q5":"b"}') ->> 'passed')::boolean, 'new tries; 80% with only an ordinary miss passes (183)');
+select pg_temp.check(pg_temp.open(pg_temp.k(4)) = '', 'passing closes the check task (183)');
+
+-- skills and the practical check-off
+select pg_temp.be(3);
+select pg_temp.check(pg_temp.refused_with($$select public.save_skill('{"title":"Knife","dept":"kitchen","points":[{"en":"x"}]}')$$, 'GM sets up'), 'a lead does not set up skills (183)');
+select pg_temp.be(1);
+insert into ids select 'knife', public.save_skill(jsonb_build_object('title', 'Knife skills', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'points', '[{"en":"Claw grip","sr":"Kandža"}]'::jsonb));
+insert into ids select 'tray', public.save_skill(jsonb_build_object('title', 'Tray service', 'dept', 'floor', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'points', '[{"en":"Level tray"}]'::jsonb));
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.sign_off_skill('%s', '%s', 'competent')$$, pg_temp.id('knife'), pg_temp.k(4)), 'manager or the lead'), 'a colleague cannot sign off (183)');
+select pg_temp.be(3);
+select pg_temp.check(pg_temp.refused_with(format($$select public.sign_off_skill('%s', '%s', 'competent')$$, pg_temp.id('tray'), pg_temp.k(5)), 'manager or the lead'), 'the kitchen lead does not sign floor skills (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.sign_off_skill('%s', '%s', 'competent')$$, pg_temp.id('knife'), pg_temp.k(3)), 'your own'), 'no signing yourself off (183)');
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.sign_off_skill('%s', '%s', 'competent')$$, pg_temp.id('knife'), pg_temp.k(1)), 'your own'), 'the GM neither (183)');
+select pg_temp.be(8);
+select pg_temp.check(pg_temp.refused_with(format($$select public.sign_off_skill('%s', '%s', 'competent')$$, pg_temp.id('knife'), pg_temp.k(4)), 'manager or the lead'), 'another restaurant''s GM cannot (183)');
+select pg_temp.be(3);
+select pg_temp.check(pg_temp.refused_with(format($$select public.sign_off_skill('%s', '%s', 'again')$$, pg_temp.id('knife'), pg_temp.k(4)), 'day to check'), 'check again needs a day (183)');
+insert into ids select 'c1', public.sign_off_skill(pg_temp.id('knife'), pg_temp.k(4), 'competent', null, 'Good');
+reset role;
+select pg_temp.check(app.skill_state(pg_temp.id('knife'), pg_temp.k(4)) = 'waiting', 'not verified before the person confirms (183)');
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.confirm_skill_check('%s', '482916')$$, pg_temp.id('c1')), 'Only the person'), 'nobody confirms for them (183)');
+reset role; update public.people set docs_locked = true where id = pg_temp.k(4); set local role authenticated; select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused_with(format($$select public.confirm_skill_check('%s', '482916')$$, pg_temp.id('c1')), 'code'), 'a PIN someone else set does not confirm (183)');
+reset role; update public.people set docs_locked = false where id = pg_temp.k(4); set local role authenticated; select pg_temp.be(4);
+select pg_temp.check(public.confirm_skill_check(pg_temp.id('c1'), '000000') is null, 'wrong PIN (183)');
+select pg_temp.check(public.confirm_skill_check(pg_temp.id('c1'), '482916') is not null and pg_temp.open(pg_temp.k(4)) = '', 'confirmed with their own PIN, task closed (183)');
+reset role;
+select pg_temp.check(app.skill_state(pg_temp.id('knife'), pg_temp.k(4)) = 'verified', 'verified (183)');
+set local role authenticated; select pg_temp.be(3);
+select public.sign_off_skill(pg_temp.id('knife'), pg_temp.k(4), 'competent');
+reset role;
+select pg_temp.check(app.skill_state(pg_temp.id('knife'), pg_temp.k(4)) = 'verified', 'an unconfirmed renewal does not take the skill away (183)');
+set local role authenticated; select pg_temp.be(3);
+insert into ids select 'c3', public.sign_off_skill(pg_temp.id('knife'), pg_temp.k(9), 'again', (now() + interval '20 days')::date);
+reset role;
+select pg_temp.check(app.skill_state(pg_temp.id('knife'), pg_temp.k(9)) = 'again' and (select owner_id from public.tasks where source_key = 'recheck:' || pg_temp.id('c3')) = pg_temp.k(3), 'check again: a task for who signed (183)');
+
+-- paths
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_path('{"position":"Cook","items":[{"t":"skill","id":"%s"}]}')$$, pg_temp.id('knife')), 'group paths'), 'a GM does not write group paths (183)');
+insert into ids select 'q' || n, public.save_check(jsonb_build_object('title', 'Quiz ' || n, 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)),
+  'questions', '[{"type":"tf","en":"Q","correct":0}]'::jsonb)) from generate_series(1, 4) n;
+select public.publish_check(v) from ids where k like 'q_';
+select pg_temp.be(7);
+insert into ids select 'path', public.save_path(jsonb_build_object('position', 'Cook', 'items', (select jsonb_agg(jsonb_build_object('t', 'check', 'id', v) order by k) from ids where k like 'q_')
+  || jsonb_build_array(jsonb_build_object('t', 'skill', 'id', pg_temp.id('knife')))));
+reset role;
+select pg_temp.check(pg_temp.open(pg_temp.k(9)) !~ 'quiz', 'people already in post are not started by saving a path (183)');
+-- a new starter gets the first three, once
+set local session_replication_role = replica;
+insert into public.staff_pins (person_id, pin_hash, set_by) values (pg_temp.k(10), crypt('482916', gen_salt('bf', 4)), pg_temp.k(10));
+set local session_replication_role = origin;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, job_title, work_days)
+values (pg_temp.k(10), '00000000-0000-0000-0183-000000000010', pg_temp.k(90), 'A Starter', pg_temp.k(91), 'Cook', '{1,2,3,4,5,6,7}');
+insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.k(10), 'staff', pg_temp.k(90)) on conflict do nothing;
+set local session_replication_role = replica;
+update public.people set user_id = '00000000-0000-0000-0183-000000000010' where id = pg_temp.k(10);
+set local session_replication_role = origin;
+select pg_temp.check(pg_temp.open(pg_temp.k(10)) = 'quiz,quiz,quiz', 'a new starter gets three training tasks (183)');
+select pg_temp.check((select bool_and(due_on = app.task_today() + 7) from public.tasks where owner_id = pg_temp.k(10)), 'due in 7 days (183)');
+select app.path_sync(pg_temp.k(10)); select app.path_sync_all();
+select pg_temp.check(pg_temp.open(pg_temp.k(10)) = 'quiz,quiz,quiz' and (select count(*) from public.tasks where owner_id = pg_temp.k(10)) = 3, 'assigned once (183)');
+set local role authenticated; select pg_temp.be(10);
+select public.submit_check(pg_temp.id('q1'), '{"q1":"a"}');
+reset role;
+select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(10) and status <> 'done') = 3 and (select count(*) from public.tasks where owner_id = pg_temp.k(10) and status = 'done') = 1,
+  'passing one opens the next (183)');
+set local role authenticated; select pg_temp.be(7);
+select pg_temp.check(public.start_path(pg_temp.id('path')) >= 4, 'start everyone in the position (183)');
+reset role;
+select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(9) and status <> 'done' and source_key like '%:path') = 3, 'at most three open (183)');
+update public.people set job_title = 'Waiter' where id = pg_temp.k(9);
+select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(9) and status <> 'done' and source_key like '%:path') = 0, 'a change of position drops the old path (183)');
+update public.people set job_title = 'Cook' where id = pg_temp.k(9);
+
+-- a check attached to a procedure: reading it asks for the check; the SOP nightly job leaves path tasks alone
+set local role authenticated; select pg_temp.be(1);
+insert into ids select 'sop', public.save_sop(jsonb_build_object('title', 'Bar close', 'dept', 'bar', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'steps', '[{"en":"x"}]'::jsonb, 'review_on', (now() + interval '5 days')::date));
+select public.publish_sop(pg_temp.id('sop'));
+insert into ids select 'sq', public.save_check(jsonb_build_object('title', 'Bar close check', 'sop_id', pg_temp.id('sop'), 'questions', '[{"type":"tf","en":"Q","correct":1}]'::jsonb));
+select public.publish_check(pg_temp.id('sq'));
+select public.save_path(jsonb_build_object('position', 'Waiter', 'restaurant_id', pg_temp.k(90), 'items', jsonb_build_array(jsonb_build_object('t', 'sop', 'id', pg_temp.id('sop')))));
+select public.start_path(id) from (select (x ->> 'id')::uuid id from jsonb_array_elements(public.path_list() -> 'paths') x where x ->> 'position' = 'Waiter') z;
+reset role; select pg_temp.be(0); select app.sop_make_tasks();
+select pg_temp.check(pg_temp.open(pg_temp.k(5)) = 'sop', 'a path SOP outside the department stays (183)');
+set local role authenticated; select pg_temp.be(5);
+select public.confirm_sop_read(pg_temp.id('sop'), '482916');
+reset role;
+select pg_temp.check(pg_temp.open(pg_temp.k(5)) = 'quiz', 'reading it asks for its check (183)');
+select pg_temp.check((select owner_id from public.tasks where source_key like 'sopreview:' || pg_temp.id('sop') || ':%') = pg_temp.k(1), 'review date: a task for the SOP owner a week before (183)');
+set local role authenticated; select pg_temp.be(3);
+insert into ids select 'draft', public.save_sop(jsonb_build_object('title', 'Stock rotation', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'steps', '[{"en":"x"}]'::jsonb));
+reset role;
+select pg_temp.check((select owner_id from public.tasks where source_key = 'sopdraft:' || pg_temp.id('draft')) = pg_temp.k(1), 'a lead''s draft: a task for the GM (183)');
+set local role authenticated; select pg_temp.be(1);
+select public.publish_sop(pg_temp.id('draft'));
+reset role;
+select pg_temp.check((select status from public.tasks where source_key = 'sopdraft:' || pg_temp.id('draft')) = 'done', 'published: the draft task closes (183)');
+
+-- cover: a shift can need a skill
+set local session_replication_role = replica;
+insert into public.open_shifts (id, restaurant_id, department_id, work_date, start_at, end_at, job_title)
+values (pg_temp.k(70), pg_temp.k(90), pg_temp.k(91), app.task_today() + 3, app.task_today() + 3 + time '09:00', app.task_today() + 3 + time '17:00', 'Cook'),
+       (pg_temp.k(71), pg_temp.k(90), pg_temp.k(91), app.task_today() + 4, app.task_today() + 4 + time '09:00', app.task_today() + 4 + time '17:00', 'Cook');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check((select bool_and(missing is null) from public.cover_candidates(pg_temp.k(70))), 'no needed skill set: cover as before (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.set_skill_needs('%s', '%s', '{Cook}')$$, pg_temp.id('knife'), pg_temp.k(90)), 'GM or group HR'), 'a manager does not set needs (183)');
+select pg_temp.be(1);
+select public.set_skill_needs(pg_temp.id('knife'), pg_temp.k(90), '{Cook}');
+select pg_temp.be(2);
+select pg_temp.check((select string_agg(full_name, ',') from public.cover_candidates(pg_temp.k(70)) where missing is null) = 'A Cook', 'only people with the skill are suggested (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.fill_open_shift('%s', '%s')$$, pg_temp.k(70), pg_temp.k(10)), 'needed skill'), 'no shift without the skill (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.fill_open_shift_anyway('%s', '%s', ' ')$$, pg_temp.k(70), pg_temp.k(10)), 'reason'), 'an override needs a reason (183)');
+select pg_temp.be(3);
+select pg_temp.check(pg_temp.refused_with(format($$select public.fill_open_shift_anyway('%s', '%s', 'Nobody else here')$$, pg_temp.k(70), pg_temp.k(10)), 'Only a manager'), 'a lead cannot override (183)');
+select pg_temp.be(2);
+select public.fill_open_shift_anyway(pg_temp.k(70), pg_temp.k(10), 'Nobody else is free');
+reset role;
+select pg_temp.check((select skills = 'Knife skills' and by_id = pg_temp.k(2) from public.skill_overrides where person_id = pg_temp.k(10)), 'the override is logged (183)');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'skill_override' and person_id = pg_temp.k(1)), 'and the GM is told (183)');
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check(public.fill_open_shift(pg_temp.k(71), pg_temp.k(4)) is not null, 'with the skill no reason is asked (183)');
+select pg_temp.check(jsonb_array_length(public.team_training(pg_temp.k(90)) -> 'overrides') = 1, 'the team view lists it (183)');
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.team_training('%s')$$, pg_temp.k(90)), 'Managers and department'), 'staff do not see the team view (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.passport('%s')$$, pg_temp.k(4)), 'does not cover'), 'nor a colleague''s passport (183)');
+select pg_temp.be(3);
+select pg_temp.check((select string_agg(x ->> 'name', ',') from jsonb_array_elements(public.team_training(pg_temp.k(90)) -> 'people') x) !~ 'Waiter', 'a lead sees their department (183)');
+
+-- the passport goes with the person to another restaurant
+reset role; select pg_temp.be(7);
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, job_title, previous_id, work_days)
+values (pg_temp.k(11), null, pg_temp.k(95), 'A Cook moved', pg_temp.k(96), 'Cook', pg_temp.k(4), '{1,2,3,4,5,6,7}');
+set local role authenticated; select pg_temp.be(8);
+select pg_temp.check((select jsonb_array_length(j -> 'checks') >= 1 and exists (select 1 from jsonb_array_elements(j -> 'skills') s where s ->> 'state' = 'verified')
+  from (select public.passport(pg_temp.k(11)) j) z), 'checks and skills moved with them (183)');
+reset role;
+select pg_temp.check(app.academy_data_of(pg_temp.k(11)) -> 'check_results' <> '[]' and app.person_data_more(pg_temp.k(11)) -> 'academy' -> 'skills' <> '[]', 'in the personal data export (183)');
+select pg_temp.check(not has_function_privilege('anon', 'public.submit_check(uuid,jsonb,int)', 'execute') and not has_function_privilege('anon', 'public.passport(uuid)', 'execute')
+  and not has_function_privilege('authenticated', 'app.path_sync(uuid)', 'execute'), 'nothing for anon, helpers closed (183)');
+rollback;
 \echo ALL TESTS PASSED
