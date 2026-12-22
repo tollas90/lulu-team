@@ -948,3 +948,8 @@ table.svq td:last-child { text-align: right; padding-left: 12px; font-weight: 60
 .rsform { display: grid; gap: 8px; margin-top: 8px; }
 .rsset { margin-top: 8px; }
 .ld-days .chipbtn { min-height: 44px; }
+/* round 17: loading line, locked witnesses, unsaved rota days */
+.loadnote { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); background: var(--black); color: #fff; padding: 8px 14px; font-size: 13px; z-index: 60; white-space: nowrap; }
+optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
+.pinhint { font-size: 13px; margin: 4px 0; }
+.ld-days .chipbtn.draft::after { content: " •"; font-weight: bold; }
