@@ -1242,6 +1242,7 @@ async function showTasks() {
     ${boss && !group ? `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>` : ''}`;
   bindDecisions(view, () => render());
   bindWaiting();
+  bindSickNotes(view, noteReqs());   // doctor's notes waiting for HR: View, Accept, Ask again
   bindSwapAnswers(view);
   wireNews();
   if ($('#aud-mine')) bindActions($('#aud-mine'), aud.list);
@@ -3810,8 +3811,10 @@ async function showEnd(params) {
   if ($('#confirm')) $('#confirm').onclick = async (e) => {
     // Typed takings that are not saved yet would be lost when the page reloads after confirming.
     if (closeDirty()) {
-      $('#bar-t').textContent = 'Save the takings first: they are not saved yet.';
-      $('#f-close').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // the takings are on step 1: go there and say why above its Save button
+      showStep(1);
+      $('#c-msg').textContent = trText('Save the takings first: they are not saved yet.');
+      $('#c-msg').scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     e.target.disabled = true; $('#h-msg').textContent = '';
