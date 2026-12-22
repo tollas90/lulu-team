@@ -4388,4 +4388,55 @@ set role authenticated; select pg_temp.as_('0b');
 select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by) select b, app.business_day() + 24, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r10.jpg', app.me() from t9$$, 'has not happened'), 'no future close (R10)');
 select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by) select b, app.business_day() - 90, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r10.jpg', app.me() from t9$$, 'more than 7 days'), 'an old day is group HR''s (R10)');
 reset role; select pg_temp.as_('');
+-- ---------------------------------------------------------------- board round 11
+reset role; select pg_temp.as_('');
+delete from public.notifications;
+-- a day missed for more than 7 days: group HR with a reason, or an owner
+set role authenticated; select pg_temp.as_('0c');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by) select b, app.business_day() - 40, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r11.jpg', app.me() from t9$$, 'group HR or an owner'), 'the GM is told who can (R11)');
+select pg_temp.as_('10');
+select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by) select b, app.business_day() - 40, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r11.jpg', app.me() from t9$$, 'closed late'), 'group HR says why (R11)');
+reset role; select pg_temp.as_('');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by)
+  select b, app.business_day() - 60, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r11.jpg', '10000000-0000-0000-0000-00000000000c' from t9 on conflict do nothing;
+set role authenticated; select pg_temp.as_('10');
+select pg_temp.check(exists (select 1 from public.unclosed_days() u, t9 where u.restaurant_id = t9.b and u.business_date = app.business_day() - 40), 'the missed day stays on the list (R11)');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by, late_reason)
+  select b, app.business_day() - 40, 1000, 1, 1000, 6000, 5000, 'none today', b || '/r11.jpg', app.me(), 'GM was away' from t9;
+select pg_temp.check(not exists (select 1 from public.unclosed_days() u, t9 where u.restaurant_id = t9.b and u.business_date = app.business_day() - 40)
+  and (select late_reason = 'GM was away' from public.daily_closes, t9 where restaurant_id = t9.b and business_date = app.business_day() - 40), 'group HR closed it and reads it (R11)');
+select pg_temp.as_('0d');
+select pg_temp.check(not exists (select 1 from public.unclosed_days()), 'staff have no such list (R11)');
+-- budgets: this month is the owner's
+reset role; select pg_temp.as_('');
+delete from public.restaurant_budgets where restaurant_id = (select b from t9);
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget, labour_target_pct) select b, date_trunc('month', app.business_day())::date, 9000000, 28 from t9;
+set role authenticated; select pg_temp.as_('0c');
+select pg_temp.check(pg_temp.refused_with($$insert into public.restaurant_budgets (restaurant_id, month, sales_budget, labour_target_pct) select b, date_trunc('month', app.business_day())::date, 4000000, 55 from t9 on conflict (restaurant_id, month) do update set sales_budget = excluded.sales_budget, labour_target_pct = excluded.labour_target_pct$$, 'Only an owner'), 'the GM does not rewrite this month (R11)');
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget, labour_target_pct) select b, date_trunc('month', app.business_day())::date, 9000000, 28 from t9 on conflict (restaurant_id, month) do update set sales_budget = excluded.sales_budget, labour_target_pct = excluded.labour_target_pct;
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget) select b, (date_trunc('month', app.business_day()) + interval '2 months')::date, 4000000 from t9 on conflict (restaurant_id, month) do update set sales_budget = excluded.sales_budget;
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'budget_changed' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%- to 4000000%'), 'a future month: allowed, owners told old and new (R11)');
+-- no salary after an ended fixed-term contract
+update public.people set contract_type = 'fixed_term', contract_end = app.business_day() - 100, end_date = null where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.check(app.salary_day_factor('10000000-0000-0000-0000-00000000000d', app.business_day()) = 0
+  and app.salary_day_factor('10000000-0000-0000-0000-00000000000d', app.business_day() - 100) = 1, 'salary stops at the contract end (R11)');
+select pg_temp.check(app.payroll_warnings((select b from t9), app.business_day()) -> 'contract_ended' @> '[{"person_id": "10000000-0000-0000-0000-00000000000d"}]', 'payroll lists the person (R11)');
+update public.people set contract_type = 'indefinite', contract_end = null where id = '10000000-0000-0000-0000-00000000000d';
+-- the kitchen lead: independent audits and kitchen readings
+update public.people set lead_department = (select id from public.departments where restaurant_id = (select b from t9) and name = 'Kitchen') where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.form_entries (id, template_id, template_version, fields, restaurant_id, due_on, kind, independent, status, filled_by, filled_at)
+  select '90000000-0000-0000-0000-0000000000f1', t.id, t.version, t.fields, t9.b, app.business_day(), 'audit', true, 'done', '10000000-0000-0000-0000-00000000000a', now()
+    from public.form_templates t, t9 where t.key = 'audit_kitchen' and t.restaurant_id is null;
+delete from public.notifications;
+delete from public.ops_issues where restaurant_id = (select b from t9);
+delete from public.form_entries where restaurant_id = (select b from t9) and kind = 'checklist' and due_on = app.business_day();
+set role authenticated; select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k13": "5"}');
+select pg_temp.as_('0d');
+select pg_temp.check(exists (select 1 from public.form_entries where id = '90000000-0000-0000-0000-0000000000f1'), 'the lead sees the independent audit (R11)');
+select pg_temp.check(exists (select 1 from jsonb_array_elements(public.issues_list() -> 'issues') x where x ->> 'title' like 'Out of range: Freezer%'), 'and the warm freezer (R11)');
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'checklist_out' and person_id = '10000000-0000-0000-0000-00000000000d'), 'and is told (R11)');
+update public.people set lead_department = null where id = '10000000-0000-0000-0000-00000000000d';
 \echo ALL TESTS PASSED
