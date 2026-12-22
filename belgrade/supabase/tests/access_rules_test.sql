@@ -268,7 +268,7 @@ select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set vat_2
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, voids, comps, cash_expected, cash_counted, diff_reason, witness_id, closed_by, z_number, other_payments, other_payments_note)
   select id, '2027-03-01', 250000, 80, 2000, 3000, 40000, 39500, 'short change', '10000000-0000-0000-0000-00000000000c', app.me(), 'Z-1', 210000, 'test transfer'
   from public.restaurants where code = 'BOTTEGA-GAL';
-update public.daily_closes set notes = 'checked' where business_date = '2027-03-01';
+update public.daily_closes set notes = 'checked', note_reason = 'added later' where business_date = '2027-03-01';
 select pg_temp.check((select edited_by from public.daily_closes where business_date = '2027-03-01') = '10000000-0000-0000-0000-00000000000b',
   'who changed a close is recorded');
 reset role;
@@ -278,7 +278,7 @@ set role authenticated;
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_payments = 150000, card_terminal = 149000 where business_date = '2027-03-01'$$),
   'a card difference needs a reason');
 update public.daily_closes set card_payments = 150000, other_payments = 60000, card_terminal = 149000, card_diff_reason = 'one slip voided on the terminal only',
-  cash_tips = 3000, card_tips = 7500, note_service = 'Table 4 complaint about wait',
+  cash_tips = 3000, card_tips = 7500, note_service = 'Table 4 complaint about wait', note_reason = 'told after close',
   edit_reason = 'card slips counted again', edit_approver_id = '10000000-0000-0000-0000-00000000000c' where business_date = '2027-03-01';
 select pg_temp.check((select card_diff from public.daily_closes where business_date = '2027-03-01') = -8500, 'card difference is terminal minus POS card payments minus card tips');
 select pg_temp.check(pg_temp.refused($$update public.daily_closes set card_tips = -5 where business_date = '2027-03-01'$$),
@@ -782,7 +782,7 @@ select pg_temp.check((select count(*) from public.adoption('2027-03-01', '2027-0
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
 select restaurant_id, id, 'sick', '2027-04-12', '2027-04-13', 'approved' from public.people where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check((select decided_by from public.requests where kind = 'sick') = '10000000-0000-0000-0000-00000000000b', 'a recorded sickness carries who recorded it');
-update public.requests set doctor_note = true where kind = 'sick';
+select pg_temp.check(pg_temp.refused($$update public.requests set doctor_note = true where kind = 'sick'$$), 'a manager cannot write the doctor''s note tick (R8)');
 reset role;
 select pg_temp.check((select not doctor_note from public.requests where kind = 'sick'), 'a manager''s tick without a photo does not count (R1)');
 update public.requests set doctor_note = true where kind = 'sick';
@@ -1512,7 +1512,7 @@ select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set cash_
 update public.daily_closes set cash_counted = 45000, edit_reason = 'recount', edit_approver_id = '10000000-0000-0000-0000-00000000000c' where business_date = '2029-05-01';
 select pg_temp.check((select changed_after_close and original_cash_diff = -200 and cash_diff = 0 from public.daily_closes where business_date = '2029-05-01'),
   'a changed close keeps the first cash difference and is marked');
-update public.daily_closes set notes = 'all good' where business_date = '2029-05-01';
+update public.daily_closes set notes = 'all good', note_reason = 'added' where business_date = '2029-05-01';
 select pg_temp.check((select notes from public.close_notes where business_date = '2029-05-01') = 'all good', 'notes change without a second manager');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 delete from public.daily_closes where business_date = '2029-05-01';
@@ -1711,7 +1711,7 @@ select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(not (public.whoami() ->> 'privacy_seen')::boolean, 'the privacy sheet shows until confirmed');
 select pg_temp.check(public.confirm_privacy('000000') is null, 'a wrong PIN does not confirm the privacy sheet');
-select public.confirm_privacy('482916', 4);
+select public.confirm_privacy('482916', 5);
 select pg_temp.check((public.whoami() ->> 'privacy_seen')::boolean, 'the right PIN confirms the privacy sheet');
 select pg_temp.check(pg_temp.refused($$update public.people set privacy_seen_at = null where id = '10000000-0000-0000-0000-00000000000d'$$), 'nobody resets it by hand');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -2754,9 +2754,8 @@ insert into public.requests (restaurant_id, person_id, kind, start_date, end_dat
 set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 do $do$ begin update public.requests set at_work = true where pg_temp.nt(id) = 'r12 sick'; exception when others then null; end $do$;
-do $do$ begin update public.requests set doctor_note = false where pg_temp.nt(id) = 'r12 sick'; exception when others then null; end $do$;
 select pg_temp.check(pg_temp.refused_with($$update public.requests set at_work = true where pg_temp.nt(id) = 'r12 sick'$$, 'Only the decision'), 'a manager cannot make a sickness an injury at work');
-select pg_temp.check(pg_temp.refused_with($$update public.requests set doctor_note = false where pg_temp.nt(id) = 'r12 sick'$$, 'doctor''s note once recorded'), 'a doctor''s note cannot be taken away');
+select pg_temp.check(pg_temp.refused_with($$update public.requests set doctor_note = false where pg_temp.nt(id) = 'r12 sick'$$, 'permission denied'), 'a doctor''s note cannot be taken away');
 reset role;
 select pg_temp.check((select not at_work and doctor_note from public.requests where pg_temp.nt(id) = 'r12 sick'), 'the sickness keeps its doctor''s note and is no injury');
 set session_replication_role = replica;
@@ -4108,5 +4107,94 @@ select public.set_restaurant(current_setting('t.new')::uuid, 'Third Place Rename
 select pg_temp.check((select name = 'Third Place Renamed' and slug = 'third-new' and theme ? 'logo' from public.restaurants where id = current_setting('t.new')::uuid), 'the owner renames and styles it (R7)');
 select public.set_restaurant(current_setting('t.new')::uuid, 'Third Place Renamed', 'third-new', 'Zemun', current_date + 10, current_date - 1, null);
 select pg_temp.check((select not active from public.restaurants where id = current_setting('t.new')::uuid), 'and closes it (R7)');
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+-- ---------------------------------------------------------------- round 8
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+set session_replication_role = replica;
+insert into public.public_holidays (country, day, name) values ('RS', '2029-10-10', 'Test holiday');
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, status) select r1, '10000000-0000-0000-0000-0000000000e4', '2029-01-01', 600, 'approved' from t_aud;
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross, status) select r1, '10000000-0000-0000-0000-0000000000e3', '2029-01-01', 150000, 'approved' from t_aud;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select r1, x::uuid, 'annual_leave', '2029-10-08', '2029-10-12', 'approved' from t_aud, unnest(array['10000000-0000-0000-0000-0000000000e4', '10000000-0000-0000-0000-0000000000e3']) x;
+set session_replication_role = origin;
+select pg_temp.check((select count(*) filter (where kind = 'annual_leave') = 4 and count(*) filter (where kind = 'holiday' and day = '2029-10-10') = 1 and bool_and(cost > 0) filter (where kind = 'holiday')
+   from app.absence_cost(array[(select r1 from t_aud)], '2029-10-08', '2029-10-12') where person_id = '10000000-0000-0000-0000-0000000000e4'), 'a holiday inside annual leave is paid as a holiday, not a leave day (R8)');
+select pg_temp.check((select count(*) filter (where kind = 'holiday') = 1 and count(*) filter (where kind = 'annual_leave') = 4
+   from app.absence_cost(array[(select r1 from t_aud)], '2029-10-08', '2029-10-12') where person_id = '10000000-0000-0000-0000-0000000000e3'), 'the same for salaried staff (R8)');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select pg_temp.check((select string_agg(code, ',' order by work_date) = 'GO,GO,DP,GO,GO' from public.evidencija((select r1 from t_aud), '2029-10-01')
+   where person_id = '10000000-0000-0000-0000-0000000000e4' and work_date between '2029-10-08' and '2029-10-12'), 'the records show the holiday code (R8)');
+-- the end-of-day notes: every incident is logged, owners get no words
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+create temp table t_r8 as select current_date - 20 as d, (select full_name from public.people where id = '10000000-0000-0000-0000-0000000000e4') as who;
+grant select on t_r8 to public;
+delete from public.notifications;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by, z_number, report_file, note_incidents, note_maintenance)
+  select r1, d, 1000, 1, 1000, 1000, 0, app.me(), 'Z-r8', r1 || '/z.jpg', 'Secretword fight, ' || who || ' hurt', 'Fridge door broken' from t_aud, t_r8;
+reset role;
+select pg_temp.check((select count(*) filter (where kind = 'incident') = 1 and count(*) filter (where kind = 'maintenance' and title = 'Fridge door broken') = 1
+   from public.ops_issues where restaurant_id = (select r1 from t_aud) and client_key in (app.close_issue_key((select r1 from t_aud), (select d from t_r8), 'incident'), app.close_issue_key((select r1 from t_aud), (select d from t_r8), 'maintenance'))), 'the close logs the incident and the repair (R8)');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = '10000000-0000-0000-0000-00000000000a' and kind = 'incident')
+  and not exists (select 1 from public.notifications where body_en like '%Secretword%' or body_sr like '%Secretword%'), 'owners are told, with no words (R8)');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check(public.issues_list()::text not like '%Secretword%' and public.owner_incidents()::text not like '%Secretword%'
+  and public.owner_incidents() @> jsonb_build_array(jsonb_build_object('restaurant_id', (select r1 from t_aud), 'category', 'other', 'urgent', true))
+  and not exists (select 1 from public.ops_issues where kind = 'incident' and restaurant_id = (select r1 from t_aud)) and not exists (select 1 from public.audit_log where new_row::text like '%Secretword%'),
+  'the owner sees where, what kind and how urgent only (R8)');
+select pg_temp.check(not exists (select 1 from public.close_note_history), 'no history for owners (R8)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e3', false);
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set note_incidents = 'Quiet evening' where business_date = (select d from t_r8) and restaurant_id = (select r1 from t_aud)$$, 'Say why'), 'a note of a closed day changes only with a reason (R8)');
+update public.daily_closes set note_incidents = 'Quiet evening', note_reason = 'typed on the wrong day' where business_date = (select d from t_r8) and restaurant_id = (select r1 from t_aud);
+reset role;
+select pg_temp.check((select old_text like 'Secretword%' and new_text = 'Quiet evening' and reason = 'typed on the wrong day' from public.close_note_history where restaurant_id = (select r1 from t_aud) and field = 'note_incidents'), 'the old text is kept (R8)');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'note_changed' and person_id = '10000000-0000-0000-0000-0000000000e1'), 'and the GM told (R8)');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check(exists (select 1 from public.close_note_history where field = 'note_incidents'), 'the GM reads the history (R8)');
+select public.close_incident_details((select r1 from t_aud), (select d from t_r8), true, 'accident');
+-- data export: somebody else's report names a person but keeps its words
+select public.report_issue((select r1 from t_aud), 'incident', 'Secretword two', 'Secretword: ' || (select who from t_r8) || ' is pregnant', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false); select set_config('request.jwt.claims', '{}', false);
+select pg_temp.check((public.my_data_more() -> 'incidents')::text not like '%Secretword%' and (public.my_data_more() -> 'incidents') @> '[{"named_in_it": true}]', 'named in another''s report: date, place and kind only (R8)');
+-- a GM does not mark a doctor's note in
+reset role; select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status)
+  select '60000000-0000-0000-0000-0000000000f8', r1, '10000000-0000-0000-0000-0000000000e4', 'sick', current_date - 1, current_date, 'approved' from t_aud;
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select pg_temp.check(pg_temp.refused($$update public.requests set doctor_note = true where id = '60000000-0000-0000-0000-0000000000f8'$$), 'no direct doctor''s note tick (R8)');
+select pg_temp.check(pg_temp.refused_with($$select public.set_sick_details('60000000-0000-0000-0000-0000000000f8', true, false, 'seen the paper myself')$$, 'Group HR'), 'nor through the correction (R8)');
+-- retention: report text and notes after 5 years, names after 10
+reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
+set session_replication_role = replica;
+insert into public.ops_issues (restaurant_id, kind, title, detail, created_by, created_at, status, category) select r1, 'incident', 'Old secret', 'Old detail', '10000000-0000-0000-0000-0000000000e1', now() - interval '6 years', 'done', 'other' from t_aud;
+insert into public.close_notes (restaurant_id, business_date, note_staff) select r1, current_date - 2000, 'Old health note' from t_aud;
+insert into public.people (id, full_name, restaurant_id, start_date, end_date) select '10000000-0000-0000-0000-0000000008aa', 'Ancient Leaver', r1, '2010-01-01', current_date - 4000 from t_aud;
+set session_replication_role = origin;
+select app.trim_issue_photos();
+select app.clean_leavers();
+select pg_temp.check(not exists (select 1 from public.ops_issues where title = 'Old secret' or detail = 'Old detail') and exists (select 1 from public.ops_issues where title = 'Report text removed after 5 years' and created_by is null)
+  and not exists (select 1 from public.audit_log where old_row::text like '%Old secret%' or new_row::text like '%Old detail%'), 'old report text is removed (R8)');
+select pg_temp.check(not exists (select 1 from public.close_notes where note_staff = 'Old health note'), 'old close notes are removed (R8)');
+select pg_temp.check((select full_name like 'Former employee %' from public.people where id = '10000000-0000-0000-0000-0000000008aa'), 'leavers'' names go after 10 years (R8)');
+-- restaurants: opening and closing
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('t.r8', public.add_restaurant('Eighth Place', 'EIGHT', 'eighth', 'Belgrade', null, current_date + 14)::text, false);
+reset role; select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.people (id, full_name, restaurant_id, date_of_birth) values ('10000000-0000-0000-0000-0000000008bb', 'New Waiter', current_setting('t.r8')::uuid, null);
+insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-0000000008bb', 'staff', current_setting('t.r8')::uuid);
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, closed_by) values (current_setting('t.r8')::uuid, current_date - 1, 5000, 2, 5000, 5000, 0, '10000000-0000-0000-0000-00000000000a');
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select pg_temp.check((select x ->> 'no_pin' = '1' and x ->> 'no_dob' = '1' from (select public.restaurant_setup() -> current_setting('t.r8') as x) q), 'staff without a PIN or a date of birth are listed (R8)');
+select pg_temp.check(not exists (select 1 from public.audit_attention() where restaurant_id = current_setting('t.r8')::uuid)
+  and not (public.today_checklists()::text like '%' || current_setting('t.r8') || '%'), 'no audit attention or checklists before opening (R8)');
+select pg_temp.check((select count(*) = 1 from public.report(current_date - 3, current_date - 1, current_setting('t.r8')::uuid)), 'a day closed before opening is in Reporting (R8)');
+reset role; delete from public.role_assignments where person_id = '10000000-0000-0000-0000-0000000008bb'; update public.people set end_date = current_date - 3 where id = '10000000-0000-0000-0000-0000000008bb'; set role authenticated;
+select public.set_restaurant(current_setting('t.r8')::uuid, 'Eighth Place', 'eighth', null, null, current_date - 1, null);
+select pg_temp.check(public.whoami() -> 'restaurants' @> jsonb_build_array(jsonb_build_object('id', current_setting('t.r8'), 'closed', true))
+  and exists (select 1 from public.report(current_date - 1, current_date - 1, current_setting('t.r8')::uuid)) , 'a closed restaurant keeps its history for the owner (R8)');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 \echo ALL TESTS PASSED

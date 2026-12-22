@@ -202,7 +202,7 @@ function currentRestaurant() {
   const list = me?.restaurants || [];
   const code = localStorage.getItem('restaurant');
   // Head office is not a restaurant: never the one a page opens on while a real restaurant is there.
-  const real = list.filter((r) => r.kind !== 'head_office');
+  const real = list.filter((r) => r.kind !== 'head_office').sort((a, b) => !!a.closed - !!b.closed);
   return real.find((r) => r.code === code) || real.find((r) => r.id === me?.restaurant_id) || real[0] || list[0] || null;
 }
 function setCurrentRestaurant(r) { if (r) localStorage.setItem('restaurant', r.code); }
@@ -384,6 +384,8 @@ async function loadMe() {
     if (prev && prev !== me.person_id) { for (const k of ['hub_r', 'hub_p']) localStorage.removeItem(k); if (sessionStorage.getItem('after_login_pid') && sessionStorage.getItem('after_login_pid') !== me.person_id) sessionStorage.removeItem('after_login'); sessionStorage.removeItem('landed'); }
     localStorage.setItem('last_pid', me.person_id);
     if (Array.isArray(rows)) { me.acc = {}; for (const x of rows) (me.acc[x.restaurant_id] ||= {})[x.area] = x.level; }
+    // a restaurant past its last day stays for history, reports and last payroll, marked closed
+    for (const r of me.restaurants || []) if (r.closed) r.name = `${r.name} (${trText('closed')})`;
     // HR phase 4: which restaurants have audit checklists (Bottega first).
     me.audits = me.strong || me.lead_department ? aud || [] : [];
     me.auditPlaces = (me.strong || me.lead_department) && Array.isArray(places) ? places : [];
@@ -449,7 +451,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/cc/payroll': '/cc', '/letter': '/leave', '/person': '/people', '/health': '/people', '/setup-left': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/checkhistory': '/', '/lead': '/', '/audit-templates': '/', '/cc/audits': '/cc', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/cc/payroll': '/cc', '/letter': '/leave', '/person': '/people', '/health': '/people', '/setup-left': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/checkhistory': '/', '/lead': '/', '/audit-templates': '/', '/cc/audits': '/cc', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/restaurants': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -468,6 +470,7 @@ function renderNav(path) {
   const head = (t, raw) => `<div class="group"${raw ? ' data-raw' : ''}>${t}</div>`;
   const rows = main.filter(([h]) => h !== '/staff').map(([h, t]) => link('#' + h, t, here === h && path !== '/inbox'));
   if (inGroup ? groupPages().some(([h]) => h === '/g/today') : mgr || hrRestaurants().length) rows.splice(1, 0, link('#/inbox', trText('Inbox'), path === '/inbox'));
+  if (isOwner()) rows.push(link('#/hr/restaurants', trText('Restaurants'), path === '/hr/restaurants'));
   const records = [], more = [];
   if (!inGroup) {
     if (!me.head_office && (mgr || me.restaurant_id)) records.push(link('#/checklists', trText('Checklists'), ['/checklists', '/checkhistory'].includes(path)), link('#/issues', trText('Incidents and repairs'), path === '/issues'));
@@ -480,7 +483,7 @@ function renderNav(path) {
   if (auditRestaurants().length && (inGroup || auditRestaurants().some((r) => r.id === rc?.id || r.independent))) records.push(link(`#/audits${inGroup || !rc ? '' : rq}`, trText('Audits'), ['/audits', '/audit-templates'].includes(path)));
   if (isOwner()) more.push(link('#/health', trText('System check'), path === '/health'), link('#/setup-left', trText('Settings only you can fill'), path === '/setup-left'));
   const places = (inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup)
-    ? (me.restaurants || []).filter((r) => r.kind !== 'head_office' && (inGroup || r.code !== rc?.code)).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`) : [];
+    ? (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed && (inGroup || r.code !== rc?.code)).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`) : [];
   const groupLink = !inGroup && groupPages().length && mainPages() !== HR_MAIN ? link('#/g', 'Lafayette Group', false) : '';
   $('#drawer').innerHTML = `<nav aria-label="Menu"><button class="close" aria-label="Close menu">×</button>
     ${inGroup ? head('Lafayette Group', true) : head(esc(rc?.name || ''), true)}${rows.join('')}
@@ -1118,8 +1121,8 @@ function todayTodo(items) {
 }
 // Owners and group HR: what needs them across the restaurants, closes to confirm and hours waiting for them.
 async function groupInbox() {
-  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
-  const all = ccRestaurants().length ? (me.restaurants || []) : rests;
+  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed);
+  const all = ccRestaurants().length ? (me.restaurants || []).filter((r) => !r.closed) : rests;
   const hrToo = !isOwner() && !!me.is_group_hr;
   const [att, signs, waitH, hr, health, iss] = await Promise.all([
     ownerAttention(all).catch((e) => { console.error(e); return [inboxItem('failed', null, { href: '#/inbox', title: trText('Some of the list could not load'), sub: trText('Try again in a minute.') })]; }),
@@ -1128,13 +1131,14 @@ async function groupInbox() {
     isOwner() || me.is_group_hr ? q(sb.rpc('hours_waiting_me', { lim: 30 })).then((r) => r || []).catch(() => []) : [],
     hrToo && hrRestaurants().length ? managerTodo(hrRestaurants(), true) : null,
     canSystem() ? q(sb.rpc('health_report')).catch(() => []) : [],
-    isOwner() ? myIssues() : null,
+    isOwner() || me.is_ceo ? q(sb.rpc('owner_incidents')).then((x) => x || []).catch(() => []) : [],
   ]);
   const items = hr ? att.filter((x) => !x.people).concat(hr.items) : att;
   for (const f of isOwner() ? await verifyWaiting() : []) items.push(inboxItem('approve', null, { href: `#/audits?r=${f.restaurant_id}`, title: `<span data-raw>${esc(f.restaurant)}</span>: ${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, sub: trText(AUD_SEV[f.severity] || 'Minor'), tag: trText('To check') }));
-  // An accident with someone hurt is for the owners too.
-  for (const [rid2, n] of Object.entries(iss?.hidden || {})) items.push(inboxItem('injury', businessDay(), { href: `#/issues?r=${rid2}`, title: `<span data-raw>${esc((me.restaurants || []).find((r) => r.id === rid2)?.name || '')}</span>: ${trText('Open injury reports: {n}').replace('{n}', n)}`, sub: trText('Details: the GM, managers and group HR'), tag: trText('Still open') }));
-  for (const i of (iss?.issues || []).filter((x) => x.status === 'open' && x.injury)) items.push(inboxItem('injury', dayOf(i.created_at), { href: `#/issues?r=${i.restaurant_id}`, title: `<span data-raw>${esc(i.restaurant)}</span>: <span data-raw>${esc(issueTitle(i))}</span>`, sub: trText('Incident with injury'), tag: trText('Still open') }));
+  // Every open incident is for the owners too: where, what kind, how urgent. No words anyone typed.
+  for (const i of Array.isArray(iss) ? iss : []) items.push(inboxItem('injury', dayOf(i.created_at), { href: `#/issues?r=${i.restaurant_id}`,
+    title: `<span data-raw>${esc(i.restaurant)}</span>: ${trText(i.injury ? 'Incident with injury' : 'Incident')}`,
+    sub: `${trText(ISSUE_CAT[i.category] || 'Other')}${i.urgent ? ` · ${trText('Act now')}` : ''}`, tag: trText('Still open') }));
   for (const c of Array.isArray(health) ? health : []) if (c.ok === false) items.push(inboxItem(c.check === 'jobs' || c.check === 'push' ? 'health_cron' : 'health', null, { href: '#/health', title: `${trText('System check')}: ${trText(HEALTH_NAME[c.check] || c.check)}`, sub: `<span data-raw>${esc(srLang() ? c.detail_sr : c.detail_en)}</span>` }));
   for (const x of signs) items.push(inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: `${trText('Confirm the close')}: <span data-raw>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</span>`, sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') }));
   for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h · ${trText('typed by')} <span data-raw>${esc(h.edited_by || '')}</span> · <span>${ageText(it.age)}</span></span></div>
@@ -1367,8 +1371,8 @@ async function ownerBrief(rests, mode = 'today') {
 async function showGroupToday() {
   if (!groupPages().some(([h]) => h === '/g/today')) return noAccess();
   view.className = '';
-  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
-  const all = ccRestaurants().length ? (me.restaurants || []) : rests;
+  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed);
+  const all = ccRestaurants().length ? (me.restaurants || []).filter((r) => !r.closed) : rests;
   const ownerish = isOwner() || !!me.is_ceo;
   const dateLine = parseYmd(businessDay()).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
   const [brief, items, svs, news, setup] = await Promise.all([
@@ -2373,7 +2377,7 @@ function totals(rows) {
     provisional: counted.some((r) => Number(r.unconfirmed_hours) > 0 || (!r.closed && r.labour_cost != null && Number(r.hours) > 0)),
     splh: bHours ? bSales / bHours : null,
     // a day with no close, or closed with sales but no hours, after the first close (a closed-all-day day has neither)
-    incomplete: rows.filter((r) => r.business_date < businessDay() && sinceFirst(r) && (!r.closed || (!(Number(r.hours) > 0) && Number(r.net_sales) > 0))).length,
+    incomplete: rows.filter((r) => !r.pre && r.business_date < businessDay() && sinceFirst(r) && (!r.closed || (!(Number(r.hours) > 0) && Number(r.net_sales) > 0))).length,
     unconfirmed: sum(rows, 'unconfirmed_hours'),
     noRate: Math.max(0, ...rows.map((r) => Number(r.missing_rates) || 0)),
     // Differences either way add up (+500 and −500 are two problems, not none).
@@ -2383,7 +2387,7 @@ function totals(rows) {
       // a confirmation still unanswered 2 days later counts too
       || (Number(r.signoffs_waiting) && r.business_date < addDays(businessDay(), -2))).length,
     voids: sum(rows, 'voids_comps'),
-    missing: rows.filter((r) => !r.closed && r.business_date < businessDay()).length };
+    missing: rows.filter((r) => !r.pre && !r.closed && r.business_date < businessDay()).length };
 }
 
 // ------------------------------------------------------------------ control centre
@@ -2451,7 +2455,7 @@ async function showCC(params) {
   const closedNow = now.filter((r) => r.closed);
   const bud = sum(closedNow, 'budget_sales'), ly = sum(closedNow.filter((r) => r.ly_sales != null), 'ly_sales');
   const lySales = sum(closedNow.filter((r) => r.ly_sales != null), 'net_sales'), budSales = sum(closedNow, 'net_sales');
-  const openN = now.filter((r) => !r.closed && r.business_date < businessDay()).length;
+  const openN = now.filter((r) => !r.pre && !r.closed && r.business_date < businessDay()).length;
   const openNote = openN ? (openN === 1 ? ' · 1 day not closed is left out' : ` · ${openN} days not closed are left out`) : '';
   const kpis = [
     kpi('Sales without VAT, RSD', rsd(t.sales), delta(mt.sales, mp.sales)),
@@ -2468,7 +2472,7 @@ async function showCC(params) {
   const byDay = {};
   for (const r of now) {
     const d = (byDay[r.business_date] ||= { date: r.business_date, sales: 0, closed: 0, n: 0, cost: 0, hasCost: false, hours: 0 });
-    d.sales += Number(r.net_sales) || 0; d.n += 1; d.closed += r.closed ? 1 : 0; d.hours += Number(r.hours) || 0;
+    d.sales += Number(r.net_sales) || 0; d.n += 1; d.pre = d.pre !== false && !!r.pre; d.closed += r.closed ? 1 : 0; d.hours += Number(r.hours) || 0;
     if (r.labour_cost != null) { d.cost += Number(r.labour_cost); d.hasCost = true; }
     if (!r.closed || Number(r.unconfirmed_hours) > 0) d.partial = true;
   }
@@ -2520,7 +2524,7 @@ async function showCC(params) {
 
   bindCcBar('/cc', st);
   // owners and the CEO: yesterday's traffic lights per restaurant, as a table (moved here from Today)
-  if ((isOwner() || me.is_ceo) && $('#cc-brief')) ownerBrief((me.restaurants || []).filter((r) => r.kind !== 'head_office'), 'table')
+  if ((isOwner() || me.is_ceo) && $('#cc-brief')) ownerBrief((me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed), 'table')
     .then((h) => { if ($('#cc-brief')) $('#cc-brief').innerHTML = h; }).catch((e) => console.error(e));
   if ($('#tbl')) $('#tbl').onclick = (e) => {
     const show = $('#daytable').hidden; $('#daytable').hidden = !show; $('#chart').hidden = show;
@@ -2610,7 +2614,7 @@ function downloadCsv(name, head, rows) {
 function insights(now, prev, t, tp, mine, pending, seesPay, mt = t, mp = tp) {
   const out = [];
   const name = (id) => mine.length > 1 ? esc(mine.find((r) => r.id === id)?.name || '') + ': ' : '';
-  const missing = now.filter((r) => !r.closed && r.business_date < businessDay());
+  const missing = now.filter((r) => !r.pre && !r.closed && r.business_date < businessDay());
   if (missing.length) out.push({ level: 'bad', tag: 'Not closed', text: missing.length <= 4
     ? missing.map((r) => name(r.restaurant_id) + dayLabel(r.business_date)).join(', ') + ' is not closed yet.'
     : trText('{n} days are not closed yet.').replace('{n}', missing.length) });
@@ -2712,7 +2716,7 @@ function deptBlock(rows, prev, report, vsLabel, showRest) {
 function niceStep(raw) { const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw); }
 function dayTable(days, seesPay) {
   return `<div class="grid-wrap"><table class="board"><thead><tr><th>Day</th><th class="n">Sales without VAT, RSD</th><th class="n">Labour hours</th>${seesPay ? '<th class="n">Labour</th>' : ''}<th class="n">Closed</th></tr></thead>
-    <tbody>${days.map((d) => `<tr><td>${dayLabel(d.date)}</td><td class="n">${rsd(d.sales)}</td><td class="n">${rsd(d.hours)}</td>
+    <tbody>${days.map((d) => `<tr><td>${dayLabel(d.date)}${d.pre ? ` <span class="muted">· ${trText('pre-opening')}</span>` : ''}</td><td class="n">${rsd(d.sales)}</td><td class="n">${rsd(d.hours)}</td>
       ${seesPay ? `<td class="n">${d.hasCost && d.sales ? pct(100 * d.cost / d.sales) : '–'}</td>` : ''}<td class="n">${d.closed}/${d.n}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -2931,6 +2935,10 @@ async function showEnd(params) {
     ['note_staff', 'Team', 'Late, sick, sent home, cover'], ['note_maintenance', 'Maintenance', 'Broken, needs repair'], ['note_incidents', 'Incidents', 'Accidents, security, anything serious'],
     ['notes', 'Anything else for the GM', '']];
   const filled = c ? NOTES.filter(([k]) => (c[k] || '').trim()) : [];
+  // one box for the notes; a repair has its own line, the only one the owners read
+  const noteInit = { txt: c ? [...new Set(NOTES.filter(([k]) => k !== 'note_maintenance' && (c[k] || '').trim()).map(([k]) => c[k].trim()))].join('\n') : '',
+    inc: !!c?.note_incidents, fix: !!c?.note_maintenance, fixt: (c?.note_maintenance || '').trim() };
+  const history = c ? await q(sb.from('close_note_history').select('field, old_text, new_text, reason, changed_by_name, changed_at').eq('restaurant_id', rid).eq('business_date', day).order('changed_at')).then((r) => r || []).catch(() => []) : [];
   const pay = c ? Number(c.cash_expected) + Number(c.card_payments || 0) + Number(c.other_payments || 0) : 0;
   const money = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${rsd(v)}</b></div>`;
   const exVat = (x) => Number(x.sales_ex_vat ?? (Number(x.net_sales) - Number(x.vat_20 || 0) - Number(x.vat_10 || 0)));
@@ -2965,7 +2973,9 @@ async function showEnd(params) {
       </div>
       ${c.void_approver_id ? `<p class="muted" style="font-size:13px">Voids and comps approved by ${esc(nameOf(c.void_approver_id))}: ${esc(c.void_reason || '')}</p>` : ''}
       ${c.diff_reason ? `<p class="muted" style="font-size:13px">Cash: ${esc(c.diff_reason)}</p>` : ''}${c.pay_gap_reason ? `<p class="muted" style="font-size:13px">${trText('Payments vs sales')}: ${esc(c.pay_gap_reason)}</p>` : ''}${c.card_diff_reason ? `<p class="muted" style="font-size:13px">Cards: ${esc(c.card_diff_reason)}</p>` : ''}
-      ${filled.map(([k, t]) => `<div class="daynote"><b>${t}</b> <span class="muted">${esc(c[k])}</span></div>`).join('')}</div>`
+      ${filled.map(([k, t]) => `<div class="daynote"><b>${t}</b> <span class="muted">${esc(c[k])}</span></div>`).join('')}
+      ${history.length ? `<details class="fold"><summary>${trText('Changes to the notes')} (${history.length})</summary>${history.map((h) => `<div class="daynote"><b>${trText((NOTES.find(([k]) => k === h.field) || [])[1] || 'Notes')}</b> <span class="muted">${whenBG(h.changed_at)} · <span data-raw>${esc(h.changed_by_name || '')}</span>${h.reason ? ` · <span data-raw>${esc(h.reason)}</span>` : ''}</span>
+        <div style="white-space:pre-wrap">${trText('Before')}: <span data-raw>${esc(h.old_text || '–')}</span></div><div style="white-space:pre-wrap">${trText('After')}: <span data-raw>${esc(h.new_text || '–')}</span></div></div>`).join('')}</details>` : ''}</div>`
     : `<div class="closewrap"><form id="f-close" class="card">
       <p class="muted" style="margin-top:0">${trText('Take a photo of the Z report, type sales and covers, then the POS cash and cards, and count the cash.')}</p>
       ${!c && coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid) ? `<p style="margin:0 0 10px"><button type="button" class="link" id="c-closed">${trText('Closed all day? (holiday, private event, repairs)')}</button></p>
@@ -3001,7 +3011,7 @@ async function showEnd(params) {
       <h3>Count the cash</h3>
       <div class="two">${num('c-cnt', 'Cash counted, float included', c?.cash_counted, 'required')}<div class="paysum"><span class="muted" id="exptxt"></span></div></div>
       ${c ? `<div class="notice" id="editbox">
-        <strong>${trText('This day is already closed.')}</strong> <span class="muted">${trText('Changing a figure needs a second manager and a reason. Notes change freely.')}</span>
+        <strong>${trText('This day is already closed.')}</strong> <span class="muted">${trText('Changing a figure needs a second manager and a reason. Changing a note needs a reason.')}</span>
         ${c.changed_after_close ? `<p class="muted" style="margin:6px 0 0">${trText('Changed after the close')}${c.original_sales != null ? ` · ${trText('sales before')} ${rsd(c.original_sales)} → ${rsd(c.net_sales)} RSD` : ''}${c.original_cash != null ? ` · ${trText('cash counted before')} ${rsd(c.original_cash)} → ${rsd(c.cash_counted)} RSD` : ''}${c.original_cash_diff != null ? ` · ${trText('first cash difference')} ${rsd(c.original_cash_diff)} RSD` : ''}${c.edit_reason ? ` · ${esc(c.edit_reason)}` : ''}</p>` : ''}
         <label for="c-ewhy">${trText('Why the figures change')}</label><input id="c-ewhy" maxlength="300">
         <label for="c-eap">${trText('Approved by (a second manager)')}</label><select id="c-eap"><option value="">${trText('Choose…')}</option>
@@ -3038,10 +3048,14 @@ async function showEnd(params) {
           <label for="c-vwhy">Reason</label><input id="c-vwhy" value="${esc(c?.void_reason || '')}" placeholder="e.g. wrong table rung in, VIP comps">
         </div></details>`; })()}
       <h3>Notes for the GM</h3>
-      <textarea id="n-one" rows="3" aria-label="Notes for the GM" placeholder="${trText('Guests, kitchen, team, repairs: anything the next shift should know')}">${esc(c ? [...new Set(NOTES.filter(([k]) => (c[k] || '').trim()).map(([k]) => c[k].trim()))].join('\n') : '')}</textarea>
+      <textarea id="n-one" rows="3" aria-label="Notes for the GM" placeholder="${trText('Guests, kitchen, team, repairs: anything the next shift should know')}">${esc(noteInit.txt)}</textarea>
       <p class="muted" style="font-size:13px;margin:4px 0">${trText('No health details here: no diagnoses or reasons for sickness.')}</p>
       <label class="check" for="n-inc"><input type="checkbox" id="n-inc"${c?.note_incidents ? ' checked' : ''}> <span>${trText('This was an incident (accident, security, anything serious)')}</span></label>
       <label class="check" for="n-fix"><input type="checkbox" id="n-fix"${c?.note_maintenance ? ' checked' : ''}> <span>${trText('Something is broken and needs repair')}</span></label>
+      <div id="fixbox"${noteInit.fix ? '' : ' hidden'}><label for="n-fixt">${trText('What is broken?')}</label><input id="n-fixt" maxlength="200" value="${esc(noteInit.fixt)}">
+        <p class="muted" style="font-size:13px;margin:4px 0">${trText('The owners see this line. No names or health details here.')}</p></div>
+      <div id="nwhybox" hidden><label for="c-nwhy">${trText('Why the note changes')}</label><input id="c-nwhy" maxlength="300">
+        <p class="muted" style="font-size:13px;margin:4px 0">${trText('The old text is kept. The GM is told.')}</p></div>
       <p class="error" id="c-msg" role="alert"></p>
       <div class="row end" style="margin-top:12px">${c ? '<button type="button" class="link" id="c-cancel">Cancel</button>' : ''}<button class="primary" type="submit">${c ? 'Save changes' : 'Save the close'}</button></div>
     </form>
@@ -3271,6 +3285,10 @@ async function showEnd(params) {
       try { localStorage.setItem(dKey, JSON.stringify({ at: nowBG().slice(11, 16), v })); } catch (e) { /* full: skip */ }
     }, 400); });
     $('#f-close').addEventListener('input', () => { typed = true; });
+    const notesNow = () => { const fix = $('#n-fix').checked; return { txt: $('#n-one').value.trim(), inc: $('#n-inc').checked, fix, fixt: fix ? $('#n-fixt').value.trim() : '' }; };
+    const notesSame = () => { const n = notesNow(); return n.txt === noteInit.txt && n.inc === noteInit.inc && n.fix === noteInit.fix && n.fixt === (noteInit.fix ? noteInit.fixt : ''); };
+    const noteBoxes = () => { $('#fixbox').hidden = !$('#n-fix').checked; $('#nwhybox').hidden = !c || notesSame(); };
+    $('#f-close').addEventListener('input', noteBoxes); $('#f-close').addEventListener('change', noteBoxes); noteBoxes();
     const val = (id) => parseMoney($(id).value);
     const has = (id) => $(id).value.trim() !== '';
     // a float other than the usual one is counted with a witness too (fresh board A)
@@ -3368,6 +3386,9 @@ async function showEnd(params) {
         if (val('#c-oth') > cashTol && !$('#c-wit').value) flag('#c-wit', 'Other payments above the cash tolerance need a witness who is not the closer.');
         if (has('#c-sales') && val('#c-sales') === 0 && !$('#c-wit').value) flag('#c-wit', 'A day with no sales needs a witness.');
         if (floatOff() && !$('#c-wit').value) flag('#c-wit', 'A float other than usual needs a witness who is not the closer.');
+        if ($('#n-inc').checked && !noteInit.inc && !$('#n-one').value.trim()) flag('#n-one', 'Say what happened');
+        if ($('#n-fix').checked && !$('#n-fixt').value.trim()) flag('#n-fixt', 'Say what is broken');
+        if (c && !notesSame() && $('#c-nwhy').value.trim().length < 3) flag('#c-nwhy', 'This day is closed. Say why the note changes');
         const slip = $('#c-tf').files[0];
         if (val('#c-card') > 0 && !slip && !c?.terminal_file && (!c || Math.abs(val('#c-card') - Number(c.card_payments)) >= 0.005)) flag('#c-tf', 'Add a photo of the card terminal\'s end-of-day slip.');
         if (val('#c-card') > 0 && !termHas()) flag(terms.length ? termIds[0] : '#c-term', 'Enter the card terminal total: card payments are checked against it.');
@@ -3397,14 +3418,18 @@ async function showEnd(params) {
         // One note box (decision 6): an incident goes where reporting reads incidents, anything else to the GM's notes.
         // an empty note about people is sent as '' (cleared); null would leave the kept one in place
         NOTES.forEach(([k]) => { row[k] = PEOPLE_NOTES.includes(k) ? '' : null; });
-        { const txt = $('#n-one').value.trim() || null, inc = $('#n-inc').checked, fix = $('#n-fix').checked;
-          if (inc) row.note_incidents = txt || ''; if (fix) row.note_maintenance = txt; if (!inc && !fix) row.notes = txt || ''; }
+        { const n = notesNow();
+          if (n.inc) row.note_incidents = n.txt; else row.notes = n.txt;
+          if (n.fix) row.note_maintenance = n.fixt; }
+        // notes left as they were are not sent, so nothing moves between them
+        if (c && notesSame()) NOTES.forEach(([k]) => { delete row[k]; });
+        else if (c) row.note_reason = $('#c-nwhy').value.trim();
         if (c) {
           // a reason or witness once saved stays (the database refuses to clear them)
           if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
           if (!row.witness_id && c.witness_id) row.witness_id = c.witness_id;
           if (!row.pay_gap_reason && c.pay_gap_reason) row.pay_gap_reason = c.pay_gap_reason;
-          const free = new Set([...(c.report_file ? [] : ['report_file']), ...(c.terminal_file ? [] : ['terminal_file']), 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', ...NOTES.map(([k]) => k)]);
+          const free = new Set([...(c.report_file ? [] : ['report_file']), ...(c.terminal_file ? [] : ['terminal_file']), 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', 'note_reason', ...NOTES.map(([k]) => k)]);
           const same = (a, b) => (a == null || a === '') && (b == null || b === '') ? true
             : typeof a === 'object' || typeof b === 'object' ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
             : Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' ? Math.abs(Number(a) - Number(b)) < 0.005 : String(a) === String(b);
@@ -3433,9 +3458,8 @@ async function showEnd(params) {
           throw dbErr;
         }
         typed = false; localStorage.removeItem(`close_draft:${rid}:${day}`);
-        // Offered only for a note that is new or changed, so a corrected close does not log it twice.
-        { const kinds = [['incident', 'note_incidents'], ['maintenance', 'note_maintenance']].filter(([, k]) => (row[k] || '').length > 1 && row[k] !== c?.[k]);
-          if (kinds.length) sessionStorage.setItem('alsolog', JSON.stringify({ rid, text: row[kinds[0][1]], kinds: kinds.map(([x]) => x) })); }
+        // the database logs the incident and the repair; the incident can have details added now or later
+        if (row.note_incidents && row.note_incidents !== c?.note_incidents && !c?.note_incidents) sessionStorage.setItem('alsolog', JSON.stringify({ rid, day, text: row.note_incidents }));
         sessionStorage.setItem('flash', unconfirmed ? `${dayLabel(day)} is closed. Now confirm the hours below.` : `${dayLabel(day)} is closed. The control centre has the new figures.`);
         nav(day, rid, unconfirmed ? '&at=hours' : '');
       } catch (err) {
@@ -3784,7 +3808,7 @@ function readRate(v) {
 }
 function importPeople(rid, depts, existing) {
   sheet.innerHTML = `<form class="card wide" role="dialog" aria-modal="true" aria-label="Import people"><h2 style="margin-top:0">Import from a spreadsheet</h2>
-    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, hourly rate, position</b>. Only the name is needed. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
+    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, hourly rate, position, date of birth</b>. Only the name is needed (a date of birth is needed before the person can go on the rota). Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
     <input type="file" id="im-f" accept=".csv,text/csv,text/plain">
     <div id="im-prev"></div><p class="error" id="im-m" role="alert"></p>
     <div class="row end" style="margin-top:12px"><button type="button" id="im-c">Close</button><button class="primary" type="submit" id="im-go" disabled>Import</button></div></form>`;
@@ -3802,7 +3826,7 @@ function importPeople(rid, depts, existing) {
       && /^(name|full name|ime|ime i prezime)$/i.test(String(r[0] || '').trim());
     const body = grid.length && isHead(grid[0]) ? grid.slice(1) : grid;
     const seen = new Set();
-    rows = body.slice(0, 500).map(([name, dept, start, contract, email, rate, position]) => {
+    rows = body.slice(0, 500).map(([name, dept, start, contract, email, rate, position, born]) => {
       const r = { full_name: (name || '').replace(/\s+/g, ' ').trim(), problems: [] };
       if (!r.full_name) r.problems.push('No name');
       else if (have.has(normName(r.full_name)) || seen.has(normName(r.full_name))) r.problems.push('Already on the list');
@@ -3813,6 +3837,7 @@ function importPeople(rid, depts, existing) {
       r.start_date = readDate(start); if (r.start_date === undefined) { r.problems.push(`Date "${start}"?`); r.start_date = null; }
       r.contract_type = contract ? CONTRACT_WORDS[fold(contract)] : 'indefinite'; if (!r.contract_type) { r.problems.push(`Contract "${contract}"?`); r.contract_type = 'indefinite'; }
       r.job_title = (position || '').trim().slice(0, 60) || null;
+      r.date_of_birth = readDate(born); if (r.date_of_birth === undefined || r.date_of_birth > today()) { r.problems.push(`Date "${born}"?`); r.date_of_birth = null; }
       r.email = (email || '').trim() || null; if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) r.problems.push('Email?');
       r.rate = readRate(rate); if (rate && !(r.rate > 0)) { r.problems.push('Rate?'); r.rate = null; }
       else if (r.rate != null && r.rate < 100) r.problems.push(`Rate ${r.rate} RSD an hour?`);
@@ -3830,7 +3855,7 @@ function importPeople(rid, depts, existing) {
     const ok = rows.filter((r) => !r.problems.length); let done = 0;
     try {
       for (const r of ok) {
-        const [made] = await q(sb.from('people').insert({ restaurant_id: rid, full_name: r.full_name, department_id: r.department_id, start_date: r.start_date, email: r.email,
+        const [made] = await q(sb.from('people').insert({ restaurant_id: rid, full_name: r.full_name, department_id: r.department_id, start_date: r.start_date, email: r.email, ...(r.date_of_birth ? { date_of_birth: r.date_of_birth } : {}),
           contract_type: r.contract_type, job_title: r.job_title, employment_type: ['temporary', 'student', 'supplementary'].includes(r.contract_type) ? 'casual' : 'employee' }).select('id'));
         await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));
         if (r.rate) await q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: r.start_date || today(), hourly_rate: r.rate }));
@@ -4393,7 +4418,7 @@ function correctSheet(r, who) {
     <div class="two"><div><label for="cr-s">${trText('From')}</label><input id="cr-s" type="date" value="${r.start_date}"></div>
       <div><label for="cr-e">${trText('To')}</label><input id="cr-e" type="date" value="${r.end_date}"></div></div>
     <label class="check" for="cr-x"><input type="checkbox" id="cr-x"> <span>${trText('Cancel it completely (entered by mistake)')}</span></label>
-    ${r.kind === 'sick' && 'at_work' in r ? `<label class="check" for="cr-dn"><input type="checkbox" id="cr-dn" ${r.doctor_note ? 'checked' : ''}> <span>${trText('Doctor\'s note (doznaka) received')}</span></label>
+    ${r.kind === 'sick' && 'at_work' in r ? `<label class="check" for="cr-dn"><input type="checkbox" id="cr-dn" ${r.doctor_note ? 'checked' : ''} ${me.hr_role || r.doctor_note ? '' : 'disabled'}> <span>${trText('Doctor\'s note (doznaka) received')}</span></label>
       <label class="check" for="cr-aw"><input type="checkbox" id="cr-aw" ${r.at_work ? 'checked' : ''}> <span>${trText('Injury at work (paid 100%)')}</span></label>` : ''}
     <label for="cr-w">${trText('Why')}</label><input id="cr-w" required maxlength="200" placeholder="${esc(trText('e.g. back at work on Thursday'))}">
     <p class="muted" style="font-size:13px">${trText('Shifts taken off the rota for these days do not come back by themselves: put them back on the rota if needed.')}</p>
@@ -4729,7 +4754,7 @@ async function showRequests(params) {
       <div class="two"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
       <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
-      <div id="ab-db"><label class="check" for="ab-d"${me.is_group_hr ? '' : ' hidden'}><input type="checkbox" id="ab-d"> <span>Doctor's note (doznaka) received</span></label>
+      <div id="ab-db"><label class="check" for="ab-d"${me.hr_role ? '' : ' hidden'}><input type="checkbox" id="ab-d"> <span>Doctor's note (doznaka) received</span></label>
       <label class="check" for="ab-w"><input type="checkbox" id="ab-w"> <span>Injury at work or work-related illness (paid at 100%)</span></label></div>
       <p class="muted" style="font-size:13px">Sick days are paid at 65% for the first 30 days (100% for an injury at work). From day 31 the employer pays and claims it back from RFZO. Recorded absences are approved straight away.</p>
       <p class="error" id="ab-m" role="alert"></p>
@@ -5114,23 +5139,22 @@ async function showIssues(params) {
     catch (err) { fail(err); b.disabled = false; }
   }; });
 }
-// After End of day: one tap to put tonight's note in the incidents and repairs log too.
+// After End of day: the incident is already in Incidents and repairs; injury and kind can be added now or later.
 function alsoLogOffer() {
   let o = null; try { o = JSON.parse(sessionStorage.getItem('alsolog') || 'null'); } catch { /* ignore */ }
-  if (!o) return;
-  view.insertAdjacentHTML('afterbegin', `<div class="card" id="alsolog"><b>${trText('Also put this in Incidents and repairs?')}</b><p class="muted" style="margin:6px 0;white-space:pre-wrap" data-raw>${esc(o.text)}</p>
-    ${o.kinds.includes('incident') ? `<label class="check"><input type="checkbox" id="al-inj"> <span>${trText('Someone was hurt')}</span></label>` : ''}
-    <p class="error" id="al-m" role="alert"></p><div class="row"><button type="button" class="link" id="al-no">${trText('Not now')}</button><span class="spacer"></span><button type="button" class="primary" id="al-yes">${trText('Also log it')}</button></div></div>`);
+  if (!o?.day) return;
+  view.insertAdjacentHTML('afterbegin', `<div class="card" id="alsolog"><b>${trText('This incident is now in Incidents and repairs.')}</b><p class="muted" style="margin:6px 0;white-space:pre-wrap" data-raw>${esc(o.text)}</p>
+    <p class="muted" style="font-size:13px">${trText('The owners see the restaurant, the kind and how urgent, not the text.')}</p>
+    <label class="check"><input type="checkbox" id="al-inj"> <span>${trText('Someone was hurt')}</span></label>
+    <label for="al-cat">${trText('What kind?')}</label><select id="al-cat">${Object.entries(ISSUE_CAT).map(([v, t]) => `<option value="${v}" ${v === 'other' ? 'selected' : ''}>${trText(t)}</option>`).join('')}</select>
+    <p class="error" id="al-m" role="alert"></p><div class="row"><button type="button" class="link" id="al-no">${trText('Add details later')}</button><span class="spacer"></span><button type="button" class="primary" id="al-yes">${trText('Save details')}</button></div></div>`);
   const drop = () => { sessionStorage.removeItem('alsolog'); $('#alsolog')?.remove(); };
   $('#al-no').onclick = drop;
   $('#al-yes').onclick = async (e) => {
     e.target.disabled = true;
     try {
-      for (const kind of [...o.kinds]) {
-        await q(sb.rpc('report_issue', { p_rid: o.rid, p_kind: kind, p_title: o.text.split('\n')[0].slice(0, 120), p_detail: o.text, p_injury: kind === 'incident' && !!$('#al-inj')?.checked }));
-        o.kinds = o.kinds.filter((x) => x !== kind); sessionStorage.setItem('alsolog', JSON.stringify(o));
-      }
-      $('#alsolog').innerHTML = `<div class="ok" role="status">${esc(trText('Reported. Thank you.'))}</div>`; sessionStorage.removeItem('alsolog');
+      await q(sb.rpc('close_incident_details', { p_rid: o.rid, p_day: o.day, p_injury: $('#al-inj').checked, p_category: $('#al-cat').value }));
+      $('#alsolog').innerHTML = `<div class="ok" role="status">${esc(trText('Saved.'))}</div>`; sessionStorage.removeItem('alsolog');
     } catch (err) { $('#al-m').textContent = trText(plainError(err)); e.target.disabled = false; }
   };
 }
@@ -6432,22 +6456,22 @@ function privacyHtml(n, sr) {
   const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
   if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o svojim podacima obrati se HR-u grupe.</p>
   <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodaš, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), tvoj PIN (samo šifrovan) i evidenciju ko je i kada otvorio tvoja dokumenta, doznake i fotografije incidenata i kontrola, prijave incidenata i kvarova sa fotografijama, fotografije sa kontrola i popravki i beleške uz zatvaranje dana.</p>
-  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri i GM tog restorana i HR grupe, ne vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
   <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; tvoj pristanak za prijem obračuna zarade u aplikaciji, koji možeš povući u svakom trenutku (tada ih dobijaš na papiru).</p>
   <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć. Fotografije pri prijavi na posao vide menadžeri tvog restorana.</p>
-  <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova).</p>
-  <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Fotografije sa kontrola: ono što je bilo u redu 90 dana, nedostaci i popravke 3 godine. Prijave incidenata i njihove fotografije: 5 godina. Evidencija otvaranja fotografija: 5 godina. Posle 10 godina tvoje ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
+  <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova), a za obaveštenja na telefonu servis tvog telefona (Apple ili Google).</p>
+  <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Fotografije sa kontrola: ono što je bilo u redu 90 dana, nedostaci i popravke 3 godine. Prijave incidenata i kvarova, tekst i fotografije: 5 godina. Beleške uz zatvaranje dana i istorija njihovih izmena: 5 godina. Evidencija otvaranja fotografija: 5 godina. Posle 10 godina tvoje ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
   <p><b>Tvoja prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obrati se HR-u.</p>`;
   return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
   <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents, doctor\'s notes and incident and audit photos and when, incident and repair reports with their photos, audit and fix photos, and the end-of-day notes.</p>
-  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers and GM of that restaurant and group HR, not by the owners. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
+  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
   <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
   <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover. Clock-in photos are seen by the managers of your restaurant.</p>
-  <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts (fonts).</p>
-  <p><b>How long.</b> Payroll and payslips: permanently, as the Accounting Act requires. Contracts, decisions and employment records: permanently, as the Act on Records in the Field of Labour requires. Hours and clock-ins: 5 years. The log of changes (pay, hours, rota, PIN): 5 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. Audit photos: of items that passed 90 days, of failures and fixes 3 years. Incident reports\' photos: 5 years. The log of opened photos: 5 years. After 10 years your name is removed from everything except the records kept permanently.</p>
+  <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts (fonts) and, for phone notifications, your phone's push service (Apple or Google).</p>
+  <p><b>How long.</b> Payroll and payslips: permanently, as the Accounting Act requires. Contracts, decisions and employment records: permanently, as the Act on Records in the Field of Labour requires. Hours and clock-ins: 5 years. The log of changes (pay, hours, rota, PIN): 5 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. Audit photos: of items that passed 90 days, of failures and fixes 3 years. Incident and repair reports, text and photos: 5 years. End-of-day notes and their change history: 5 years. The log of opened photos: 5 years. After 10 years your name is removed from everything except the records kept permanently.</p>
   <p><b>Your rights.</b> Access and download your data (button below), correction, erasure, restriction, objection, portability, withdrawing consent without affecting what was done before, and a complaint to the Commissioner for Information of Public Importance and Personal Data Protection (www.poverenik.rs). Ask HR to use any of them.</p>`;
 }
-const PRIVACY_WORDING = 4;
+const PRIVACY_WORDING = 5;
 async function showPrivacyFirst() {
   const pin = !hasManagerRole();
   const n = await q(sb.rpc('privacy_notice')).catch(() => null);
@@ -6530,7 +6554,7 @@ function render() {
 // GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
 // Five tabs (decision 3). Contracts and checks open from People; Pay items from Pay; Companies from Group set-up.
 const HR_TABS = [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/payroll', 'Pay'], ['/exports', 'Exports'], ['/hr/access', 'Group set-up'], ['/hr/settings', 'Settings']];
-const HR_TAB_OF = { '/hr/checks': '/people', '/hr/surveys': '/people', '/hr/forms': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/hr/companies': '/hr/access' };
+const HR_TAB_OF = { '/hr/checks': '/people', '/hr/surveys': '/people', '/hr/forms': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/hr/companies': '/hr/access', '/hr/restaurants': '/hr/access' };
 // Group HR is not a manager role but still gets the HR hub, for every restaurant.
 const hrRestaurants = () => groupHrRestaurants();
 function hrTabs(active, rid) {
@@ -6622,6 +6646,7 @@ async function reportRows(d_from, d_to, onlyIds = null) {
   }));
   if (rs.length && failed.length === rs.length) throw new Error(trText('The figures could not load. Try again in a minute.'));
   out.sort((a, b) => (a.restaurant || '').localeCompare(b.restaurant || '') || String(a.business_date).localeCompare(String(b.business_date)));
+  for (const r of out) r.pre = notYet(r.restaurant_id, r.business_date);
   out.failed = failed;
   return out;
 }
@@ -6699,6 +6724,7 @@ async function showHrAccess(params) {
   const LEVELS = ACC_LEVELS;
   const today0 = today();
   view.innerHTML = `${hrHead('Group set-up', '/hr/access', pick)}
+    ${isOwner() ? `<a class="card item linkcard" href="#/hr/restaurants"><div class="t"><b>${trText('Restaurants')}</b><span class="muted">${trText('Open a new one, or change name, dates, address, logo and colours')}</span></div><span class="chev">›</span></a>` : ''}
     <h2>${trText('Who sees what')}</h2>
     <p class="muted" style="margin-top:-8px">${trText('Five fixed levels. A shift lead is a team member with a tick: the whole day with their PIN, clocking people out and no-shows, no pay.')}</p>
     <div class="grid-wrap"><table class="board accm"><thead><tr><th>Area</th>${LEVELS.map(([, t]) => `<th class="c">${t}</th>`).join('')}</tr></thead>
@@ -7478,7 +7504,7 @@ async function logoData(file) {
   }
   throw new Error(trText('That photo is too large. Take it again with the camera.'));
 }
-async function showHrCompanies(params) {
+async function showHrCompanies(params, restPage = false) {
   if (!hrGuard()) return;
   const pick = hrPick(params);
   const groupHr = !!me.is_group_hr || isOwner();
@@ -7498,6 +7524,7 @@ async function showHrCompanies(params) {
     [x.team > 0 && !x.no_pay, x.no_pay ? count('Pay rates: {n} missing', x.no_pay) : 'Pay rates', 'HR › People, on each person'],
     [x.team > 0 && !x.no_contract, x.no_contract ? count('Contract and CROSO: {n} missing', x.no_contract) : 'Contract and CROSO', 'group HR, on each person'],
     [x.team > 0 && !x.no_pin, x.no_pin ? count('PINs: {n} missing', x.no_pin) : 'PINs', 'the GM, on each person'],
+    [x.team > 0 && !x.no_dob, x.no_dob ? count('Dates of birth: {n} missing', x.no_dob) : 'Dates of birth', 'group HR, on each person or in the import'],
     [x.rota, 'First rota published', 'the GM, on Rota'],
     [x.closed, 'First close of the day', 'the GM, on End of day'],
   ];
@@ -7509,7 +7536,8 @@ async function showHrCompanies(params) {
     [buds.some((b) => b.restaurant_id === r.id), 'Budget for this month', 'HR › People › Restaurant settings'],
     ...(setup?.[r.id] ? more(setup[r.id]) : []),
   ];
-  view.innerHTML = `${hrHead('Companies', '/hr/companies', pick)}
+  view.innerHTML = `${restPage ? `${hrHead('Restaurants', '/hr/restaurants', pick)}` : `${hrHead('Companies', '/hr/companies', pick)}
+    <p><a href="#/hr/restaurants">${trText('Restaurants')} ›</a></p>
     <p class="lead" style="max-width:62ch">Each person is employed by one company. Payroll, CROSO and the bureau file go by company; cover in another company's restaurant is recharged at month end.</p>
     <div class="list">${cos.map((c) => `<form class="card co" data-id="${c.id}">
       <div class="two"><div><label>Company name</label><input name="name" required maxlength="120" value="${esc(c.name)}" ${groupHr ? '' : 'disabled'}></div>
@@ -7522,22 +7550,23 @@ async function showHrCompanies(params) {
       <p class="muted" style="font-size:13px;margin:6px 0 0">${trText('Signs leave decisions and other letters. Needs written authority from the company.')}</p>
       <p class="muted" style="font-size:13px;margin:6px 0 0">Restaurants: ${rests.filter((r) => r.company_id === c.id).map((r) => esc(r.name)).join(', ') || 'none'}</p>
       ${groupHr ? '<div class="row end"><button type="submit">Save</button></div>' : ''}</form>`).join('')}</div>
-    <h2>Restaurants</h2><div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r)}</div>`;
+    ${groupHr ? `<details class="card fold" style="margin-top:16px"><summary>Add a company</summary><form id="co-new">
+      <div class="two"><div><label for="cn-n">Company name</label><input id="cn-n" required maxlength="120"></div><div><label for="cn-p">PIB</label><input id="cn-p" inputmode="numeric" pattern="[0-9]{9}" maxlength="9"></div></div>
+      <div class="row end"><button type="submit">Add</button></div></form></details>` : ''}`}
+    ${!restPage ? '' : `${isOwner() ? `<p><button type="button" id="rs-open" class="primary">${trText('Open a new restaurant')}</button></p>` : ''}<div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r)}</div>`;
       const st = steps(r); const left = st.filter((x) => !x[0]).length;
       return `<details class="card fold"${left ? ' open' : ''}><summary><b data-raw>${esc(r.name)}</b> <span class="muted">${left ? trText(left === 1 ? '1 setup step left' : '{n} setup steps left').replace('{n}', left) : 'Ready'}</span></summary>
         ${r.opening_date && r.opening_date > today() ? `<p class="muted">${trText('Opens on')} ${fullDate(r.opening_date)}</p>` : ''}
         <ul class="plain setup">${st.map(([ok, t, who]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>`}</li>`).join('')}</ul>${restaurantForm(r)}</details>`; }).join('')}</div>
-    ${groupHr ? `<details class="card fold" style="margin-top:16px"><summary>Add a company</summary><form id="co-new">
-      <div class="two"><div><label for="cn-n">Company name</label><input id="cn-n" required maxlength="120"></div><div><label for="cn-p">PIB</label><input id="cn-p" inputmode="numeric" pattern="[0-9]{9}" maxlength="9"></div></div>
-      <div class="row end"><button type="submit">Add</button></div></form></details>` : ''}
-    ${isOwner() ? `<details class="card fold" style="margin-top:16px"><summary>Open a restaurant</summary><form id="rs-new">
+    ${isOwner() ? `<details class="card fold" style="margin-top:16px" id="rs-box"><summary>Open a restaurant</summary><form id="rs-new">
       <div class="two"><div><label for="rn-n">Name</label><input id="rn-n" required maxlength="80" placeholder="e.g. Miya, Galerija"></div><div><label for="rn-c">Short code</label><input id="rn-c" required maxlength="16" placeholder="e.g. MIYA-GAL" style="text-transform:uppercase"></div></div>
       <div class="two"><div><label for="rn-s">Address name (team.lafayette.rs/…)</label><input id="rn-s" maxlength="32" pattern="[a-z0-9-]+" placeholder="e.g. miya"></div><div><label for="rn-l">Location</label><input id="rn-l" maxlength="60" placeholder="e.g. Galerija, Belgrade"></div></div>
       <label for="rn-d">${trText('Opens on')}</label><input id="rn-d" type="date">
       <label for="rn-co">Company</label><select id="rn-co"><option value="">A new company with the restaurant's name</option>${cos.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
       <p class="muted" style="font-size:13px">The restaurant starts with Floor, Bar and Kitchen. Its setup steps then show above: a GM, the team, clock-in location, terminals and float, and a budget. Logo and colours are set on its card.</p>
-      <div class="row end"><button type="submit" class="primary">Open restaurant</button></div></form></details>` : ''}
+      <div class="row end"><button type="submit" class="primary">Open restaurant</button></div></form></details>` : ''}`}
     <p class="error" id="co-m" role="alert"></p>`;
+  if ($('#rs-open')) $('#rs-open').onclick = () => { $('#rs-box').open = true; $('#rn-n').focus(); $('#rs-box').scrollIntoView(); };
   view.querySelectorAll('form.co').forEach((f) => { f.onsubmit = async (e) => {
     e.preventDefault(); $('#co-m').textContent = '';
     const v = (n) => f.elements[n].value.trim() || null;
@@ -7564,7 +7593,7 @@ async function showHrCompanies(params) {
     e.preventDefault(); const b = e.submitter; if (b) b.disabled = true;
     try {
       await q(sb.rpc('add_restaurant', { p_name: $('#rn-n').value, p_code: $('#rn-c').value, p_slug: $('#rn-s').value, p_location: $('#rn-l').value, p_company: $('#rn-co').value || null, p_opening: $('#rn-d').value || null }));
-      sessionStorage.setItem('flash', `${$('#rn-n').value.trim()} is open in the app. Its setup steps are below.`); me = null; doorList = null; render();
+      sessionStorage.setItem('flash', trText('{x} is open in the app. Its setup steps are below.').replace('{x}', $('#rn-n').value.trim())); me = null; doorList = null; render();
     } catch (err) { $('#co-m').textContent = plainError(err); if (b) b.disabled = false; }
   };
 }
@@ -7668,7 +7697,7 @@ async function showExports(params) {
     async daily() {
       const rows = (await reportRows(per.from, per.to)).filter((r) => repIds.includes(r.restaurant_id));
       downloadCsv(`daily-${tag}.csv`, ['Restaurant', 'Date', 'Closed', 'Sales without VAT', 'Budget', 'Last year', 'Covers', 'Average spend', 'Hours', 'Hours not confirmed', 'Labour cost', 'Labour %', 'Labour target %', 'Cash difference', 'Card difference', 'Tips'],
-        rows.map((r) => [rn(r.restaurant_id), r.business_date, r.closed ? 'yes' : 'no', r.net_sales, r.budget_sales, r.ly_sales, r.covers, r.avg_spend, r.hours, r.unconfirmed_hours, r.labour_cost, r.labour_pct, r.labour_target, r.cash_diff, r.card_diff, r.tips]));
+        rows.map((r) => [rn(r.restaurant_id), r.business_date, r.pre ? 'pre-opening' : r.closed ? 'yes' : 'no', r.net_sales, r.budget_sales, r.ly_sales, r.covers, r.avg_spend, r.hours, r.unconfirmed_hours, r.labour_cost, r.labour_pct, r.labour_target, r.cash_diff, r.card_diff, r.tips]));
     },
     async takings() {
       const rows = await allRows(() => sb.from('daily_closes').select('*').in('restaurant_id', repIds).gte('business_date', per.from).lte('business_date', per.to).order('business_date').order('id'));
@@ -7793,7 +7822,7 @@ function weeklyDigest(rows, st, seesPay) {
     if (per.length > 1) lines.push(`Best: ${esc(per[0].r.name)} (${per[0].d >= 0 ? '+' : ''}${per[0].d.toFixed(1)}%). Weakest: ${esc(per[per.length - 1].r.name)} (${per[per.length - 1].d >= 0 ? '+' : ''}${per[per.length - 1].d.toFixed(1)}%).`);
   }
   if (seesPay && a.labourPct != null) lines.push(`Labour ${pct(a.labourPct)} of sales (target ${LABOUR_TARGET}%)${b.labourPct != null ? Math.abs(a.labourPct - b.labourPct) < 0.05 ? ', the same as the week before' : `, ${a.labourPct > b.labourPct ? 'up' : 'down'} from ${pct(b.labourPct)} the week before` : ''}.`);
-  const open = wk.filter((r) => !r.closed).length, cash = wk.filter((r) => Number(r.cash_diff) || Number(r.card_diff)).length, unc = sum(wk, 'unconfirmed_hours');
+  const open = wk.filter((r) => !r.closed && !r.pre).length, cash = wk.filter((r) => Number(r.cash_diff) || Number(r.card_diff)).length, unc = sum(wk, 'unconfirmed_hours');
   const todo = [open && trText(open === 1 ? '1 day not closed' : '{n} days not closed').replace('{n}', open), cash && trText(cash === 1 ? '1 day with a cash or card difference' : '{n} days with a cash or card difference').replace('{n}', cash), unc > 0 && trText('{n} hours not confirmed').replace('{n}', n2(unc))].filter(Boolean);
   lines.push(todo.length ? `To look at: ${todo.join(', ')}.` : 'Every day closed, no cash or card differences, all hours confirmed.');
   const by = [0, 1, 2, 3, 4, 5, 6].map((i) => sum(wk.filter((r) => r.closed && wdIndex(r.business_date) === i), 'net_sales'));
@@ -8457,7 +8486,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/inbox': showInbox, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/health': showHealth, '/setup-left': showSetupLeft, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/restaurants': (p) => showHrCompanies(p, true), '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/health': showHealth, '/setup-left': showSetupLeft, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -8589,7 +8618,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 87;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 88;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
