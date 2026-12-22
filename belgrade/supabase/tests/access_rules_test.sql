@@ -3629,7 +3629,7 @@ select pg_temp.check(pg_temp.refused($$select * from public.headcount_report()$$
 reset role;
 -- ---------------------------------------------------------------- package X: health_report, setup list
 reset role; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); set role authenticated;
-select pg_temp.check((select count(*) = 7 from public.health_report()), 'owner gets the health rows (X1)');
+select pg_temp.check((select count(*) = 8 from public.health_report()), 'owner gets the health rows (X1)');
 select pg_temp.check((select ok is null and detail_en = 'scheduler not available' from public.health_report() h where h."check" = 'jobs'), 'no scheduler locally (X1)');
 select pg_temp.check((select count(*) > 0 from public.setup_report()), 'owner sees the setup list (X3)');
 select public.set_setup_flag('pro_plan_confirmed', true);
@@ -6175,5 +6175,181 @@ reset role; select pg_temp.be(0);
 select pg_temp.check(app.cup_index(0, 95, 100) > app.cup_index(100, 80, 58.3), 'cup: 95 audit and all trained beats 80 and 58% (186)');
 select pg_temp.check(not has_function_privilege('anon', 'public.owner_tasks()', 'execute') and not has_function_privilege('anon', 'public.reward_payroll(uuid,date)', 'execute')
   and not has_function_privilege('authenticated', 'app.reward_freeze(uuid,date)', 'execute') and not has_function_privilege('authenticated', 'app.training_tell(uuid,timestamptz)', 'execute'), 'nothing for anon, helpers closed (186)');
+rollback;
+-- Board round 22 (migration 187) -------------------------------------------------------------------------------------------
+begin;
+select pg_temp.as_('');
+create function pg_temp.td() returns date language sql security definer as $$ select app.task_today() $$;
+create function pg_temp.m0() returns date language sql security definer as $$ select date_trunc('month', app.task_today())::date $$;
+create function pg_temp.at(t time, plus int default 0) returns timestamptz language sql security definer as $$ select (app.task_today() + plus + t) at time zone 'Europe/Belgrade' $$;
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18700000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0187-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.told(n int, t text) returns int language sql security definer as $$ select count(*)::int from public.notifications where person_id = pg_temp.k(n) and title_en ~ t $$;
+create function pg_temp.hr_has(k text) returns boolean language sql security definer as $$ select exists (select 1 from public.tasks t join public.role_assignments ra on ra.person_id = t.owner_id and ra.role::text = 'group_hr' and ra.restaurant_id is null
+  join public.notifications n on n.person_id = t.owner_id where t.source_key = k and n.kind = 'reward') $$;
+create temp table ids (k text primary key, v uuid);
+grant all on ids to public;
+create function pg_temp.id(t text) returns uuid language sql as $$ select v from ids where k = t $$;
+set local session_replication_role = replica;
+insert into public.companies (id, name) values (pg_temp.k(80), 'R22 One doo');
+insert into public.restaurants (id, code, name, company_id) values (pg_temp.k(90), 'R22A', 'R22 A', pg_temp.k(80));
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0187-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r22-' || n || '@test' from generate_series(1, 9) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, job_title, work_days, start_date)
+select pg_temp.k(n), ('00000000-0000-0000-0187-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', current_date - 40
+  from (values (1, 'M Gm', pg_temp.k(92), null::uuid, 'General manager'), (2, 'M Manager', pg_temp.k(92), null, 'Manager'), (3, 'M Chef', pg_temp.k(91), pg_temp.k(91), 'Chef'),
+               (4, 'M Cook', pg_temp.k(91), null, 'Cook'), (5, 'Jovana Waiter', pg_temp.k(92), null, 'Waiter'), (6, 'M Waiter Two', pg_temp.k(92), null, 'Waiter'),
+               (7, 'M Ghr', null, null, 'HR'), (8, 'M Owner', null, null, 'Owner'), (9, 'M Closer', pg_temp.k(92), null, 'Shift lead')) v(n, nm, dp, ld, job);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(90)), (7, 'group_hr', null::uuid), (8, 'owner', null), (9, 'manager', pg_temp.k(90))) v(n, r, rid);
+insert into public.staff_pins (person_id, pin_hash, set_by) select pg_temp.k(n), crypt('482916', gen_salt('bf', 4)), pg_temp.k(n) from unnest('{3,4,5,6}'::int[]) n;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at)
+  select pg_temp.k(90), pg_temp.k(n), pg_temp.td(), 'work', pg_temp.at('00:00'), pg_temp.at('23:59') from generate_series(1, 6) n;
+set local session_replication_role = origin;
+
+
+-- HIGH 1. two failed step-ups never stop the run; one broken task never stops the others
+delete from public.notifications;
+insert into public.notifications (person_id, kind, ref, title_en, body_en, title_sr, body_sr, url, push_state, created_at)
+select pg_temp.k(1), 'task', 'esc:' || pg_temp.td(), 'x', 'x', 'x', 'x', '#/tasks', 'failed', pg_temp.at(v.t) from (values ('08:35'::time), ('12:35')) v(t);
+insert into public.tasks (restaurant_id, kind, title, owner_id, due_on, due_time)
+select pg_temp.k(90), 'manual', v.t, pg_temp.k(5), pg_temp.td() - 1, '10:00' from (values ('Boom'), ('Still sent')) v(t);
+create function pg_temp.boom() returns trigger language plpgsql as $$
+begin
+  if exists (select 1 from public.tasks where id = new.task_id and title = 'Boom') then raise exception 'boom'; end if;
+  return new;
+end $$;
+create trigger zz_boom before insert on public.task_events for each row execute function pg_temp.boom();
+select app.task_overdue_push(pg_temp.at('13:35'));
+select pg_temp.check((select count(*) = 1 and min(created_at) = pg_temp.at('12:35') from public.notifications where ref like 'esc:%' and push_state = 'waiting'),
+  'only the newest failed step-up goes again (187)');
+select pg_temp.check(exists (select 1 from public.task_events e join public.tasks t on t.id = e.task_id where t.title = 'Still sent' and e.what = 'reminded')
+  and exists (select 1 from app.run_errors where message = 'boom'), 'one broken row does not stop the run, and it is noted (187)');
+select pg_temp.check((select ok = false from app.health_check() h where h."check" = 'task_run'), 'the system check says a step was skipped (187)');
+drop trigger zz_boom on public.task_events;
+delete from public.tasks where title in ('Boom', 'Still sent');
+
+-- M4. card slip: closer and witness are the GM and a manager
+delete from public.notifications;
+set local session_replication_role = replica;
+insert into public.daily_closes (id, restaurant_id, business_date, card_payments, net_sales, closed_by, witness_id)
+values (pg_temp.k(70), pg_temp.k(90), pg_temp.td() - 3, 50000, 80000, pg_temp.k(2), pg_temp.k(1));
+delete from public.role_assignments where person_id = pg_temp.k(9);
+set local session_replication_role = origin;
+select app.slip_chase(pg_temp.at('10:00', -1));
+select pg_temp.check((select exists (select 1 from public.role_assignments ra where ra.person_id = t.owner_id and ra.role::text = 'group_hr' and ra.restaurant_id is null) from public.tasks t where t.source_key = 'slip:' || pg_temp.k(90) || ':' || (pg_temp.td() - 3))
+  and pg_temp.told(8, 'card slip') = 1, 'no free manager: the slip goes to group HR and the owners hear (187)');
+set local role authenticated; select pg_temp.be(7);
+select public.check_close_slip(pg_temp.k(70), true);
+reset role; select pg_temp.be(0);
+select app.task_overdue_push(pg_temp.at('09:00'));
+select pg_temp.check((select status from public.tasks where source_key = 'slip:' || pg_temp.k(90) || ':' || (pg_temp.td() - 3)) = 'done', 'checked (187)');
+-- the figures change: the check is taken back
+set local session_replication_role = replica;
+insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.k(9), 'manager', pg_temp.k(90));
+update public.daily_closes set slip_checked_at = null, slip_checked_by = null, slip_ok = null where id = pg_temp.k(70);
+insert into app.slip_reset (close_id, at) values (pg_temp.k(70), pg_temp.at('09:30', -1));
+set local session_replication_role = origin;
+delete from public.notifications;
+update public.task_events set at = pg_temp.at('10:00', -2) where what = 'owners_told';
+select app.slip_chase(pg_temp.at('10:00'));
+select app.slip_chase(pg_temp.at('11:00'));
+select pg_temp.check((select status = 'open' and owner_id = pg_temp.k(9) from public.tasks where source_key = 'slip:' || pg_temp.k(90) || ':' || (pg_temp.td() - 3))
+  and pg_temp.told(8, 'card slip') = 1, 'a reset check is chased again, to the other manager, once (187)');
+update public.daily_closes set slip_checked_at = now(), slip_checked_by = pg_temp.k(9) where id = pg_temp.k(70);
+update public.daily_closes set slip_checked_at = null, slip_checked_by = null where id = pg_temp.k(70);
+select pg_temp.check((select at > now() - interval '1 minute' from app.slip_reset where close_id = pg_temp.k(70)), 'the reset is noted (187)');
+
+-- M5, M6, M3. rewards
+set local role authenticated; select pg_temp.be(7);
+insert into ids select 'v', public.save_reward('{"title":"Voucher","title_sr":"Vaučer","cost":10,"cost_rsd":3000}');
+select public.save_recog_settings(jsonb_build_object('budgets', jsonb_build_object(pg_temp.k(90), 50000)));
+reset role; select pg_temp.be(0);
+select app.xp_give(pg_temp.k(n), 'shout', 'seed', 300) from unnest('{4,5,6}'::int[]) n;
+set local session_replication_role = replica;
+update public.people set agency = true where id = pg_temp.k(6);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(4);
+insert into ids select 'q1', public.request_reward(pg_temp.id('v'));
+select pg_temp.be(6);
+insert into ids select 'q2', public.request_reward(pg_temp.id('v'));
+select pg_temp.be(1); select public.decide_reward(pg_temp.id(k), true, 'Well done'), public.hand_reward(pg_temp.id(k)) from unnest('{q1,q2}'::text[]) k;
+select pg_temp.check((select count(*) = 1 and min(x ->> 'person') = 'M Cook' from jsonb_array_elements(public.reward_payroll(pg_temp.k(90), pg_temp.td()) -> 'lines') x)
+  and (select count(*) = 1 and min(x ->> 'person') = 'M Waiter Two' from jsonb_array_elements(public.reward_payroll(pg_temp.k(90), pg_temp.td()) -> 'agency') x),
+  'agency workers are listed apart, not in the benefit-in-kind lines (187)');
+reset role; select pg_temp.be(0);
+update public.reward_requests set handed_at = now() - interval '25 days' where id = pg_temp.id('q1');
+select pg_temp.check((select app.can_dispute(q) from public.reward_requests q where q.id = pg_temp.id('q1')), '25 days later it can still be disputed (187)');
+update public.reward_requests set handed_at = now() - interval '70 days' where id = pg_temp.id('q1');
+select pg_temp.check((select app.can_dispute(q) from public.reward_requests q where q.id = pg_temp.id('q1')), 'and while its payroll month is open (187)');
+set local session_replication_role = replica;
+insert into public.payroll_closes (restaurant_id, month) select pg_temp.k(90), date_trunc('month', (now() - interval '70 days') at time zone 'Europe/Belgrade')::date;
+set local session_replication_role = origin;
+select pg_temp.check((select not app.can_dispute(q) from public.reward_requests q where q.id = pg_temp.id('q1')), 'after 30 days and the close, no longer (187)');
+-- handed this month, month closed: disputed after the close, refunded, a correction line next month
+update public.reward_requests set handed_at = now() where id = pg_temp.id('q1');
+select app.reward_freeze(pg_temp.k(90), pg_temp.m0());
+set local session_replication_role = replica;
+insert into public.payroll_closes (restaurant_id, month) values (pg_temp.k(90), pg_temp.m0());
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(4);
+select public.dispute_reward(pg_temp.id('q1'), 'The manager kept the voucher');
+select pg_temp.check((select x ->> 'dispute_note' = 'The manager kept the voucher' from jsonb_array_elements(public.reward_list() -> 'mine') x), 'the person sees their words (187)');
+select pg_temp.be(1);
+select pg_temp.check((select x ->> 'status' = 'disputed' and x ->> 'dispute_note' is null from jsonb_array_elements(public.reward_list() -> 'team') x where x ->> 'id' = pg_temp.id('q1')::text),
+  'the GM sees only that it is disputed (187)');
+select pg_temp.be(7);
+select pg_temp.check((select x ->> 'dispute_note' is not null from jsonb_array_elements(public.reward_list() -> 'team') x where x ->> 'id' = pg_temp.id('q1')::text), 'group HR reads it (187)');
+select public.resolve_reward(pg_temp.id('q1'), false, 'Camera shows the manager did not');
+select pg_temp.be(1);
+select pg_temp.check((select x ->> 'note' is null and x ->> 'dispute_note' is null from jsonb_array_elements(public.reward_list() -> 'team') x where x ->> 'id' = pg_temp.id('q1')::text),
+  'nor the answer to it (187)');
+select pg_temp.be(4); select public.dispute_reward(pg_temp.id('q1'), 'Again');
+select pg_temp.be(7); select public.resolve_reward(pg_temp.id('q1'), true);
+select pg_temp.check((select count(*) = 1 and sum((x ->> 'amount')::numeric) = -3000 from jsonb_array_elements(public.reward_payroll(pg_temp.k(90), (pg_temp.m0() + interval '1 month')::date) -> 'lines') x),
+  'disputed after the close and refunded: a correction next month (187)');
+
+-- M7. training register, leavers included
+select pg_temp.be(7);
+insert into ids select 's', public.save_sop(jsonb_build_object('title', 'Allergens', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'steps', '[{"en":"x"}]'::jsonb));
+select public.publish_sop(pg_temp.id('s'));
+select pg_temp.be(4); select public.confirm_sop_read(pg_temp.id('s'), '482916');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.people set end_date = pg_temp.td() - 1 where id = pg_temp.k(4);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check((select count(*) = 1 and min(x ->> 'left') is not null and min(x ->> 'version') = '1' from jsonb_array_elements(public.training_register(pg_temp.k(90))) x where x ->> 'title' = 'Allergens'),
+  'the register keeps a leaver with their read (187)');
+select pg_temp.check(public.training_register(pg_temp.k(90), pg_temp.td() + 1) = '[]', 'the period filters (187)');
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused($$select public.training_register('18700000-0000-0000-0000-000000000090')$$), 'staff do not open it (187)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.people set end_date = null where id = pg_temp.k(4);
+
+-- M7. an unfinished checklist keeps its readings and the name
+set local session_replication_role = replica;
+insert into public.form_templates (id, key, kind, title, restaurant_id, active, version, fields) values (pg_temp.k(77), 'kitchen_opening_r22', 'checklist', 'R22 list', pg_temp.k(90), true, 1, '[{"id":"k01","type":"number","label":"Fridge"}]');
+insert into public.form_entries (template_id, template_version, fields, restaurant_id, stage, due_on, kind, started_by, status, answers)
+values (pg_temp.k(77), 1, '[{"id":"k01","type":"number","label":"Fridge"}]', pg_temp.k(90), app.business_day()::text, app.business_day(), 'checklist', pg_temp.k(4), 'open', '{"k01":"9"}');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(7);
+select pg_temp.check(jsonb_path_exists(public.checklist_history(pg_temp.k(90), app.business_day()), '$.days[*].lists.* ? (@.by == "M Cook" && @.done == false && @.answers.k01 == "9")'), 'an unfinished list keeps its readings and name (187)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+
+-- M8. the lead sees who lacks a needed skill
+insert into public.skills (id, title, dept, status) values (pg_temp.k(75), 'Knife work', 'kitchen', 'active');
+insert into public.skill_needs (skill_id, restaurant_id, department_id) values (pg_temp.k(75), pg_temp.k(90), pg_temp.k(91));
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(3);
+select pg_temp.check((select w -> 'missing' ->> pg_temp.k(4)::text = 'Knife work' and w -> 'gaps' @> jsonb_build_array(jsonb_build_object('person_id', pg_temp.k(4)))
+  from (select public.lead_week(pg_temp.td()) w) z), 'the lead sees the skill gap on the rota (187)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(not has_function_privilege('anon', 'public.training_register(uuid,date,date)', 'execute') and not has_function_privilege('authenticated', 'app.slip_chase(timestamptz)', 'execute')
+  and not has_function_privilege('authenticated', 'app.task_overdue_push(timestamptz)', 'execute'), 'nothing for anon, helpers closed (187)');
 rollback;
 \echo ALL TESTS PASSED
