@@ -5361,6 +5361,10 @@ insert into ids select 'c3', public.sign_off_skill(pg_temp.id('knife'), pg_temp.
 reset role;
 select pg_temp.check(app.skill_state(pg_temp.id('knife'), pg_temp.k(9)) = 'again' and (select owner_id from public.tasks where source_key = 'recheck:' || pg_temp.id('c3')) = pg_temp.k(3), 'check again: a task for who signed (183)');
 
+-- a name never reaches a lock screen
+reset role; select pg_temp.be(0); select app.task_tell(k.owner_id, k, 'A task is overdue', 'Zadatak kasni') from public.tasks k where k.source_key = 'recheck:' || pg_temp.id('c3');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.k(3) and title_en = 'A task is overdue' and body_en = 'Open Tasks to see it.')
+  and not exists (select 1 from public.notifications where person_id = pg_temp.k(3) and body_en ~ 'A Cook'), 'no name on a lock screen (183)');
 -- paths
 set local role authenticated; select pg_temp.be(1);
 select pg_temp.check(pg_temp.refused_with(format($$select public.save_path('{"position":"Cook","items":[{"t":"skill","id":"%s"}]}')$$, pg_temp.id('knife')), 'group paths'), 'a GM does not write group paths (183)');

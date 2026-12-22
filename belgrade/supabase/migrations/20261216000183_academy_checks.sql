@@ -1098,6 +1098,12 @@ select pg_temp.patch('public.archive_sop(uuid)'::regprocedure,
   perform app.sop_review_tasks();
   perform app.path_sync_all();$b$);
 
+-- lock screens: the lead's "three tries" and "check again" tasks carry a name, so the message does not
+do $$ declare def text := pg_get_functiondef('app.task_tell(uuid,public.tasks,text,text)'::regprocedure); begin
+  if position('t.kind = ''derived''' in def) = 0 then raise exception 'patch: task_tell has changed'; end if;
+  execute replace(def, 't.kind = ''derived''', '(t.kind = ''derived'' or coalesce(t.source_key, '''') ~ ''^(tries|recheck):'')');
+end $$;
+
 -- photos in check questions use the SOP file store
 create or replace function app.sees_sop_file(n text) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
