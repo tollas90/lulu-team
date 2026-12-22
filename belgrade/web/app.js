@@ -786,26 +786,18 @@ async function showToday() {
   const where = currentRestaurant()?.name || (managed.length > 1 ? trText('All restaurants') : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  const surveysP = mySurveys();
-  const listsP = me.person_id && !me.head_office && !hrOnly ? myChecklists() : Promise.resolve([]);
-  const [mine, todo, st, glance, news, swaps, borrowAsks] = await Promise.all([
+  const [mine, todo, st, glance, news, borrowAsks, own] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : hrOnly ? managerTodo(hrRestaurants(), true) : null,
     hasShifts ? q(sb.rpc('clock_status')).catch((e) => { console.error(e); return 'failed'; }) : null,
     managed.length ? managerGlance(managed).catch((e) => { console.error(e); return { html: '', late: '' }; }) : { html: '', late: '' },
     me.person_id ? q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
       .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [],
-    // Swaps asked of you go on Today, where you answer them in one tap.
-    me.person_id ? q(sb.from('requests').select('id, person_id, kind, start_date, end_date, note, swap_agreed_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').order('start_date'))
-      .then(async (rs) => { if (!rs.length) return rs; const ps = await q(sb.from('colleagues').select('id, full_name').in('id', rs.map((r) => r.person_id))).catch(() => []);
-        return rs.map((r) => ({ ...r, who: ps.find((x) => x.id === r.person_id)?.full_name || trText('A colleague') })); }).catch(() => []) : [],
     managed.length ? q(sb.rpc('borrow_inbox')).then((x) => x || []).catch(() => []) : [],
+    myItems(managed.length ? ['signoff', 'checklist'] : []),
   ]);
-  const lists = await listsP, checkHtml = checklistCards(lists);
-  const todoHtml = todo ? todayTodo(todo.items.concat(borrowItems(borrowAsks), glance.opsItems || [])) : '';
-  const svList = await surveysP;
-  const surveyHtml = svList.length ? `<section aria-labelledby="h-sv"><h2 id="h-sv">${trText('Your view counts')}</h2><div class="list">${surveyCards(svList)}</div></section>` : '';
-  const swapHtml = swaps.filter((r) => !r.swap_agreed_at).length ? `<section aria-labelledby="h-swap"><h2 id="h-swap">${trText('Asked of you')}</h2><div class="list">${swaps.filter((r) => !r.swap_agreed_at).map((r) => swapCard(r, r.who)).join('')}</div></section>` : '';
+  const todoItems = todo ? todo.items.concat(borrowItems(borrowAsks).map((x) => ({ ...x, ctx: true })), glance.opsItems || [], own) : own;
+  const todoHtml = topTasks(todoItems);
   // Notifications: offered once on Today (with the iPhone steps), not buried on the Me page.
   const pushOffer = me.person_id && 'Notification' in window && Notification.permission === 'default' && !localStorage.getItem('push_offer_seen')
     ? `<div class="card pushoffer"><b>${trText('Get a message when the rota is out or a shift changes')}</b>
@@ -821,62 +813,37 @@ async function showToday() {
       ${st === 'failed' ? '<p class="error" role="alert">Clock-in is not available right now. <button type="button" class="link" id="clk-retry">Try again</button></p>' : st ? clockHtml(st, currentRestaurant()?.id || me.restaurant_id) : ''}
     </div>` : '';
 
-  // Staff and shift leads: confirmations they were named in, and extra hours they were asked about, stay here until answered.
-  let staffAsks = '';
-  if (!hrOnly && !managed.length) {
-    const [sg, xh] = await Promise.all([
-      q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(() => []),
-      q(sb.from('extra_hours').select('id, week_start, hours').eq('person_id', me.person_id).is('agreed_at', null).is('declined_at', null).gte('week_start', addDays(today(), -6)).order('week_start')).then((r) => r || []).catch(() => [])]);
-    const it = (href, title, sub, tag) => `<a class="card item todo bad" href="${href}"><div class="t"><b>${title}</b><span class="muted">${sub}</span></div><span class="pill declined">${tag}</span><span class="chev">›</span></a>`;
-    const rows = sg.map((x) => it(`#/signoff?id=${x.id}`, trText('Confirm the close'), `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, trText('To confirm')))
-      .concat(xh.map((x) => it(`#/extra?id=${x.id}`, trText('Extra hours?'), `${trText('Week of')} ${dayLabel(x.week_start)} · ${x.hours} h`, trText('To answer'))));
-    if (rows.length) staffAsks = `<section class="todo-now"><h2>${trText('To do')}</h2><div class="list">${rows.join('')}</div></section>`;
-  }
   const audMine = !managed.length && me.person_id ? await auditMine() : { html: '', list: [] };
-  if (hrOnly) {
-    view.innerHTML = `<p class="eyebrow">${esc(where || 'HR')} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
-      ${newsHtml}
-      ${todayCard ? `<h2>My shift</h2>${todayCard}` : ''}
-      ${audMine.html}
-      ${surveyHtml}
-      ${todoHtml}`;
-  } else if (!managed.length) {
+  const hello = `<p class="eyebrow">${esc(where || 'HR')} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>`;
+  if (!managed.length) {
     // Shift lead (a tick on a team member): the whole day, clock people out, mark no-shows. No pay, no confirming.
-    const leadRid = me.restaurant_id && me.shift_lead ? me.restaurant_id : null;
+    const leadRid = !hrOnly && me.restaurant_id && me.shift_lead ? me.restaurant_id : null;
     const lead = leadRid ? await shiftLeadCard(leadRid).catch((e) => { console.error(e); return ''; }) : '';
-    view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
+    const onDuty = leadRid && st && st !== 'failed' && st.open;
+    view.innerHTML = `${hello}
       ${todayCard}
       ${audMine.html}
-      ${swapHtml}
-      ${staffAsks}
-      ${surveyHtml}
-      ${checkHtml}
+      ${todoHtml}
+      ${onDuty ? `<a class="card item linkcard" href="#/inspect?r=${leadRid}"><div class="t"><b>${trText('Labour inspection')}</b><span class="muted">${trText('Who is here today and their papers, for an inspector')}</span></div><span class="chev">›</span></a>` : ''}
       ${lead}
-      ${me.lead_department ? `<a class="card item linkcard" href="#/lead"><div class="t"><b>${trText('My department')}</b><span class="muted">${trText('Plan the rota and confirm clocked hours')}</span></div><span class="chev">›</span></a>` : ''}
-      ${me.head_office || !me.restaurant_id ? '' : issuesLink()}
-      ${leadRid ? `<a class="card item linkcard" href="#/inspect?r=${leadRid}"><div class="t"><b>${trText('Labour inspection')}</b><span class="muted">${trText('Who is here today and their papers, for an inspector')}</span></div><span class="chev">›</span></a>` : ''}
       ${newsHtml}
       ${pushOffer}
-      ${mine ? `<h2>Coming up</h2>${mine.upcoming}
-      ${myHoursLink()}
-      <a class="card item linkcard" href="#/leave"><div class="t"><b>Days off and leave</b><span class="muted">${mine.left ?? '–'} annual leave days left this year</span></div><span class="chev">›</span></a>
-      <a class="card item linkcard" href="#/me"><div class="t"><b>${trText('My documents and payslips')}</b><span class="muted">${trText('Payslips, contracts and leave decisions; your photo, phone and email')}</span></div><span class="chev">›</span></a>`
-      : me.head_office ? `<div class="notice">${trText('You are recorded at head office: there is no clock-in, rota, leave or pay here.')}</div>`
+      ${mine ? '' : me.head_office ? `<div class="notice">${trText('You are recorded at head office: there is no clock-in, rota, leave or pay here.')}</div>`
       : '<div class="notice">Your profile is not linked to a restaurant yet. Ask HR to add you to one.</div>'}`;
   } else {
-    view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><div class="row"><h1 style="margin:0">Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1><span class="spacer"></span>
+    // End of day is the big button at closing time (from 15:00 until the trading day ends at 06:00)
+    const h = Number(nowBG().slice(11, 13)), closing = h >= 15 || h < 6;
+    view.innerHTML = `${hello}
+      <div class="row todaybtns"><a class="btn ${closing ? 'primary big' : ''}" href="#/end">${trText('End of day')}</a>
         ${isOwner() || me.is_ceo ? '' : `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>`}</div>
       ${glance.late}
-      ${checkHtml}
-      ${swapHtml}
       ${todoHtml}
-      ${surveyHtml}
       ${newsHtml}
       ${glance.html}
-      ${issuesLink()}
       ${todayCard ? `<details class="more myshift"${st && st !== 'failed' && (st.open || st.stale) ? ' open' : ''}><summary>${trText('My shift')}</summary>${todayCard}${myHoursLink()}</details>` : ''}`;
-    bindDecisions(view, () => render());
   }
+  bindDecisions(view, () => render());
+  bindWaiting();
   if (st === 'failed') $('#clk-retry').onclick = () => render(); else if (st) bindClock(st);
   bindShiftLead();
   wireNews();
@@ -1166,15 +1133,45 @@ const inTier = (items, k) => items.filter((x) => x.tier === k).sort(byAge);
 // Fresh board G: another restaurant asks to borrow one of my people.
 const borrowItems = (asks) => (asks.length ? [inboxItem('soon', null, { href: '#/borrow', title: trText('Cover asked by other restaurants'),
   sub: asks.length === 1 ? trText('1 ask waiting for your answer') : trText('{n} asks waiting for your answer').replace('{n}', asks.length) })] : []);
-// The one line on a Today page that leads to the rest.
-function inboxLink(items) {
-  const n = inTier(items, 'today').length, m = inTier(items, 'week').length;
-  return `<a class="card item linkcard" href="#/inbox"><div class="t"><b>${trText('Inbox: {n} today, {m} this week').replace('{n}', n).replace('{m}', m)}</b></div><span class="chev">›</span></a>`;
+// Today shows the top three only, and how many there are in all. Context cards (extra hours, borrow, survey) show
+// when they are needed and are not repeated in the list.
+const byUrgency = (items) => TIERS.flatMap(([k]) => inTier(items, k));
+function topTasks(items) {
+  const ctx = items.filter((x) => x.ctx), rest = byUrgency(items.filter((x) => !x.ctx)), act = inTier(items, 'act');
+  return `${ctx.length ? `<div class="list ctxcards">${ctx.map(inboxCard).join('')}</div>` : ''}
+    <section class="todo-now" aria-labelledby="h-todo"><h2 id="h-todo">${trText('Tasks')}${act.length ? ` <span class="muted" style="font-size:15px">${trText('{n} to act on now').replace('{n}', act.length)}</span>` : ''}</h2>
+    ${rest.length ? `<div class="list">${rest.slice(0, 3).map(inboxCard).join('')}</div>` : `<div class="ok">${trText('Nothing to act on right now.')}</div>`}
+    <a class="card item linkcard alltasks" href="#/tasks"><div class="t"><b>${trText('All tasks ({n})').replace('{n}', items.length)}</b></div><span class="chev">›</span></a></section>`;
 }
-function todayTodo(items) {
-  const act = inTier(items, 'act');
-  return `<section class="todo-now"><h2 id="h-todo">${trText('To do')}${act.length ? ` <span class="muted" style="font-size:15px">${trText('{n} to act on now').replace('{n}', act.length)}</span>` : ''}</h2>
-    ${act.length ? `<div class="list">${act.map(inboxCard).join('')}</div>` : `<div class="ok">${trText('Nothing to act on right now.')}</div>`}${inboxLink(items)}</section>`;
+// What waits for this person themselves: one reader per source, all drawn the same way. Step 2 adds sources here.
+const TASK_SOURCES = {
+  swap: async () => {
+    const rs = await q(sb.from('requests').select('id, person_id, kind, start_date, end_date, note, swap_agreed_at, created_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').order('start_date'));
+    const open = (rs || []).filter((r) => !r.swap_agreed_at);
+    if (!open.length) return [];
+    const ps = await q(sb.from('colleagues').select('id, full_name').in('id', open.map((r) => r.person_id))).catch(() => []);
+    return open.map((r) => inboxItem('request', dayOf(r.created_at), { card: () => swapCard(r, ps.find((x) => x.id === r.person_id)?.full_name || trText('A colleague')) }));
+  },
+  signoff: async () => ((await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, asked_at').eq('person_id', me.person_id).is('answer', null).order('asked_at'))) || [])
+    .map((x) => inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: trText('Confirm the close'), sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') })),
+  extra: async () => ((await q(sb.from('extra_hours').select('id, week_start, hours').eq('person_id', me.person_id).is('agreed_at', null).is('declined_at', null).gte('week_start', addDays(today(), -6)).order('week_start'))) || [])
+    .map((x) => inboxItem('signoff', null, { ctx: true, href: `#/extra?id=${x.id}`, title: trText('Extra hours?'), sub: `${trText('Week of')} ${dayLabel(x.week_start)} · ${x.hours} h`, tag: trText('To answer') })),
+  checklist: async () => {
+    const list = await myChecklists(), now = checklistNow();
+    return list.filter((c) => checkPart(c.which) === now && !c.done).map((c) => inboxItem('checklist', null, { href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
+  },
+  survey: async () => (await mySurveys()).map((x) => inboxItem('other', null, { ctx: true, card: () => surveyCards([x]) })),
+  letter: async () => ((await q(sb.from('leave_letters').select('request_id').eq('person_id', me.person_id).is('received_at', null).is('voided_at', null))) || [])
+    .map((x) => inboxItem('signoff', null, { href: `#/letter?id=${x.request_id}`, title: trText('Leave decision'), sub: trText('Confirm you received it'), tag: trText('To confirm') })),
+  fix: async () => ((await q(sb.from('hour_fix_requests').select('id, work_date, status, answer, created_at').eq('person_id', me.person_id).order('created_at', { ascending: false }).limit(10))) || [])
+    .filter((a) => a.status !== 'open' && String(a.created_at || '').slice(0, 10) >= addDays(today(), -14))
+    .map((a) => inboxItem('other', null, { href: `#/myhours?d=${a.work_date}`, title: trText('Your request to fix hours is answered'), sub: `${dayLabel(a.work_date)} · ${trText(FIX_PILL[a.status]?.[1] || a.status)}` })),
+};
+async function myItems(skip = []) {
+  if (!me.person_id) return [];
+  const own = !me.head_office && !!me.restaurant_id;
+  const keys = Object.keys(TASK_SOURCES).filter((k) => !skip.includes(k) && (own || k === 'signoff' || k === 'survey'));
+  return (await Promise.all(keys.map((k) => TASK_SOURCES[k]().catch((e) => { console.error(e); return []; })))).flat();
 }
 // Owners and group HR: what needs them across the restaurants, closes to confirm and hours waiting for them.
 async function groupInbox() {
@@ -1182,7 +1179,7 @@ async function groupInbox() {
   const all = ccRestaurants().length ? (me.restaurants || []).filter((r) => !r.closed) : rests;
   const hrToo = !isOwner() && !!me.is_group_hr;
   const [att, signs, waitH, hr, health, iss] = await Promise.all([
-    ownerAttention(all).catch((e) => { console.error(e); return [inboxItem('failed', null, { href: '#/inbox', title: trText('Some of the list could not load'), sub: trText('Try again in a minute.') })]; }),
+    ownerAttention(all).catch((e) => { console.error(e); return [inboxItem('failed', null, { href: '#/tasks', title: trText('Some of the list could not load'), sub: trText('Try again in a minute.') })]; }),
     !hrToo && me.person_id ? q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, asked_at').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(() => []) : [],
     // fresh board N5: hours a GM typed or changed wait for an owner or group HR
     isOwner() || me.is_group_hr ? q(sb.rpc('hours_waiting_me', { lim: 30 })).then((r) => r || []).catch(() => []) : [],
@@ -1202,14 +1199,17 @@ async function groupInbox() {
     ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>` }));
   return items;
 }
+// A group list narrowed to the restaurant picked at the top: items that name another restaurant are left out.
+const forPicked = (items) => { const p = groupKind() ? pickedRest() : null;
+  return !p ? items : items.filter((x) => { const id = /[?&]r=([^&'"]+)/.exec(x.href || '')?.[1]; return !id || id === 'all' || id === p.id; }); };
 async function showTasks() {
   view.className = 'narrowpage';
-  const group = inGroup && groupPages().some(([h]) => h === '/g/today');
+  const group = groupKind();
   const managed = managedRestaurants();
-  if (!group && !managed.length && !hrRestaurants().length) return noAccess();
-  let items;
-  if (group) items = await groupInbox();
-  else {
+  const boss = group || managed.length > 0 || hrRestaurants().length > 0;
+  let items = [];
+  if (group) items = forPicked(await groupInbox());
+  else if (boss) {
     const [todo, asks, glance] = await Promise.all([
       managed.length ? managerTodo(managed) : managerTodo(hrRestaurants(), true),
       managed.length ? q(sb.rpc('borrow_inbox')).then((x) => x || []).catch(() => []) : [],
@@ -1217,9 +1217,15 @@ async function showTasks() {
     ]);
     items = todo.items.concat(borrowItems(asks), glance.lateItems || [], glance.opsItems || []);
   }
-  items = items.concat(await doctorNoteItems());
+  if (boss) items = items.concat(await doctorNoteItems());
+  // their own pending things too (managers: sign-offs and checklists are in the lists above already)
+  items = items.concat(await myItems(boss ? (group ? ['signoff'] : ['signoff', 'checklist']) : []));
+  const aud = !boss && me.person_id ? await auditMine() : { html: '', list: [] };
+  // group HR has no Today tab: what is new for them shows here
+  const news = group && roleKind() === 'hr' && me.person_id ? await q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
+    .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [];
   const count = (k) => inTier(items, k).length;
-  const where = group ? 'Lafayette Group' : managed.length > 1 || !managed.length ? trText('All restaurants') : managed[0].name;
+  const where = group ? pickedRest()?.name || trText('All restaurants') : !boss ? currentRestaurant()?.name || '' : managed.length > 1 || !managed.length ? trText('All restaurants') : managed[0].name;
   const sections = TIERS.map(([k, title]) => {
     const list = inTier(items, k);
     if (!list.length) return '';
@@ -1227,12 +1233,17 @@ async function showTasks() {
     return `<section aria-labelledby="h-in-${k}"><h2 id="h-in-${k}">${trText(title)} <span class="muted" style="font-size:15px">(${list.length})</span></h2>${cards(list.slice(0, 15))}
       ${list.length > 15 ? `<details class="more"><summary>${trText('Show {n} more').replace('{n}', list.length - 15)}</summary>${cards(list.slice(15))}</details>` : ''}</section>`;
   }).join('');
-  view.innerHTML = `<p class="eyebrow">${esc(where)}</p><h1>${trText('Inbox')}</h1>
-    <p class="muted">${trText('{a} to act on now · {t} today · {w} this week').replace('{a}', count('act')).replace('{t}', count('today')).replace('{w}', count('week'))}</p>
-    ${sections || `<div class="ok">${trText('All done. Nothing is waiting for you.')}</div>`}
-    ${group ? '' : `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>`}`;
+  view.innerHTML = `<p class="eyebrow">${esc(where)}</p><h1>${trText('Tasks')}</h1>
+    <p class="muted">${trText('{a} now · {t} today · {w} later').replace('{a}', count('act')).replace('{t}', count('today')).replace('{w}', count('week'))}</p>
+    ${newsSection(news)}
+    ${aud.html}
+    ${sections || (aud.html ? '' : `<div class="ok">${trText('All done. Nothing is waiting for you.')}</div>`)}
+    ${boss && !group ? `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>` : ''}`;
   bindDecisions(view, () => render());
   bindWaiting();
+  bindSwapAnswers(view);
+  wireNews();
+  if ($('#aud-mine')) bindActions($('#aud-mine'), aud.list);
 }
 function bindWaiting() {
   view.querySelectorAll('.wh-c').forEach((b) => { b.onclick = async () => {
@@ -1370,7 +1381,7 @@ async function ownerBrief(rests, mode = 'today') {
     return { r, x, parts, light, lost };
   });
   const cell = (p, href) => `<td class="wrap">${lightDot(p[0])} <a href="${href}" data-raw>${esc(srNums(p[1]))}</a></td>`;
-  const href = (r, x) => ({ sales: x?.closed ? `#/cc?r=${r.id}` : `#/close?r=${r.id}&d=${y}`, labour: `#/cc/labour?r=${r.id}`, cash: `#/cc/cash?r=${r.id}`, audit: `#/audits?r=${r.id}`, people: '#/inbox' });
+  const href = (r, x) => ({ sales: x?.closed ? `#/cc?r=${r.id}` : `#/close?r=${r.id}&d=${y}`, labour: `#/cc/labour?r=${r.id}`, cash: `#/cc/cash?r=${r.id}`, audit: `#/audits?r=${r.id}`, people: '#/tasks' });
   const PART = [['sales', 'Against plan'], ['labour', 'Labour'], ['cash', 'Cash and controls'], ['audit', 'Audits'], ['people', 'People']];
   const salesTxt = (x) => (x?.closed ? `<b>${rsd(x.net_sales)}</b> RSD<br><span class="muted">${x.covers ?? '–'} ${trText('covers')} · ${rsd(x.avg_spend)}</span>` : '–');
   const rowsHtml = lines.map(({ r, x, parts, light }) => `<tr><td data-raw>${lightDot(light)} <b>${esc(r.name)}</b></td>
@@ -1432,11 +1443,13 @@ async function ownerBrief(rests, mode = 'today') {
 async function showGroupToday() {
   if (!groupPages().some(([h]) => h === '/g/today')) return noAccess();
   view.className = '';
-  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed);
-  const all = ccRestaurants().length ? (me.restaurants || []).filter((r) => !r.closed) : rests;
+  const picked = pickedRest()?.kind !== 'head_office' ? pickedRest() : null;
+  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed && (!picked || r.id === picked.id));
   const ownerish = isOwner() || !!me.is_ceo;
   const dateLine = parseYmd(businessDay()).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const [brief, items, svs, news, setup] = await Promise.all([
+  // One restaurant picked: who is on, who is late and last night's notes, as on its own Today.
+  const glanceP = picked && isManagerOf(picked.id) ? managerGlance([picked]).catch((e) => { console.error(e); return { html: '', late: '' }; }) : { html: '', late: '' };
+  const [brief, allItems, svs, news, setup] = await Promise.all([
     ownerish ? ownerBrief(rests).catch((e) => { console.error(e); return ''; }) : '',
     groupInbox(),
     mySurveys(),
@@ -1444,23 +1457,22 @@ async function showGroupToday() {
       .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [],
     isOwner() ? q(sb.rpc('setup_report')).catch(() => []) : []]);
   const left = Array.isArray(setup) ? setup.filter((x) => x.done === false).length : 0;
-  // the Audits line shows on Today whenever it is there, also when nothing in it is for right now
-  const act = [...inTier(items, 'act'), ...items.filter((x) => x.audits && x.tier !== 'act')];
-  view.innerHTML = `<p class="eyebrow">Lafayette Group · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
+  const items = forPicked(allItems), glance = await glanceP;
+  view.innerHTML = `<p class="eyebrow">${esc(picked?.name || 'Lafayette Group')} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
     ${svs.length ? `<div class="list" style="margin-bottom:16px">${surveyCards(svs)}</div>` : ''}
     ${newsSection(news || [])}
-    ${left ? `<div class="list" style="margin-bottom:16px"><a class="card item linkcard" href="#/setup-left"><div class="t"><b>${trText('Settings only you can fill: {n} left').replace('{n}', left)}</b></div><span class="chev">›</span></a></div>` : ''}
+    ${glance.late}
+    ${left ? `<div class="list" style="margin-bottom:16px"><a class="card item linkcard" href="#/settings?g=setup"><div class="t"><b>${trText('Settings only you can fill: {n} left').replace('{n}', left)}</b></div><span class="chev">›</span></a></div>` : ''}
     ${brief}
     ${ownerish && ccRestaurants().length ? '<div id="g-month"></div>' : ''}
-    ${groupHrRestaurants().length ? `<p><a href="#/cc/team">${trText('Headcount and turnover')} ›</a></p>` : ''}
-    <section aria-labelledby="h-owner"><h2 id="h-owner">${trText('Needs your attention')}${act.length ? ` <span class="muted" style="font-size:15px">${trText('{n} to act on now').replace('{n}', act.length)}</span>` : ''}</h2>
-    ${act.length ? `<div class="list">${act.map(inboxCard).join('')}</div>` : `<div class="ok">${trText('Nothing to act on right now.')}</div>`}${inboxLink(items)}</section>`;
+    ${topTasks(items)}
+    ${glance.html}`;
   wireNews();
   bindWaiting();
   bindDecisions(view, () => render());
   // Package W: the month-end forecast, filled in after the page shows.
   const slot = $('#g-month');
-  if (slot) loadMonthForecast(ccRestaurants()).then((mf) => {
+  if (slot) loadMonthForecast(ccRestaurants().filter((r) => !picked || r.id === picked.id)).then((mf) => {
     if (!slot.isConnected || !mf.list.length) return;
     slot.innerHTML = `<section><h2>${esc(monthName(mf.m0))}</h2>${repFailNote(mf.rows)}${forecastKpis(mf.total, false)}${closedDaysNote(mf.total)}
       <p><a href="#/cc/forecast?r=all">${trText('Month forecast by restaurant')} ›</a></p></section>`;
@@ -4765,7 +4777,10 @@ async function showTeamRota(params) {
   const depts = [...new Set(on.map((r) => r.department || 'Other'))];
   view.className = 'narrowpage';
   const thisWk = monday(businessDay());
-  view.innerHTML = `<p class="eyebrow" data-raw>${esc(currentRestaurant()?.name || '')}</p><h1>My rota</h1>
+  const own = me.person_id && me.restaurant_id && !me.head_office ? await myShifts().catch((e) => { console.error(e); return null; }) : null;
+  view.innerHTML = `<p class="eyebrow" data-raw>${esc(currentRestaurant()?.name || '')}</p><h1>${trText('My rota')}</h1>
+    ${own ? `<section class="myrota"><h2>${trText('My shifts')}</h2><div class="card todaycard"><p class="eyebrow" style="margin:0 0 6px">${trText('Today')}</p><div class="big">${own.todayText}</div>${own.notesFor(businessDay())}</div>${own.upcoming}</section>` : ''}
+    <h2>${trText('Team rota')}</h2>
     <div class="row weeknav" style="gap:8px"><button id="tw-prev" aria-label="Previous week">‹</button><strong>Week of ${dayLabel(week)}</strong><button id="tw-next" aria-label="Next week">›</button>
       <span class="spacer"></span>${pickDay !== businessDay() ? '<button type="button" id="tw-today">Today</button>' : ''}</div>
     <div class="daychips one" role="group" aria-label="Day" style="margin-top:12px">${days.map((d) => `<button type="button" aria-pressed="${d === pickDay}" class="${d === pickDay ? 'on' : ''}" data-d="${d}"><span>${DAYS[(parseYmd(d).getDay() + 6) % 7]}</span><b>${Number(d.slice(8))}</b></button>`).join('')}</div>
@@ -5153,10 +5168,6 @@ const issueTitle = (i) => (srLang() && i.title_sr) || i.title;
 const closeNoteHtml = (i) => (i.closed_note === 'Withdrawn: mis-tap' ? `<span>${trText('Withdrawn: mis-tap')}</span>` : `<span data-raw>${esc(i.closed_note || '')}</span>`);
 const actNow = (i) => i.details_due || i.injury || (i.urgent && (i.kind === 'maintenance' || i.category === 'food_safety'));
 const checkHref = (c) => `#/checklists?r=${c.restaurant_id}&k=${c.which}`;
-function checklistCards(list) {
-  const now = checklistNow(), due = list.filter((c) => checkPart(c.which) === now), many = new Set(due.map((c) => c.restaurant_id)).size > 1;
-  return due.map((c) => `<a class="card item linkcard" href="${checkHref(c)}"><div class="t"><b>${trText(CHECK_TITLE[c.which])}${many ? ` · <span data-raw>${esc(c.restaurant)}</span>` : ''}</b><span class="muted">${checkState(c)}</span></div><span class="pill ${outOfRange(c) ? 'declined' : c.done ? 'approved' : 'pending'}">${outOfRange(c) ? outText(outOfRange(c)) : trText(c.done ? 'Done' : 'To do')}</span><span class="chev">›</span></a>`).join('');
-}
 const ISSUE_CAT = { food_safety: 'Food safety', accident: 'Accident or injury', security: 'Security', equipment: 'Equipment or building', other: 'Other' };
 const issuePills = (i) => `<span class="pill ${i.injury ? 'declined' : 'pending'}">${trText(i.kind === 'maintenance' ? 'Repair' : 'Incident')}</span>${i.injury ? `<span class="pill declined">${trText('Injury')}</span>` : ''}${i.urgent && i.status === 'open' ? `<span class="pill declined">${trText('Act now')}</span>` : ''}<span class="pill">${trText(ISSUE_CAT[i.category] || 'Other')}</span>`;
 const issuesLink = () => `<a class="card item linkcard" href="#/issues"><div class="t"><b>${trText('Incidents and repairs')}</b><span class="muted">${trText('Report something broken or an accident')}</span></div><span class="chev">›</span></a>`;
@@ -6692,14 +6703,19 @@ async function showMe() {
   if (!p) { view.innerHTML = '<h1>Me</h1><div class="notice">Your profile is not linked yet. Ask HR.</div><p><a class="btn" href="#/">Go to Today</a></p>'; return; }
   const signsInWithEmail = hasManagerRole();
   const photo = p.photo_path ? await photoUrl(p.photo_path) : null;
-  view.innerHTML = `<p class="eyebrow">${esc(p.job_title || '')}</p><h1>Me</h1>
+  const own = !!me.restaurant_id && !me.head_office;
+  const left = own ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch(() => null) : null;
+  view.innerHTML = `<p class="eyebrow">${esc(p.job_title || '')}</p><h1>${trText('Me')}</h1>
+    ${own ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
+    <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a></section>` : ''}
+    <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
+    <h2>${trText('My details')}</h2>
     <div class="card mephoto">
       <div class="ph">${photo ? `<img class="avatar big" src="${esc(photo)}" alt="Your photo">` : `<span class="avatar big empty" aria-hidden="true">${esc(p.full_name.split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span>`}</div>
       <div><b>Profile photo</b><p class="muted" style="margin:4px 0 10px">A clear photo of your face helps the team and managers know who is who. Only you, your managers and HR see it.</p>
       <button type="button" id="me-pick">${photo ? 'Change photo' : 'Add a photo'}</button><input type="file" id="me-file" accept="image/*" hidden>
       ${photo ? ' <button type="button" class="link" id="me-rm">Remove</button>' : ''}</div>
     </div>
-    <div id="mysv"></div><div id="mycert"></div>    <div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div>
     <form id="f-me" class="card">
       <label for="me-ph">Phone number</label><input id="me-ph" type="tel" inputmode="tel" autocomplete="tel" value="${esc(p.phone || '')}" placeholder="+381 64 123 4567">
       <label for="me-em">Email</label><input id="me-em" type="email" autocomplete="email" value="${esc(p.email && !/\.invalid$/.test(p.email) ? p.email : '')}" ${signsInWithEmail ? 'readonly' : ''}>
@@ -6709,9 +6725,10 @@ async function showMe() {
     <div class="card" id="me-push"><b>Notifications on this phone</b>
       <p class="muted" style="margin:4px 0 10px">A message when the rota is published, your shift changes or a request is decided.</p>
       <div id="push-st"></div></div>
-    ${me.restaurant_id && !me.head_office ? myHoursLink() : ''}
-    <div class="list" style="margin-top:16px">${me.strong ? `<a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a>` : ''}
-      <a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></div>`;
+    ${me.strong ? `<section><h2>${trText('Security')}</h2><a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a></section>` : ''}
+    <section><h2>${trText('Privacy')}</h2><a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></section>
+    <p style="margin-top:28px"><button type="button" class="link" id="d-signout">${trText('Sign out')}</button></p>`;
+  $('#d-signout').onclick = () => signOut();
   mySurveys().then((l) => { if (l.length && $('#mysv')) $('#mysv').innerHTML = `<div class="list" style="margin-bottom:16px">${surveyCards(l)}</div>`; });
   pushCard().then(() => { if (sessionStorage.getItem('push_now')) { sessionStorage.removeItem('push_now'); const b = $('#me-push'); b?.scrollIntoView({ block: 'center' }); b?.classList.add('hl'); } });
   const msg = (t) => { $('#me-msg').textContent = t; };

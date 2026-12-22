@@ -947,3 +947,7 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .btn.expbtn, .peoplelinks .btn { min-height: 44px; display: inline-flex; align-items: center; }
 .peoplelinks { margin: 16px 0 0; }
 .plink { display: inline-block; padding: 10px 0; }
+.todaybtns { margin: 12px 0 4px; }
+.btn.big { min-height: 56px; font-size: 14px; flex: 1; justify-content: center; }
+.alltasks { margin-top: 10px; }
+.ctxcards { margin-bottom: 8px; }
