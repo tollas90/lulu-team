@@ -3887,13 +3887,18 @@ select pg_temp.check((select severity = 'minor' and due_at > now() + interval '6
 set role authenticated; select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false);
 select pg_temp.check(jsonb_array_length(public.my_audit_actions()) = 1, 'the assignee sees their action');
-select public.fix_audit_item((public.my_audit_actions() -> 0 ->> 'id')::uuid, 'mopped');
+select pg_temp.check(pg_temp.refused_with($$select public.fix_audit_item((public.my_audit_actions() -> 0 ->> 'id')::uuid, 'mopped')$$, 'photo of the fix'), 'an independent finding with a flagged item needs a photo of the fix (R6)');
+select pg_temp.check(app.audit_entry_at(current_setting('t.ind')::uuid, (select r1 from t_aud)), 'the assignee can upload to the audit folder (R6)');
+select public.fix_audit_item((public.my_audit_actions() -> 0 ->> 'id')::uuid, 'mopped', (select r1 from t_aud) || '/' || current_setting('t.ind') || '/fix-1.jpg');
 select pg_temp.check(jsonb_array_length(public.my_audit_actions()) = 0, 'done actions leave the list');
 select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 -- critical: done, then verified by someone else
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
 select set_config('t.fix', (select id::text from public.audit_fixes where entry_id = current_setting('t.ind')::uuid and item_id = 'c06'), false);
-select public.fix_audit_item(current_setting('t.fix')::uuid, 'deep cleaned');
+select public.fix_audit_item(current_setting('t.fix')::uuid, 'deep cleaned', (select r1 from t_aud) || '/' || current_setting('t.ind') || '/fix-2.jpg');
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'audit_verify' and person_id = '10000000-0000-0000-0000-0000000000e2' and ref = current_setting('t.fix')), 'the auditor is asked to verify (R6)');
+set role authenticated;
 select pg_temp.check((select status from public.audit_fixes where id = current_setting('t.fix')::uuid) = 'verify', 'a critical action waits for verification');
 select pg_temp.check(pg_temp.refused_with($$select public.verify_audit_action(current_setting('t.fix')::uuid, true)$$, 'Someone else'), 'not verified by who fixed it');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e3', false);
@@ -3903,12 +3908,12 @@ select public.verify_audit_action(current_setting('t.fix')::uuid, true);
 select pg_temp.check((select status = 'done' and verified_by is not null from public.audit_fixes where id = current_setting('t.fix')::uuid), 'the auditor closes it');
 -- repeat and recurring
 select set_config('t.ind2', public.start_audit('audit_clean', (select r1 from t_aud))::text, false);
-select public.save_form(current_setting('t.ind2')::uuid, pg_temp.fill(current_setting('t.ind2')::uuid, '{"c01": "no"}'));
+select public.save_form(current_setting('t.ind2')::uuid, pg_temp.fill(current_setting('t.ind2')::uuid, '{"c01": "no", "c14": "no"}'));
 select pg_temp.check((select is_repeat from public.audit_fixes where entry_id = current_setting('t.ind2')::uuid and item_id = 'c01'), 'failed twice in three audits is a repeat');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 select set_config('t.o', public.start_audit('audit_clean', (select r2 from t_aud))::text, false);
-select public.save_form(current_setting('t.o')::uuid, pg_temp.fill(current_setting('t.o')::uuid, '{"c01": "partly"}'));
-select pg_temp.check((select n = 2 from public.audit_recurring() where key = 'audit_clean' and item_id = 'c01'), 'the same failure at two restaurants is recurring');
+select public.save_form(current_setting('t.o')::uuid, pg_temp.fill(current_setting('t.o')::uuid, '{"c14": "no"}'));
+select pg_temp.check((select n = 2 from public.audit_recurring() where key = 'audit_clean' and item_id = 'c14'), 'the same failure at two restaurants is recurring');
 select pg_temp.check(exists (select 1 from public.audit_attention() where kind = 'critical' and restaurant_id = (select r1 from t_aud))
   and exists (select 1 from public.audit_attention() where kind = 'repeat') and exists (select 1 from public.audit_attention() where kind = 'recurring')
   and not exists (select 1 from public.audit_attention() where kind = 'stale' and restaurant_id in (select r1 from t_aud union select r2 from t_aud)), 'owners are told only what needs them');
@@ -3926,6 +3931,82 @@ select pg_temp.check((select version = 2 from public.form_templates where key = 
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
 select set_config('t.v2', public.start_audit('audit_clean', (select r1 from t_aud))::text, false);
 select pg_temp.check((select template_version = 2 and not exists (select 1 from jsonb_array_elements(fields) f where f ->> 'id' = 'c02') from public.form_entries where id = current_setting('t.v2')::uuid), 'a new audit leaves retired items out');
-select pg_temp.check((select count(*) from public.checklist_days((select r1 from t_aud), 14)) = 28, 'checklist history for the opening and closing audit');
+reset role;
+update public.form_templates set since = current_date - 30 where kind = 'checklist' and restaurant_id = (select r1 from t_aud);
+select app.ensure_checklists((select r1 from t_aud));
+update public.form_templates set since = current_date - 30 where kind = 'checklist' and restaurant_id = (select r1 from t_aud);
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check((select count(*) from public.checklist_days((select r1 from t_aud), 14)) = 56, 'all four lists in the opening and closing audit (R6)');
+-- ---------------------------------------------------------------- round 6
+-- a reading out of range opens a food safety issue and tells the managers, once
+select public.save_checklist((select r1 from t_aud), 'kitchen_closing', '{"k12": "14", "k12_note": "door left open"}');
+select public.save_checklist((select r1 from t_aud), 'kitchen_closing', '{"k12": "15", "k12_note": "door left open"}');
+reset role;
+select pg_temp.check((select count(*) = 1 and bool_and(urgent and category = 'food_safety') from public.ops_issues where restaurant_id = (select r1 from t_aud)), 'one food safety issue per reading (R6)');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'checklist_out' and person_id = '10000000-0000-0000-0000-0000000000e3'), 'the manager is told at once (R6)');
+select pg_temp.check((select act >= 1 from app.inbox_counts('10000000-0000-0000-0000-0000000000e1')), 'it is act now for the GM (R6)');
+-- two people on one audit
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select public.save_form(current_setting('t.v2')::uuid, '{"c01": "yes"}', false, 0);
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.v2')::uuid, '{"c03": "yes"}', false, 0)$$, 'Someone else saved'), 'a stale copy is not saved over a newer one (R6)');
+select set_config('t.ans', pg_temp.fill(current_setting('t.v2')::uuid, '{"c06": "no"}')::text, false);
+select public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb, true, 1);
+select pg_temp.check(public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb, true, 1) ->> 'status' = 'done', 'finishing again returns the saved audit (R6)');
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'audit_critical' and ref = current_setting('t.v2')), 'owners hear about a critical failure (R6)');
+select set_config('t.f', (select id::text from public.audit_fixes where entry_id = current_setting('t.v2')::uuid and item_id = 'c06'), false);
+-- deadlines: a reason, at most twice the default without an owner, with history
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check(pg_temp.refused_with($$select public.set_audit_action(current_setting('t.f')::uuid, '10000000-0000-0000-0000-0000000000e1', now() + interval '40 hours')$$, 'Say why'), 'a new deadline needs a reason (R6)');
+select pg_temp.check(pg_temp.refused_with($$select public.set_audit_action(current_setting('t.f')::uuid, '10000000-0000-0000-0000-0000000000e1', now() + interval '89 days', 'later')$$, 'at latest'), 'a GM cannot park a critical action (R6)');
+select public.set_audit_action(current_setting('t.f')::uuid, '10000000-0000-0000-0000-0000000000e1', now() + interval '40 hours', 'part on order');
+select pg_temp.check((select jsonb_array_length(due_history) = 1 and first_due is not null from public.audit_fixes where id = current_setting('t.f')::uuid), 'the move is kept (R6)');
+-- self-assessment critical fix by the GM: someone else is asked
+select public.fix_audit_item(current_setting('t.f')::uuid, 'done');
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'audit_verify' and ref = current_setting('t.f') and person_id <> '10000000-0000-0000-0000-0000000000e1'), 'nobody is left un-notified (R6)');
+update public.audit_fixes set due_at = now() - interval '1 hour', status = 'open', owner_told_at = null where id = current_setting('t.f')::uuid;
+select pg_temp.check(app.audit_overdue_push() >= 1 and app.audit_overdue_push() = 0, 'an overdue critical action reaches the owners once (R6)');
+-- clocked hours changed by a manager are a change by hand, even inside the clock times
+set session_replication_role = replica;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, clock_in, clock_out, rota_start)
+  select '70000000-0000-0000-0000-0000000000e4', r1, '10000000-0000-0000-0000-0000000000e4', current_date - 2, current_date - 2 + time '09:00', current_date - 2 + time '17:00', 0, 'clock',
+         current_date - 2 + time '08:58', current_date - 2 + time '17:02', current_date - 2 + time '09:00' from t_aud;
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e3', false);
+select pg_temp.check(public.confirm_hours_v2(('[{"id": "70000000-0000-0000-0000-0000000000e4", "end_at": "' || (current_date - 2) || ' 11:00", "break_min": 60}]')::jsonb) ->> 'confirmed' = '0', 'who trims clocked hours cannot confirm them (R6)');
+select pg_temp.check((select hand_made and confirmed_by is null from public.hours where id = '70000000-0000-0000-0000-0000000000e4'), 'trimmed clocked hours are marked (R6)');
+reset role;
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'hours_changed' and person_id = '10000000-0000-0000-0000-0000000000e4'), 'the person is told (R6)');
+-- department lead: kitchen audits, history, certificates; a clocked day is not moved
+select set_config('request.jwt.claim.sub', '', false);
+insert into public.departments (id, restaurant_id, name, section) select '30000000-0000-0000-0000-0000000000e4', r1, 'Kitchen', 'BOH' from t_aud;
+update public.people set department_id = '30000000-0000-0000-0000-0000000000e4', lead_department = '30000000-0000-0000-0000-0000000000e4' where id = '10000000-0000-0000-0000-0000000000e4';
+insert into public.clock_entries (restaurant_id, person_id, work_date, in_distance_m, in_accuracy_m) select r1, '10000000-0000-0000-0000-0000000000e4', (now() at time zone 'Europe/Belgrade')::date, 0, 0 from t_aud;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false); select set_config('request.jwt.claims', '{}', false);
+reset role; update public.form_templates set restaurant_id = null where key = 'audit_kitchen'; set role authenticated;
+select pg_temp.check(public.audit_places() -> 0 ->> 'lead' = 'true', 'a kitchen lead has audits (R6)');
+select set_config('t.k', public.start_audit('audit_kitchen', (select r1 from t_aud))::text, false);
+select public.save_form(current_setting('t.k')::uuid, '{}', false);
+select pg_temp.check(exists (select 1 from public.form_entries where id = current_setting('t.k')::uuid), 'the lead fills a kitchen self-assessment (R6)');
+select pg_temp.check(pg_temp.refused_with($$select public.start_audit('audit_clean', (select r1 from t_aud))$$, 'Only the restaurant'), 'but not the other audits (R6)');
+select pg_temp.check(not exists (select 1 from public.form_entries where id = current_setting('t.v2')::uuid), 'nor sees them (R6)');
+select pg_temp.check(public.checklist_history((select r1 from t_aud), current_date) -> 'lists' -> 0 ->> 'which' like 'kitchen%', 'the lead reads the kitchen history (R6)');
+select pg_temp.check((select count(*) = 1 from public.cert_register((select r1 from t_aud))), 'and own cooks'' certificates (R6)');
+select pg_temp.check(public.lead_week(current_date) ? 'warnings', 'the lead sees rota warnings (R6)');
+select pg_temp.check(pg_temp.refused_with($$select public.lead_save_shift('10000000-0000-0000-0000-0000000000e4', (now() at time zone 'Europe/Belgrade')::date, '00:00', '18:00')$$, 'clocked in'), 'no moving a shift already clocked into (R6)');
+-- a self-uploaded doctor's note waits for the GM
+reset role; select set_config('request.jwt.claim.sub', '', false);
+set session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status)
+  select '60000000-0000-0000-0000-0000000000e4', r1, '10000000-0000-0000-0000-0000000000e4', 'sick', current_date - 3, current_date - 2, 'approved' from t_aud;
+set session_replication_role = origin;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false);
+select public.set_doctor_note_file('60000000-0000-0000-0000-0000000000e4', (select r1 from t_aud) || '/10000000-0000-0000-0000-0000000000e4/x.jpg');
+select pg_temp.check((select not coalesce(doctor_note, false) and note_waiting from public.request_health(array['60000000-0000-0000-0000-0000000000e4'::uuid])), 'a self-upload is only to check (R6)');
+select pg_temp.check(pg_temp.refused_with($$select public.accept_doctor_note('60000000-0000-0000-0000-0000000000e4')$$, 'accepts'), 'not accepted by oneself (R6)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select public.accept_doctor_note('60000000-0000-0000-0000-0000000000e4');
+select pg_temp.check((select doctor_note from public.request_health(array['60000000-0000-0000-0000-0000000000e4'::uuid])), 'the GM accepts it (R6)');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 \echo ALL TESTS PASSED
