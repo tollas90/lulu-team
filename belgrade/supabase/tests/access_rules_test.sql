@@ -5470,4 +5470,223 @@ select pg_temp.check(app.academy_data_of(pg_temp.k(11)) -> 'check_results' <> '[
 select pg_temp.check(not has_function_privilege('anon', 'public.submit_check(uuid,jsonb,int)', 'execute') and not has_function_privilege('anon', 'public.passport(uuid)', 'execute')
   and not has_function_privilege('authenticated', 'app.path_sync(uuid)', 'execute'), 'nothing for anon, helpers closed (183)');
 rollback;
+-- Step 5, Recognition (migration 184) -------------------------------------------------------------------------------------
+begin;
+select pg_temp.as_('');
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18400000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0184-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', case when n in (1, 2, 7, 8) then '{"aal": "aal2"}' else '{"aal": "aal1"}' end, true) $$;
+create function pg_temp.q(sql text) returns text language plpgsql security definer as $$ declare r text; begin execute sql into r; return r; end $$;
+create function pg_temp.xp(n int) returns int language sql security definer as $$ select coalesce(sum(xp), 0)::int from public.xp_ledger where person_id = pg_temp.k(n) $$;
+create function pg_temp.pts(n int) returns int language sql security definer as $$ select coalesce(sum(amount), 0)::int from public.points_ledger where person_id = pg_temp.k(n) $$;
+create temp table ids (k text primary key, v uuid);
+grant all on ids to public;
+create function pg_temp.id(t text) returns uuid language sql as $$ select v from ids where k = t $$;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'RCA', 'Rc A'), (pg_temp.k(95), 'RCB', 'Rc B');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH'), (pg_temp.k(96), pg_temp.k(95), 'Kitchen', 'BOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0184-0000000000' || lpad(n::text, 2, '0'))::uuid,
+  case when n in (1, 2, 7, 8) then 'rc' || n || '@test' else 'staff-' || pg_temp.k(n) || '@pin.lafayette.rs' end from generate_series(1, 12) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, job_title, work_days, start_date)
+select pg_temp.k(n), ('00000000-0000-0000-0184-0000000000' || lpad(n::text, 2, '0'))::uuid, r, nm, dp, job, '{1,2,3,4,5,6,7}', current_date - 40
+  from (values (1, 'R GM', pg_temp.k(90), pg_temp.k(92), 'General manager'), (2, 'R Manager', pg_temp.k(90), pg_temp.k(92), 'Manager'),
+               (3, 'R Chef', pg_temp.k(90), pg_temp.k(91), 'Chef de partie'), (4, 'R Cook', pg_temp.k(90), pg_temp.k(91), 'Commis'),
+               (5, 'R Waiter', pg_temp.k(90), pg_temp.k(92), 'Waiter'), (6, 'S Cook', pg_temp.k(95), pg_temp.k(96), 'Cook'),
+               (7, 'R Ghr', pg_temp.k(90), null::uuid, 'HR'), (8, 'S Gm', pg_temp.k(95), null, 'General manager'), (9, 'R Cook2', pg_temp.k(90), pg_temp.k(91), 'Commis'),
+               (10, 'S Cook2', pg_temp.k(95), pg_temp.k(96), 'Cook'), (11, 'S Cook3', pg_temp.k(95), pg_temp.k(96), 'Cook')) v(n, nm, r, dp, job);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(95)), (7, 'group_hr', null::uuid), (8, 'gm', pg_temp.k(95)), (9, 'staff', pg_temp.k(90)),
+  (10, 'staff', pg_temp.k(95)), (11, 'staff', pg_temp.k(95))) v(n, r, rid);
+insert into public.staff_pins (person_id, pin_hash, set_by) select pg_temp.k(n), crypt('482916', gen_salt('bf', 4)), pg_temp.k(n) from unnest('{3,4,5,6,9,10,11}'::int[]) n;
+set local session_replication_role = origin;
+
+-- XP from the Academy, once
+set local role authenticated; select pg_temp.be(7);
+insert into ids select 'sop', public.save_sop(jsonb_build_object('title', 'Allergen list', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'steps', '[{"en":"x"}]'::jsonb));
+select public.publish_sop(pg_temp.id('sop'));
+insert into ids select 'quiz', public.save_check(jsonb_build_object('title', 'Allergen check', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'questions', '[{"type":"tf","en":"Q","correct":0}]'::jsonb));
+select public.publish_check(pg_temp.id('quiz'));
+select pg_temp.be(1);
+insert into ids select 'skill', public.save_skill(jsonb_build_object('title', 'Allergen service', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'points', '[{"en":"x"}]'::jsonb));
+insert into ids select 'ch', public.create_challenge(jsonb_build_object('restaurant_id', pg_temp.k(90), 'department_id', pg_temp.k(91), 'title', 'Kitchen passes allergens',
+  'goal', 'check_all', 'ref', pg_temp.id('quiz'), 'starts_on', (now() at time zone 'Europe/Belgrade')::date, 'ends_on', (now() at time zone 'Europe/Belgrade')::date + 14));
+select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused($$select * from public.xp_ledger$$) and pg_temp.refused($$select * from public.points_ledger$$) and pg_temp.refused($$select * from public.thanks$$)
+  and pg_temp.refused($$insert into public.xp_ledger (person_id, source, ref, xp) values (pg_temp.k(4), 'sop', 'x', 100)$$), 'the recognition tables are closed (184)');
+select public.confirm_sop_read(pg_temp.id('sop'), '482916');
+select pg_temp.check(pg_temp.xp(4) = 10 and pg_temp.pts(4) = 10, 'reading a procedure: 10 XP and 10 points (184)');
+select public.submit_check(pg_temp.id('quiz'), '{"q1":"b"}');
+select pg_temp.check(pg_temp.xp(4) = 10, 'a failed check gives nothing and takes nothing (184)');
+select public.submit_check(pg_temp.id('quiz'), '{"q1":"a"}');
+select pg_temp.check(pg_temp.xp(4) = 30, 'a passed check: 20 (184)');
+reset role; select pg_temp.be(0);
+select pg_temp.check((select status from public.challenges where id = pg_temp.id('ch')) = 'active', 'the challenge waits for the whole team (184)');
+-- leave does not hold the team back, and takes nothing away
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (pg_temp.k(90), pg_temp.k(9), 'annual_leave', app.task_today() - 1, app.task_today() + 5, 'approved');
+set local role authenticated; select pg_temp.be(3);
+select public.submit_check(pg_temp.id('quiz'), '{"q1":"a"}');
+reset role; select pg_temp.be(0);
+select pg_temp.check((select status from public.challenges where id = pg_temp.id('ch')) = 'won' and pg_temp.xp(4) = 60 and pg_temp.xp(3) = 50 and pg_temp.xp(9) = 0,
+  'team challenge won without the person on leave: 30 to each who took part (184)');
+select app.challenges_eval();
+select pg_temp.check(pg_temp.xp(4) = 60 and app.xp_give(pg_temp.k(4), 'check', pg_temp.id('quiz')::text, 20) = false and pg_temp.xp(4) = 60, 'XP once per source and reference (184)');
+select pg_temp.check(pg_temp.refused($$insert into public.xp_ledger (person_id, source, ref, xp) values (pg_temp.k(4), 'shout', 'n', -5)$$)
+  and pg_temp.refused($$update public.xp_ledger set xp = 1 where person_id = pg_temp.k(4)$$)
+  and pg_temp.refused($$insert into public.xp_ledger (person_id, source, ref, xp) values (pg_temp.k(4), 'hours', 'n', 5)$$)
+  and pg_temp.refused($$insert into public.xp_ledger (person_id, source, ref, xp) values (pg_temp.k(4), 'sales', 'n', 5)$$), 'never negative, never changed, nothing for hours or sales (184)');
+set local session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) select pg_temp.k(90), pg_temp.k(5), current_date - n, 'work', (current_date - n) + time '06:00', (current_date - n) + time '23:00' from generate_series(1, 7) n;
+set local session_replication_role = origin;
+select pg_temp.check(pg_temp.xp(5) = 0, 'long hours earn nothing (184)');
+
+-- a skill: 50 when the person confirms
+set local role authenticated; select pg_temp.be(1);
+insert into ids select 'c1', public.sign_off_skill(pg_temp.id('skill'), pg_temp.k(4), 'competent');
+select pg_temp.check(pg_temp.xp(4) = 60, 'no XP before the person confirms (184)');
+select pg_temp.be(4);
+select public.confirm_skill_check(pg_temp.id('c1'), '482916');
+reset role;
+select pg_temp.check(pg_temp.xp(4) = 110 and exists (select 1 from public.person_badges where person_id = pg_temp.k(4) and badge_key = 'allergen')
+  and exists (select 1 from public.person_badges where person_id = pg_temp.k(4) and badge_key = 'first_sop')
+  and exists (select 1 from public.level_events where person_id = pg_temp.k(4) and level = 2), 'skill 50, allergen champion, first SOP, level 2 (184)');
+
+-- thanks: limits, no thank-back, the receiver chooses the wall
+set local role authenticated; select pg_temp.be(5);
+insert into ids select 't1', public.give_thanks(pg_temp.k(4), 'Great help tonight', 'teamwork');
+select pg_temp.check(pg_temp.refused_with($$select public.give_thanks(pg_temp.k(5), 'me')$$, 'not yourself'), 'nobody thanks themselves (184)');
+select pg_temp.check(pg_temp.refused_with($$select public.give_thanks(pg_temp.k(6), 'hello')$$, 'last 30 days'), 'only someone from your restaurant or worked with (184)');
+select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused_with($$select public.give_thanks(pg_temp.k(5), 'and you')$$, 'thank them back'), 'no thank-back within 7 days (184)');
+select pg_temp.check(pg_temp.refused_with($$select public.give_thanks(pg_temp.k(3), repeat('x', 201))$$, '200'), 'short messages (184)');
+select pg_temp.be(5);
+select public.give_thanks(pg_temp.k(4), 'Again, thank you');
+select public.give_thanks(pg_temp.k(3), 'Thank you chef');
+select pg_temp.check(pg_temp.refused_with($$select public.give_thanks(pg_temp.k(9), 'one more')$$, '3 thanks'), 'three thanks a week (184)');
+reset role; select pg_temp.be(9); set local role authenticated;
+select public.give_thanks(pg_temp.k(4), 'Thanks from nine');
+reset role; select pg_temp.be(3); set local role authenticated;
+select public.give_thanks(pg_temp.k(4), 'Thanks from three');
+reset role; select pg_temp.be(0);
+select pg_temp.check((select count(*) from public.xp_ledger where person_id = pg_temp.k(4) and source = 'thanks') = 3, 'at most 3 received thanks count in a week (184)');
+set local role authenticated; select pg_temp.be(5);
+select pg_temp.check(public.team_wall(pg_temp.k(90)) -> 'posts' @> '[{"kind":"thanks"}]' is false, 'thanks are private until the receiver shows them (184)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.set_thanks_wall('%s', true)$$, pg_temp.id('t1')), 'Only the person'), 'the giver cannot put it on the wall (184)');
+select pg_temp.be(4);
+select public.set_thanks_wall(pg_temp.id('t1'), true);
+select pg_temp.be(3);
+select pg_temp.check(public.team_wall(pg_temp.k(90)) -> 'posts' @> '[{"kind":"thanks","message":"Great help tonight"}]', 'the receiver shows it (184)');
+select pg_temp.check(public.team_wall(pg_temp.k(90))::text !~ '"xp"|points|balance', 'no numbers about people on the wall (184)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.hide_wall_post('%s', 'no reason')$$, pg_temp.id('t1')), 'manager'), 'staff cannot hide a post (184)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format($$select public.hide_wall_post('%s', '')$$, pg_temp.id('t1')), 'reason'), 'hiding needs a reason (184)');
+select public.hide_wall_post(pg_temp.id('t1'), 'Not for the wall');
+select pg_temp.check(public.team_wall(pg_temp.k(90)) -> 'posts' @> '[{"kind":"thanks"}]' is false, 'hidden by the manager (184)');
+select pg_temp.be(4);
+select public.set_wall_pref(true);
+select pg_temp.check(public.team_wall(pg_temp.k(90))::text !~ 'R Cook"', 'opting out takes the person off the wall (184)');
+select pg_temp.be(6);
+select pg_temp.check(pg_temp.refused($$select public.team_wall(pg_temp.k(90))$$), 'another restaurant''s wall is closed (184)');
+select pg_temp.check(pg_temp.refused($$select public.my_journey(pg_temp.k(4))$$), 'nobody sees a colleague''s journey (184)');
+select pg_temp.be(2);
+select pg_temp.check((select j -> 'points' is null and jsonb_array_length(j -> 'thanks') = 0 from (select public.my_journey(pg_temp.k(4)) j) z), 'a manager sees progress, not points or private thanks (184)');
+
+-- shout-outs
+select pg_temp.check(pg_temp.refused_with($$select public.shout_out(pg_temp.k(4), 'x')$$, 'Say why'), 'a shout-out needs a reason (184)');
+select public.shout_out(pg_temp.k(4), 'Stayed calm in a rush');
+select public.shout_out(pg_temp.k(9), 'Helped the new starter');
+select pg_temp.check(pg_temp.refused_with($$select public.shout_out(pg_temp.k(5), 'Lovely service')$$, '2 shout-outs'), 'two shout-outs a week (184)');
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with($$select public.shout_out(pg_temp.k(4), 'Well done there')$$, 'Only a manager'), 'staff do not give shout-outs (184)');
+
+-- rewards: budget, stock, refunds, one balance, XP stays
+select pg_temp.be(7);
+insert into ids select 'mug', public.save_reward('{"title":"Mug","cost":50,"cost_rsd":600,"stock":2}');
+insert into ids select 'dear', public.save_reward('{"title":"Dinner","cost":60,"cost_rsd":5000}');
+select public.save_recog_settings(jsonb_build_object('budgets', jsonb_build_object(pg_temp.k(90), 1000)));
+select pg_temp.check(pg_temp.refused_with($$select public.save_recog_settings('{"levels":[0,5,4,6,7,8,9,10]}')$$, 'going up'), 'level numbers go up (184)');
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with($$select public.save_reward('{"title":"Free","cost":1}')$$, 'look after'), 'staff do not add rewards (184)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.request_reward('%s')$$, pg_temp.id('mug')), 'enough points'), 'never below zero (184)');
+reset role; create temp table before as select pg_temp.xp(4) as x, pg_temp.pts(4) as p; grant select on before to public;
+set local role authenticated; select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused_with(format($$select public.request_reward('%s')$$, pg_temp.id('dear')), 'budget'), 'a request above the month''s budget is refused (184)');
+insert into ids select 'r1', public.request_reward(pg_temp.id('mug'));
+select pg_temp.check(pg_temp.pts(4) = (select p - 50 from before) and pg_temp.xp(4) = (select x from before), 'spending takes points, never XP (184)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.request_reward('%s')$$, pg_temp.id('mug')), 'budget'), 'the budget counts open requests (184)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.decide_reward('%s', true)$$, pg_temp.id('r1')), 'approves'), 'nobody approves their own (184)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format($$select public.decide_reward('%s', true)$$, pg_temp.id('r1')), 'approves'), 'a manager does not approve (184)');
+select pg_temp.be(1);
+select pg_temp.check(public.recog_today() ->> 'kind' = 'approve', 'the GM''s Today says a reward waits (184)');
+select public.decide_reward(pg_temp.id('r1'), false, 'Not this month');
+reset role;
+select pg_temp.check(pg_temp.pts(4) = (select p from before) and (select stock from public.rewards where id = pg_temp.id('mug')) = 2, 'refused: points and stock come back (184)');
+set local role authenticated; select pg_temp.be(4);
+insert into ids select 'r2', public.request_reward(pg_temp.id('mug'));
+select public.cancel_reward(pg_temp.id('r2'));
+select pg_temp.check(pg_temp.pts(4) = (select p from before), 'cancelled: points come back (184)');
+insert into ids select 'r3', public.request_reward(pg_temp.id('mug'));
+select pg_temp.be(1);
+select public.decide_reward(pg_temp.id('r3'), true);
+select public.hand_reward(pg_temp.id('r3'));
+select pg_temp.check(pg_temp.refused_with(format($$select public.confirm_reward('%s', '482916')$$, pg_temp.id('r3')), 'Only the person'), 'only the person confirms (184)');
+select pg_temp.be(4);
+select pg_temp.check(public.confirm_reward(pg_temp.id('r3'), '000000') is null, 'wrong PIN (184)');
+select pg_temp.check(public.confirm_reward(pg_temp.id('r3'), '482916'), 'confirmed with their PIN (184)');
+reset role; update public.rewards set stock = 0 where id = pg_temp.id('mug'); set local role authenticated; select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused_with(format($$select public.request_reward('%s')$$, pg_temp.id('mug')), 'None left'), 'no stock, no request (184)');
+select pg_temp.be(7);
+select pg_temp.check((select (x ->> 'cost')::numeric = 600 and (x ->> 'points')::int > 0 from jsonb_array_elements(public.reward_admin() -> 'restaurants') x where x ->> 'name' = 'Rc A'), 'monthly report: points given and cost against budget (184)');
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused($$select public.reward_admin()$$), 'the report is for group HR and owners (184)');
+
+-- career: a talk, never a promotion
+select pg_temp.be(4);
+insert into ids select 'step', (x ->> 'id')::uuid from jsonb_array_elements(public.my_journey() -> 'career') x where x ->> 'to' = 'Chef de partie';
+select public.career_interest(pg_temp.id('step'));
+select public.career_interest(pg_temp.id('step'));
+reset role;
+select pg_temp.check((select count(*) from public.tasks where source_key like 'career:' || pg_temp.k(4) || ':%' and owner_id = pg_temp.k(1)) = 1
+  and (select job_title from public.people where id = pg_temp.k(4)) = 'Commis', 'a task for the GM, nothing changes by itself (184)');
+
+-- loyalty
+set local session_replication_role = replica;
+update public.people set service_from = (app.task_today() + 3 - interval '1 year')::date where id = pg_temp.k(9);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check(public.recog_today() ->> 'kind' = 'milestone', 'the manager''s Today names the coming milestone (184)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.people set service_from = (app.task_today() - interval '1 year')::date where id = pg_temp.k(9);
+set local session_replication_role = origin;
+select app.recog_nightly(); select app.recog_nightly();
+select pg_temp.check((select string_agg(ref, ',' order by ref) from public.xp_ledger where person_id = pg_temp.k(9) and source = 'loyalty') = 'm3,y1'
+  and exists (select 1 from public.person_badges where person_id = pg_temp.k(9) and badge_key = 'loyal_y1'), '3 months and 1 year, once (184)');
+
+-- the cup: a podium, never the bottom; teams of 3 and more, the leader only
+select pg_temp.be(0);
+select app.xp_give(pg_temp.k(6), 'shout', 'cup', 25);
+set local role authenticated; select pg_temp.be(7);
+select pg_temp.check((select jsonb_array_length(j -> 'podium') >= 1 and jsonb_array_length(j -> 'podium') < pg_temp.q($$select jsonb_array_length(app.cup_calc(date_trunc('quarter', app.task_today())::date) -> 'rows')::text$$)::int
+   and j -> 'podium' -> 0 ? 'idx' from (select public.cup() j) z), 'owners and HR: podium with numbers, never everyone (184)');
+select pg_temp.check((select count(*) = count(distinct x ->> 'department') from jsonb_array_elements(public.cup() -> 'teams') x), 'one leading team per department (184)');
+select pg_temp.be(5);
+select pg_temp.check((select not (j ->> 'numbers')::boolean and (j -> 'podium')::text !~ 'idx|xp_avg' and j::text !~ 'R Cook' from (select public.cup() j) z), 'staff see places only, no people (184)');
+reset role;
+-- a transfer keeps the journey
+select pg_temp.be(7);
+create temp table mv as select pg_temp.xp(4) x, pg_temp.pts(4) p; grant select on mv to public;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, job_title, previous_id, work_days)
+values (pg_temp.k(12), null, pg_temp.k(95), 'R Cook moved', pg_temp.k(96), 'Cook', pg_temp.k(4), '{1,2,3,4,5,6,7}');
+select pg_temp.check(pg_temp.xp(12) = (select x from mv) and pg_temp.pts(12) = (select p from mv) and pg_temp.xp(4) = 0, 'XP and points move with the person (184)');
+select pg_temp.check(app.person_data_more(pg_temp.k(12)) -> 'recognition' -> 'xp' <> '[]', 'in the personal data export (184)');
+set local session_replication_role = replica;
+update public.people set end_date = current_date - 120, start_date = current_date - 400 where id = pg_temp.k(12);
+set local session_replication_role = origin;
+select app.recog_forget();
+select pg_temp.check(pg_temp.xp(12) = 0 and pg_temp.pts(12) = 0 and exists (select 1 from public.reward_requests where person_id = pg_temp.k(12)), 'removed after leaving; reward costs stay (184)');
+select pg_temp.check(not has_function_privilege('anon', 'public.give_thanks(uuid,text,text)', 'execute') and not has_function_privilege('anon', 'public.cup(date)', 'execute')
+  and not has_function_privilege('authenticated', 'app.xp_give(uuid,text,text,int,timestamptz)', 'execute'), 'nothing for anon, helpers closed (184)');
+rollback;
 \echo ALL TESTS PASSED

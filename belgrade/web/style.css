@@ -1069,3 +1069,36 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
   .passpage .passbar { display: none; }
   .passpage .passfoot { display: block; font-size: 9px; }
 }
+
+/* ---------------------------------------------------------------- recognition (step 5): drawn emblems with a metal ring */
+.rcbadge { width: 56px; height: 56px; flex: 0 0 56px; fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.rcbadge .o { stroke: var(--tier); stroke-width: 3; } .rcbadge .i { stroke: var(--tier); stroke-width: .8; }
+.rcbadge.off { stroke: #9a9a9a; }
+.rcbadges { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px; }
+.rcbadges li { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+.rcbadges li .muted { font-size: 12px; }
+.rclevel { display: flex; align-items: center; gap: 18px; }
+.rclevel > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rclname { font-size: 22px; text-transform: uppercase; letter-spacing: .1em; }
+.rcring { width: 108px; height: 108px; flex: 0 0 108px; }
+.rcring circle { fill: none; stroke-width: 8; } .rcring .bg { stroke: var(--soft); } .rcring .fg { stroke: #b28a2e; }
+.rcring text { font-size: 30px; font-weight: 300; fill: var(--ink); }
+.rcpoints { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.rcpoints b { display: block; font-size: 30px; font-weight: 300; line-height: 1.1; }
+.rcacts { gap: 10px; margin: 12px 0; flex-wrap: wrap; }
+.rcacts .btn { flex: 1; text-align: center; }
+.rcthanks, .rcstep, .rcch, .rcreq { display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.rcthanks button, .rcthanks .pill, .rcreq .pill, .rcch button, .rcch .pill { align-self: flex-start; }
+.rcpost { display: flex; align-items: center; gap: 14px; }
+.rcpost > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.rctags label.check { margin: 4px 0; }
+.rcshop { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+.rcitem { display: flex; flex-direction: column; gap: 6px; padding: 14px; overflow-wrap: anywhere; }
+.rcitem button { margin-top: auto; }
+.rcphoto { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--soft); display: block; }
+.rcpodium { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rcpodium li { display: flex; align-items: center; gap: 14px; border: 1px solid var(--line); padding: 12px 16px; border-left: 5px solid #b28a2e; }
+.rcpodium li.p2 { border-left-color: #8b9197; } .rcpodium li.p3 { border-left-color: #9a6434; }
+.rcpodium .n { font-size: 26px; font-weight: 300; } .rcpodium b { flex: 1; min-width: 0; }
+.rcformula { margin-top: 12px; }
+.rctoday { margin: 14px 0; }
