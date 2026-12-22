@@ -55,3 +55,18 @@ from public.restaurants r,
        as d(name, section, sort_order)
 where r.code = 'BOTTEGA-GAL'
 on conflict do nothing;
+
+-- Two sample procedures for local testing of the SOP library (migration 182). Drafts: staff see nothing until someone
+-- publishes them. They are not starting data for the live site.
+insert into public.sops (id, title, title_sr, dept, restaurant_ids, steps)
+select 'a0000000-0000-4000-8000-000000000001', 'Sample: washing hands', 'Primer: pranje ruku', 'all', null,
+  '[{"en": "Wet your hands and use soap.", "sr": "Pokvasi ruke i uzmi sapun.", "critical": false},
+    {"en": "Scrub for 20 seconds, also between the fingers.", "sr": "Trljaj 20 sekundi, i između prstiju.", "critical": true},
+    {"en": "Dry with a paper towel.", "sr": "Obriši papirnim ubrusom.", "critical": false}]'::jsonb
+on conflict (id) do nothing;
+insert into public.sops (id, title, title_sr, dept, restaurant_ids, steps)
+select 'a0000000-0000-4000-8000-000000000002', 'Sample: closing the kitchen', 'Primer: zatvaranje kuhinje', 'kitchen', array[r.id],
+  '[{"en": "Turn off the gas at the main valve.", "sr": "Zatvori gas na glavnom ventilu.", "critical": true},
+    {"en": "Label and date everything in the fridge.", "sr": "Označi i upiši datum na sve u frižideru.", "critical": false}]'::jsonb
+  from public.restaurants r where r.code = 'BOTTEGA-GAL'
+on conflict (id) do nothing;

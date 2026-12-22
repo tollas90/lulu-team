@@ -5072,4 +5072,193 @@ insert into public.tasks (restaurant_id, kind, title, owner_id, due_now) values 
 select pg_temp.check((select (app.inbox_counts(pg_temp.k(1))).act) = (select act from c19), 'another person''s task is not counted (181)');
 select pg_temp.check((select (app.inbox_counts(pg_temp.k(2))).act) >= 1, 'own task is counted (181)');
 rollback;
+-- Step 3, Academy 1: SOP library (migration 182) ------------------------------------------------------------------------
+begin;
+select pg_temp.as_('');
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18200000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0182-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', case when n in (1, 2, 7, 8) then '{"aal": "aal2"}' else '{"aal": "aal1"}' end, true) $$;
+create function pg_temp.td() returns date language sql security definer as $$ select app.task_today() $$;
+create function pg_temp.sid(t text) returns uuid language sql security definer as $$ select id from public.sops where title = t $$;
+create function pg_temp.tasks(t text) returns text language sql security definer as $$
+  select coalesce(string_agg(p.full_name, ', ' order by p.full_name), '') from public.tasks k join public.people p on p.id = k.owner_id
+   where k.kind = 'training' and k.status <> 'done' and k.source_key like 'sop:' || pg_temp.sid(t) || ':%' $$;
+create function pg_temp.st(t text, n int) returns text language sql security definer as $$ select app.sop_state(pg_temp.sid(t), pg_temp.k(n)) $$;
+create function pg_temp.sop(t text, d text, rids uuid[], pos text[] default '{}') returns jsonb language sql as $$
+  select jsonb_build_object('title', t, 'title_sr', t || ' SR', 'dept', d, 'restaurant_ids', to_jsonb(rids), 'positions', to_jsonb(pos),
+    'steps', jsonb_build_array(jsonb_build_object('en', 'Do it', 'sr', 'Uradi', 'critical', true))) $$;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'SOPA', 'Sop A'), (pg_temp.k(95), 'SOPB', 'Sop B');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH'),
+  (pg_temp.k(96), pg_temp.k(95), 'Kitchen', 'BOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0182-0000000000' || lpad(n::text, 2, '0'))::uuid,
+  case when n in (1, 2, 7, 8) then 'sop' || n || '@test' else 'staff-' || pg_temp.k(n) || '@pin.lafayette.rs' end from generate_series(1, 9) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, job_title, work_days)
+select pg_temp.k(n), ('00000000-0000-0000-0182-0000000000' || lpad(n::text, 2, '0'))::uuid, r, nm, dp, ld, job, '{1,2,3,4,5,6,7}'
+  from (values (1, 'S GM', pg_temp.k(90), pg_temp.k(92), null::uuid, 'General manager'), (2, 'S Manager', pg_temp.k(90), pg_temp.k(92), null, 'Manager'),
+               (3, 'S Chef', pg_temp.k(90), pg_temp.k(91), pg_temp.k(91), 'Head chef'), (4, 'S Cook', pg_temp.k(90), pg_temp.k(91), null, 'Cook'),
+               (5, 'S Waiter', pg_temp.k(90), pg_temp.k(92), null, 'Waiter'), (6, 'S Bcook', pg_temp.k(95), pg_temp.k(96), null, 'Cook'),
+               (7, 'S Ghr', pg_temp.k(90), null, null, 'HR'), (8, 'S Bgm', pg_temp.k(95), null, null, 'General manager')) v(n, nm, r, dp, ld, job);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(95)), (7, 'group_hr', null::uuid), (8, 'gm', pg_temp.k(95))) v(n, r, rid);
+insert into public.staff_pins (person_id, pin_hash, set_by) select pg_temp.k(n), crypt('482916', gen_salt('bf', 4)), pg_temp.k(n) from generate_series(3, 6) n;
+set local session_replication_role = origin;
+
+set local role authenticated;
+-- edit rights
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('Waiter SOP', 'floor', array[pg_temp.k(90)])), 'cannot write'), 'staff cannot write SOPs (182)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('Manager SOP', 'floor', array[pg_temp.k(90)])), 'cannot write'), 'a manager is not an editor (182)');
+select pg_temp.be(3);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('X1', 'kitchen', null)), 'own restaurant'), 'a head chef cannot write a group SOP (182)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('X2', 'floor', array[pg_temp.k(90)])), 'own restaurant'), 'a head chef cannot write for the floor (182)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('X3', 'kitchen', array[pg_temp.k(95)])), 'own restaurant'), 'a head chef cannot write for another restaurant (182)');
+select public.save_sop(pg_temp.sop('Fridge labels', 'kitchen', array[pg_temp.k(90)]));
+select pg_temp.check(pg_temp.refused_with(format($$select public.publish_sop('%s')$$, pg_temp.sid('Fridge labels')), 'GM publishes'), 'a head chef cannot publish (182)');
+select pg_temp.be(4);
+select pg_temp.check(not exists (select 1 from public.sops where title = 'Fridge labels') and public.sop_get(pg_temp.sid('Fridge labels')) is null, 'staff do not see a draft (182)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.sops (title, dept) values ('zz', 'all')$$, 'permission denied'), 'no direct writes (182)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.sop_reads (sop_id, person_id, version) select id, pg_temp.k(4), 1 from public.sops limit 1$$, 'permission denied'), 'no receipt without the PIN (182)');
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('X4', 'all', null)), 'own restaurant'), 'a GM cannot write a group SOP (182)');
+select public.publish_sop(pg_temp.sid('Fridge labels'));
+select pg_temp.check(pg_temp.tasks('Fridge labels') = 'S Chef, S Cook', 'publishing: one task each for the kitchen of that restaurant (182): ' || pg_temp.tasks('Fridge labels'));
+select pg_temp.check(pg_temp.refused_with(format($$select public.publish_sop('%s')$$, pg_temp.sid('Fridge labels')), 'nothing new'), 'nothing to publish twice (182)');
+select pg_temp.be(7);
+select public.save_sop(pg_temp.sop('Hand washing', 'all', null));
+select public.publish_sop(pg_temp.sid('Hand washing'));
+select pg_temp.check(pg_temp.tasks('Hand washing') like '%S Bcook%' and pg_temp.tasks('Hand washing') like '%S Waiter%', 'group SOP: everyone in every restaurant (182)');
+select public.save_sop(pg_temp.sop('Carrying plates', 'floor', array[pg_temp.k(90)], '{waiter}'));
+select public.publish_sop(pg_temp.sid('Carrying plates'));
+select pg_temp.check(pg_temp.tasks('Carrying plates') = 'S Waiter', 'positions narrow the audience (182): ' || pg_temp.tasks('Carrying plates'));
+select public.save_sop(pg_temp.sop('B only', 'all', array[pg_temp.k(95)]));
+select public.publish_sop(pg_temp.sid('B only'));
+select pg_temp.be(8);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('Fridge labels', 'kitchen', array[pg_temp.k(95)]) || jsonb_build_object('id', pg_temp.sid('Fridge labels'))), 'cannot change'), 'another GM cannot change it (182)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.archive_sop('%s')$$, pg_temp.sid('Hand washing')), 'group HR'), 'a GM cannot remove a group SOP (182)');
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('Hand washing', 'all', array[pg_temp.k(90)]) || jsonb_build_object('id', pg_temp.sid('Hand washing'))), 'cannot change'), 'a GM cannot take over a group SOP (182)');
+
+-- visibility
+select pg_temp.be(4);
+select pg_temp.check((select jsonb_agg(x ->> 'title' order by x ->> 'title') from jsonb_array_elements(public.sop_list() -> 'sops') x where x ->> 'title' in ('Fridge labels', 'Hand washing', 'Carrying plates', 'B only'))
+  = '["Carrying plates", "Fridge labels", "Hand washing"]'::jsonb, 'staff see their restaurant and the group, not another (182)');
+select pg_temp.check((select count(*) from public.sops where title = 'B only') = 0 and public.sop_get(pg_temp.sid('B only')) is null, 'row rules hide the other restaurant (182)');
+select pg_temp.check((select (x ->> 'must')::boolean from jsonb_array_elements(public.sop_list() -> 'sops') x where x ->> 'title' = 'Fridge labels')
+  and not (select (x ->> 'must')::boolean from jsonb_array_elements(public.sop_list() -> 'sops') x where x ->> 'title' = 'Carrying plates'), 'must-read follows the position (182)');
+select pg_temp.be(6);
+select pg_temp.check((select count(*) from public.sops where title in ('Fridge labels', 'B only', 'Hand washing')) = 2, 'the other restaurant sees its own (182)');
+
+-- tasks: the person's own, closed only by reading
+select pg_temp.be(4);
+select pg_temp.check((select count(*) from jsonb_array_elements(public.my_tasks()) x where x ->> 'kind' = 'training' and (x ->> 'mine')::boolean and x ->> 'due_on' = (pg_temp.td() + 7)::text) = 2, 'two readings due in 7 days (182)') ;
+select pg_temp.check(pg_temp.refused_with(format($$select public.set_task_status('%s', 'done')$$, (select id from public.tasks where owner_id = pg_temp.k(4) and title = 'Read SOP: Fridge labels')), 'read and confirmed'), 'a reading is not ticked off (182)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.hand_over_task('%s', '%s', null, false, 'busy')$$, (select id from public.tasks where owner_id = pg_temp.k(4) and title = 'Read SOP: Fridge labels'), pg_temp.k(3)), 'cannot be handed'), 'a reading is not handed over (182)');
+
+-- reading and the PIN
+select pg_temp.check(public.confirm_sop_read(pg_temp.sid('Fridge labels'), '000000') is null and pg_temp.st('Fridge labels', 4) = 'no', 'wrong PIN: no receipt (182)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.confirm_sop_read('%s', '482916', 9)$$, pg_temp.sid('Fridge labels')), 'changed while'), 'the version read is the version signed (182)');
+select pg_temp.check(public.confirm_sop_read(pg_temp.sid('Fridge labels'), '482916', 1) is not null, 'confirmed with the PIN (182)');
+select pg_temp.check(pg_temp.st('Fridge labels', 4) = 'read' and pg_temp.tasks('Fridge labels') = 'S Chef', 'receipt kept, task closed (182)');
+select public.confirm_sop_read(pg_temp.sid('Fridge labels'), '482916', 1);
+select pg_temp.check((select count(*) from public.sop_reads where person_id = pg_temp.k(4)) = 1, 'confirming twice writes one receipt (182)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.people set docs_locked = true where id = pg_temp.k(3);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(3);
+select pg_temp.check(pg_temp.refused_with(format($$select public.confirm_sop_read('%s', '482916')$$, pg_temp.sid('Fridge labels')), 'code'), 'a PIN set by someone else does not sign (182)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.people set docs_locked = false where id = pg_temp.k(3);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(6);
+select pg_temp.check(pg_temp.refused_with(format($$select public.confirm_sop_read('%s', '482916')$$, pg_temp.sid('Fridge labels')), 'no longer there'), 'another restaurant cannot sign it (182)');
+
+-- making tasks again adds nothing; a new starter is picked up; a move drops the task
+reset role; select pg_temp.be(0);
+select pg_temp.check(app.sop_make_tasks() = 0, 'once per person (182)');
+set local session_replication_role = replica;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, job_title) values (pg_temp.k(9), '00000000-0000-0000-0182-000000000009', pg_temp.k(90), 'S New', pg_temp.k(91), 'Cook');
+set local session_replication_role = origin;
+select app.sop_make_tasks();
+select pg_temp.check(pg_temp.tasks('Fridge labels') = 'S Chef, S New', 'a new starter gets it (182): ' || pg_temp.tasks('Fridge labels'));
+set local session_replication_role = replica;
+update public.people set department_id = pg_temp.k(92) where id = pg_temp.k(9);
+set local session_replication_role = origin;
+select app.sop_make_tasks();
+select pg_temp.check(pg_temp.tasks('Fridge labels') = 'S Chef', 'moved away: the open task goes (182)');
+
+-- away: the reading stays with the person
+set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (pg_temp.k(90), pg_temp.k(3), 'day_off', app.task_today(), app.task_today(), 'approved');
+set local session_replication_role = origin;
+select pg_temp.check((select app.task_holder(k) = pg_temp.k(3) from public.tasks k where k.owner_id = pg_temp.k(3) and k.title = 'Read SOP: Fridge labels'), 'a reading is not moved to the manager (182)');
+
+-- a minor edit keeps the reads
+set local role authenticated; select pg_temp.be(3);
+select public.save_sop(pg_temp.sop('Fridge labels', 'kitchen', array[pg_temp.k(90)]) || jsonb_build_object('id', pg_temp.sid('Fridge labels'), 'steps', '[{"en": "Do it well", "sr": "Uradi dobro"}]'::jsonb));
+select pg_temp.be(4);
+select pg_temp.check((public.sop_get(pg_temp.sid('Fridge labels')) -> 'steps' -> 0 ->> 'en') = 'Do it' and public.sop_get(pg_temp.sid('Fridge labels')) -> 'draft' is null
+  and (select count(*) from public.sop_drafts) = 0, 'staff keep the published text while a draft waits (182)');
+select pg_temp.be(1);
+select pg_temp.check(public.sop_get(pg_temp.sid('Fridge labels')) -> 'draft' ->> 'saved_by' = 'S Chef', 'the GM sees the draft (182)');
+select public.publish_sop(pg_temp.sid('Fridge labels'), false);
+select pg_temp.check(pg_temp.st('Fridge labels', 4) = 'read' and pg_temp.tasks('Fridge labels') = 'S Chef', 'minor edit: reads stay, no new task (182)');
+-- everyone reads again
+select public.publish_sop(pg_temp.sid('Fridge labels'), true);
+select pg_temp.check(pg_temp.st('Fridge labels', 4) = 'old' and pg_temp.tasks('Fridge labels') = 'S Chef, S Cook', 're-read: old receipt, new tasks (182): ' || pg_temp.tasks('Fridge labels'));
+select pg_temp.be(4);
+select pg_temp.check((public.sop_get(pg_temp.sid('Fridge labels')) ->> 'read_version')::int = 1 and public.sop_get(pg_temp.sid('Fridge labels')) ->> 'state' = 'old', 'shows as the previous version (182)');
+select pg_temp.check(public.confirm_sop_read(pg_temp.sid('Fridge labels'), '482916', 3) is not null and pg_temp.st('Fridge labels', 4) = 'read', 'read again (182)');
+
+-- who has read it
+select pg_temp.check(pg_temp.refused_with(format($$select public.sop_read_status('%s')$$, pg_temp.sid('Fridge labels')), 'Only a manager'), 'staff do not see others (182)');
+select pg_temp.check((select count(*) from public.sop_reads) = (select count(*) from public.sop_reads where person_id = pg_temp.k(4)), 'staff see own receipts only (182)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.person_sops('%s')$$, pg_temp.k(5)), 'does not cover'), 'staff do not see another person (182)');
+select pg_temp.be(2);
+select pg_temp.check((select count(*) = 2 and count(*) filter (where x ->> 'state' = 'read') = 1 from jsonb_array_elements(public.sop_read_status(pg_temp.sid('Fridge labels'))) x), 'read by 1 of 2, names (182)');
+select pg_temp.check((select count(*) from jsonb_array_elements(public.sop_read_status(pg_temp.sid('Hand washing'))) x where x ->> 'restaurant' <> 'Sop A') = 0, 'a manager sees own restaurant only (182)');
+select pg_temp.check((select (x ->> 'read_n')::int = 1 and (x ->> 'read_of')::int = 2 from jsonb_array_elements(public.sop_list() -> 'sops') x where x ->> 'title' = 'Fridge labels'), 'the list counts (182)');
+select pg_temp.check(exists (select 1 from jsonb_array_elements(public.person_sops(pg_temp.k(4))) x where x ->> 'title' = 'Fridge labels' and x ->> 'state' = 'read'), 'on the person page (182)');
+select pg_temp.be(7);
+select pg_temp.check((select count(distinct x ->> 'restaurant') from jsonb_array_elements(public.sop_read_status(pg_temp.sid('Hand washing'))) x) >= 2, 'group HR sees all (182)');
+
+-- files
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('Pics', 'floor', array[pg_temp.k(90)]) || jsonb_build_object('pdf_path', pg_temp.k(7) || '/x.pdf')), 'did not arrive'), 'someone else''s file cannot be attached (182)');
+select public.save_sop(pg_temp.sop('Pics', 'floor', array[pg_temp.k(90)]) || jsonb_build_object('pdf_path', pg_temp.k(1) || '/x.pdf'));
+select pg_temp.be(5);
+select pg_temp.check(not app.sees_sop_file(pg_temp.k(1) || '/x.pdf'), 'a draft file is not for staff (182)');
+select pg_temp.be(1);
+select public.publish_sop(pg_temp.sid('Pics'));
+select pg_temp.be(5);
+select pg_temp.check(app.sees_sop_file(pg_temp.k(1) || '/x.pdf'), 'published: its readers get the file (182)');
+select pg_temp.be(6);
+select pg_temp.check(not app.sees_sop_file(pg_temp.k(1) || '/x.pdf'), 'not another restaurant (182)');
+
+-- audit: read it again
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+insert into public.audit_fixes (id, entry_id, restaurant_id, item_id, label, answer) values (pg_temp.k(80), pg_temp.k(81), pg_temp.k(90), 'k1', 'Labels missing', 'no');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.ask_sop_reread('%s', '%s', '%s')$$, pg_temp.sid('Fridge labels'), pg_temp.k(4), pg_temp.k(80)), 'Only a manager'), 'staff cannot ask (182)');
+select pg_temp.be(2);
+select public.ask_sop_reread(pg_temp.sid('Fridge labels'), pg_temp.k(4), pg_temp.k(80));
+select pg_temp.check(pg_temp.tasks('Fridge labels') = 'S Chef, S Cook', 'asked to read again (182)');
+reset role; select pg_temp.be(0); select app.sop_make_tasks(); set local role authenticated;
+select pg_temp.be(4);
+select pg_temp.check(pg_temp.tasks('Fridge labels') = 'S Chef, S Cook' and public.confirm_sop_read(pg_temp.sid('Fridge labels'), '482916') is not null and pg_temp.tasks('Fridge labels') = 'S Chef', 'the new receipt closes it (182)');
+select pg_temp.check((select count(*) from public.sop_reads where person_id = pg_temp.k(4) and sop_id = pg_temp.sid('Fridge labels')) = 3, 'each reading is kept (182)');
+
+-- archiving
+select pg_temp.be(1);
+select public.archive_sop(pg_temp.sid('Fridge labels'));
+select pg_temp.check(pg_temp.tasks('Fridge labels') = '' and not exists (select 1 from jsonb_array_elements(public.sop_list() -> 'sops') x where x ->> 'title' = 'Fridge labels'), 'archived: gone, tasks too (182)');
+reset role;
+select pg_temp.check(not has_function_privilege('anon', 'public.sop_list()', 'execute') and not has_function_privilege('anon', 'public.confirm_sop_read(uuid,text,int)', 'execute'), 'nothing for anon (182)');
+rollback;
 \echo ALL TESTS PASSED
