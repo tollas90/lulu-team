@@ -4941,4 +4941,135 @@ select pg_temp.check(public.close_issue('18000000-0000-0000-0000-0000000000f1', 
 select pg_temp.check(pg_temp.refused_with($$select public.verify_issue('18000000-0000-0000-0000-0000000000f1', true)$$, 'Only a manager'), 'the lead cannot verify (R18)');
 select pg_temp.check(public.close_issue('18000000-0000-0000-0000-0000000000f2', 'Stock binned, pest control called') = 'done', 'not critical: the lead closes (R18)');
 rollback;
+
+-- Step 2: tasks (migration 181) -----------------------------------------------------------------------------------------
+begin;
+select pg_temp.as_('');
+create function pg_temp.td() returns date language sql security definer as $$ select (now() at time zone 'Europe/Belgrade' - interval '5 hours')::date $$;
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('19000000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0019-0000000000' || lpad(n::text, 2, '0') end, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.task(t text) returns uuid language sql security definer as $$ select id from public.tasks where title = t $$;
+create function pg_temp.st(t text) returns text language sql security definer as $$ select status from public.tasks where title = t $$;
+create function pg_temp.own(t text) returns uuid language sql security definer as $$ select owner_id from public.tasks where title = t $$;
+create function pg_temp.ev(t text, w text) returns bigint language sql security definer as $$ select count(*) from public.task_events e join public.tasks x on x.id = e.task_id where x.title = t and e.what = w $$;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'TASKT', 'Task test');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0019-0000000000' || lpad(n::text, 2, '0'))::uuid, 'task' || n || '@test' from generate_series(1, 6) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, work_days)
+select pg_temp.k(n), ('00000000-0000-0000-0019-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, '{1,2,3,4,5,6,7}'
+  from (values (1, 'T GM', pg_temp.k(92), null::uuid), (2, 'T Manager', pg_temp.k(92), null), (3, 'T Chef', pg_temp.k(91), pg_temp.k(91)),
+               (4, 'T Cook', pg_temp.k(91), null), (5, 'T Waiter', pg_temp.k(92), null), (6, 'T Waiter Two', pg_temp.k(92), null)) v(n, nm, dp, ld);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, pg_temp.k(90) from (values (1, 'gm'), (2, 'manager'), (3, 'staff'), (4, 'staff'), (5, 'staff'), (6, 'staff')) v(n, r);
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at)
+  values (pg_temp.k(90), pg_temp.k(2), pg_temp.td(), 'work', pg_temp.td() + time '10:00', pg_temp.td() + time '18:00');
+set local session_replication_role = origin;
+
+-- default owners
+select pg_temp.check(app.task_owner('close', pg_temp.k(90), null, pg_temp.td()) = pg_temp.k(2), 'close: manager on duty (181)');
+select pg_temp.check(app.task_owner('close', pg_temp.k(90), null, pg_temp.td() + 7) = pg_temp.k(1), 'close: GM when no manager is rostered (181)');
+select pg_temp.check(app.task_owner('hours', pg_temp.k(90), null, pg_temp.td()) = pg_temp.k(1), 'hours: GM (181)');
+select pg_temp.check(app.task_owner('check', pg_temp.k(90), 'kitchen', pg_temp.td()) = pg_temp.k(3), 'kitchen: head chef (181)');
+select pg_temp.check(app.task_owner('alert', pg_temp.k(90), null, pg_temp.td()) = '10000000-0000-0000-0000-000000000010', 'papers: group HR (181)');
+
+-- manual tasks and who sees them
+set local role authenticated; select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.create_task('{"restaurant_id":"%s","owner_id":"%s","title":"No","due_now":true}')$$, pg_temp.k(90), pg_temp.k(6)), 'cannot give'), 'staff cannot create tasks (181)');
+select pg_temp.be(2);
+select public.create_task(jsonb_build_object('restaurant_id', pg_temp.k(90), 'owner_id', pg_temp.k(5), 'title', 'Polish glasses', 'due_now', true));
+select public.create_task(jsonb_build_object('restaurant_id', pg_temp.k(90), 'owner_id', pg_temp.k(5), 'title', 'Fold napkins', 'due_on', pg_temp.td(), 'check', true));
+select pg_temp.be(5);
+select pg_temp.check((select count(*) from jsonb_array_elements(public.my_tasks()) x where x ->> 'title' = 'Polish glasses' and (x ->> 'mine')::boolean) = 1, 'the owner has it (181)');
+select pg_temp.check(public.team_tasks(pg_temp.k(90)) = '[]'::jsonb, 'staff have no team view (181)');
+select pg_temp.be(6);
+select pg_temp.check(public.my_tasks() = '[]'::jsonb and (select count(*) from public.tasks) = 0 and (select count(*) from public.task_events) = 0, 'a colleague does not see it (181)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.tasks (kind, title, owner_id) values ('manual', 'xx', pg_temp.k(6))$$, 'permission denied'), 'no direct writes (181)');
+select pg_temp.be(1);
+select pg_temp.check((select count(*) from jsonb_array_elements(public.team_tasks(pg_temp.k(90)))) = 2, 'the GM sees the team (181)');
+
+-- handing over
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.hand_over_task('%s', '%s', null, false, 'busy')$$, pg_temp.task('Polish glasses'), pg_temp.k(6)), 'cannot hand'), 'staff cannot hand sideways (181)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.hand_over_task('%s', '%s')$$, pg_temp.task('Polish glasses'), pg_temp.k(2)), 'Say why'), 'staff going up need a reason (181)');
+select pg_temp.check((select jsonb_agg(x ->> 'name') from jsonb_array_elements(public.task_people(pg_temp.task('Polish glasses')::text)) x) = '["T Manager"]'::jsonb, 'staff are offered the manager on duty only (181)');
+select public.hand_over_task(pg_temp.task('Polish glasses')::text, pg_temp.k(2), null, false, 'Guests at my tables');
+select pg_temp.check(pg_temp.own('Polish glasses') = pg_temp.k(2), 'handed up with a reason (181)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format($$select public.hand_over_task('%s', '%s', null, false, 'x')$$, pg_temp.task('Polish glasses'), pg_temp.k(1)), 'cannot hand'), 'a manager does not hand up (181)');
+select public.hand_over_task(pg_temp.task('Polish glasses')::text, pg_temp.k(6));
+select pg_temp.check(pg_temp.own('Polish glasses') = pg_temp.k(6) and pg_temp.ev('Polish glasses', 'handed') = 2, 'handed down, history kept (181)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.k(6) and kind = 'task'), 'the receiver is told (181)');
+
+-- check flow
+set local role authenticated; select pg_temp.be(5);
+select public.set_task_status(pg_temp.task('Fold napkins')::text, 'done');
+select pg_temp.check(pg_temp.st('Fold napkins') = 'waiting_check', 'done waits for the check (181)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.check_task('%s', true)$$, pg_temp.task('Fold napkins')), 'not waiting'), 'the doer cannot check it (181)');
+select pg_temp.be(2);
+select pg_temp.check(exists (select 1 from jsonb_array_elements(public.my_tasks()) x where (x ->> 'to_check')::boolean), 'it shows for the giver (181)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.check_task('%s', false)$$, pg_temp.task('Fold napkins')), 'what still'), 'send back needs a note (181)');
+select public.check_task(pg_temp.task('Fold napkins'), false, 'Two are creased');
+select pg_temp.check(pg_temp.st('Fold napkins') = 'open', 'sent back (181)');
+select pg_temp.be(5);
+select public.set_task_status(pg_temp.task('Fold napkins')::text, 'stuck', 'No clean napkins');
+select pg_temp.check(pg_temp.st('Fold napkins') = 'stuck', 'stuck with a reason (181)');
+select public.set_task_status(pg_temp.task('Fold napkins')::text, 'done');
+select pg_temp.be(2);
+select public.check_task(pg_temp.task('Fold napkins'), true);
+select pg_temp.check(pg_temp.st('Fold napkins') = 'done', 'accepted (181)');
+-- a required photo
+select public.create_task(jsonb_build_object('restaurant_id', pg_temp.k(90), 'owner_id', pg_temp.k(5), 'title', 'Clean the fridge', 'due_on', pg_temp.td(), 'needs_photo', true));
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.set_task_status('%s', 'done')$$, pg_temp.task('Clean the fridge')), 'photo'), 'a photo is required (181)');
+
+-- derived items: the key says who
+select pg_temp.be(3);
+select pg_temp.check((public.my_task_owners(array['check:' || pg_temp.k(90) || ':kitchen_opening:' || pg_temp.td()]) -> ('check:' || pg_temp.k(90) || ':kitchen_opening:' || pg_temp.td()) ->> 'mine')::boolean, 'the kitchen list is the head chef''s (181)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format($$select public.hand_over_task('hours:%s:%s', '%s')$$, pg_temp.k(90), date_trunc('week', pg_temp.td())::date, pg_temp.k(5)), 'belongs|finished'), 'not mine to hand (181)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.hand_over_task('close:%s:%s', '%s')$$, pg_temp.k(90), pg_temp.td(), pg_temp.k(5)), 'cannot hand'), 'money items are not handed to staff (181)');
+select public.hand_over_task('check:' || pg_temp.k(90) || ':opening:' || pg_temp.td(), pg_temp.k(5));
+select pg_temp.be(5);
+select pg_temp.check(exists (select 1 from jsonb_array_elements(public.my_tasks()) x where x ->> 'kind' = 'derived' and (x ->> 'mine')::boolean), 'the receiver has the derived item (181)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.set_task_status('check:%s:opening:%s', 'done')$$, pg_temp.k(90), pg_temp.td()), 'closes by itself'), 'derived items are not ticked off (181)');
+
+-- away: it shows for the lead, noted once
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (pg_temp.k(90), pg_temp.k(6), 'day_off', pg_temp.td(), pg_temp.td(), 'approved');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check(exists (select 1 from jsonb_array_elements(public.my_tasks()) x where x ->> 'title' = 'Polish glasses' and (x ->> 'away')::boolean), 'away: the manager on duty has it (181)');
+reset role; select pg_temp.be(0);
+select app.task_overdue_push((pg_temp.td() + time '07:00') at time zone 'Europe/Belgrade');
+select app.task_overdue_push((pg_temp.td() + time '07:30') at time zone 'Europe/Belgrade');
+select pg_temp.check(pg_temp.ev('Polish glasses', 'away_moved') = 1, 'away is noted once (181)');
+
+-- recurring: once a day
+set local role authenticated; select pg_temp.be(2);
+select public.save_task_template(jsonb_build_object('restaurant_id', pg_temp.k(90), 'title', 'Water the plants', 'rule', 'head_chef', 'sched', 'daily', 'due_time', '11:00', 'check_done', true));
+select pg_temp.be(5);
+select pg_temp.check(pg_temp.refused_with(format($$select public.save_task_template('{"restaurant_id":"%s","title":"No","rule":"mod","sched":"daily"}')$$, pg_temp.k(90)), 'Only a manager'), 'staff set no recurring tasks (181)');
+reset role; select pg_temp.be(0);
+select app.make_recurring_tasks(true);
+select app.make_recurring_tasks(true);
+select pg_temp.check((select count(*) from public.tasks where title = 'Water the plants') = 1 and pg_temp.own('Water the plants') = pg_temp.k(3), 'made once, for the head chef (181)');
+
+-- overdue: told once, then the person above once
+update public.tasks set due_on = pg_temp.td(), due_time = '11:00' where title = 'Water the plants';
+select app.task_overdue_push((pg_temp.td() + time '12:00') at time zone 'Europe/Belgrade');
+select app.task_overdue_push((pg_temp.td() + time '13:00') at time zone 'Europe/Belgrade');
+select pg_temp.check(pg_temp.ev('Water the plants', 'reminded') = 1 and pg_temp.ev('Water the plants', 'escalated') = 0, 'told once (181)');
+select app.task_overdue_push((pg_temp.td() + 1 + time '12:00') at time zone 'Europe/Belgrade');
+select app.task_overdue_push((pg_temp.td() + 2 + time '12:00') at time zone 'Europe/Belgrade');
+select pg_temp.check(pg_temp.ev('Water the plants', 'reminded') = 1 and pg_temp.ev('Water the plants', 'escalated') = 1, 'one step up, once (181)');
+
+-- the digest counts own tasks only
+create temp table c19 as select (app.inbox_counts(pg_temp.k(1))).*;
+insert into public.tasks (restaurant_id, kind, title, owner_id, due_now) values (pg_temp.k(90), 'manual', 'Only the manager', pg_temp.k(2), true);
+select pg_temp.check((select (app.inbox_counts(pg_temp.k(1))).act) = (select act from c19), 'another person''s task is not counted (181)');
+select pg_temp.check((select (app.inbox_counts(pg_temp.k(2))).act) >= 1, 'own task is counted (181)');
+rollback;
 \echo ALL TESTS PASSED
