@@ -37,7 +37,7 @@ insert into public.public_holidays (country, day, name) values
 ('RS', '2027-05-01', 'Labour Day / Holy Saturday'),
 ('RS', '2027-05-02', 'Labour Day / Orthodox Easter'),
 ('RS', '2027-05-03', 'Orthodox Easter Monday'),
-('RS', '2027-05-04', 'Labour Day moved from Sunday (to confirm)'),
+('RS', '2027-05-04', 'Labour Day moved from Sunday'),
 ('RS', '2027-11-11', 'Armistice Day')
 on conflict do nothing;
 

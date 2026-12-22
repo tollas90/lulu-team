@@ -6352,4 +6352,96 @@ reset role; select pg_temp.be(0);
 select pg_temp.check(not has_function_privilege('anon', 'public.training_register(uuid,date,date)', 'execute') and not has_function_privilege('authenticated', 'app.slip_chase(timestamptz)', 'execute')
   and not has_function_privilege('authenticated', 'app.task_overdue_push(timestamptz)', 'execute'), 'nothing for anon, helpers closed (187)');
 rollback;
+-- =============================================================================================================================
+-- Board round 23 (188): under-18 week cap, a parent's consent for nights, the fallback slip checker's photos
+begin;
+select pg_temp.as_('');
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18800000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0188-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.w() returns date language sql security definer as $$ select (date_trunc('week', now() at time zone 'Europe/Belgrade') + interval '28 days')::date $$;
+create function pg_temp.today_() returns date language sql security definer as $$ select (now() at time zone 'Europe/Belgrade')::date $$;
+create function pg_temp.shift(n int, day int, a time, b time) returns text language sql as $$
+  select format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, ''work'', %L, %L)',
+    pg_temp.k(90), pg_temp.k(n), pg_temp.w() + day, (pg_temp.w() + day) + a, (pg_temp.w() + day + case when b <= a then 1 else 0 end) + b) $$;
+grant execute on all functions in schema pg_temp to authenticated;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'R23A', 'R23 A');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Floor', 'FOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0188-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r23-' || n || '@test' from generate_series(1, 9) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, date_of_birth, work_days, start_date)
+select pg_temp.k(n), ('00000000-0000-0000-0188-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, pg_temp.k(91), dob, '{1,2,3,4,5,6,7}', current_date - 400
+  from (values (1, 'N Gm', date '1980-01-01'), (2, 'N Manager', date '1985-01-01'), (3, 'N Minor', (current_date - interval '17 years')::date), (4, 'N Parent', date '1995-01-01'),
+               (5, 'N Mother', date '1993-01-01'), (6, 'N Single', date '1990-01-01'), (7, 'N Ghr', date '1980-01-01'), (8, 'N Owner', date '1970-01-01'), (9, 'N Witness', date '1990-01-01')) v(n, nm, dob);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(90)), (7, 'group_hr', null::uuid), (8, 'owner', null), (9, 'manager', pg_temp.k(90))) v(n, r, rid);
+insert into public.person_checks (person_id, item, done_on) select pg_temp.k(n), i, current_date - 30 from generate_series(1, 9) n,
+  unnest(array['contract_signed', 'croso_registered', 'parental_consent', 'medical_fitness']) i on conflict do nothing;
+insert into public.rota_weeks (restaurant_id, week_start) values (pg_temp.k(90), pg_temp.w());
+set local session_replication_role = origin;
+
+-- under 18: 35 h a week, a hard stop when saving and when publishing
+set local role authenticated; select pg_temp.be(1);
+do $$ begin for d in 0..4 loop execute pg_temp.shift(3, d, '09:00', '16:00'); end loop; end $$;
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(3, 5, '09:00', '13:00'), 'Under 18: no more than 35 h in a week'), 'under 18: the 36th hour is not saved (188)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+do $$ begin execute pg_temp.shift(3, 5, '09:00', '13:00'); end $$;
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format('update public.rota_weeks set status = ''published'' where restaurant_id = %L and week_start = %L', pg_temp.k(90), pg_temp.w()), 'cannot be published.*35 h'),
+  'under 18: a week over 35 h cannot be published (188)');
+reset role; delete from public.shifts where restaurant_id = pg_temp.k(90);
+
+-- a parent of a child under 3 (typed on the page, or known from maternity leave), a single parent under 7
+set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, child_birth_date)
+  values (pg_temp.k(90), pg_temp.k(5), 'maternity', current_date - 500, current_date - 100, 'approved', current_date - 480);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, current_date - 300, false, current_date - 1)', pg_temp.k(4)), 'Only group HR or the GM'), 'a manager records no consent (188)');
+select pg_temp.check(pg_temp.refused_with(format('update public.people set night_consent_at = current_date where id = %L', pg_temp.k(4)), 'permission denied'), 'no direct write (188)');
+select pg_temp.be(7); select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, null);
+select public.set_night_consent(pg_temp.k(6), pg_temp.today_() - 5 * 365, true, null);
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 0, '18:00', '02:00'), 'needs their written consent'), 'parent under 3: no night without consent (188)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(5, 0, '18:00', '23:00'), 'needs their written consent'), 'maternity birth date counts too (188)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(6, 0, '18:00', '23:00'), 'needs their written consent'), 'single parent under 7 (188)');
+do $$ begin execute pg_temp.shift(4, 1, '10:00', '18:00'); end $$;
+select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, current_date - 300, false, current_date + 1)', pg_temp.k(4)), 'not later than today'), 'no consent dated ahead (188)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, current_date - 300, false, current_date - 301)', pg_temp.k(4)), 'before the child was born'), 'consent before the birth does not count (188)');
+select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, pg_temp.today_());
+select public.set_night_consent(pg_temp.k(5), null, false, pg_temp.today_());
+do $$ begin execute pg_temp.shift(4, 0, '18:00', '02:00'); execute pg_temp.shift(5, 0, '18:00', '23:00'); end $$;
+select public.set_night_consent(pg_temp.k(6), pg_temp.today_() - 5 * 365, false, null);
+do $$ begin execute pg_temp.shift(6, 0, '18:00', '23:00'); end $$;
+select pg_temp.check((select count(*) = 3 from public.shifts where restaurant_id = pg_temp.k(90) and work_date = pg_temp.w()), 'with consent, or not a single parent, the night is allowed (188)');
+-- consent taken back: the planned week says so and cannot go out
+select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, null);
+select pg_temp.check(exists (select 1 from public.rota_warnings(pg_temp.k(90), pg_temp.w()) where person_id = pg_temp.k(4) and warning like 'Parent of a young child%'), 'the rota warns (188)');
+select pg_temp.check(pg_temp.refused_with(format('update public.rota_weeks set status = ''published'' where restaurant_id = %L and week_start = %L', pg_temp.k(90), pg_temp.w()), 'cannot be published.*written consent'),
+  'and is not published (188)');
+select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, pg_temp.today_());
+update public.rota_weeks set status = 'published' where restaurant_id = pg_temp.k(90) and week_start = pg_temp.w();
+select pg_temp.check((select status = 'published' from public.rota_weeks where restaurant_id = pg_temp.k(90)), 'with consent it is published (188)');
+
+-- the slip: manager closes, a second manager witnesses; group HR is the fallback and can open the photos
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, closed_by, witness_id, net_sales, card_payments, card_terminal, terminal_file, report_file)
+  values (pg_temp.k(90), date '2026-12-18', pg_temp.k(2), pg_temp.k(9), 1000, 500, 500, pg_temp.k(90) || '/2026-12-18-slip.jpg', pg_temp.k(90) || '/2026-12-18-z.jpg');
+set local session_replication_role = origin;
+create function pg_temp.reads() returns int language sql as $$ select (app.may_read_slip(pg_temp.k(90) || '/2026-12-18-slip.jpg'))::int + (app.may_read_slip(pg_temp.k(90) || '/2026-12-18-z.jpg'))::int $$;
+grant execute on function pg_temp.reads() to authenticated;
+set local role authenticated; select pg_temp.be(7);
+select pg_temp.check(pg_temp.reads() = 2 and not app.may_read_slip(pg_temp.k(90) || '/2026-12-18-other.jpg'), 'group HR opens both photos, nothing else (188)');
+select pg_temp.check((select can_check from public.slips_to_check() where restaurant_id = pg_temp.k(90)) = (pg_temp.today_() > date '2026-12-18'), 'and is listed as a checker (188)');
+select pg_temp.be(2); select pg_temp.check(pg_temp.reads() = 0, 'not the closer (188)');
+select pg_temp.be(9); select pg_temp.check(pg_temp.reads() = 0, 'not the witness (188)');
+select pg_temp.be(3); select pg_temp.check(pg_temp.reads() = 0, 'not staff (188)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(not has_function_privilege('anon', 'public.set_night_consent(uuid,date,boolean,date)', 'execute') and not has_function_privilege('anon', 'app.may_read_slip(text)', 'execute')
+  and not has_function_privilege('authenticated', 'app.night_consent_missing(uuid,date)', 'execute'), 'nothing for anon, helper closed (188)');
+rollback;
 \echo ALL TESTS PASSED
