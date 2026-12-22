@@ -509,4 +509,6 @@ end $$;
 revoke all on function public.payroll_sick_spells(uuid, date) from public, anon;
 grant execute on function public.payroll_sick_spells(uuid, date) to authenticated;
 
+-- an app older than 89 cannot close a temperature report and doubles a moved person's pay items
+create or replace function public.app_min_version() returns integer language sql immutable as $$ select 89 $$;
 commit;
