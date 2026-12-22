@@ -119,7 +119,7 @@ function fail(err, page = pageLoading) {
       ${me && !signin ? '<a class="btn" href="#/">Go to Today</a>' : ''}${!me && !signin && !/fetch|network|load failed|timed out|abort/i.test(String(err?.message || err) + (err?.name || '')) ? '<button type="button" class="link signout-x">Sign out</button>' : ''}</div>
     <details class="muted"><summary>Details for support</summary><code data-raw>${esc(String(err?.message || err || ''))}</code></details></div>`;
   view.querySelector('.retry')?.addEventListener('click', () => render());
-  view.querySelector('.signout-x')?.addEventListener('click', async () => { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); me = null; location.hash = '#/'; location.reload(); });
+  view.querySelector('.signout-x')?.addEventListener('click', async () => { await dropPush(); await sb.auth.signOut({ scope: 'local' }).catch(() => {}); me = null; location.hash = '#/'; location.reload(); });
 }
 // What went wrong, as a person would say it.
 function errorCause(err) {
@@ -4092,7 +4092,7 @@ async function showPerson(params) {
       : '<p class="muted" style="font-size:13px">This person already signs in. If they forgot their PIN, HR sets a new one.</p>'}`}
       <p class="error" id="pinmsg"></p></details>
     ${hr && !ho && p.id !== me.person_id ? `<details class="card fold"><summary>Leave <span class="muted">${left != null ? `${Number(left)} days left in ${yr}` : ''}</span></summary>
-      <p class="muted" style="margin-top:0">Days carried over from ${yr - 1} can only be used until the end of June ${yr}. From 2028 the app works them out; for ${yr <= 2027 ? yr : 'an earlier year'} enter the opening balance here.</p>
+      <p class="muted" style="margin-top:0">Days carried over from ${yr - 1} can only be used until the end of June ${yr} (31 December after maternity or child-care leave). From 2028 the app works them out; for ${yr <= 2027 ? yr : 'an earlier year'} enter the opening balance here.</p>
       <form id="f-carry" class="row"><div><label for="cy">Days carried into ${yr}</label><input id="cy" type="number" inputmode="decimal" min="0" max="40" step="0.5" value="${carry[0]?.carry_days ?? ''}" placeholder="${yr <= 2027 ? '0' : 'Worked out'}" style="max-width:140px"></div>
         <button type="submit" style="align-self:flex-end">Save</button></form><p class="error" id="cymsg" role="alert"></p></details>` : ''}
     ${hr ? `<details class="card fold"><summary>Access <span class="muted">${ROLE_LABEL[topRole] || 'Staff'}</span></summary>
@@ -5909,14 +5909,24 @@ function hrExtrasInto(slot, p) {
 }
 async function personDocsInto(slot, p) {
   if (!docsHr() || !p?.id) { slot.remove(); return; }
-  if (p.agency) { slot.innerHTML = `<p class="muted" style="font-size:13px">${trText('Agency staff have no HR documents here; their agency keeps them.')}</p>`; return; }
+  const unlockBtn = () => {
+    if ($('#docs-unlock', slot)) $('#docs-unlock', slot).onclick = async (ev) => {
+      ev.target.disabled = true;
+      try { const code = await q(sb.rpc('hr_unlock_documents', { pid: p.id })); $('#docs-code', slot).textContent = `${trText('Code')}: ${code} (${trText('valid 7 days')})`; ev.target.remove(); } catch (err) { fail(err); ev.target.disabled = false; }
+    };
+  };
+  const lockedBox = (why) => `<div class="notice warn" style="margin:6px 0">${trText(why)} <button type="button" id="docs-unlock">${trText('Make an unlock code')}</button> <b id="docs-code" data-raw></b></div>`;
+  if (p.agency) {
+    slot.innerHTML = `<p class="muted" style="font-size:13px">${trText('Agency staff have no HR documents here; their agency keeps them.')}</p>${p.docs_locked ? lockedBox('Their PIN was set by someone else. Make a code and give it to them in person, after checking their ID. They enter it under My account with their own PIN.') : ''}`;
+    unlockBtn(); return;
+  }
   const all = await q(sb.from('hr_documents').select('*').eq('person_id', p.id).order('uploaded_at', { ascending: false })).catch(() => []);
   const docs = all.filter((d) => d.kind !== 'payslip'), slips = all.filter((d) => d.kind === 'payslip');
   slot.innerHTML = `<details class="card fold" ${docs.length ? '' : 'open'}><summary>${trText('Documents')} <span class="muted">${docs.length}</span></summary>
     <p class="muted" style="font-size:13px">${esc(trText('Only group HR and the person see these. The person opens them on their own phone, with their PIN.'))}</p>
     <form id="f-pno" class="row" style="gap:8px;align-items:flex-end;margin-bottom:6px"><div><label for="pno">${trText('Payroll number (šifra)')}</label><input id="pno" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,19}" value="${esc(p.payroll_no || '')}" style="max-width:160px"></div><button type="submit">${trText('Save')}</button></form>
     <p class="muted" style="font-size:13px;margin-top:0">${p.payslip_consent_at ? `${trText('Payslips in the app: agreed on')} ${fullDate(p.payslip_consent_at.slice(0, 10))} <button type="button" class="link" id="pc-paper">${trText('Back to paper')}</button>` : trText('Payslips on paper: has not agreed to payslips in the app yet.')}</p>
-    ${p.docs_locked ? `<div class="notice warn" style="margin:6px 0">${trText('Documents and payslips are locked because the PIN was set by someone else. Make a code and give it to them in person, after checking their ID. They enter it with their own PIN.')} <button type="button" id="docs-unlock">${trText('Make an unlock code')}</button> <b id="docs-code" data-raw></b></div>` : ''}
+    ${p.docs_locked ? lockedBox('Documents and payslips are locked because the PIN was set by someone else. Make a code and give it to them in person, after checking their ID. They enter it with their own PIN.') : ''}
     <p class="error" id="pnomsg" role="alert"></p>
     ${docs.length ? `<div class="list">${docs.map((d) => docRow(d, true)).join('')}</div>` : ''}
     ${slips.length ? `<details style="margin-top:10px"><summary>${trText('Payslips')} <span class="muted">${slips.length}</span></summary><div class="list">${slips.map((d) => docRow(d, true)).join('')}</div></details>` : ''}
@@ -5932,10 +5942,7 @@ async function personDocsInto(slot, p) {
     catch (err) { $('#pnomsg').textContent = plainError(err); e.target.disabled = false; }
   };
   slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(all.find((d) => d.id === b.dataset.doc)).catch(fail); });
-  if ($('#docs-unlock', slot)) $('#docs-unlock', slot).onclick = async (ev) => {
-    ev.target.disabled = true;
-    try { const code = await q(sb.rpc('hr_unlock_documents', { pid: p.id })); $('#docs-code', slot).textContent = `${trText('Code')}: ${code} (${trText('valid 7 days')})`; ev.target.remove(); } catch (err) { fail(err); ev.target.disabled = false; }
-  };
+  unlockBtn();
   $('#f-pno', slot).onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#pnomsg', slot).textContent = '';
     try { await q(sb.rpc('set_payroll_no', { pid: p.id, no: $('#pno', slot).value.trim() })); p.payroll_no = $('#pno', slot).value.trim() || null; b.textContent = trText('Saved'); }
@@ -5976,22 +5983,25 @@ async function myLettersInto(slot) {
     <span class="muted">${trText('Number')} <span data-raw>${esc(l.number)}</span>${l.received_at ? '' : ` · <span class="pill pending">${trText('Not received yet')}</span>`}</span></div><span class="chev">›</span></a>`).join('')}</div>`;
 }
 async function myDocsInto(slot) {
-  if (me.agency || me.head_office) { slot.remove(); return; }
+  // agency and head-office staff have no HR documents here, but a PIN set by someone else is unlocked with HR's code too
+  const codeOnly = me.agency || me.head_office;
   const st = await q(sb.rpc('my_documents_state')).catch(() => null);
-  if (!st || (!st.count && !st.hr_locked)) { slot.remove(); return; }
+  if (!st || (!st.hr_locked && (codeOnly || !st.count))) { slot.remove(); return; }
   const mineOk = hasManagerRole() || ownPhone();
+  if (!mineOk && codeOnly) { slot.innerHTML = `<div class="card"><b>${trText('Code from HR')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('The code from HR is entered only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
   if (!mineOk) { slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('Your contract and other HR documents open only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
   if (!st.unlocked && st.hr_locked) {
-    slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b> <span class="muted">${st.count || ''}</span><p class="muted" style="margin:6px 0 10px">${esc(trText('Your PIN was set by someone else, so your documents are locked. Ask HR for a code, then enter it here.'))}${st.paper ? ` ${esc(trText('Until then your payslips are given to you on paper.'))}` : ''}</p>
-      <div class="row"><input id="md-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="${esc(trText('Code from HR'))}" style="max-width:160px"><button type="button" id="md-code-go">${trText('Open my documents')}</button></div><p class="error" id="md-code-msg" role="alert"></p></div>`;
+    slot.innerHTML = `<div class="card"><b>${trText(codeOnly ? 'Code from HR' : 'My documents')}</b> <span class="muted">${codeOnly ? '' : st.count || ''}</span><p class="muted" style="margin:6px 0 10px">${esc(trText(codeOnly ? 'Your PIN was set by someone else. Ask group HR for a code, then enter it here.' : 'Your PIN was set by someone else, so your documents are locked. Ask HR for a code, then enter it here.'))}${st.paper && !codeOnly ? ` ${esc(trText('Until then your payslips are given to you on paper.'))}` : ''}</p>
+      <div class="row"><input id="md-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="${esc(trText('Code from HR'))}" style="max-width:160px"><button type="button" id="md-code-go">${trText(codeOnly ? 'Enter the code' : 'Open my documents')}</button></div><p class="error" id="md-code-msg" role="alert"></p></div>`;
     $('#md-code-go', slot).onclick = () => {
       const code = $('#md-code', slot).value.trim();
       if (!/^\d{6}$/.test(code)) { $('#md-code-msg', slot).textContent = trText('Enter the 6-digit code from HR.'); return; }
-      askPinSign(trText('Open my documents'), trText('Enter your PIN to open your HR documents on this phone.'), async (pin) => {
+      askPinSign(trText(codeOnly ? 'Enter the code' : 'Open my documents'), trText(codeOnly ? 'Enter your PIN with the code from HR.' : 'Enter your PIN to open your HR documents on this phone.'), async (pin) => {
         const r = await q(sb.rpc('unlock_my_documents', { pin, code }));
         if (r === 'pin') throw new Error(trText('Wrong PIN.'));
         if (r === 'code') throw new Error(trText('That code is not right'));
         if (r === 'expired') throw new Error(trText('This code is no longer valid. Ask HR for a new one'));
+        if (codeOnly) { slot.innerHTML = `<div class="card"><p class="ok" style="margin:0">${trText('Done. You can confirm with your PIN again.')}</p></div>`; return; }
         myDocsInto(slot);
       });
     };
@@ -8130,7 +8140,7 @@ async function showCCRank(params) {
         <td class="n ${x.issues ? 'bad' : ''}">${x.cl ? `${x.cl - x.issues}/${x.cl}` : '–'}</td><td class="n ${x.due && x.onTime < x.due ? 'warn' : ''}">${x.due ? `${x.onTime}/${x.due}` : '–'}</td>
         <td class="n ${x.auFail || (x.s.audit != null && x.s.audit < 80) ? 'bad' : ''}">${x.s.audit != null ? pctTxt(x.s.audit) : '–'}${x.auFail ? ` <small>${trText('Failed - critical')}</small>` : ''}</td><td class="n">${rsd(x.a.sales)}</td><td class="n ${x.growth == null ? '' : x.growth >= 0 ? 'good' : 'bad'}">${x.growth == null ? '–' : (x.growth >= 0 ? '+' : '') + x.growth.toFixed(1) + '%'}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="ok">No restaurant scores under 70.</div>'}
-    <p class="muted" style="font-size:13px">${trText("The score is the average of four parts, each out of 100 (five where the restaurant does audits in the app: the average audit score): sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on {x}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within 500 RSD), and days closed by 11:00 the next morning. Under 70 is flagged.").replace('{x}', trText(st.vsLabel))}${st.seesPay ? '' : ` ${trText('Labour cost is only in the score for those who see pay.')}`} ${trText('In the Audits column a critical failure counts as 0, and audits with low coverage are left out.')}</p>`;
+    <p class="muted" style="font-size:13px">${trText("The score is the average of four parts, each out of 100 (five where the restaurant does audits in the app: the average audit score): sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on {x}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within the cash tolerance), and days closed by 11:00 the next morning. Under 70 is flagged.").replace('{x}', trText(st.vsLabel))}${st.seesPay ? '' : ` ${trText('Labour cost is only in the score for those who see pay.')}`} ${trText('In the Audits column a critical failure counts as 0, and audits with low coverage are left out.')}</p>`;
   bindCcBar('/cc/rank', st);
 }
 
@@ -8916,7 +8926,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 95;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 96;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
