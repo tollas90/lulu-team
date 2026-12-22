@@ -470,7 +470,7 @@ const homePath = () => mainPages()[0]?.[0] || '/';
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the tabs, so the right tab stays lit (anything else lights nothing: it came from More).
-const SECTION_OF = { '/letter': '/me', '/security': '/me', '/privacy': '/me', '/myhours': '/me', '/leave': '/me', '/person': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/signoff': '/tasks', '/extra': '/tasks', '/survey': '/tasks', '/borrow': '/tasks', '/form': '/tasks', '/cc/labour': '/cc', '/cc/cash': '/cc', '/cc/audits': '/cc', '/cc/forecast': '/cc', '/cc/team': '/cc', '/cc/rank': '/cc', '/cc/payroll': '/cc', '/weekhours': '/end' };
+const SECTION_OF = { '/letter': '/me', '/security': '/me', '/privacy': '/me', '/myhours': '/me', '/leave': '/me', '/person': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/signoff': '/tasks', '/extra': '/tasks', '/survey': '/tasks', '/borrow': '/tasks', '/form': '/tasks', '/tasks/templates': '/tasks', '/cc/labour': '/cc', '/cc/cash': '/cc', '/cc/audits': '/cc', '/cc/forecast': '/cc', '/cc/team': '/cc', '/cc/rank': '/cc', '/cc/payroll': '/cc', '/weekhours': '/end' };
 
 function setChrome(signedIn) {
   $('#more-btn').hidden = !signedIn;
@@ -848,8 +848,8 @@ async function showToday() {
     managed.length ? q(sb.rpc('borrow_inbox')).then((x) => x || []).catch(() => []) : [],
     myItems(managed.length ? ['signoff', 'checklist'] : []),
   ]);
-  const todoItems = todo ? todo.items.concat(borrowItems(borrowAsks).map((x) => ({ ...x, ctx: true })), glance.opsItems || [], own) : own;
-  const todoHtml = topTasks(todoItems);
+  const found = todo ? todo.items.concat(borrowItems(borrowAsks).map((x) => ({ ...x, ctx: true })), glance.opsItems || [], own) : own;
+  const todoHtml = topTasks((await taskView(found.concat(await leadItems(!!todo, own)), { filter: managed.length > 0 || hrOnly, computes: managed })).mine);
   // Notifications: offered once on Today (with the iPhone steps), not buried on the Me page.
   const pushOffer = me.person_id && 'Notification' in window && Notification.permission === 'default' && !localStorage.getItem('push_offer_seen')
     ? `<div class="card pushoffer"><b>${trText('Get a message when the rota is out or a shift changes')}</b>
@@ -1076,7 +1076,7 @@ async function managerGlance(managed) {
     const late = latePids.map((pid) => `${esc(nameOf(pid))} (${hhmm(sh.find((x) => x.person_id === pid).start_at)})`);
     // Fresh board G: the late people go to the top of Today, with a call and a no-show button each.
     for (const pid of latePids) {
-      lateItems.push(inboxItem('late', t, { href: '#/', title: `${multi ? `<span data-raw>${esc(r.name)}</span>: ` : ''}<span>${trText('Not clocked in yet')}</span>: <span data-raw>${esc(nameOf(pid))}</span>`, sub: `${trText('Rota')} ${hhmm(sh.find((x) => x.person_id === pid).start_at)}` }));
+      lateItems.push(inboxItem('late', t, { key: `late:${r.id}:${t}:${pid}`, href: '#/', title: `${multi ? `<span data-raw>${esc(r.name)}</span>: ` : ''}<span>${trText('Not clocked in yet')}</span>: <span data-raw>${esc(nameOf(pid))}</span>`, sub: `${trText('Rota')} ${hhmm(sh.find((x) => x.person_id === pid).start_at)}` }));
       const first = sh.find((x) => x.person_id === pid), tel = (phones.find((x) => x.id === pid)?.phone || '').replace(/[^\d+]/g, '');
       lateCards.push(`<div class="card item"><div class="t"><b data-raw>${esc(nameOf(pid))}</b><span class="muted">${multi ? `<span data-raw>${esc(r.name)}</span> · ` : ''}${trText('Rota')} ${hhmm(first.start_at)}–${hhmm(first.end_at)}</span></div>
         ${tel ? `<a class="btn" href="tel:${esc(tel)}">${trText('Call')}</a>` : ''}<button type="button" class="ns" data-nsp="${pid}" data-nsr="${r.id}">${trText('No-show')}</button></div>`);
@@ -1179,6 +1179,7 @@ const ageText = (n) => (n == null ? '' : n === 0 ? trText('Received today') : n 
 const overPill = () => `<span class="pill declined over">${trText('Overdue')}</span>`;
 function inboxCard(it) {
   if (it.card) return it.card(it);
+  if (!it.href && it.row) return taskLine(it);
   return `<a class="card item todo ${it.tier === 'act' ? 'bad' : ''}" href="${it.href}"><div class="t"><b>${it.title}</b><span class="muted"><span>${it.sub}</span>${it.age == null ? '' : ` · <span>${ageText(it.age)}</span>`}</span></div>${it.overdue ? overPill() : it.tag ? `<span class="pill ${it.tier === 'act' ? 'declined' : 'pending'}">${it.tag}</span>` : ''}<span class="chev">›</span></a>`;
 }
 const byAge = (a, b) => !!b.soon - !!a.soon || b.overdue - a.overdue || (b.age ?? -1) - (a.age ?? -1);
@@ -1213,7 +1214,7 @@ const TASK_SOURCES = {
     .map((x) => inboxItem('signoff', null, { ctx: true, href: `#/extra?id=${x.id}`, title: trText('Extra hours?'), sub: `${trText('Week of')} ${dayLabel(x.week_start)} · ${x.hours} h`, tag: trText('To answer') })),
   checklist: async () => {
     const list = await myChecklists(), now = checklistNow();
-    return list.filter((c) => checkPart(c.which) === now && !c.done).map((c) => inboxItem('checklist', null, { href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
+    return list.filter((c) => checkPart(c.which) === now && !c.done).map((c) => inboxItem('checklist', null, { key: checkKey(c), href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
   },
   survey: async () => (await mySurveys()).map((x) => inboxItem('other', null, { ctx: true, card: () => surveyCards([x]) })),
   letter: async () => ((await q(sb.from('leave_letters').select('request_id').eq('person_id', me.person_id).is('received_at', null).is('voided_at', null))) || [])
@@ -1269,9 +1270,12 @@ async function showTasks(params) {
   const group = groupKind();
   const managed = managedRestaurants();
   const boss = group || managed.length > 0 || hrRestaurants().length > 0;
+  const teamAll = group ? [] : managed;
+  const f = params?.get('f');
   let items = [];
   // "Decide in Tasks" (Days off requests, Rota, Today): only the requests, to answer in place.
-  const only = params?.get('f') === 'requests' && managed.length > 0;
+  const only = f === 'requests' && managed.length > 0;
+  const team = f === 'team' && teamAll.length > 0;
   itemsFailed = null;
   if (only) items = (await managerTodo(managed)).items.filter((x) => x.req);
   else if (group) items = forPicked(await groupInbox());
@@ -1283,35 +1287,299 @@ async function showTasks(params) {
     ]);
     items = todo.items.concat(borrowItems(asks), glance.lateItems || [], glance.opsItems || []);
   }
-  if (boss && !only) items = items.concat(await doctorNoteItems());
+  let own = [];
+  if (boss && !only && !team) items = items.concat(await doctorNoteItems());
   // their own pending things too (managers: sign-offs and checklists are in the lists above already)
-  if (!only) items = items.concat(await myItems(boss ? (group ? ['signoff'] : ['signoff', 'checklist']) : []));
+  if (!only && !team) { own = await myItems(boss ? (group ? ['signoff'] : ['signoff', 'checklist']) : []); items = items.concat(own, await leadItems(boss, own)); }
+  const tv = only ? { mine: items, team: [], toCheck: [], done: [] }
+    : await taskView(items, { filter: team || (group ? !isOwner() && !!me.is_group_hr : managed.length > 0 || hrRestaurants().length > 0), computes: group ? hrRestaurants() : managed, group, team });
+  const list = team ? tv.team : tv.mine;
   const aud = !boss && me.person_id ? await auditMine() : { html: '', list: [] };
   // group HR has no Today tab: what is new for them shows here
-  const news = group && roleKind() === 'hr' && me.person_id ? await q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
+  const news = group && roleKind() === 'hr' && me.person_id && !team ? await q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
     .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [];
-  const count = (k) => inTier(items, k).length;
+  const count = (k) => inTier(list, k).length;
   const where = group ? pickedRest()?.name || trText('All restaurants') : !boss ? currentRestaurant()?.name || '' : managed.length > 1 || !managed.length ? trText('All restaurants') : managed[0].name;
-  const sections = TIERS.map(([k, title]) => {
-    const list = inTier(items, k);
-    if (!list.length) return '';
-    const cards = (l) => `<div class="list">${l.map(inboxCard).join('')}</div>`;
-    return `<section aria-labelledby="h-in-${k}"><h2 id="h-in-${k}">${trText(title)} <span class="muted" style="font-size:15px">(${list.length})</span></h2>${cards(list.slice(0, 15))}
-      ${list.length > 15 ? `<details class="more"><summary>${trText('Show {n} more').replace('{n}', list.length - 15)}</summary>${cards(list.slice(15))}</details>` : ''}</section>`;
-  }).join('');
+  const card = only ? inboxCard : taskCard;
+  const cards = (l) => `<div class="list">${l.map(card).join('')}</div>`;
+  const block = (id, title, l) => (l.length ? `<section aria-labelledby="h-in-${id}"><h2 id="h-in-${id}">${trText(title)} <span class="muted" style="font-size:15px">(${l.length})</span></h2>${cards(l.slice(0, 15))}
+      ${l.length > 15 ? `<details class="more"><summary>${trText('Show {n} more').replace('{n}', l.length - 15)}</summary>${cards(l.slice(15))}</details>` : ''}</section>` : '');
+  const sections = TIERS.map(([k, title]) => block(k, title, inTier(list, k))).join('') + block('check', 'Waiting for check', team ? [] : tv.toCheck);
+  const done = team ? [] : tv.done;
+  const tab = (h, label, on) => `<a href="${h}" class="${on ? 'on' : ''}">${trText(label)}</a>`;
+  const tabs = managed.length ? `<p class="subtabs">${[tab('#/tasks', 'Mine', !only && !team), teamAll.length ? tab('#/tasks?f=team', 'Team', team) : '', tab('#/tasks?f=requests', 'Requests', only)].filter(Boolean).join(' · ')}</p>` : '';
+  const creator = !group && (managed.length > 0 || !!me.lead_department);
   view.innerHTML = `<p class="eyebrow">${esc(where)}</p><h1>${trText('Tasks')}</h1>
+    ${tabs}
+    ${creator && !only ? `<div class="row taskhead"><button type="button" class="primary" id="t-new">${trText('+ New task')}</button>${managed.length ? `<a class="btn" href="#/tasks/templates">${trText('Recurring')}</a>` : ''}</div>` : ''}
     ${only ? `<p class="muted">${trText('Day-off and leave requests')} · <a href="#/tasks">${trText('Show all tasks')}</a></p>` : `<p class="muted">${trText('{a} now · {t} today · {w} later').replace('{a}', count('act')).replace('{t}', count('today')).replace('{w}', count('week'))}</p>`}
     ${failedNote()}
     ${newsSection(news)}
-    ${aud.html}
-    ${sections || (aud.html || itemsFailed ? '' : `<div class="ok">${trText(only ? 'No requests waiting.' : 'All done. Nothing is waiting for you.')}</div>`)}
+    ${team ? '' : aud.html}
+    ${sections || ((aud.html && !team) || itemsFailed ? '' : `<div class="ok">${trText(only ? 'No requests waiting.' : team ? 'Nothing open in the team.' : 'All done. Nothing is waiting for you.')}</div>`)}
+    ${done.length ? `<details class="more donetoday"><summary>${trText('Done today')} (${done.length})</summary>${cards(done)}</details>` : ''}
     ${boss && !group ? `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>` : ''}`;
   bindDecisions(view, () => render());
   bindWaiting();
   bindSickNotes(view, noteReqs());   // doctor's notes waiting for HR: View, Accept, Ask again
   bindSwapAnswers(view);
+  bindTasks();
   wireNews();
+  if ($('#t-new')) $('#t-new').onclick = () => newTaskSheet(managed);
   if ($('#aud-mine')) bindActions($('#aud-mine'), aud.list);
+}
+
+// ------------------------------------------------------------------ tasks with an owner (step 2)
+const checkKey = (c) => `check:${c.restaurant_id}:${c.which}:${businessDay()}`;
+let taskById = new Map();
+// A department lead also gets the lists and reports that are theirs.
+async function leadItems(boss, have) {
+  if (boss || !me.lead_department || !me.restaurant_id) return [];
+  const [lists, ops] = await Promise.all([myChecklists().catch(() => []), myIssues().catch(() => ({ issues: [] }))]);
+  const seen = new Set(have.map((x) => x.key).filter(Boolean));
+  return opsItems(lists, ops.issues || [], [me.restaurant_id]).filter((x) => !seen.has(x.key)).map((x) => ({ ...x, leadOnly: true }));
+}
+const hmToday = () => nowBG().slice(11, 16);
+// a row from the tasks table, in the same shape as the worked-out items
+function taskItem(t) {
+  const d = businessDay();
+  const late = t.status !== 'done' && !t.due_now && t.due_on && (t.due_on < d || (t.due_on === d && t.due_time && t.due_time < hmToday()));
+  const tier = t.due_now || late ? 'act' : !t.due_on || t.due_on <= d ? 'today' : 'week';
+  return { row: t, key: t.key || null, tier, overdue: !!late, age: t.due_on && t.due_on < d ? Math.round((parseYmd(d) - parseYmd(t.due_on)) / 864e5) : null };
+}
+// Splits what the page found into my list, the team's, what waits for my check and what I finished today.
+// filter: keep only what the server says is mine (managers, group HR, leads). Owners and staff keep their own things.
+async function taskView(found, { filter = false, computes = [], group = false, team = false } = {}) {
+  taskById = new Map();
+  if (!me.person_id) return { mine: found, team: found, toCheck: [], done: [] };
+  const keys = [...new Set(found.map((x) => x.key).filter(Boolean))];
+  const [owners, rows, teamRows] = await Promise.all([
+    keys.length ? q(sb.rpc('my_task_owners', { keys })).catch((e) => { console.error(e); return {}; }) : {},
+    q(sb.rpc('my_tasks')).then((r) => r || []).catch((e) => { console.error(e); itemsFailed = itemsFailed || 'error'; return []; }),
+    team ? q(sb.rpc('team_tasks', { rid: null })).then((r) => r || []).catch((e) => { console.error(e); itemsFailed = itemsFailed || 'error'; return []; }) : [],
+  ]);
+  const decorate = (x) => {
+    const o = x.key ? owners?.[x.key] : null;
+    return o ? { ...x, ownerName: o.name, mineBy: !!o.mine, staffOk: !!o.staff_ok, hand: true, row: o.task || null } : x;
+  };
+  const have = new Set(keys);
+  // a record the page reads itself and no longer finds is fixed: the handed-over line goes with it
+  const fixed = (t) => !itemsFailed && t.key && /^(alert|leavework|auditdue):/.test(t.key) && computes.some((r) => r.id === t.restaurant_id);
+  const extra = (list) => list.filter((t) => !(t.key && have.has(t.key)) && !fixed(t)).map(taskItem);
+  const computed = found.map(decorate);
+  const open = rows.filter((t) => (t.status === 'open' || t.status === 'stuck') && t.mine);
+  // lead items are only the lead's when the server says so; an owner the server cannot name keeps it where it was found
+  let mine = computed.filter((x) => (x.leadOnly ? x.mineBy : !filter || !x.key || !owners?.[x.key]?.owner || x.mineBy));
+  mine = mine.concat(extra(open));
+  const teamList = computed.filter((x) => x.key).concat(extra(teamRows.filter((t) => t.status !== 'done'))).map((x) => ({ ...x, inTeam: true }));
+  const picked = group ? pickedRest()?.id : null;
+  const here = (t) => !picked || !t.restaurant_id || t.restaurant_id === picked;
+  const toCheck = rows.filter((t) => t.status === 'waiting_check' && here(t)).map(taskItem);
+  const done = rows.filter((t) => t.status === 'done' && here(t)).map(taskItem);
+  for (const x of mine.concat(teamList, toCheck, done)) if (x.row) taskById.set(x.row.id, x.row);
+  return { mine: mine.filter((x) => !x.row || here(x.row)), team: teamList, toCheck, done };
+}
+const EVENT_TEXT = { created: 'Given to {to} by {by}', handed: '{by} handed it to {to}', away_moved: 'Moved to {to}: away', done: '{by} marked it done', checked_ok: '{by} accepted it',
+  sent_back: '{by} sent it back', stuck: '{by}: stuck', unstuck: '{by}: no longer stuck', reminded: 'Overdue reminder sent', escalated: 'Overdue: passed up to {to}' };
+const eventLine = (e) => `<li><span class="muted">${dayLabel(belgradeTime(e.at).slice(0, 10))} ${hhmm(belgradeTime(e.at))}</span> <span>${esc(trText(e.what === 'escalated' && !e.to ? 'Overdue: noted' : EVENT_TEXT[e.what] || e.what))
+  .replace('{by}', `<span data-raw>${esc(e.by || '')}</span>`).replace('{to}', `<span data-raw>${esc(e.to || '')}</span>`)}</span>${e.note && e.note !== 'away' ? ` <span data-raw>${esc(e.note)}</span>` : ''}</li>`;
+const dueText = (t) => (t.due_now ? trText('Now') : t.due_on ? `${trText('Due')} ${t.due_on === businessDay() ? trText('today') : dayLabel(t.due_on)}${t.due_time ? ` ${t.due_time}` : ''}` : '');
+const taskBar = (buttons, extra = '') => `${extra}${buttons.length ? `<div class="row taskbar">${buttons.join('')}</div>` : ''}`;
+function taskCard(x) {
+  const t = x.row, key = x.key;
+  const mine = x.inTeam ? false : t ? t.mine : x.hand && x.mineBy;
+  const owner = x.inTeam ? (t ? t.holder : x.ownerName) : null;
+  const ref = t ? t.id : key;
+  const btn = (act, label, cls = '') => `<button type="button" data-task="${act}" data-ref="${esc(ref || '')}"${cls ? ` class="${cls}"` : ''}>${trText(label)}</button>`;
+  const buttons = [];
+  if (t && t.to_check) buttons.push(btn('accept', 'Accept', 'primary'), btn('sendback', 'Send back'));
+  else if (mine && (!t || t.status === 'open' || t.status === 'stuck')) {
+    if (t && t.kind !== 'derived') buttons.push(btn('done', 'Done', 'primary'));
+    if (t ? t.restaurant_id : x.hand) buttons.push(btn('hand', 'Hand over'));
+    buttons.push(t?.status === 'stuck' ? btn('unstuck', 'Not stuck any more') : btn('stuck', 'Stuck'));
+  }
+  if (t?.photo) buttons.push(btn('photo', 'View photo'));
+  const badge = owner ? `<span class="pill owner" data-raw>${esc(owner)}</span>` : '';
+  const stuck = t?.status === 'stuck' ? `<p class="stuckline"><span class="pill declined">${trText('Stuck')}</span> <span data-raw>${esc(t.stuck_reason || '')}</span></p>` : '';
+  const history = t?.events?.length ? `<details class="history"><summary>${trText('History')}</summary><ul>${t.events.map(eventLine).join('')}</ul></details>` : '';
+  if (x.card || x.href) {   // worked out from a record: the card opens it
+    const open = x.href ? [`<a class="btn" href="${x.href}">${trText('Open')}</a>`] : [];
+    return `<div class="taskwrap${t?.status === 'stuck' ? ' isstuck' : ''}">${inboxCard(x)}${taskBar(buttons.length ? open.concat(buttons) : [], `${badge ? `<div class="row ownerline">${badge}</div>` : ''}${stuck}${history}`)}</div>`;
+  }
+  const title = (srLang() && t.title_sr) || t.title;
+  const bits = [t.restaurant ? `<span data-raw>${esc(t.restaurant)}</span>` : '', dueText(t),
+    t.status === 'waiting_check' ? (t.to_check ? `${trText('Done by')} <span data-raw>${esc(t.owner || '')}</span>` : `${trText('Waiting for check by')} <span data-raw>${esc(t.checker || '')}</span>`) : '',
+    t.away && !x.inTeam ? `${trText('Owner away:')} <span data-raw>${esc(t.owner || '')}</span>` : '',
+    t.checker && t.status !== 'waiting_check' ? `${trText('To be checked by')} <span data-raw>${esc(t.checker)}</span>` : '', t.needs_photo && t.status !== 'done' ? trText('Photo needed') : ''].filter(Boolean);
+  const href = t.url && !buttons.length ? '' : t.url;
+  return `<div class="card item taskrow${x.tier === 'act' && t.status !== 'done' ? ' bad' : ''}${t.status === 'stuck' ? ' isstuck' : ''}" data-tid="${t.id}">
+    <div class="t"><b data-raw>${esc(title)}</b><span class="muted">${bits.join(' · ')}</span>${t.note ? `<span class="muted" data-raw>${esc(t.note)}</span>` : ''}</div>
+    ${x.overdue ? overPill() : ''}${badge}
+    ${taskBar((href ? [`<a class="btn" href="${esc(href)}">${trText('Open')}</a>`] : []).concat(buttons), stuck + history)}</div>`;
+}
+// the three on Today: a task row opens its record, else the Tasks page
+function taskLine(x) {
+  const t = x.row;
+  return `<a class="card item todo ${x.tier === 'act' ? 'bad' : ''}" href="${esc(t.url || '#/tasks')}"><div class="t"><b data-raw>${esc((srLang() && t.title_sr) || t.title)}</b><span class="muted">${t.restaurant ? `<span data-raw>${esc(t.restaurant)}</span> · ` : ''}${dueText(t)}</span></div>${x.overdue ? overPill() : t.status === 'stuck' ? `<span class="pill declined">${trText('Stuck')}</span>` : ''}<span class="chev">›</span></a>`;
+}
+function bindTasks() {
+  view.querySelectorAll('button[data-task]').forEach((b) => { b.onclick = async () => {
+    const ref = b.dataset.ref, t = taskById.get(ref), act = b.dataset.task;
+    const saved = (msg) => { sessionStorage.setItem('flash', trText(msg)); render(); };
+    const status = (p) => q(sb.rpc('set_task_status', { p_task: ref, p_status: p.status, p_reason: p.reason || null, p_photo: p.photo || null }));
+    try {
+      if (act === 'hand') return await handSheet(ref, t);
+      if (act === 'stuck') return askReason(trText('Stuck'), trText('What is in the way?'), async (why) => { await status({ status: 'stuck', reason: why }); saved('Marked as stuck. Your lead sees it.'); });
+      if (act === 'sendback') return askReason(trText('Send back'), trText('What still needs doing?'), async (why) => { await q(sb.rpc('check_task', { p_id: t.id, p_ok: false, p_note: why })); saved('Sent back.'); });
+      if (act === 'photo') return await taskPhoto(t);
+      if (act === 'done' && t.needs_photo) return photoSheet(t, async (path) => { const r = await status({ status: 'done', photo: path }); saved(r === 'waiting_check' ? 'Sent for checking.' : 'Done.'); });
+      b.disabled = true;
+      if (act === 'done') { const r = await status({ status: 'done' }); saved(r === 'waiting_check' ? 'Sent for checking.' : 'Done.'); }
+      else if (act === 'unstuck') { await status({ status: 'open' }); saved('Saved.'); }
+      else if (act === 'accept') { await q(sb.rpc('check_task', { p_id: t.id, p_ok: true, p_note: null })); saved('Accepted.'); }
+    } catch (err) { b.disabled = false; fail(err); }
+  }; });
+}
+const closeSheet = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+function openSheet(title, body) {
+  sheet.innerHTML = `<form class="card tasksheet" role="dialog" aria-modal="true" aria-label="${esc(trText(title))}" novalidate><h2 style="margin-top:0">${trText(title)}</h2>${body}
+    <p class="error" id="ts-m" role="alert"></p><div class="row end" style="margin-top:12px"><button type="button" class="link" id="ts-no">${trText('Back')}</button><button type="submit" class="primary" id="ts-ok">${trText('Save')}</button></div></form>`;
+  sheet.hidden = false;
+  $('#ts-no', sheet).onclick = closeSheet;
+  sheet.onclick = (e) => { if (e.target === sheet) closeSheet(); };
+  return $('form', sheet);
+}
+const sheetSubmit = (form, run) => { form.onsubmit = async (e) => {
+  e.preventDefault(); const b = $('#ts-ok', sheet); b.disabled = true; $('#ts-m', sheet).textContent = '';
+  try { await run(); } catch (err) { const m = $('#ts-m', sheet); if (m) { m.textContent = plainError(err); b.disabled = false; } }
+}; };
+async function handSheet(ref, t) {
+  const people = (await q(sb.rpc('task_people', { p_task: ref }))) || [];
+  const title = t ? (srLang() && t.title_sr) || t.title : '';
+  const initials = (n) => n.split(' ').map((w) => w[0]).slice(0, 2).join('');
+  const form = openSheet('Hand over', !people.length ? `<p class="muted">${trText('There is nobody you can hand this to today.')}</p>` : `${title ? `<p class="muted" data-raw>${esc(title)}</p>` : ''}
+    <fieldset class="people"><legend>${trText('To whom')}</legend>${people.map((p, i) => `<label class="person"><input type="radio" name="to" value="${p.id}" data-up="${p.up ? 1 : ''}">
+      <span class="avatar empty" data-photo="${esc(p.photo || '')}" aria-hidden="true">${esc(initials(p.name))}</span>
+      <span class="who"><b data-raw>${esc(p.name)}</b><span class="muted">${trText(p.role)}</span></span>${p.on_shift ? `<span class="pill approved">${trText('On shift')}</span>` : ''}</label>`).join('')}</fieldset>
+    <div id="ts-why" hidden><label for="ts-reason">${trText('Why are you passing this up?')}</label><input id="ts-reason" maxlength="200"></div>
+    <label for="ts-note">${trText('Note (optional)')}</label><input id="ts-note" maxlength="300">
+    ${t && t.kind !== 'derived' ? `<label class="check"><input type="checkbox" id="ts-check"> <span>${trText('Check it when done')}</span></label>` : ''}`);
+  if (!people.length) { $('#ts-ok', sheet).hidden = true; return; }
+  form.querySelectorAll('[name=to]').forEach((r) => { r.onchange = () => { $('#ts-why', sheet).hidden = !r.dataset.up; }; });
+  form.querySelectorAll('[data-photo]').forEach(async (el) => {
+    if (!el.dataset.photo) return;
+    const url = await photoUrl(el.dataset.photo).catch(() => null);
+    if (url && el.isConnected) el.outerHTML = `<img class="avatar" src="${esc(url)}" alt="">`;
+  });
+  sheetSubmit(form, async () => {
+    const to = form.querySelector('[name=to]:checked');
+    if (!to) throw new Error(trText('Pick a person'));
+    const why = $('#ts-reason', sheet).value.trim();
+    if (to.dataset.up && !why) throw new Error(trText('Say why you are passing this up'));
+    await q(sb.rpc('hand_over_task', { p_task: ref, p_to: to.value, p_note: $('#ts-note', sheet).value.trim() || null, p_check: !!$('#ts-check', sheet)?.checked, p_reason: why || null }));
+    closeSheet(); sessionStorage.setItem('flash', trText('Handed over.')); render();
+  });
+}
+function photoSheet(t, done) {
+  const form = openSheet('Add a photo', `<p class="muted">${trText('This task needs a photo to be marked done.')}</p><input type="file" id="ts-file" accept="image/*" capture="environment" aria-label="${esc(trText('Add a photo'))}">`);
+  sheetSubmit(form, async () => {
+    const file = $('#ts-file', sheet).files[0];
+    if (!file) throw new Error(trText('Add a photo first'));
+    const blob = await shrinkImage(file);
+    const path = `${t.restaurant_id}/${me.person_id}/${Date.now()}.jpg`;
+    const { error } = await sb.storage.from('task-photos').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
+    if (error) throw new Error(`${trText('The photo could not be saved')}: ${error.message}`);
+    await done(path); closeSheet();
+  });
+}
+async function taskPhoto(t) {
+  const { data, error } = await sb.storage.from('task-photos').createSignedUrl(t.photo, 120);
+  if (error) throw error;
+  openSheet('Photo', `<img src="${esc(data.signedUrl)}" alt="" style="max-width:100%;display:block">`);
+  $('#ts-ok', sheet).hidden = true;
+}
+const WHEN_FIELDS = () => `<label for="ts-date">${trText('Due date')}</label><input type="date" id="ts-date" min="${businessDay()}" value="${businessDay()}">
+  <label for="ts-time">${trText('Time (optional)')}</label><input type="time" id="ts-time">`;
+const restSelect = (list, id) => (list.length > 1 ? `<label for="ts-rest">${trText('Restaurant')}</label><select id="ts-rest">${list.map((r) => `<option value="${r.id}"${r.id === id ? ' selected' : ''} data-raw>${esc(r.name)}</option>`).join('')}</select>` : '');
+const personOptions = (people) => people.map((p) => `<option value="${p.id}" data-raw>${esc(p.name)}${p.on_shift ? ` · ${esc(trText('On shift'))}` : ''}</option>`).join('');
+async function newTaskSheet(managed) {
+  const rests = managed.length ? managed : (me.restaurants || []).filter((r) => r.id === me.restaurant_id);
+  let rid = rests.find((r) => r.id === currentRestaurant()?.id)?.id || rests[0]?.id;
+  const load = () => q(sb.rpc('task_people', { p_rid: rid })).then((r) => r || []);
+  const people = await load();
+  const form = openSheet('New task', `${restSelect(rests, rid)}
+    <label for="ts-to">${trText('Who does it')}</label><select id="ts-to">${personOptions(people)}</select>
+    <label for="ts-title">${trText('What needs doing')}</label><input id="ts-title" maxlength="160">
+    <label for="ts-note">${trText('Note (optional)')}</label><input id="ts-note" maxlength="300">
+    <label class="check"><input type="checkbox" id="ts-now"> <span>${trText('Now')}</span></label>
+    <div id="ts-when">${WHEN_FIELDS()}</div>
+    <label class="check"><input type="checkbox" id="ts-photo"> <span>${trText('Photo needed when done')}</span></label>
+    <label class="check"><input type="checkbox" id="ts-check"> <span>${trText('Check it when done')}</span></label>`);
+  $('#ts-now', sheet).onchange = (e) => { $('#ts-when', sheet).hidden = e.target.checked; };
+  if ($('#ts-rest', sheet)) $('#ts-rest', sheet).onchange = async (e) => { rid = e.target.value; $('#ts-to', sheet).innerHTML = personOptions(await load().catch(() => [])); };
+  sheetSubmit(form, async () => {
+    const title = $('#ts-title', sheet).value.trim(), now = $('#ts-now', sheet).checked;
+    if (title.length < 2) throw new Error(trText('Write what needs doing'));
+    await q(sb.rpc('create_task', { t: { restaurant_id: rid, owner_id: $('#ts-to', sheet).value, title, note: $('#ts-note', sheet).value.trim(), due_now: now,
+      due_on: now ? null : $('#ts-date', sheet).value, due_time: now ? null : $('#ts-time', sheet).value, needs_photo: $('#ts-photo', sheet).checked, check: $('#ts-check', sheet).checked } }));
+    closeSheet(); sessionStorage.setItem('flash', trText('Task given.')); render();
+  });
+}
+// Recurring tasks: what repeats at a restaurant.
+const TPL_RULE = { person: 'A named person', mod: 'Manager on duty', head_chef: 'Head chef', bar_lead: 'Bar lead' };
+const TPL_DEPT = { kitchen: 'Kitchen', bar: 'Bar', floor: 'Floor' };
+const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+async function showTaskTemplates(params) {
+  view.className = 'narrowpage';
+  const managed = managedRestaurants();
+  if (!managed.length || groupKind()) return noAccess();
+  const want = oneRestaurant(managed.map((r) => ({ id: r.id, name: r.name })), params?.get('r'), 'Recurring tasks');
+  if (want === null) return;
+  const rid = [want, currentRestaurant()?.id].find((x) => managed.some((r) => r.id === x)) || managed[0].id;
+  const [list, people] = await Promise.all([
+    q(sb.from('task_templates').select('*').eq('restaurant_id', rid).eq('active', true).order('created_at')).then((r) => r || []),
+    q(sb.rpc('task_people', { p_rid: rid })).then((r) => r || []),
+  ]);
+  const who = (x) => (x.rule === 'person' ? `<span data-raw>${esc(people.find((p) => p.id === x.person_id)?.name || '?')}</span>` : trText(TPL_RULE[x.rule]));
+  const when = (x) => (x.sched === 'daily' ? trText('Every day') : x.sched === 'weekly' ? (x.weekdays || []).map((d) => trText(DOW[d - 1])).join(', ') : trText('Day {n} of the month').replace('{n}', x.month_day));
+  view.innerHTML = `<p class="eyebrow"><a href="#/tasks">${trText('Tasks')}</a></p><h1>${trText('Recurring tasks')}</h1>
+    <p class="muted">${trText('Each one becomes a task at 05:00 on its day.')}</p>
+    ${placePick(managed.map((r) => [r.id, r.name]), rid, (id) => `#/tasks/templates?r=${id}`)}
+    <div class="list">${list.map((x) => `<div class="card item"><div class="t"><b data-raw>${esc((srLang() && x.title_sr) || x.title)}</b><span class="muted">${when(x)}${x.due_time ? ` · ${x.due_time.slice(0, 5)}` : ''} · ${who(x)}</span></div>
+      <button type="button" data-tpl="${x.id}">${trText('Edit')}</button> <button type="button" class="danger" data-tplend="${x.id}">${trText('Stop')}</button></div>`).join('') || `<div class="notice">${trText('Nothing repeats yet.')}</div>`}</div>
+    <p style="margin-top:16px"><button type="button" class="primary" id="tpl-new">${trText('Add a recurring task')}</button></p>`;
+  const edit = (x = {}) => {
+    const opt = (map, v, empty) => `${empty ? `<option value="">${trText(empty)}</option>` : ''}${Object.entries(map).map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${trText(l)}</option>`).join('')}`;
+    const form = openSheet(x.id ? 'Change recurring task' : 'Add a recurring task', `
+      <label for="ts-title">${trText('Title in English')}</label><input id="ts-title" maxlength="120" value="${esc(x.title || '')}">
+      <label for="ts-sr">${trText('Title in Serbian')}</label><input id="ts-sr" maxlength="120" value="${esc(x.title_sr || '')}">
+      <label for="ts-dept">${trText('Department')}</label><select id="ts-dept">${opt(TPL_DEPT, x.dept, 'None')}</select>
+      <label for="ts-rule">${trText('Who does it')}</label><select id="ts-rule">${opt(TPL_RULE, x.rule || 'mod')}</select>
+      <div id="ts-pw"><label for="ts-to">${trText('Person')}</label><select id="ts-to">${personOptions(people)}</select></div>
+      <label for="ts-sched">${trText('How often')}</label><select id="ts-sched">${opt({ daily: 'Every day', weekly: 'Chosen weekdays', monthly: 'Once a month' }, x.sched || 'daily')}</select>
+      <div id="ts-days" class="row">${DOW.map((d, i) => `<label class="check"><input type="checkbox" name="dow" value="${i + 1}"${(x.weekdays || []).includes(i + 1) ? ' checked' : ''}> <span>${trText(d)}</span></label>`).join('')}</div>
+      <div id="ts-md"><label for="ts-mday">${trText('Day of the month')}</label><input type="number" id="ts-mday" min="1" max="31" value="${x.month_day || 1}"></div>
+      <label for="ts-time">${trText('Time due')}</label><input type="time" id="ts-time" value="${(x.due_time || '').slice(0, 5)}">
+      <label class="check"><input type="checkbox" id="ts-photo"${x.needs_photo ? ' checked' : ''}> <span>${trText('Photo needed when done')}</span></label>
+      <label class="check"><input type="checkbox" id="ts-check"${x.check_done ? ' checked' : ''}> <span>${trText('Check it when done')}</span></label>`);
+    if (x.person_id) $('#ts-to', sheet).value = x.person_id;
+    const sync = () => { const sc = $('#ts-sched', sheet).value; $('#ts-days', sheet).hidden = sc !== 'weekly'; $('#ts-md', sheet).hidden = sc !== 'monthly'; $('#ts-pw', sheet).hidden = $('#ts-rule', sheet).value !== 'person'; };
+    $('#ts-sched', sheet).onchange = sync; $('#ts-rule', sheet).onchange = sync; sync();
+    sheetSubmit(form, async () => {
+      const v = (id) => $('#' + id, sheet).value.trim();
+      await q(sb.rpc('save_task_template', { t: { id: x.id || null, restaurant_id: rid, title: v('ts-title'), title_sr: v('ts-sr'), dept: v('ts-dept'), rule: v('ts-rule'), person_id: v('ts-to'),
+        sched: v('ts-sched'), weekdays: [...sheet.querySelectorAll('[name=dow]:checked')].map((c) => Number(c.value)), month_day: v('ts-mday'), due_time: v('ts-time'),
+        needs_photo: $('#ts-photo', sheet).checked, check_done: $('#ts-check', sheet).checked } }));
+      closeSheet(); sessionStorage.setItem('flash', trText('Saved.')); render();
+    });
+  };
+  $('#tpl-new').onclick = () => edit();
+  view.querySelectorAll('[data-tpl]').forEach((b) => { b.onclick = () => edit(list.find((x) => x.id === b.dataset.tpl)); });
+  view.querySelectorAll('[data-tplend]').forEach((b) => { b.onclick = async () => {
+    if (!confirm(trText('Stop this recurring task?'))) return;
+    b.disabled = true;
+    try { await q(sb.rpc('end_task_template', { p_id: b.dataset.tplend })); render(); } catch (err) { b.disabled = false; fail(err); }
+  }; });
 }
 function bindWaiting() {
   view.querySelectorAll('.wh-c').forEach((b) => { b.onclick = async () => {
@@ -1526,7 +1794,7 @@ async function showGroupToday() {
       .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [],
     isOwner() ? q(sb.rpc('setup_report')).catch(() => []) : []]);
   const left = Array.isArray(setup) ? setup.filter((x) => x.done === false).length : 0;
-  const items = forPicked(allItems), glance = await glanceP;
+  const items = (await taskView(forPicked(allItems), { filter: !isOwner() && !!me.is_group_hr, computes: hrRestaurants(), group: true })).mine, glance = await glanceP;
   view.innerHTML = `<p class="eyebrow">${esc(picked?.name || 'Lafayette Group')} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
     ${svs.length ? `<div class="list" style="margin-bottom:16px">${surveyCards(svs)}</div>` : ''}
     ${newsSection(news || [])}
@@ -1662,19 +1930,19 @@ async function managerTodo(managed, hrOnly = false) {
     .gte('work_date', swaps.map((r) => r.start_date).sort()[0]).lte('work_date', swaps.map((r) => r.end_date).sort().pop()).eq('kind', 'work').order('start_at')).catch(() => []) : [];
   const items = [];
   const hrNow = Number(nowBG().slice(11, 13));
-  const line = (kind, since, href, title, sub, tag) => items.push(inboxItem(kind, since, { href, title, sub, tag }));
+  const line = (kind, since, href, title, sub, tag, key) => items.push(inboxItem(kind, since, { href, title, sub, tag, key }));
   const onToday = alerts.length ? new Set(await q(sb.from('shifts').select('person_id').in('restaurant_id', ids).eq('work_date', bd).eq('kind', 'work')).then((r) => (r || []).map((x) => x.person_id)).catch(() => [])) : new Set();
   // Package T: people who asked to have their hours fixed.
   if (!hrOnly) {
     const fixes = await q(sb.from('hour_fix_requests').select('id, restaurant_id, person_id, work_date, note, created_at').in('restaurant_id', ids).eq('status', 'open').neq('person_id', me.person_id).order('work_date')).then((r) => r || []).catch(() => []);
     const who = fixes.length ? await inChunks([...new Set(fixes.map((f) => f.person_id))], (c) => sb.from('people').select('id, full_name').in('id', c).order('id')).catch(() => []) : [];
-    for (const f of fixes) line('fix', dayOf(f.created_at), `#/end?r=${f.restaurant_id}&d=${f.work_date}&at=hours`, `${rn(f.restaurant_id)}${trText('Hours to fix')}: <span data-raw>${esc(who.find((p) => p.id === f.person_id)?.full_name || '')}</span>`, `${dayLabel(f.work_date)} · <span data-raw>${esc(f.note)}</span>`, trText('To answer'));
+    for (const f of fixes) line('fix', dayOf(f.created_at), `#/end?r=${f.restaurant_id}&d=${f.work_date}&at=hours`, `${rn(f.restaurant_id)}${trText('Hours to fix')}: <span data-raw>${esc(who.find((p) => p.id === f.person_id)?.full_name || '')}</span>`, `${dayLabel(f.work_date)} · <span data-raw>${esc(f.note)}</span>`, trText('To answer'), `fix:${f.id}`);
   }
   // Closes where someone named me as witness or approver: confirm it was me (panel round 1).
   const mySigns = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, asked_at').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(() => []);
   for (const x of mySigns) line('signoff', dayOf(x.asked_at), `#/signoff?id=${x.id}`, `${trText('Confirm the close')}: ${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}`, `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, trText('To confirm'));
   // After 22:00 tonight's close comes first.
-  if (!hrOnly && (hrNow >= 22 || hrNow < 6)) for (const id of ids.filter((x) => !closes.some((c) => c.restaurant_id === x && c.business_date === bd))) line('close', bd, `#/end?r=${id}&d=${bd}`, `${rn(id)}${trText('Close tonight')}`, trText('Takings, covers and the cash count'), '');
+  if (!hrOnly && (hrNow >= 22 || hrNow < 6)) for (const id of ids.filter((x) => !closes.some((c) => c.restaurant_id === x && c.business_date === bd))) line('close', bd, `#/end?r=${id}&d=${bd}`, `${rn(id)}${trText('Close tonight')}`, trText('Takings, covers and the cash count'), '', `close:${id}:${bd}`);
   // Every day of the last week that was not closed, oldest first: a missed Sunday stays here until it is done.
   // Days before the restaurant's first close in that week are left out (a new restaurant starts with yesterday).
   const firsts = hrOnly ? {} : await loadFirstCloses();
@@ -1683,13 +1951,13 @@ async function managerTodo(managed, hrOnly = false) {
     for (let i = 7; i >= 1; i--) {
       const d = addDays(bd, -i);
       if (notYet(id, d) || done.includes(d) || (d !== y && !(firsts?.[id] && d > firsts[id]) && (!done.length || d < done[0]))) continue;
-      line('close', addDays(d, 1), `#/end?r=${id}&d=${d}`, `${rn(id)}Close ${dayLabel(d)}`, d === y ? 'Takings, covers and the cash count' : 'Missed: still not closed', 'Not closed');
+      line('close', addDays(d, 1), `#/end?r=${id}&d=${d}`, `${rn(id)}Close ${dayLabel(d)}`, d === y ? 'Takings, covers and the cash count' : 'Missed: still not closed', 'Not closed', `close:${id}:${d}`);
     }
   }
   // Board R11: older days never closed stay here (GM and group HR) until someone closes them.
   for (const x of await unclosedDays()) line('close', addDays(x.business_date, 1), `#/end?r=${x.restaurant_id}&d=${x.business_date}`,
     `<span data-raw>${esc(x.restaurant)}</span>: ${trText('Close {d}').replace('{d}', dayLabel(x.business_date))}`,
-    isOwner() || me.is_group_hr ? trText('Missed for more than 7 days: still not closed') : trText('More than 7 days ago: ask group HR or an owner to close it'), trText('Not closed'));
+    isOwner() || me.is_group_hr ? trText('Missed for more than 7 days: still not closed') : trText('More than 7 days ago: ask group HR or an owner to close it'), trText('Not closed'), `close:${x.restaurant_id}:${x.business_date}`);
   const byDay = {};
   // Rows I typed or changed wait for someone else: they are not on my list.
   open.filter((h) => h.edited_by !== me.person_id && !(h.editors || []).includes(me.person_id)).forEach((h) => { const k = h.restaurant_id + '|' + h.work_date; byDay[k] = (byDay[k] || 0) + 1; });
@@ -1699,51 +1967,51 @@ async function managerTodo(managed, hrOnly = false) {
   Object.entries(byWeek).sort(([a], [b]) => b.localeCompare(a)).forEach(([k, ds]) => {
     const [id, w] = k.split('|'), n = ds.reduce((a, [, x]) => a + x, 0);
     const since = addDays(ds.map(([d]) => d).sort()[0], 1);
-    if (ds.length === 1) { const [d] = ds[0]; line('hours', since, `#/end?r=${id}&d=${d}&at=hours`, `${rn(id)}Confirm hours for ${dayLabel(d)}`, `${n} ${n === 1 ? 'person' : 'people'} to check`, `${n} to check`); return; }
-    line('hours', since, `#/weekhours?r=${id}&w=${w}`, `${rn(id)}${trText('Confirm hours for the week of')} ${dayLabel(w)}`, `${ds.length} ${trText('days')} · ${n} ${trText('rows to check')}`, `${n} ${trText('to check')}`);
+    if (ds.length === 1) { const [d] = ds[0]; line('hours', since, `#/end?r=${id}&d=${d}&at=hours`, `${rn(id)}Confirm hours for ${dayLabel(d)}`, `${n} ${n === 1 ? 'person' : 'people'} to check`, `${n} to check`, `hours:${id}:${w}`); return; }
+    line('hours', since, `#/weekhours?r=${id}&w=${w}`, `${rn(id)}${trText('Confirm hours for the week of')} ${dayLabel(w)}`, `${ds.length} ${trText('days')} · ${n} ${trText('rows to check')}`, `${n} ${trText('to check')}`, `hours:${id}:${w}`);
   });
   // Card slips to compare with the typed terminal total: someone other than the closer (fresh board A).
   const slips = hrOnly ? [] : await q(sb.rpc('slips_to_check')).catch(() => []);
   for (const x of (slips || []).filter((z) => z.can_check && ids.includes(z.restaurant_id)))
-    line('slip', addDays(x.business_date, 1), `#/end?r=${x.restaurant_id}&d=${x.business_date}&at=takings`, `${rn(x.restaurant_id)}${trText(Number(x.card_payments) > 0 ? 'Check the card slip' : 'Check the Z report')}: ${dayLabel(x.business_date)}`, `${trText('Closed by')} ${esc(x.closer || '')} · ${rsd(Number(x.card_payments) > 0 ? x.card_terminal : x.net_sales)} RSD`, trText('To check'));
+    line('slip', addDays(x.business_date, 1), `#/end?r=${x.restaurant_id}&d=${x.business_date}&at=takings`, `${rn(x.restaurant_id)}${trText(Number(x.card_payments) > 0 ? 'Check the card slip' : 'Check the Z report')}: ${dayLabel(x.business_date)}`, `${trText('Closed by')} ${esc(x.closer || '')} · ${rsd(Number(x.card_payments) > 0 ? x.card_terminal : x.net_sales)} RSD`, trText('To check'), `slip:${x.restaurant_id}:${x.business_date}`);
   // Shifts freed by approved leave in the next two weeks: someone has to cover them.
   const openS = hrOnly ? [] : await q(sb.from('open_shifts').select('restaurant_id, work_date').in('restaurant_id', ids).is('filled_at', null)
     .gte('work_date', bd).lte('work_date', addDays(bd, 13)).order('work_date')).catch(() => []);
   for (const id of ids) {
     const os = openS.filter((o) => o.restaurant_id === id);
-    if (os.length) line(os[0].work_date <= addDays(bd, 2) ? 'soon' : 'other', null, `#/rota?r=${id}&w=${monday(os[0].work_date)}&cover=1`, `${rn(id)}${os.length === 1 ? trText('1 shift to cover') : trText('{n} shifts to cover').replace('{n}', os.length)}`, `${trText('First one')} ${dayLabel(os[0].work_date)}`, trText('To cover'));
+    if (os.length) line(os[0].work_date <= addDays(bd, 2) ? 'soon' : 'other', null, `#/rota?r=${id}&w=${monday(os[0].work_date)}&cover=1`, `${rn(id)}${os.length === 1 ? trText('1 shift to cover') : trText('{n} shifts to cover').replace('{n}', os.length)}`, `${trText('First one')} ${dayLabel(os[0].work_date)}`, trText('To cover'), `cover:${id}`);
   }
   for (const id of ids) {
     if (hrOnly) break;
     const w = weeks.find((x) => x.restaurant_id === id);
-    if (!w || w.status === 'draft') line(nextWeek <= addDays(bd, 3) ? 'soon' : 'other', null, `#/rota?r=${id}&w=${nextWeek}`, `${rn(id)}Publish next week's rota`, `Week of ${dayLabel(nextWeek)}: ${w ? 'draft, staff cannot see it' : 'not started'}`, w ? 'Draft' : 'Not started');
+    if (!w || w.status === 'draft') line(nextWeek <= addDays(bd, 3) ? 'soon' : 'other', null, `#/rota?r=${id}&w=${nextWeek}`, `${rn(id)}Publish next week's rota`, `Week of ${dayLabel(nextWeek)}: ${w ? 'draft, staff cannot see it' : 'not started'}`, w ? 'Draft' : 'Not started', `rota:${id}:${nextWeek}`);
   }
   (alerts || []).filter((a) => ids.includes(a.restaurant_id)).forEach((a) => {
     const when = a.due == null ? 'Missing' : a.days < 0 ? `${-a.days} ${a.days === -1 ? 'day' : 'days'} ago` : a.days === 0 ? 'Today' : `In ${a.days} ${a.days === 1 ? 'day' : 'days'}`;
     const kind = /has expired|Cannot work yet/.test(a.what) && onToday.has(a.person_id) ? 'papers_today' : /has expired|decide now|Cannot work yet|contract has ended/.test(a.what) ? 'papers' : /Probation/.test(a.what) ? 'probation' : 'docs';
     const sec = /certificate|permit|hygiene|cannot work|CROSO|signed|missing/i.test(a.what) ? 'checks' : /contract|probation/i.test(a.what) ? 'contract' : /document/i.test(a.what) ? 'documents' : 'checks';
-    line(kind, a.due && a.days < 0 ? a.due : null, `#/person?id=${a.person_id}&section=${sec}`, `${rn(a.restaurant_id)}${esc(alertText(a.what))}: <span data-raw>${esc(a.full_name)}</span>`, a.due ? dayLabel(a.due) : 'Add it on their starter list', when);
+    line(kind, a.due && a.days < 0 ? a.due : null, `#/person?id=${a.person_id}&section=${sec}`, `${rn(a.restaurant_id)}${esc(alertText(a.what))}: <span data-raw>${esc(a.full_name)}</span>`, a.due ? dayLabel(a.due) : 'Add it on their starter list', when, `alert:${a.person_id}:${a.what}`.slice(0, 300));
   });
   // Leaves with days worked in them, for whoever can fix them (hours at any restaurant count).
   const wol = await q(sb.rpc('worked_on_leave_list')).catch(() => []);
   for (const w of wol || []) {
     if (w.person_id === me.person_id) continue;
     line('other', w.first_day, `#/person?id=${w.person_id}&section=leave`, `${rn(w.restaurant_id)}${esc(trText('Worked during leave'))}: ${esc(w.full_name)}`,
-      w.days > 1 ? `${dayLabel(w.first_day)} +${w.days - 1}` : dayLabel(w.first_day), trText('To fix'));
+      w.days > 1 ? `${dayLabel(w.first_day)} +${w.days - 1}` : dayLabel(w.first_day), trText('To fix'), `leavework:${w.person_id}`);
   }
   // HR phase 3: starter checks and monthly HR feedback due in the next 3 days (or late).
-  const forms = hrOnly ? [] : await q(sb.rpc('forms_due')).catch(() => 0).then(() => q(sb.from('form_entries')
+  const forms = await q(sb.rpc('forms_due')).catch(() => 0).then(() => q(sb.from('form_entries')
     .select('id, restaurant_id, person_id, stage, due_on, form_templates(title), people!form_entries_person_id_fkey(full_name)')
-    .in('restaurant_id', ids).eq('kind', 'hr').eq('status', 'open').lte('due_on', addDays(bd, 3)).order('due_on'))).catch(() => []);
+    .in('restaurant_id', ids).eq('kind', 'hr').eq('status', 'open').lte('due_on', addDays(bd, 3)).order('due_on'))).catch(() => []).then((r) => (hrOnly ? (r || []).filter((f) => f.stage === 'probation') : r || []));
   for (const f of forms) {
     if (f.person_id === me.person_id) continue;
     const who = f.people?.full_name ? `: ${esc(f.people.full_name)}` : '';
     const what = f.stage === 'day30' ? trText('30 days in') : f.stage === 'probation' ? trText('Probation ends in 14 days') : trText('This month');
     line('form', f.due_on, `#/form?id=${f.id}`, `${rn(f.restaurant_id)}${esc(trText(f.form_templates?.title || 'Form'))}${who}`, `${what} · ${dayLabel(f.due_on)}`,
-      f.due_on < bd ? trText('Late') : trText('To fill in'));
+      f.due_on < bd ? trText('Late') : trText('To fill in'), `form:${f.id}`);
   }
   // Fixes that wait for my check (the server says whose turn it is).
-  if (!hrOnly) for (const f of await verifyWaiting()) if (ids.includes(f.restaurant_id)) line('approve', null, `#/audits?r=${f.restaurant_id}`, `${rn(f.restaurant_id)}${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, trText(AUD_SEV[f.severity] || 'Minor'), trText('To check'));
+  if (!hrOnly) for (const f of await verifyWaiting()) if (ids.includes(f.restaurant_id)) line('approve', null, `#/audits?r=${f.restaurant_id}`, `${rn(f.restaurant_id)}${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, trText(AUD_SEV[f.severity] || 'Minor'), trText('To check'), `auditfix:${f.id}`);
   // HR phase 4: audits started and not finished, fixes waiting, and checklists not done for a week.
   const audIds = hrOnly ? [] : ids.filter((id) => auditsFor(id).length);
   if (audIds.length) {
@@ -1752,19 +2020,19 @@ async function managerTodo(managed, hrOnly = false) {
       q(sb.from('audit_fixes').select('id, restaurant_id, label, label_sr, assignee, due_at, status, fixed_by, created_at').in('restaurant_id', audIds).in('status', ['open', 'verify']).order('created_at')).catch(() => []),
       q(sb.rpc('audit_scores', { d_from: addDays(bd, -365), d_to: bd })).catch(() => []),
     ]);
-    for (const a of aOpen.filter((x) => !x.independent || x.started_by === me.person_id)) line('audit', dayOf(a.created_at), `#/form?id=${a.id}`, `${rn(a.restaurant_id)}${trText('Finish the audit')}: ${esc(auditTitle(a.form_templates))}`, `${trText('Started')} ${dayLabel(belgradeTime(a.created_at).slice(0, 10))}`, trText('Started'));
+    for (const a of aOpen.filter((x) => !x.independent || x.started_by === me.person_id)) line('audit', dayOf(a.created_at), `#/form?id=${a.id}`, `${rn(a.restaurant_id)}${trText('Finish the audit')}: ${esc(auditTitle(a.form_templates))}`, `${trText('Started')} ${dayLabel(belgradeTime(a.created_at).slice(0, 10))}`, trText('Started'), `audit:${a.id}`);
     for (const id of audIds) {
       const gm = me.roles.some((r) => r.role === 'gm' && (r.restaurant_id === id || r.restaurant_id === null));
       const fx = aFix.filter((f) => f.restaurant_id === id && f.status === 'open');
       const late = fx.filter((f) => f.due_at && Date.parse(f.due_at) < Date.now() && (gm || f.assignee === me.person_id));
-      for (const f of late) line('fix', dayOf(f.due_at), `#/audits?r=${id}`, `${rn(id)}${trText('Overdue corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, `${trText('Deadline')} ${auditWhen(f.due_at)}`, trText('Overdue'));
-      if (fx.length > late.length) line('audit', dayOf(fx[0].created_at), `#/audits?r=${id}`, `${rn(id)}${trText('Open corrective actions: {n}').replace('{n}', fx.length - late.length)}`, `${trText('Oldest')} ${dayLabel(belgradeTime(fx[0].created_at).slice(0, 10))}`, trText('To fix'));
+      for (const f of late) line('fix', dayOf(f.due_at), `#/audits?r=${id}`, `${rn(id)}${trText('Overdue corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, `${trText('Deadline')} ${auditWhen(f.due_at)}`, trText('Overdue'), `auditfix:${f.id}`);
+      if (fx.length > late.length) line('audit', dayOf(fx[0].created_at), `#/audits?r=${id}`, `${rn(id)}${trText('Open corrective actions: {n}').replace('{n}', fx.length - late.length)}`, `${trText('Oldest')} ${dayLabel(belgradeTime(fx[0].created_at).slice(0, 10))}`, trText('To fix'), `auditfixes:${id}`);
       for (const t of auditsFor(id)) {
         if (aOpen.some((a) => a.restaurant_id === id && a.form_templates?.key === t.key)) continue;
         const sc = aSc.filter((x) => x.restaurant_id === id && x.key === t.key).sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
         const days = sc ? Math.round((Date.parse(bd) - Date.parse(belgradeTime(sc.last_at).slice(0, 10))) / 864e5) : null;
         const every = /^audit_(kitchen|bar|pastry)$/.test(t.key) ? 7 : 30;
-        if (days == null || days >= every) line('audit', days == null ? null : addDays(bd, every - days), `#/audits?r=${id}`, `${rn(id)}${esc(auditTitle(t))}`, days == null ? trText('Not done in the app yet') : trText('Last done {n} days ago').replace('{n}', days), trText('Due'));
+        if (days == null || days >= every) line('audit', days == null ? null : addDays(bd, every - days), `#/audits?r=${id}`, `${rn(id)}${esc(auditTitle(t))}`, days == null ? trText('Not done in the app yet') : trText('Last done {n} days ago').replace('{n}', days), trText('Due'), `auditdue:${id}:${t.key}`);
       }
     }
   }
@@ -1777,7 +2045,7 @@ async function managerTodo(managed, hrOnly = false) {
       (swapShifts || []).filter((x) => x.person_id === r.person_id && x.work_date >= r.start_date && x.work_date <= r.end_date).map((x) => `${dayLabel(x.work_date)} ${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(', ')}</span>` : '';
     // a request that starts within two days is for now, and comes first
     const soon = n <= 2;
-    const item = inboxItem('request', dayOf(r.created_at), { req: true, soon, card: (it) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
+    const item = inboxItem('request', dayOf(r.created_at), { key: `request:${r.id}`, req: true, soon, card: (it) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
       `${swapLine}${it.overdue ? overPill() + ' ' : ''}${it.age == null ? '' : `<span>${ageText(it.age)}</span>. `}${n < 0 ? '' : `<b>${n === 0 ? trText('Starts today') : n === 1 ? trText('Starts tomorrow') : trText('In {n} days').replace('{n}', n)}</b>`}${o ? `${trText('{n} more asked off then').replace('{n}', o)}. ` : ''}<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `) });
     if (soon) item.tier = 'act';
     items.push(item);
@@ -5392,12 +5660,12 @@ function opsItems(lists, issues, ids) {
   for (const c of lists) {
     if (c.done || !ids.includes(c.restaurant_id)) continue;
     if (checkPart(c.which) === 'closing' ? !(h >= 18 || h < 6) : h < 6) continue;
-    out.push(inboxItem('checklist', bd, { href: checkHref(c), title: `${at(c.restaurant)}${trText(CHECK_TITLE[c.which])}`, sub: trText('Not done yet'), tag: trText('To do') }));
+    out.push(inboxItem('checklist', bd, { key: checkKey(c), href: checkHref(c), title: `${at(c.restaurant)}${trText(CHECK_TITLE[c.which])}`, sub: trText('Not done yet'), tag: trText('To do') }));
   }
   for (const i of issues) {
     if (i.status !== 'open' || !ids.includes(i.restaurant_id)) continue;
     const since = dayOf(i.created_at);
-    out.push(inboxItem(actNow(i) ? 'injury' : i.kind === 'maintenance' ? 'repair' : 'incident', since, { href: `#/issues?r=${i.restaurant_id}`,
+    out.push(inboxItem(actNow(i) ? 'injury' : i.kind === 'maintenance' ? 'repair' : 'incident', since, { key: `issue:${i.id}`, href: `#/issues?r=${i.restaurant_id}`,
       title: `${at(i.restaurant)}${i.details_due && i.can_details !== false ? `${trText('Add incident details')}: ` : ''}<span data-raw>${esc(issueTitle(i))}</span>`,
       sub: trText(i.done_by ? 'Waiting for a second check' : i.category === 'food_safety' && i.urgent ? 'Food safety' : i.kind === 'maintenance' ? 'Repair' : i.injury ? 'Incident with injury' : 'Incident'), tag: trText(i.details_due && i.can_details !== false ? 'To do' : 'Still open') }));
   }
@@ -9319,7 +9587,7 @@ async function renderOnce() {
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -9483,7 +9751,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 100;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 101;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
