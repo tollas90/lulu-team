@@ -3227,6 +3227,18 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "extend it or set the last day": "produži ga ili upiši poslednji dan",
+  "Waiting for the manager to add details": "Čeka se da menadžer dopuni podatke",
+  "Withdrawn: mis-tap": "Povučeno: pogrešan dodir",
+  "Fixed-term contract has ended: extend it or set the last day": "Ugovor na određeno je istekao: produži ga ili upiši poslednji dan",
+  "Fixed-term contract has ended": "Ugovor na određeno je istekao",
+  "The fixed-term contract ended on {n} and is not extended (Labour Law, art. {n})": "Ugovor na određeno je istekao {n} i nije produžen (Zakon o radu, čl. {n})",
+  "The fixed-term contract ended on {n} and is not extended (Labour Law, art. {n}). This is a legal limit, so the shift cannot be saved": "Ugovor na određeno je istekao {n} i nije produžen (Zakon o radu, čl. {n}). Ovo je zakonska granica, pa smena ne može da se sačuva",
+  "Only group HR or an owner can move a report out of food safety or make it less urgent": "Samo HR grupe ili vlasnik mogu da izbace prijavu iz bezbednosti hrane ili smanje hitnost",
+  "A day that has not happened yet cannot be closed": "Dan koji još nije počeo ne može da se zaključi",
+  "That day is more than 7 days ago. Ask group HR to close it": "Taj dan je bio pre više od 7 dana. Zamoli HR grupe da ga zaključi",
+  "Sickness dates for the corrections could not be loaded. Reload the page before you download.": "Datumi bolovanja za ispravke nisu učitani. Osveži stranicu pre preuzimanja.",
+  "Taken back": "Poništeno",
   "{x} RSD without VAT": "{x} RSD bez PDV-a",
   "{n} covers": "{n|gost|gosta|gostiju}",
   "{x} RSD a cover.": "{x} RSD po gostu.",
@@ -3973,7 +3985,7 @@ function srNum(n, off, str) {
 function srDates(s) {
   // A year ends with a dot in Serbian; no second dot when the sentence already ends there (no "2026..").
   const dot = (off, str, len) => (str[off + len] === '.' ? '' : '.');
-  return s.replace(RE_LONG, (_, d, n, m) => `${LONGDAYS[d]}, ${n}. ${MONTHS_GEN[MONTHS.indexOf(m)]}`)
+  return s.replace(/\bSept\b/g, 'Sep').replace(RE_LONG, (_, d, n, m) => `${LONGDAYS[d]}, ${n}. ${MONTHS_GEN[MONTHS.indexOf(m)]}`)
     .replace(RE_DAY, (_, d, n, m) => `${DAYS[d]} ${n}. ${MON_SR[MON.indexOf(m)]}`)
     .replace(RE_SHORT, (all, n, m, y, off, str) => `${n}. ${MON_SR[MON.indexOf(m)]} ${y}${dot(off, str, all.length)}`)
     .replace(RE_MONTH, (all, m, y, off, str) => `${MONTHS_SR[MONTHS.indexOf(m)]} ${y}${dot(off, str, all.length)}`);
