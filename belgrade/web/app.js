@@ -542,7 +542,7 @@ function normTime(raw) {
 }
 const timeOf = (el, what = 'time') => {
   const v = normTime(el.value);
-  if (v === null) { el.focus(); throw new Error(`"${el.value}" is not a time. Use 24-hour time, e.g. 16:30.`); }
+  if (v === null) { el.focus(); throw new Error(trText('"{x}" is not a time. Use 24-hour time, e.g. 16:30.').replace('{x}', el.value)); }
   return v;
 };
 document.addEventListener('focusout', (e) => {
@@ -621,7 +621,7 @@ function bindClock(st) {
     const blob = await shrinkImage(file, 800).catch(() => { throw new Error('This file is not a photo the app can read. Take the photo with the camera.'); });
     const path = `${rid}/${me.person_id}/${Date.now()}.jpg`;
     const { error } = await sb.storage.from('clock-photos').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
-    if (error) throw new Error(`The photo could not be saved: ${error.message}`);
+    if (error) throw new Error(`${trText('The photo could not be saved')}: ${error.message}`);
     return path;
   };
   b.onclick = async () => {
@@ -2328,7 +2328,7 @@ async function uploadZ(rid, day, file) {
   // A new file every time: an earlier photo is never overwritten, even if saving the close then fails.
   const path = `${rid}/${day}-${Date.now()}.jpg`;
   const { error } = await sb.storage.from('z-reports').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
-  if (error) throw new Error(`The photo could not be saved: ${error.message}`);
+  if (error) throw new Error(`${trText('The photo could not be saved')}: ${error.message}`);
   return path;
 }
 
@@ -2452,10 +2452,10 @@ async function showCC(params) {
     reportRows(from, to),
     reportRows(pFrom, pTo),
     allRows(() => sb.from('requests').select('restaurant_id').in('restaurant_id', mine.map((r) => r.id)).eq('status', 'pending').order('id')),
-    q(sb.rpc('adoption', { d_from: addDays(today(), -14), d_to: addDays(today(), -1) })).catch(() => []),
-    q(sb.rpc('labour_by_department', { d_from: from, d_to: to })).catch(() => []),
-    q(sb.rpc('labour_by_department', { d_from: pFrom, d_to: pTo })).catch(() => []),
-    reportRows(addDays(lastMon, -7), addDays(lastMon, 6)).catch(() => []),
+    q(sb.rpc('adoption', { d_from: addDays(today(), -14), d_to: addDays(today(), -1) })).catch(() => null),
+    deptRows(from, to).catch(() => null),
+    deptRows(pFrom, pTo).catch(() => null),
+    reportRows(addDays(lastMon, -7), addDays(lastMon, 6)).catch(() => null),
   ]);
   const pick = (rows) => rsel === 'all' ? rows : rows.filter((r) => r.restaurant_id === rsel);
   const now = pick(allNow), prev = pick(allPrev);
@@ -2542,10 +2542,10 @@ async function showCC(params) {
     ${days.length > 1 ? `<div class="row" style="margin-top:32px"><h2 style="margin:0">Sales by day, without VAT</h2><span class="spacer"></span>
       <button class="link" id="tbl">Show as table</button></div>
       <div id="chart">${salesChart(days)}</div><div id="daytable" hidden>${dayTable(days, seesPay)}</div>` : ''}
-    ${p !== 'lw' ? weeklyDigest(pick(wk || []), st, seesPay) : ''}
-    ${(parseYmd(to) - parseYmd(from)) / 864e5 > 185 ? '<p class="muted" style="font-size:13px">Labour by department shows up to 6 months at a time: choose a shorter period to see it.</p>' : ''}
-    ${deptBlock((deptNow || []).filter((x) => (rsel === 'all' || x.restaurant_id === rsel) && (st.dept === 'all' || fold(x.department || '') === st.dept)), (deptPrev || []).filter((x) => rsel === 'all' || x.restaurant_id === rsel), now, vsLabel, mine.length > 1 && rsel === 'all')}
-    ${adoptionBlock((adopt || []).filter((x) => rsel === 'all' || x.restaurant_id === rsel))}
+    ${p === 'lw' ? '' : !wk || wk.failed?.length ? couldNot('Week in review') : weeklyDigest(pick(wk), st, seesPay)}
+    ${!deptNow ? couldNot('Labour by department') : deptBlock(deptNow.filter((x) => (rsel === 'all' || x.restaurant_id === rsel) && (st.dept === 'all' || fold(x.department || '') === st.dept)), (deptPrev || []).filter((x) => rsel === 'all' || x.restaurant_id === rsel), now, vsLabel, mine.length > 1 && rsel === 'all')}
+    ${deptNow && !deptPrev ? `<p class="muted" style="font-size:13px" role="alert">${trText('The period before could not load, so there is no comparison.')} <button type="button" class="link" onclick="location.reload()">${trText('Try again')}</button></p>` : ''}
+    ${!adopt ? couldNot('Is the team using it?') : adoptionBlock(adopt.filter((x) => rsel === 'all' || x.restaurant_id === rsel))}
     <p class="muted" style="margin-top:24px">${trText('Every file for this view is under')} <a href="${ccHash('/exports', st)}">${trText('Exports')}</a>${hrRestaurants().length ? `; ${trText('payroll is in')} <a href="#/hr/payroll">${trText('HR › Payroll')}</a>` : ''}.</p>`;
 
   bindCcBar('/cc', st);
@@ -2642,7 +2642,7 @@ function insights(now, prev, t, tp, mine, pending, seesPay, mt = t, mp = tp) {
   const name = (id) => mine.length > 1 ? esc(mine.find((r) => r.id === id)?.name || '') + ': ' : '';
   const missing = now.filter((r) => !r.pre && !r.closed && r.business_date < businessDay());
   if (missing.length) out.push({ level: 'bad', tag: 'Not closed', text: missing.length <= 4
-    ? missing.map((r) => name(r.restaurant_id) + dayLabel(r.business_date)).join(', ') + ' is not closed yet.'
+    ? trText('{x} is not closed yet.').replace('{x}', missing.map((r) => name(r.restaurant_id) + trText(dayLabel(r.business_date))).join(', '))
     : trText('{n} days are not closed yet.').replace('{n}', missing.length) });
   // Board 3: one line per kind once there are more than 3, so the list stays short at 20 restaurants.
   const cash = now.filter((x) => Math.abs(Number(x.cash_diff) || 0) > CASH_TOL), cards = now.filter((x) => Math.abs(Number(x.card_diff) || 0) > CASH_TOL), inc = now.filter((x) => (x.incidents || '').trim());
@@ -2660,34 +2660,37 @@ function insights(now, prev, t, tp, mine, pending, seesPay, mt = t, mp = tp) {
     out.push({ level: 'warn', tag: 'Incident', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${esc(r.incidents)} <a href="#/end?r=${r.restaurant_id}&d=${r.business_date}">Open the day</a>` });
   }
   if (seesPay) {
-    if (t.noRate) out.push({ level: 'bad', tag: 'Pay', text: `${t.noRate} ${t.noRate > 1 ? 'people have' : 'person has'} hours but no pay rate, so labour cost is too low. Add it in People.` });
+    if (t.noRate) out.push({ level: 'bad', tag: 'Pay', text: trText('People with hours but no pay rate: {n}. Labour cost is too low until you add it in People.').replace('{n}', t.noRate) });
     const tg = (r) => (r.labour_target != null ? Number(r.labour_target) : LABOUR_TARGET);
     const high = now.filter((r) => r.closed && r.labour_pct != null && Number(r.labour_pct) > tg(r));
-    if (high.length) out.push({ level: 'warn', tag: 'Labour', text: `Labour cost above target on ${high.length} day${high.length > 1 ? 's' : ''}: ` +
-      high.slice(0, 4).map((r) => `${name(r.restaurant_id)}${dayLabel(r.business_date)} ${pct(Number(r.labour_pct))} / ${tg(r)}%`).join(', ') + '.' });
+    if (high.length) out.push({ level: 'warn', tag: 'Labour', text: `${trText('Days with labour cost above target: {n}').replace('{n}', high.length)}: ` +
+      high.slice(0, 4).map((r) => `${name(r.restaurant_id)}${trText(dayLabel(r.business_date))} ${trText(pct(Number(r.labour_pct)))} / ${tg(r)}%`).join(', ') + '.' });
   }
   if (t.unconfirmed > 0) {
     const first = now.filter((r) => Number(r.unconfirmed_hours) > 0).sort((a, b) => a.business_date.localeCompare(b.business_date))[0];
-    out.push({ level: 'warn', tag: 'Hours', text: `${t.unconfirmed.toFixed(1)} hours are not confirmed yet: labour cost counts them provisionally until they are. <a href="#/end?r=${first.restaurant_id}&d=${first.business_date}&at=hours">Confirm hours</a>` });
+    out.push({ level: 'warn', tag: 'Hours', text: `${trText('Hours not confirmed yet: {n}. Labour cost counts them provisionally until they are.').replace('{n}', trText(t.unconfirmed.toFixed(1)))} <a href="#/end?r=${first.restaurant_id}&d=${first.business_date}&at=hours">${trText('Confirm hours')}</a>` });
   }
   // changes only over days closed on both sides
   const dSales = delta(mt.sales, mp.sales);
   if (dSales != null && Math.abs(dSales) >= 5) out.push({ level: dSales < 0 ? 'warn' : 'good', tag: 'Sales',
-    text: `Sales ${dSales < 0 ? 'down' : 'up'} ${Math.abs(dSales).toFixed(1)}% on the period before (${rsd(mt.sales)} against ${rsd(mp.sales)} RSD).` });
+    text: trText(dSales < 0 ? 'Sales down {p}% on the period before ({a} against {b} RSD).' : 'Sales up {p}% on the period before ({a} against {b} RSD).')
+      .replace('{p}', trText(Math.abs(dSales).toFixed(1))).replace('{a}', trText(rsd(mt.sales))).replace('{b}', trText(rsd(mp.sales))) });
   const dAvg = delta(mt.avg, mp.avg), dCov = delta(mt.covers, mp.covers);
   if (dAvg != null && dCov != null && Math.sign(dAvg) !== Math.sign(dCov) && Math.abs(dAvg) >= 3) out.push({ level: 'info', tag: 'Spend',
-    text: `Covers ${dCov >= 0 ? 'up' : 'down'} ${Math.abs(dCov).toFixed(0)}% but average spend ${dAvg >= 0 ? 'up' : 'down'} ${Math.abs(dAvg).toFixed(0)}%: worth a look at upselling.` });
-  if (t.sales && t.voids / t.sales > 0.02) out.push({ level: 'warn', tag: 'Voids', text: `Voids and comps are ${pct(100 * t.voids / t.sales)} of sales (keep under 2%).` });
+    text: trText(dCov >= 0 ? 'Covers up {a}% but average spend down {b}%: worth a look at upselling.' : 'Covers down {a}% but average spend up {b}%: worth a look at upselling.')
+      .replace('{a}', Math.abs(dCov).toFixed(0)).replace('{b}', Math.abs(dAvg).toFixed(0)) });
+  if (t.sales && t.voids / t.sales > 0.02) out.push({ level: 'warn', tag: 'Voids', text: trText('Voids and comps are {x} of sales (keep under 2%).').replace('{x}', trText(pct(100 * t.voids / t.sales))) });
   const dSplh = delta(mt.splh, mp.splh);
-  if (dSplh != null && dSplh <= -8) out.push({ level: 'warn', tag: 'Rota', text: `Sales per labour hour fell ${Math.abs(dSplh).toFixed(0)}%: more hours for less business. Check the rota against covers.` });
+  if (dSplh != null && dSplh <= -8) out.push({ level: 'warn', tag: 'Rota', text: trText('Sales per labour hour fell {x}%: more hours for less business. Check the rota against covers.').replace('{x}', Math.abs(dSplh).toFixed(0)) });
   const wk = {};
   for (const r of now.filter((x) => x.closed)) { const k = parseYmd(r.business_date).getDay(); (wk[k] ||= []).push(Number(r.net_sales)); }
   const avgs = Object.entries(wk).map(([k, v]) => [Number(k), v.reduce((a, b) => a + b, 0) / v.length]).sort((a, b) => b[1] - a[1]);
   if (avgs.length >= 5) {
     const dn = (k) => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][k];
-    out.push({ level: 'info', tag: 'Pattern', text: `Busiest day ${dn(avgs[0][0])} (${rsd(avgs[0][1])} RSD on average), quietest ${dn(avgs[avgs.length - 1][0])} (${rsd(avgs[avgs.length - 1][1])}).` });
+    out.push({ level: 'info', tag: 'Pattern', text: trText('Busiest day {a} ({x} RSD on average), quietest {b} ({y}).').replace('{a}', trText(dn(avgs[0][0]))).replace('{x}', trText(rsd(avgs[0][1])))
+      .replace('{b}', trText(dn(avgs[avgs.length - 1][0]))).replace('{y}', trText(rsd(avgs[avgs.length - 1][1]))) });
   }
-  if (pending.length) out.push({ level: 'info', tag: 'Team', text: `${pending.length} day-off and leave request${pending.length > 1 ? 's' : ''} waiting. <a href="#/requests">Open requests</a>` });
+  if (pending.length) out.push({ level: 'info', tag: 'Team', text: `${trText('Day-off and leave requests waiting: {n}.').replace('{n}', pending.length)} <a href="#/requests">${trText('Open requests')}</a>` });
   const order = { bad: 0, warn: 1, good: 2, info: 3 };
   return out.sort((a, b) => order[a.level] - order[b.level]).slice(0, 8);
 }
@@ -2751,6 +2754,8 @@ function dayTable(days, seesPay) {
 const endOfDayDefault = () => { const h = Number(nowBG().slice(11, 13)); return h >= 6 && h < 17 ? addDays(today(), -1) : businessDay(); };
 
 // ---- Kitchen lead: the rota and the clocked hours of their own department. No money, pay or other departments.
+// Typed but unsaved rota times, kept per person and day while the lead moves between days (board round 17).
+const leadDrafts = new Map();   // "me|restaurant|week|person|day" -> { s, e, b }
 async function showLead(params) {
   if (!me.lead_department) return noAccess();
   const w = /^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? monday(params.get('w')) : monday(businessDay());
@@ -2786,6 +2791,7 @@ async function showLead(params) {
       <div class="row ld-days">${days.map((d) => `<button type="button" class="chipbtn${d === day ? ' on' : ''}" data-d="${d}"${d === day ? ' aria-current="true"' : ''}>${dayLabel(d)}</button>`).join('')}</div>
       <div class="list" style="margin-top:12px">${data.people.map(rowOf).join('') || `<div class="card">${trText('Nobody in this department yet.')}</div>`}</div>
       <p class="muted" style="font-size:13px">${trText('Empty both times to remove a shift. Split shifts, days off and leave are changed by the manager.')}</p>
+      <p class="notice warn" id="ld-unsaved" role="status" hidden></p>
       <p class="error" id="ld-m" role="alert"></p>
       ${!past && !locked && data.people.length ? `<div class="row end"><button type="button" class="primary" id="ld-save">${trText('Save the day')}</button></div>` : ''}</section>
     <section aria-labelledby="h-ld-h"><h2 id="h-ld-h">${trText('Hours to confirm')}</h2>
@@ -2801,29 +2807,58 @@ async function showLead(params) {
   $('#ld-prev').onclick = () => to(addDays(w, -7));
   $('#ld-next').onclick = () => to(addDays(w, 7));
   view.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => to(w, b.dataset.d); });
+  const mine = `${me.person_id}|${rid}|`, week = `${mine}${w}|`;
+  const savedOf = (pid, d) => { const s = data.shifts.find((x) => x.person_id === pid && x.day === d); return { s: s?.start || '', e: s?.end || '', b: String(s?.break_min ?? '') }; };
+  const draftDays = () => [...new Set([...leadDrafts.keys()].filter((k) => k.startsWith(week)).map((k) => k.split('|')[4]))].sort();
+  const showDrafts = () => {
+    const ds = draftDays();
+    view.querySelectorAll('[data-d]').forEach((b) => { b.classList.toggle('draft', ds.includes(b.dataset.d)); b.title = ds.includes(b.dataset.d) ? trText('Not saved yet') : ''; });
+    const other = ds.filter((d) => d !== day);
+    const note = $('#ld-unsaved');
+    note.hidden = !other.length; note.textContent = other.length ? `${trText('Not saved yet')}: ${other.map(dayLabel).join(', ')}. ${trText('Save keeps every day you changed.')}` : '';
+  };
+  view.querySelectorAll('.leadrow').forEach((tr) => {
+    const key = `${week}${tr.dataset.p}|${day}`, f = { s: tr.querySelector('.ls'), e: tr.querySelector('.le'), b: tr.querySelector('.lb') };
+    const d = leadDrafts.get(key);
+    if (d) Object.keys(f).forEach((k) => { f[k].value = d[k]; });
+    const keep = () => {
+      const v = { s: f.s.value.trim(), e: f.e.value.trim(), b: f.b.value.trim() };
+      if (v.s === tr.dataset.s && v.e === tr.dataset.e && v.b === tr.dataset.b) leadDrafts.delete(key); else leadDrafts.set(key, v);
+      showDrafts();
+    };
+    tr.addEventListener('input', keep); tr.addEventListener('focusout', () => setTimeout(keep, 0));
+  });
+  showDrafts();
+  // leaving this page (not changing the day or week) asks first; closing the tab does too
+  leaveGuard = (why) => [...leadDrafts.keys()].some((k) => k.startsWith(mine)) && !(why === 'nav' && location.hash.startsWith('#/lead'));
   if ($('#ld-save')) $('#ld-save').onclick = async (e) => {
     const btn = e.target; btn.disabled = true; $('#ld-m').textContent = '';
     try {
       const todo = [];
-      for (const tr of view.querySelectorAll('.leadrow')) {
-        const s = timeOf(tr.querySelector('.ls')), en = timeOf(tr.querySelector('.le')), brk = tr.querySelector('.lb').value.trim();
-        if (s === tr.dataset.s && en === tr.dataset.e && brk === tr.dataset.b) continue;
-        if (!!s !== !!en) throw new Error(`${nm(tr.dataset.p)}: ${trText('enter both a start and an end')}`);
-        if (brk !== '' && !/^\d{1,3}$/.test(brk)) throw new Error(`${nm(tr.dataset.p)}: ${trText('the break is in whole minutes')}`);
-        if (!s && !tr.dataset.s) continue;
-        todo.push({ p_pid: tr.dataset.p, p_day: day, p_start: s || null, p_end: en || null, p_break: Number(brk || 0) });
+      for (const [key, v] of [...leadDrafts].filter(([k]) => k.startsWith(week)).sort(([a], [b]) => a.split('|')[4].localeCompare(b.split('|')[4]))) {
+        const [, , , pid, d] = key.split('|'), old = savedOf(pid, d), who = `${nm(pid)}${d === day ? '' : `, ${dayLabel(d)}`}`;
+        const s = normTime(v.s), en = normTime(v.e);
+        if (s === null || en === null) throw new Error(`${who}: ${trText('"{x}" is not a time. Use 24-hour time, e.g. 16:30.').replace('{x}', s === null ? v.s : v.e)}`);
+        if (s === old.s && en === old.e && v.b === old.b) { leadDrafts.delete(key); continue; }
+        if (!!s !== !!en) throw new Error(`${who}: ${trText('enter both a start and an end')}`);
+        if (v.b !== '' && !/^\d{1,3}$/.test(v.b)) throw new Error(`${who}: ${trText('the break is in whole minutes')}`);
+        if (!s && !old.s) { leadDrafts.delete(key); continue; }
+        todo.push({ key, who, x: { p_pid: pid, p_day: d, p_start: s || null, p_end: en || null, p_break: Number(v.b || 0) } });
       }
-      if (!todo.length) { $('#ld-m').textContent = trText('Nothing changed.'); btn.disabled = false; return; }
+      if (!todo.length) { $('#ld-m').textContent = trText('Nothing changed.'); btn.disabled = false; showDrafts(); return; }
       // a shift over a request that still waits: say so once before saving
-      const ask = todo.filter((x) => x.p_start).map((x) => [...view.querySelectorAll('.leadrow')].find((tr) => tr.dataset.p === x.p_pid)).filter((tr) => tr?.dataset.ask);
-      const askKey = ask.map((tr) => tr.dataset.p).join();
+      const ask = todo.filter((t) => t.x.p_start).map((t) => ({ t, a: (data.away || []).find((a) => a.person_id === t.x.p_pid && a.pending && a.from <= t.x.p_day && a.to >= t.x.p_day) })).filter((y) => y.a);
+      const askKey = ask.map((y) => y.t.key).join();
       if (ask.length && btn.dataset.sure !== askKey) {
         btn.dataset.sure = askKey; btn.disabled = false;
-        $('#ld-m').textContent = `${ask.map((tr) => `${nm(tr.dataset.p)}: ${tr.dataset.ask}`).join(', ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
+        $('#ld-m').textContent = `${ask.map((y) => `${y.t.who}: ${trText({ leave: 'Leave asked', 'day off': 'Day off asked' }[y.a.what] || 'Away asked')}`).join(', ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
       }
-      for (const x of todo) await q(sb.rpc('lead_save_shift', x));
+      for (const t of todo) {
+        try { await q(sb.rpc('lead_save_shift', t.x)); } catch (err) { throw new Error(`${t.who}: ${plainError(err)}`); }
+        leadDrafts.delete(t.key);
+      }
       sessionStorage.setItem('flash', trText('Saved.')); render();
-    } catch (err) { $('#ld-m').textContent = plainError(err); btn.disabled = false; }
+    } catch (err) { $('#ld-m').textContent = plainError(err); btn.disabled = false; showDrafts(); }
   };
   if ($('#ld-ok')) $('#ld-ok').onclick = async (e) => {
     e.target.disabled = true; $('#ld-hm').textContent = '';
@@ -2831,6 +2866,28 @@ async function showLead(params) {
       sessionStorage.setItem('flash', trText('{n} rows confirmed.').replace('{n}', Number(n) || 0)); render(); }
     catch (err) { $('#ld-hm').textContent = plainError(err); e.target.disabled = false; }
   };
+}
+
+// Witness and approver lists: whoever cannot confirm yet (PIN given by someone else, no code from group HR) is set
+// apart and greyed. They can still be named; the confirmation waits until they enter the code.
+async function markLocked(rid) {
+  const sels = ['#c-wit', '#c-pap', '#c-vap', '#c-eap'].map((x) => $(x)).filter(Boolean);
+  const pids = [...new Set(sels.flatMap((el) => [...el.options].map((o) => o.value)).filter(Boolean))];
+  if (!pids.length) return;
+  const locked = new Set(await q(sb.rpc('close_locked_people', { rid, pids })).catch(() => []) || []);
+  if (!locked.size) return;
+  for (const el of sels) {
+    const off = [...el.options].filter((o) => locked.has(o.value));
+    if (!off.length || !el.isConnected) continue;
+    const picked = el.value, g = document.createElement('optgroup');
+    g.label = trText('Cannot confirm yet: needs a code from group HR'); g.className = 'pinlocked';
+    off.forEach((o) => g.append(o));
+    el.append(g); el.value = picked;
+    const hint = document.createElement('p'); hint.className = 'muted pinhint'; hint.setAttribute('role', 'status');
+    hint.textContent = trText('This person cannot confirm yet: they must first enter a code from group HR under My account. Name someone else, a manager for example, or they confirm later.');
+    const show = () => { hint.hidden = !locked.has(el.value); };
+    el.addEventListener('change', show); el.after(hint); show();
+  }
 }
 
 // Fresh board G: a whole week of hours for one restaurant on one screen. Clean rows are confirmed in one tap; anything
@@ -3293,6 +3350,7 @@ async function showEnd(params) {
   if ($('#c-cancel')) $('#c-cancel').onclick = () => { typed = false; nav(day); };
   if (params.get('at') === 'hours' && !sessionStorage.getItem('alsolog')) requestAnimationFrame(() => $('#hours')?.scrollIntoView());
 
+  markLocked(rid);
   // Step 1: takings, payments, money checks, tips and notes
   let typed = false;
   const closeDirty = () => typed && !!$('#f-close') && document.body.contains($('#f-close'));
@@ -3549,8 +3607,8 @@ async function showEnd(params) {
   view.querySelectorAll('button.useclock').forEach((b) => { b.onclick = () => { useClock(b.closest('tr')); b.remove(); }; });
   // Someone forgot to clock out: the manager sets the time, the hours appear unconfirmed, then are confirmed as usual.
   view.querySelectorAll('.clkout').forEach((b) => { b.onclick = () => {
-    sheet.innerHTML = `<form class="card" aria-label="Clock out"><h2 style="margin-top:0">Clock out ${esc(b.dataset.n)}</h2>
-      <p class="muted">Clocked in at ${esc(b.dataset.in)} on ${dayLabel(day)}. When did they finish? A time before ${esc(b.dataset.in)} counts as after midnight.</p>
+    sheet.innerHTML = `<form class="card" aria-label="Clock out"><h2 style="margin-top:0">${esc(trText('Clock out {x}').replace('{x}', b.dataset.n))}</h2>
+      <p class="muted">${esc(trText('Clocked in at {t} on {d}. When did they finish? A time before {t} counts as after midnight.').replace(/\{t\}/g, b.dataset.in).replace('{d}', trText(dayLabel(day))))}</p>
       <label for="co-t">Clock-out time</label>${timeField('id="co-t" required')}
       <p class="error" id="co-msg" role="alert"></p>
       <div class="row end sheetfoot"><button type="button" id="co-c">Cancel</button><button class="primary" type="submit">Clock out</button></div></form>`;
@@ -3563,7 +3621,7 @@ async function showEnd(params) {
         const t = timeOf($('#co-t', sheet));
         const d = t < b.dataset.in ? addDays(day, 1) : day;
         const r = await q(sb.rpc('close_clock_entry', { entry: b.dataset.ce, out_local: `${d} ${t}:00` }));
-        close(); sessionStorage.setItem('flash', `${b.dataset.n} clocked out at ${t}: ${r.hours} hours to confirm.`); render();
+        close(); sessionStorage.setItem('flash', trText('{x} clocked out at {t}: {h} hours to confirm.').replace('{x}', b.dataset.n).replace('{t}', t).replace('{h}', trText(String(r.hours)))); render();
       } catch (err) { $('#co-msg', sheet).textContent = plainError(err); if (sbm) sbm.disabled = false; }
     };
   }; });
@@ -3903,7 +3961,7 @@ function importPeople(rid, depts, existing) {
       return r;
     });
     const ok = rows.filter((r) => !r.problems.length);
-    $('#im-prev', sheet).innerHTML = `<p><b>${ok.length}</b> ready to import${rows.length - ok.length ? `, <b class="warn">${rows.length - ok.length}</b> with problems (left out)` : ''}.</p>
+    $('#im-prev', sheet).innerHTML = `<p><b>${rows.length - ok.length ? trText('{n} ready to import, {n} with problems (left out).').replace('{n}', ok.length).replace('{n}', rows.length - ok.length) : trText('{n} ready to import.').replace('{n}', ok.length)}</b></p>
       <div class="grid-wrap" style="max-height:320px;overflow:auto"><table class="board"><thead><tr><th>Name</th><th>Check</th><th>Department</th><th>Start</th><th>Contract</th><th class="n">Rate</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td data-raw>${esc(r.full_name)}</td><td class="${r.problems.length ? 'warn' : ''}">${esc(r.problems.join(', ')) || 'OK'}</td><td>${esc(depts.find((x) => x.id === r.department_id)?.name || '')}</td><td>${r.start_date ? dayLabel(r.start_date) : ''}</td>
         <td>${CONTRACT_LABEL[r.contract_type]}</td><td class="n">${r.rate ? r.rate.toLocaleString('en-GB', { maximumFractionDigits: 2 }) : ''}</td></tr>`).join('')}</tbody></table></div>`;
@@ -5991,7 +6049,7 @@ async function myDocsInto(slot) {
   if (!mineOk && codeOnly) { slot.innerHTML = `<div class="card"><b>${trText('Code from HR')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('The code from HR is entered only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
   if (!mineOk) { slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('Your contract and other HR documents open only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
   if (!st.unlocked && st.hr_locked) {
-    slot.innerHTML = `<div class="card"><b>${trText(codeOnly ? 'Code from HR' : 'My documents')}</b> <span class="muted">${codeOnly ? '' : st.count || ''}</span><p class="muted" style="margin:6px 0 10px">${esc(trText(codeOnly ? 'Your PIN was set by someone else. Ask group HR for a code, then enter it here.' : 'Your PIN was set by someone else, so your documents are locked. Ask HR for a code, then enter it here.'))}${st.paper && !codeOnly ? ` ${esc(trText('Until then your payslips are given to you on paper.'))}` : ''}</p>
+    slot.innerHTML = `<div class="card"><b>${trText(codeOnly ? 'Code from HR' : 'My documents')}</b> <span class="muted">${codeOnly ? '' : st.count || ''}</span><p class="muted" style="margin:6px 0 10px">${esc(trText(codeOnly ? 'Your PIN was first given to you by someone else. Ask group HR for your code and enter it here. Until then you cannot confirm a close, a leave decision or extra hours.' : 'Your PIN was first given to you by someone else. Ask group HR for your code and enter it here. Until then you cannot confirm a close, a leave decision or extra hours, and your documents stay locked.'))}${st.paper && !codeOnly ? ` ${esc(trText('Until then your payslips are given to you on paper.'))}` : ''}</p>
       <div class="row"><input id="md-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="${esc(trText('Code from HR'))}" style="max-width:160px"><button type="button" id="md-code-go">${trText(codeOnly ? 'Enter the code' : 'Open my documents')}</button></div><p class="error" id="md-code-msg" role="alert"></p></div>`;
     $('#md-code-go', slot).onclick = () => {
       const code = $('#md-code', slot).value.trim();
@@ -6608,7 +6666,7 @@ async function showMe() {
       const blob = await squarePhoto(f);
       const path = `${p.id}/${Date.now()}.jpg`;
       const { error } = await sb.storage.from('profile-photos').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
-      if (error) throw new Error(`The photo could not be saved: ${error.message}`);
+      if (error) throw new Error(`${trText('The photo could not be saved')}: ${error.message}`);
       const old = await q(sb.rpc('set_my_photo', { p_path: path }));
       if (old && old !== path) await sb.storage.from('profile-photos').remove([old]);
       sessionStorage.setItem('flash', 'Your photo is saved.'); render();
@@ -6718,7 +6776,7 @@ window.addEventListener('beforeunload', (e) => { if (leaveGuard?.()) { e.prevent
 function render() {
   document.body.classList.remove('evidprint');
   if (restoring) { restoring = false; return; }
-  if (!rendering && leaveGuard?.()) {
+  if (!rendering && leaveGuard?.('nav')) {
     if (!confirm(trText('Leave the page? What you typed is not saved yet.'))) {
       if (location.hash !== shownHash) { restoring = true; location.hash = shownHash; }
       return;
@@ -6815,15 +6873,62 @@ function loadCashTol() {
 const cashOff = (r) => Math.abs(Number(r.cash_diff) || 0) > CASH_TOL || Math.abs(Number(r.card_diff) || 0) > CASH_TOL || Math.abs(Number(r.pay_gap) || 0) > CASH_TOL;
 // Fresh board M: at most 3 restaurants at a time (10 restaurants no longer fire 30 calls at once), each tried twice.
 // A restaurant that still fails is listed in rows.failed and the others still show; only when all fail is it an error.
+// Six months or a year at many restaurants is too much for one call: long periods are read a calendar month at a time,
+// at most 3 calls at once across the page, with a line saying how far it is (board round 17).
+const heavy = { run: 0, queue: [], done: 0, total: 0 };
+function heavyCall(fn) {
+  heavy.total += 1; loadNote();
+  return new Promise((res, rej) => {
+    const go1 = async () => {
+      heavy.run += 1;
+      try { res(await fn()); } catch (e) { rej(e); }
+      heavy.run -= 1; heavy.done += 1; heavy.queue.shift()?.(); loadNote();
+    };
+    if (heavy.run < 3) go1(); else heavy.queue.push(go1);
+  });
+}
+function loadNote() {
+  let n = $('#loadnote');
+  if (heavy.done >= heavy.total) { heavy.done = heavy.total = 0; n?.remove(); return; }
+  if (heavy.total < 8) return;
+  if (!n) { n = document.createElement('div'); n.id = 'loadnote'; n.className = 'loadnote'; n.setAttribute('role', 'status'); document.body.append(n); }
+  n.textContent = trText('Loading figures: {x} of {n}').replace('{x}', heavy.done).replace('{n}', heavy.total);
+}
+function monthSpans(from, to) {
+  if (Math.round((parseYmd(to) - parseYmd(from)) / 864e5) <= 62) return [[from, to]];
+  const out = [];
+  for (let a = from; a <= to; a = addDays(monthEnd(a), 1)) out.push([a, monthEnd(a) < to ? monthEnd(a) : to]);
+  return out;
+}
+const twice = async (fn) => { try { return await fn(); } catch (_) { await new Promise((ok) => setTimeout(ok, 800)); return fn(); } };
+// Labour by department for any period, the months added up (people: the most in any one month).
+async function deptRows(d_from, d_to) {
+  const parts = await Promise.all(monthSpans(d_from, d_to).map(([a, b]) => heavyCall(() => twice(async () => (await q(sb.rpc('labour_by_department', { d_from: a, d_to: b }))) || []))));
+  if (parts.length === 1) return parts[0];
+  const out = new Map();
+  for (const x of parts.flat()) {
+    const k = `${x.restaurant_id}|${x.department_id}|${x.department}`, o = out.get(k);
+    if (!o) { out.set(k, { ...x }); continue; }
+    o.people = Math.max(o.people, x.people);
+    o.hours = Number(o.hours) + Number(x.hours); o.unconfirmed_hours = Number(o.unconfirmed_hours) + Number(x.unconfirmed_hours);
+    if (x.labour_cost != null) o.labour_cost = Number(o.labour_cost || 0) + Number(x.labour_cost);
+  }
+  return [...out.values()].sort((a, b) => a.restaurant.localeCompare(b.restaurant) || (a.section || '~').localeCompare(b.section || '~') || (a.department || '').localeCompare(b.department || ''));
+}
+// A block whose figures did not load says so; it is never just left out.
+const couldNot = (title) => `<h2>${trText(title)}</h2><div class="notice" role="alert">${trText('Could not load this.')} <button type="button" class="link" onclick="location.reload()">${trText('Try again')}</button></div>`;
 async function reportRows(d_from, d_to, onlyIds = null) {
   await Promise.all([loadCashTol(), loadFirstCloses()]);
   const rs = (me?.restaurants || []).filter((r) => r.kind !== 'head_office' && (!onlyIds || onlyIds.includes(r.id)));
-  const out = [], failed = [];
-  let next = 0;
-  const one = async (r) => { try { return (await q(sb.rpc('report', { d_from, d_to, only_rid: r.id }))) || []; }
-    catch (_) { await new Promise((ok) => setTimeout(ok, 800)); return (await q(sb.rpc('report', { d_from, d_to, only_rid: r.id }))) || []; } };
-  await Promise.all(Array.from({ length: Math.min(3, rs.length) }, async () => {
-    while (next < rs.length) { const r = rs[next++]; try { out.push(...await one(r)); } catch (_) { failed.push(r.name); } }
+  const out = [], failed = [], spans = monthSpans(d_from, d_to);
+  await Promise.all(rs.map(async (r) => {
+    let lost = false;   // one month lost: the restaurant is left out and named, never shown short
+    const parts = await Promise.all(spans.map(([a, b]) => heavyCall(async () => {
+      if (lost) return [];
+      try { return await twice(async () => (await q(sb.rpc('report', { d_from: a, d_to: b, only_rid: r.id }))) || []); }
+      catch (_) { lost = true; return []; }
+    })));
+    if (lost) failed.push(r.name); else parts.forEach((x) => out.push(...x));
   }));
   if (rs.length && failed.length === rs.length) throw new Error(trText('The figures could not load. Try again in a minute.'));
   out.sort((a, b) => (a.restaurant || '').localeCompare(b.restaurant || '') || String(a.business_date).localeCompare(String(b.business_date)));
@@ -7669,8 +7774,12 @@ async function showHrPayslips(params) {
   const consented = people.filter((x) => inMonth(x) && x.payslip_consent_at).length;
   const locked = await q(sb.rpc('docs_locked_list')).then((r) => r || []).catch(() => []);
   view.innerHTML = `${head}
-    ${locked.length ? `<div class="card" style="margin-bottom:18px"><b>${trText('Documents locked after a PIN reset')}</b>
-      <p class="muted" style="margin:6px 0 10px">${esc(trText('Someone else set these people\'s PIN, so their documents and payslips are locked. Once they have chosen their own PIN, make a code and give it to them in person after checking their ID. Their payslips go on paper until then.'))}</p>
+    ${locked.length ? `<div class="card" style="margin-bottom:18px"><b>${trText('People waiting for a code from HR')}</b>
+      <p class="muted" style="margin:6px 0 10px">${esc(trText('Someone else set these people\'s PIN. Until they enter a code from you, they cannot confirm a close, a leave decision or extra hours, and their documents stay locked. Give each code in person after checking their ID.'))}</p>
+      <div class="row" style="gap:8px;align-items:flex-end;margin-bottom:8px"><div><label for="mc-r">${trText('Restaurant')}</label><select id="mc-r">${[...new Set(locked.map((x) => x.restaurant_id))].map((id) => `<option value="${id}">${esc((me.restaurants || []).find((r) => r.id === id)?.name || '')} (${locked.filter((x) => x.restaurant_id === id).length})</option>`).join('')}</select></div>
+        <button type="button" class="primary" id="mc-go">${trText('Make codes')}</button></div>
+      <p class="muted" style="font-size:13px;margin:0 0 8px">${esc(trText('Makes a new code for everyone listed at that restaurant (earlier codes stop working). Valid 14 days. The codes are shown only now: print them.'))}</p>
+      <p class="error" id="mc-m" role="alert"></p><div id="mc-out"></div>
       <ul class="plain">${locked.map((x) => `<li data-p="${x.person_id}"><a href="#/person?id=${x.person_id}">${esc(x.full_name)}</a> ${x.own_pin ? `<button class="dl-unlock">${trText('Make an unlock code')}</button>` : `<span class="muted">${trText('waiting for their own PIN')}</span>`} <span class="dl-msg" data-raw></span></li>`).join('')}</ul></div>` : ''}
     <p class="lead" style="max-width:64ch">${esc(trText('Ask the payroll provider for one PDF per person, with the payroll number (šifra) as the file name, e.g. 0042.pdf. Check the match below, then publish.'))}</p>
     <div class="hrfilters">
@@ -7692,6 +7801,20 @@ async function showHrPayslips(params) {
     <div id="ps-sign" class="printonly"></div>`;
   const goP = (m, e) => go(`#/hr/payslips?r=${encodeURIComponent(pick.rsel || '')}&m=${m}${e ? '&e=' + e : ''}`);
   $('#ps-m').onchange = (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) goP(e.target.value, emp); };
+  if ($('#mc-go')) $('#mc-go').onclick = async (ev) => {
+    const b = ev.target, rid = $('#mc-r').value; b.disabled = true; $('#mc-m').textContent = '';
+    try {
+      const codes = (await q(sb.rpc('hr_make_codes', { rid }))) || [];
+      const place = (me.restaurants || []).find((r) => r.id === rid)?.name || '';
+      const table = `<table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Code')}</th></tr></thead><tbody>${codes.map((c) => `<tr><td data-raw>${esc(c.full_name)}</td><td class="n" data-raw>${esc(c.code)}</td></tr>`).join('')}</tbody></table>`;
+      $('#mc-out').innerHTML = codes.length ? `${table}<div class="row" style="margin:8px 0"><button type="button" id="mc-print">${trText('Print the codes')}</button></div>` : `<p class="muted">${trText('Nobody is waiting for a code here.')}</p>`;
+      if (codes.length) $('#mc-print').onclick = () => {
+        $('#ps-sign').innerHTML = `<h2>${trText('Codes from HR')}: <span data-raw>${esc(place)}</span></h2><p>${esc(trText('Give each code in person after checking the ID. Enter it under My account. Valid 14 days.'))}</p>${table}`;
+        document.body.classList.add('printing-only'); window.print(); setTimeout(() => document.body.classList.remove('printing-only'), 500);
+      };
+    } catch (err) { $('#mc-m').textContent = plainError(err); }
+    b.disabled = false;
+  };
   view.querySelectorAll('.dl-unlock').forEach((b) => { b.onclick = async () => {
     const li = b.closest('li'), msg = li.querySelector('.dl-msg'); b.disabled = true; msg.textContent = '';
     try { const code = await q(sb.rpc('hr_unlock_documents', { pid: li.dataset.p })); msg.innerHTML = `<b>${trText('Code')}: ${esc(code)}</b> <span class="muted">${esc(trText('Give it in person after checking their ID. Valid 7 days.'))}</span>`; b.remove(); }
@@ -7978,9 +8101,8 @@ async function showExports(params) {
           c.float_amount, c.paid_outs, c.paid_out_reason, c.tips_paid_cash, c.cash_counted, c.cash_diff, c.card_diff, c.pay_gap, c.pay_gap_reason, c.cash_tips, c.card_tips, c.voids, c.comps, c.discounts, c.refunds]));
     },
     async dept() {
-      const dTo = per.to > addDays(per.from, 183) ? addDays(per.from, 183) : per.to;   // at most 6 months: the file name says the real period
-      const rows = ((await q(sb.rpc('labour_by_department', { d_from: per.from, d_to: dTo }))) || []).filter((x) => repIds.includes(x.restaurant_id));
-      downloadCsv(`labour-by-department-${dTo === per.to ? tag : `${per.from}-${dTo}`}.csv`, ['Restaurant', 'Department', 'Area', 'People', 'Hours confirmed', 'Hours not confirmed', 'Labour cost incl. contributions'],
+      const rows = (await deptRows(per.from, per.to)).filter((x) => repIds.includes(x.restaurant_id));
+      downloadCsv(`labour-by-department-${tag}.csv`, ['Restaurant', 'Department', 'Area', 'People', 'Hours confirmed', 'Hours not confirmed', 'Labour cost incl. contributions'],
         rows.map((x) => [x.restaurant, x.department || 'No department', x.section, x.people, Number(x.hours), Number(x.unconfirmed_hours), x.labour_cost == null ? '' : Number(x.labour_cost)]));
     },
   };
@@ -8926,7 +9048,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 96;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 97;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
