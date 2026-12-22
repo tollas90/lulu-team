@@ -1036,3 +1036,36 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .sopqr { text-align: center; padding: 24px; }
 .sopqr svg { width: min(100%, 320px); height: auto; display: block; margin: 12px auto; }
 @media print { .sopqr { border: 0; box-shadow: none; } .sopqr svg { width: 110mm; } }
+/* Academy 2+3: checks, check-off, paths, passport */
+.ckq { border: 1px solid var(--line); margin: 0 0 12px; } .ckq.bad { border: 2px solid var(--bad); }
+.ckq .ckh { font-size: 17px; margin: 0 0 8px; overflow-wrap: anywhere; } .ckq img { display: block; max-width: 100%; margin: 8px 0; }
+.ckopt { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px; margin: 6px 0; border: 1px solid var(--line); text-transform: none; letter-spacing: .02em; font-size: 16px; color: var(--ink); cursor: pointer; }
+.ckopt input, .ckans > input { width: 22px; height: 22px; min-height: 0; flex: none; accent-color: var(--black); }
+.ckopt:has(input:checked) { border-color: var(--black); border-width: 2px; }
+.ckres { margin: 12px 0; } .ckres.good { border: 2px solid var(--good); } .ckres.bad { border: 2px solid var(--bad); }
+.ckres b { font-size: 20px; }
+.ckans { display: flex; align-items: center; gap: 10px; margin: 8px 0; } .ckin { flex: 1; display: grid; gap: 4px; min-width: 0; } .ckin input { width: 100%; }
+.pathlist { padding-left: 20px; } .pathlist li { padding: 4px 0; }
+.pathrow { align-items: center; gap: 8px; } .pathrow .t { flex: 1; min-width: 0; }
+.passlist { list-style: none; padding: 0; margin: 0; }
+.passlist li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.passlist li .t { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.passlist .pill { flex: none; }
+.passsec { margin-bottom: 12px; } .passsec h2 { margin-top: 0; }
+.passbar { display: block; height: 6px; background: #ececec; margin: 4px 0 8px; } .passbar i { display: block; height: 100%; background: var(--black); }
+.teamrow .t { flex: 1; min-width: 0; } .teamrow .sopills { gap: 6px; flex-wrap: wrap; }
+/* the needed-skill line must show on a phone too */
+#sheet .item .pill { white-space: normal; }
+.passfoot { display: none; }
+@media print {
+  .passpage h1 { font-size: 20px; margin: 0 0 4px; }
+  .passpage .passsec { border: 0; border-top: 1px solid #999; border-radius: 0; box-shadow: none; padding: 4px 0 0; margin: 6px 0 0; }
+  .passpage .passsec h2 { font-size: 12px; margin: 0 0 2px; }
+  .passpage .passsec p { margin: 0; font-size: 10px; }
+  .passpage .passlist li { padding: 1px 0; font-size: 10px; break-inside: avoid; border-bottom: 0; }
+  .passpage .passlist li .t { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .passpage .passlist .muted { font-size: 9px; }
+  .passpage .passlist .pill { font-size: 8px; padding: 0 4px; }
+  .passpage .passbar { display: none; }
+  .passpage .passfoot { display: block; font-size: 9px; }
+}

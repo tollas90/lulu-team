@@ -470,7 +470,7 @@ const homePath = () => mainPages()[0]?.[0] || '/';
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the tabs, so the right tab stays lit (anything else lights nothing: it came from More).
-const SECTION_OF = { '/letter': '/me', '/security': '/me', '/privacy': '/me', '/myhours': '/me', '/leave': '/me', '/person': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/signoff': '/tasks', '/extra': '/tasks', '/survey': '/tasks', '/borrow': '/tasks', '/form': '/tasks', '/tasks/templates': '/tasks', '/academy': '/me', '/academy/sop': '/me', '/academy/edit': '/me', '/academy/qr': '/me', '/cc/labour': '/cc', '/cc/cash': '/cc', '/cc/audits': '/cc', '/cc/forecast': '/cc', '/cc/team': '/cc', '/cc/rank': '/cc', '/cc/payroll': '/cc', '/weekhours': '/end' };
+const SECTION_OF = { '/letter': '/me', '/security': '/me', '/privacy': '/me', '/myhours': '/me', '/leave': '/me', '/person': '/people', '/hr/pay': '/hr/payroll', '/hr/payslips': '/hr/payroll', '/signoff': '/tasks', '/extra': '/tasks', '/survey': '/tasks', '/borrow': '/tasks', '/form': '/tasks', '/tasks/templates': '/tasks', '/academy': '/me', '/academy/sop': '/me', '/academy/edit': '/me', '/academy/qr': '/me', '/academy/checks': '/me', '/academy/check': '/me', '/academy/check-edit': '/me', '/academy/skills': '/me', '/academy/skill': '/me', '/academy/skill-edit': '/me', '/academy/signoff': '/me', '/academy/confirm': '/me', '/academy/paths': '/me', '/academy/path-edit': '/me', '/academy/passport': '/me', '/academy/team': '/me', '/cc/labour': '/cc', '/cc/cash': '/cc', '/cc/audits': '/cc', '/cc/forecast': '/cc', '/cc/team': '/cc', '/cc/rank': '/cc', '/cc/payroll': '/cc', '/weekhours': '/end' };
 
 function setChrome(signedIn) {
   $('#more-btn').hidden = !signedIn;
@@ -2339,6 +2339,16 @@ async function showRota(params) {
   if ($('#setup')) $('#setup').onclick = () => rotaSetup(rid, () => nav(week));
   // Shifts freed by approved leave: pick who covers, best fits first (same department, fewest hours this week).
   const deptName = (id) => depts.find((d) => d.id === id)?.name || '';
+  // A shift that needs a skill: those who have it first; the others behind a fold, and only a manager gives it to them.
+  const mayOverride = managedRestaurants().some((r) => r.id === rid);
+  const missLine = (c) => (c.missing ? `<span class="pill pending">${trText('Not signed off:')} <span data-raw>${esc(c.missing.map(sopTitle).join(', '))}</span></span>` : '');
+  const skillSplit = (list, card) => {
+    const yes = list.filter((c) => !c.missing), no = list.filter((c) => c.missing);
+    if (!no.length) return `<div class="list">${list.map(card).join('')}</div>`;
+    return `<p class="notice">${trText('This shift needs a skill. Only people signed off for it are suggested.')}</p>
+      ${yes.length ? `<div class="list">${yes.map(card).join('')}</div>` : `<p class="muted">${trText('Nobody free has the skill.')}</p>`}
+      <details class="more"><summary>${trText('Without the skill')} (${no.length})</summary><div class="list">${no.map(card).join('')}</div></details>`;
+  };
   const showOpen = () => openSheet('Shifts to cover', `<div class="list">${openShifts.map((o) => `<div class="card item"><div class="t">
       <b>${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}</b><span class="muted">${esc([deptName(o.department_id), o.job_title].filter(Boolean).join(' · '))}</span></div>
       <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show' }[o.reason] || o.reason || ''))}</span></p>
@@ -2352,13 +2362,16 @@ async function showRota(params) {
       b.disabled = true;
       let cands;
       try { cands = await q(sb.rpc('cover_candidates', { oid: o.id })); } catch (e) { fail(e); b.disabled = false; return; }
-      openSheet(`Who covers ${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}?`, (cands.length
-        ? `<p class="muted">Free at that time, not on leave. Same department first, then fewest hours this week.</p><div class="list">${cands.map((c) => `<div class="card item row">
+      const candCard = (c) => `<div class="card item row">
             <div class="t" style="flex:1"><b data-raw>${esc(c.full_name)}</b><span class="muted">${esc([c.department, c.job_title].filter(Boolean).join(' · '))} · ${Number(c.week_hours).toFixed(1)} h this week</span>
             ${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${trText('Call')} <span data-raw>${esc(c.phone)}</span></a>` : ''}
             ${c.blocked ? `<span class="pill declined">${esc(c.blocked)}</span>` : ''}</div>
-            ${c.blocked ? '' : `<button type="button" class="primary" data-cpick="${c.person_id}">Give the shift</button>`}</div>`).join('')}</div>`
+            ${missLine(c)}${c.blocked ? '' : c.missing ? (mayOverride ? `<button type="button" data-cover="${c.person_id}">${trText('Give with a reason')}</button>` : '') : `<button type="button" class="primary" data-cpick="${c.person_id}">Give the shift</button>`}</div>`;
+      openSheet(`Who covers ${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}?`, (cands.length
+        ? `<p class="muted">Free at that time, not on leave. Same department first, then fewest hours this week.</p>${skillSplit(cands, candCard)}`
         : '<p class="muted">Nobody here is free at that time. Ask another restaurant of the group, or change the shift.</p>') + `<div class="row end" style="margin-top:12px"><button type="button" id="c-else">${trText('Ask another restaurant')}</button></div>`, () => {
+        sheet.querySelectorAll('[data-cover]').forEach((x) => { x.onclick = () => askReason('Give the shift without the skill', 'Why this person? The GM sees it.', async (why) => {
+          await q(sb.rpc('fill_open_shift_anyway', { oid: o.id, pid: x.dataset.cover, p_reason: why })); sessionStorage.setItem('flash', trText('Shift covered. They see it on their rota.')); sheet.hidden = true; sheet.innerHTML = ''; nav(week); }); });
         sheet.querySelectorAll('[data-cpick]').forEach((x) => { x.onclick = async () => {
           x.disabled = true;
           try { await q(sb.rpc('fill_open_shift', { oid: o.id, pid: x.dataset.cpick })); sessionStorage.setItem('flash', 'Shift covered. They see it on their rota.'); sheet.hidden = true; sheet.innerHTML = ''; nav(week); }
@@ -2368,14 +2381,18 @@ async function showRota(params) {
           ev.target.disabled = true;
           let far;
           try { far = (await q(sb.rpc('cover_elsewhere', { oid: o.id }))) || []; } catch (e) { fail(e); ev.target.disabled = false; return; }
+          const farCard = (c) => `<div class="card item row">
+              <div class="t" style="flex:1"><b data-raw>${esc(c.full_name)}</b><span class="muted"><span data-raw>${esc(c.home)}</span> · ${esc([c.department, c.job_title].filter(Boolean).join(' · '))}</span>
+              ${c.blocked ? `<span class="pill declined">${esc(c.blocked)}</span>` : ''}</div>
+              ${missLine(c)}${c.blocked ? '' : c.asked ? `<span class="pill pending">${trText('Asked')}</span>` : c.missing ? (mayOverride ? `<button type="button" data-bover="${c.person_id}">${trText('Ask with a reason')}</button>` : '') : `<button type="button" class="primary" data-bask="${c.person_id}">${trText('Ask their GM')}</button>`}</div>`;
           openSheet(`${trText('Ask another restaurant')}: ${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}`, far.length
             ? `<p class="muted">${trText('Free at that time at the other restaurants, with 11 hours of rest around the shift. Their GM gets the ask and says yes or no; a yes puts them on your rota for that day.')}</p>
               <label for="c-note">${trText('Note for their GM (optional)')}</label><input id="c-note" maxlength="300">
-              <div class="list" style="margin-top:12px">${far.map((c) => `<div class="card item row">
-              <div class="t" style="flex:1"><b data-raw>${esc(c.full_name)}</b><span class="muted"><span data-raw>${esc(c.home)}</span> · ${esc([c.department, c.job_title].filter(Boolean).join(' · '))}</span>
-              ${c.blocked ? `<span class="pill declined">${esc(c.blocked)}</span>` : ''}</div>
-              ${c.blocked ? '' : c.asked ? `<span class="pill pending">${trText('Asked')}</span>` : `<button type="button" class="primary" data-bask="${c.person_id}">${trText('Ask their GM')}</button>`}</div>`).join('')}</div>`
+              <div style="margin-top:12px">${skillSplit(far, farCard)}</div>`
             : `<p class="muted">${trText('Nobody at the other restaurants is free at that time either.')}</p>`, () => {
+            sheet.querySelectorAll('[data-bover]').forEach((x) => { x.onclick = () => { const note = $('#c-note', sheet)?.value.trim() || null;
+              askReason('Ask without the skill', 'Why this person? The GM sees it.', async (why) => {
+                await q(sb.rpc('ask_borrow_anyway', { oid: o.id, pid: x.dataset.bover, p_note: note, p_reason: why })); sessionStorage.setItem('flash', trText('Asked')); sheet.hidden = true; sheet.innerHTML = ''; nav(week); }); }; });
             sheet.querySelectorAll('[data-bask]').forEach((x) => { x.onclick = async () => {
               x.disabled = true;
               try {
@@ -7214,7 +7231,8 @@ async function showMe() {
     ${own ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
     <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a></section>` : ''}
     <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
-    <section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a></section>
+    <section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
+      <a class="card item linkcard" href="#/academy/passport"><div class="t"><b>${trText('My passport')}</b><span class="muted">${trText('What you have learned and what is next')}</span></div><span class="chev">›</span></a></section>
     <h2>${trText('My details')}</h2>
     <div class="card mephoto">
       <div class="ph">${photo ? `<img class="avatar big" src="${esc(photo)}" alt="Your photo">` : `<span class="avatar big empty" aria-hidden="true">${esc(p.full_name.split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span>`}</div>
@@ -7506,7 +7524,7 @@ async function showAcademy() {
   const all = d.sops.filter((s) => !at || !s.restaurant_ids || s.restaurant_ids.includes(at));
   const must = all.filter((s) => s.must && s.state !== 'read' || s.due);
   const rest = all.filter((s) => !must.includes(s));
-  view.innerHTML = `<h1>${trText('Academy')}</h1>
+  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('')}
     <p class="muted">${trText('How we do things here: step by step procedures.')}</p>
     ${d.can_create ? `<p><a class="btn primary" href="#/academy/edit">${trText('+ New procedure')}</a></p>` : ''}
     <div class="sopfind"><input type="search" id="sop-q" aria-label="${esc(trText('Search procedures'))}" placeholder="${esc(trText('Search procedures'))}">
@@ -7560,6 +7578,7 @@ async function showSop(params) {
     ${published ? `<section class="sopsign noprint">${need
       ? `${s.state === 'old' ? `<p class="muted">${trText('It changed since you last read it.')}</p>` : ''}<button type="button" class="primary" id="sop-ok">${trText('I have read and understood')}</button>`
       : `<p class="ok">${esc(trText('You confirmed you read it on {d}.').replace('{d}', fullDate(isoBG(s.read_at))))}</p>`}</section>` : ''}
+    ${published ? '<div id="sop-ck" class="noprint"></div>' : ''}
     ${boss ? '<section id="sop-who" class="noprint"></section>' : ''}
     ${s.can_publish ? `<p class="noprint" style="margin-top:28px"><button type="button" class="link danger" id="sop-rm">${trText('Remove this procedure')}</button></p>` : ''}`;
   view.querySelectorAll('[data-sop-photo]').forEach(async (img) => {
@@ -7587,6 +7606,11 @@ async function showSop(params) {
     e.target.disabled = true;
     try { await q(sb.rpc('archive_sop', { p_id: s.id })); sessionStorage.setItem('flash', trText('Removed.')); go('#/academy'); } catch (err) { e.target.disabled = false; fail(err); }
   };
+  // the short checks that belong to this procedure
+  if (published) q(sb.rpc('check_list')).then((r) => {
+    const list = (r?.checks || []).filter((c) => c.sop_id === s.id && c.status === 'published');
+    if (list.length && $('#sop-ck')) $('#sop-ck').innerHTML = list.map((c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${trText('Check')}</span></div>${c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : ''}<span class="chev">›</span></a>`).join('');
+  }).catch((e) => console.error(e));
   if (boss) sopWho(s).catch((e) => { console.error(e); if ($('#sop-who')) $('#sop-who').innerHTML = `<p class="muted">${trText('Could not load this.')}</p>`; });
 }
 async function sopWho(s) {
@@ -7744,8 +7768,9 @@ async function showSopQr(params) {
 async function personSopsInto(slot, pid) {
   if (!slot) return;
   const list = (await q(sb.rpc('person_sops', { p_person: pid }))) || [];
+  slot.innerHTML = `<div class="card psec-part"><a class="card item linkcard" href="#/academy/passport?id=${pid}"><div class="t"><b>${trText('Training passport')}</b><span class="muted">${trText('Skills, checks and path')}</span></div><span class="chev">›</span></a></div>`;
   if (!list.length) return;
-  slot.innerHTML = `<div class="card psec-part"><h3>${trText('Procedures (SOPs)')}</h3>${list.map((x) => `<a class="card item linkcard" href="#/academy/sop?id=${x.id}"><div class="t"><b data-raw>${esc(sopTitle(x))}</b>
+  slot.innerHTML += `<div class="card psec-part"><h3>${trText('Procedures (SOPs)')}</h3>${list.map((x) => `<a class="card item linkcard" href="#/academy/sop?id=${x.id}"><div class="t"><b data-raw>${esc(sopTitle(x))}</b>
     <span class="muted">${x.at ? `${fullDate(isoBG(x.at))} · ${sopVersion(x.read_version)}` : sopVersion(x.version)}</span></div>${x.state === 'old' ? `<span class="pill pending">${trText('Read an older version')}</span>` : sopPill(x.state, true)}<span class="chev">›</span></a>`).join('')}</div>`;
 }
 // An audit finding: ask a named person to read a procedure again.
@@ -7761,6 +7786,437 @@ async function sopRereadSheet(f, people) {
   });
 }
 
+// ------------------------------------------------------------------ Academy 2+3: checks, skills, paths, passport (step 4)
+const SKILL_STATE = { verified: ['approved', 'Verified'], waiting: ['pending', 'Waiting for their PIN'], due: ['declined', 'Check again due'], practise: ['pending', 'Practise more'], again: ['pending', 'To be checked again'], none: ['', 'Not checked yet'] };
+const skillPill = (st) => `<span class="pill ${SKILL_STATE[st]?.[0] || ''}">${trText(SKILL_STATE[st]?.[1] || st)}</span>`;
+const isGmSomewhere = () => (me.roles || []).some((r) => r.role === 'gm');
+const teamPlaces = () => {
+  const list = me.is_group_hr || isOwner() ? (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed) : managedRestaurants();
+  return list.length ? list : (me.restaurants || []).filter((r) => me.lead_department && r.id === me.restaurant_id);
+};
+function acTabs(on) {
+  const t = [['', 'Procedures'], ['/checks', 'Checks'], ['/skills', 'Skills']];
+  if (me.is_group_hr || isOwner() || isGmSomewhere()) t.push(['/paths', 'Paths']);
+  if (teamPlaces().length) t.push(['/team', 'Team training']);
+  if (me.person_id) t.push(['/passport', 'My passport']);
+  return `<p class="subtabs noprint">${t.map(([h, l]) => `<a href="#/academy${h}" class="${h === on ? 'on' : ''}">${trText(l)}</a>`).join(' · ')}</p>`;
+}
+const acBack = (href, label) => `<p class="eyebrow noprint"><a href="${href}">${trText(label)}</a></p>`;
+const acGone = () => gonePage('This is not there', 'It may have been removed, or it is for another restaurant.', ['#/academy', 'Academy']);
+const acGet = (fn, args) => q(sb.rpc(fn, args)).catch((e) => { if (/invalid input|uuid/i.test(String(e?.message))) return null; throw e; });
+const acFlash = (msg) => sessionStorage.setItem('flash', trText(msg));
+const acName = (x) => `<b data-raw>${esc(sopTitle(x))}</b>`;
+
+async function showChecks() {
+  view.className = 'narrowpage';
+  const d = await q(sb.rpc('check_list'));
+  const card = (c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${[trText(SOP_DEPT[c.dept]), trText('{n} questions').replace('{n}', c.n)].join(' · ')}</span>
+    <span class="row sopills">${c.status === 'published' ? (c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : c.my === 'failed' ? `<span class="pill declined">${trText('Not passed')}</span>` : `<span class="pill">${trText('Not taken')}</span>`) : `<span class="pill pending">${trText('Draft')}</span>`}
+    ${c.has_draft && c.status === 'published' ? `<span class="pill pending">${trText('Changes waiting')}</span>` : ''}</span></div><span class="chev">›</span></a>`;
+  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/checks')}
+    <p class="muted">${trText('Short checks: a few questions, scored at once.')}</p>
+    ${d.can_create ? `<p><a class="btn primary" href="#/academy/check-edit">${trText('+ New check')}</a></p>` : ''}
+    ${d.checks.length ? `<div class="list">${d.checks.map(card).join('')}</div>` : `<div class="notice">${trText('No checks yet.')}</div>`}`;
+}
+async function showCheck(params) {
+  view.className = 'narrowpage';
+  const c = await acGet('check_get', { p_id: params.get('id') });
+  if (!c) return acGone();
+  const published = c.status === 'published';
+  const open = published && !c.passed && c.tries_left > 0;
+  view.innerHTML = `${acBack('#/academy/checks', 'Checks')}<h1 data-raw>${esc(sopTitle(c))}</h1>
+    <p class="muted">${[trText(SOP_DEPT[c.dept]), trText('{n} questions').replace('{n}', c.questions.length), trText('Pass mark {n}%').replace('{n}', c.pass_mark),
+      c.sop ? `<a href="#/academy/sop?id=${c.sop_id}" data-raw>${esc(sopTitle(c.sop))}</a>` : ''].filter(Boolean).join(' · ')}</p>
+    <div class="row noprint sopbar">${c.can_edit ? `<a class="btn" href="#/academy/check-edit?id=${c.id}">${trText('Edit')}</a>` : ''}
+      ${c.can_publish && (c.status === 'draft' || c.has_draft) ? `<button type="button" class="primary" id="ck-pub">${trText('Publish')}</button>` : ''}</div>
+    ${!published ? `<p class="notice">${trText('A draft: staff do not see it yet.')}</p>` : ''}
+    ${c.passed ? `<p class="ok">${esc(trText('Passed: {n}%').replace('{n}', c.last?.score ?? 100))}</p>` : published && !c.tries_left ? `<p class="notice">${trText('No tries left. Your lead will talk it through with you.')}</p>`
+      : c.last ? `<p class="muted">${esc(trText('Last time: {n}%').replace('{n}', c.last.score))} · ${esc(trText('Tries left: {n}').replace('{n}', c.tries_left))}</p>` : ''}
+    <div id="ck-result" role="status"></div>
+    ${open ? `<form id="ck-f" novalidate>${c.questions.map((x, i) => `<fieldset class="card ckq" data-q="${x.id}"><legend class="sr-only">${esc(trText('Question {n}').replace('{n}', i + 1))}</legend>
+        <p class="ckh"><b>${i + 1}.</b> <span data-raw>${esc(sopText(x))}</span></p>${x.critical ? `<span class="pill declined">${trText('Must be right')}</span>` : ''}
+        ${x.photo ? `<img data-sop-photo="${esc(x.photo)}" alt="">` : ''}
+        ${x.options.map((o) => `<label class="ckopt"><input type="radio" name="${x.id}" value="${o.id}"> <span data-raw>${esc(sopText(o))}</span></label>`).join('')}</fieldset>`).join('')}
+      <p class="error" id="ck-m" role="alert"></p><div class="sopsign"><button type="submit" class="primary">${trText('Send my answers')}</button></div></form>` : ''}
+    ${c.can_publish && published ? `<p style="margin-top:28px"><button type="button" class="link danger" id="ck-rm">${trText('Remove this check')}</button></p>` : ''}`;
+  view.querySelectorAll('[data-sop-photo]').forEach(async (img) => { const u = await sopFileUrl(img.dataset.sopPhoto).catch(() => null); if (u) img.src = u; else img.outerHTML = `<p class="muted">${trText('The photo could not be loaded.')}</p>`; });
+  if ($('#ck-pub')) $('#ck-pub').onclick = () => publishCheckSheet(c.id, c.version);
+  if ($('#ck-rm')) $('#ck-rm').onclick = async (e) => {
+    if (!confirm(trText('Remove this check? Open tasks go with it. Results stay.'))) return;
+    e.target.disabled = true;
+    try { await q(sb.rpc('archive_check', { p_id: c.id })); acFlash('Removed.'); go('#/academy/checks'); } catch (err) { e.target.disabled = false; fail(err); }
+  };
+  const form = $('#ck-f'); if (!form) return;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const b = form.querySelector('[type=submit]');
+    const answers = Object.fromEntries(c.questions.map((x) => [x.id, form.querySelector(`[name="${x.id}"]:checked`)?.value]).filter(([, v]) => v));
+    const gap = c.questions.find((x) => !answers[x.id]);
+    if (gap) { $('#ck-m').textContent = trText('Answer every question'); form.querySelector(`[data-q="${gap.id}"]`).scrollIntoView({ block: 'center' }); return; }
+    b.disabled = true; $('#ck-m').textContent = '';
+    let r;
+    try { r = await q(sb.rpc('submit_check', { p_id: c.id, p_answers: answers, p_version: c.version })); } catch (err) { $('#ck-m').textContent = trText(plainError(err)); b.disabled = false; return; }
+    form.querySelectorAll('input').forEach((i) => { i.disabled = true; });
+    (r.wrong || []).forEach((id) => { const f = form.querySelector(`[data-q="${id}"]`); if (f) { f.classList.add('bad'); f.insertAdjacentHTML('beforeend', `<p class="error">${trText('Not right')}</p>`); } });
+    b.closest('.sopsign').remove();
+    $('#ck-result').innerHTML = `<div class="card ckres ${r.passed ? 'good' : 'bad'}"><b>${esc(trText(r.passed ? 'Passed: {n}%' : 'Not passed: {n}%').replace('{n}', r.score))}</b>
+      ${!r.passed && r.critical_wrong ? `<p>${trText('A question that must be right was wrong.')}</p>` : ''}
+      ${r.passed ? '' : r.tries_left ? `<p>${esc(trText('Tries left: {n}').replace('{n}', r.tries_left))}</p><button type="button" class="primary" id="ck-again">${trText('Try again')}</button>` : `<p>${trText('No tries left. Your lead will talk it through with you.')}</p>`}</div>`;
+    $('#ck-result').scrollIntoView({ block: 'start' });
+    if ($('#ck-again')) $('#ck-again').onclick = () => render();
+  };
+}
+function publishCheckSheet(id, version) {
+  const form = openSheet('Publish', version ? `<label class="check"><input type="radio" name="rr" value="0" checked> <span>${trText('Small fix: earlier passes still count')}</span></label>
+      <label class="check"><input type="radio" name="rr" value="1"> <span>${trText('Something changed: everyone takes it again')}</span></label>`
+    : `<p>${trText('People who need it get a task to take it within 7 days.')}</p>`);
+  $('#ts-ok', sheet).textContent = trText('Publish');
+  sheetSubmit(form, async () => {
+    await q(sb.rpc('publish_check', { p_id: id, p_again: !!version && form.querySelector('[name=rr]:checked').value === '1' }));
+    closeSheet(); acFlash('Published.');
+    if (route().path === '/academy/check') render(); else go(`#/academy/check?id=${id}`);
+  });
+}
+// "All restaurants" or a choice of them, as in the procedure editor
+const acRestSet = (o, rids) => `<fieldset class="sopset"><legend>${trText('Restaurants')}</legend>
+  ${o.group ? `<label class="check"><input type="checkbox" id="ac-all"${rids === null ? ' checked' : ''}> <span>${trText('All restaurants')}</span></label>` : ''}
+  <div id="ac-rs">${o.restaurants.map((r) => `<label class="check"><input type="checkbox" name="ac-r" value="${r.id}"${(rids || []).includes(r.id) ? ' checked' : ''}> <span data-raw>${esc(r.name)}</span></label>`).join('')}</div></fieldset>`;
+function acRestBind() {
+  const sync = () => { if ($('#ac-all')) $('#ac-rs').hidden = $('#ac-all').checked; };
+  if ($('#ac-all')) $('#ac-all').onchange = sync;
+  sync();
+}
+const acRestRead = () => ($('#ac-all')?.checked ? null : [...view.querySelectorAll('[name=ac-r]:checked')].map((c) => c.value));
+const acDeptSelect = (o, dept) => `<label for="ac-dept">${trText('Department')}</label><select id="ac-dept">${o.depts.map((k) => `<option value="${k}"${k === dept ? ' selected' : ''}>${trText(SOP_DEPT[k])}</option>`).join('')}</select>`;
+const acOptions = () => q(sb.rpc('sop_editor_options')).catch((e) => { if (e?.code === '42501') return null; throw e; });
+const acDefaultRids = (o, src, had) => (src.restaurant_ids !== undefined ? src.restaurant_ids : had || o.group ? null : [o.restaurants.find((r) => r.id === currentRestaurant()?.id)?.id || o.restaurants[0]?.id]);
+
+async function showCheckEdit(params) {
+  view.className = 'narrowpage';
+  const id = params.get('id');
+  const [o, got] = await Promise.all([acOptions(), q(sb.rpc('check_edit', { p_id: id })).catch((e) => { if (e?.code === '42501') return null; throw e; })]);
+  if (!o) return noAccess();
+  if (!got || (id && !got.check)) return acGone();
+  const src = got.check || {};
+  const qs = (src.questions || []).map((x) => ({ type: x.type, en: x.en || '', sr: x.sr || '', photo: x.photo || null, critical: !!x.critical,
+    options: x.type === 'tf' ? [] : (x.options || []).map((y) => ({ en: y.en || '', sr: y.sr || '' })), correct: Math.max(0, (x.options || []).findIndex((y) => y.id === x.correct)) }));
+  const blank = () => ({ type: 'single', en: '', sr: '', photo: null, critical: false, options: [{ en: '', sr: '' }, { en: '', sr: '' }], correct: null });
+  if (!qs.length) qs.push(blank());
+  const mayPublish = o.group || o.depts.includes('all');
+  let cid = id, dirty = false;
+  view.innerHTML = `${acBack(id ? `#/academy/check?id=${id}` : '#/academy/checks', 'Back')}<h1>${trText(id ? 'Edit check' : 'New check')}</h1>
+    <form id="ck-e" novalidate><div class="card">
+      <label for="ac-en">${trText('Title in English')}</label><input id="ac-en" maxlength="160" value="${esc(src.title || '')}">
+      <label for="ac-sr">${trText('Title in Serbian')}</label><input id="ac-sr" maxlength="160" value="${esc(src.title_sr || '')}">
+      <label for="ac-sop">${trText('Belongs to a procedure (optional)')}</label><select id="ac-sop"><option value="">${trText('No, it stands on its own')}</option>${(got.sops || []).map((s) => `<option value="${s.id}"${s.id === src.sop_id ? ' selected' : ''} data-raw>${esc(sopTitle(s))}</option>`).join('')}</select>
+      <div id="ac-own">${acDeptSelect(o, src.dept || (o.depts.includes('all') ? 'all' : o.depts[0]))}${acRestSet(o, acDefaultRids(o, src, !!id))}</div>
+      <label for="ac-pass">${trText('Pass mark (%)')}</label><input id="ac-pass" type="number" min="50" max="100" inputmode="numeric" value="${src.pass_mark || 80}">
+    </div>
+    <h2>${trText('Questions')}</h2><div id="ck-qs"></div>
+    <p><button type="button" id="ck-add">${trText('+ Add question')}</button></p>
+    <p class="error" id="ck-em" role="alert"></p>
+    <div class="row end"><button type="submit" id="ck-save">${trText('Save draft')}</button>${mayPublish ? `<button type="button" class="primary" id="ck-pubs">${trText('Save and publish')}</button>` : ''}</div>
+    ${mayPublish ? '' : `<p class="muted">${trText('Your GM or group HR publishes it.')}</p>`}</form>`;
+  leaveGuard = () => dirty;
+  const touch_ = () => { dirty = true; };
+  const draw = () => {
+    $('#ck-qs').innerHTML = qs.map((x, i) => `<div class="card sopedit" data-i="${i}">
+      <div class="row"><b>${esc(trText('Question {n}').replace('{n}', i + 1))}</b><span class="spacer"></span>${qs.length > 1 ? `<button type="button" class="link danger" data-del="${i}">${trText('Remove')}</button>` : ''}</div>
+      <label for="ck-t${i}">${trText('Kind')}</label><select id="ck-t${i}" data-type>${[['single', 'One right answer'], ['tf', 'True or false'], ['photo', 'Photo question']].map(([k, l]) => `<option value="${k}"${k === x.type ? ' selected' : ''}>${trText(l)}</option>`).join('')}</select>
+      <div class="soptwo"><div><label for="ck-en${i}">${trText('Question in English')}</label><textarea id="ck-en${i}" data-f="en" rows="2" maxlength="500">${esc(x.en)}</textarea></div>
+        <div><label for="ck-sr${i}">${trText('Question in Serbian')}</label><textarea id="ck-sr${i}" data-f="sr" rows="2" maxlength="500">${esc(x.sr)}</textarea></div></div>
+      ${x.type === 'photo' ? `<div class="row">${x.photo || x.file ? `<img class="sopthumb" alt="" ${x.file ? `src="${esc(x.url)}"` : `data-sop-photo="${esc(x.photo)}"`}><button type="button" class="link" data-nophoto>${trText('Remove photo')}</button>` : `<label class="btn photo">${trText('Add a photo')}<input type="file" accept="image/*" data-photo hidden></label>`}</div>` : ''}
+      <fieldset class="sopset"><legend>${trText('Answers: mark the right one')}</legend>
+        ${(x.type === 'tf' ? [{ label: 'True' }, { label: 'False' }] : x.options).map((y, k) => `<div class="ckans"><input type="radio" name="ck-c${i}" value="${k}" aria-label="${esc(trText('Right answer'))}"${x.correct === k ? ' checked' : ''}>
+          ${x.type === 'tf' ? `<span>${trText(y.label)}</span>` : `<div class="ckin"><input data-o="${k}" data-l="en" maxlength="300" placeholder="${esc(trText('English'))}" aria-label="${esc(trText('English'))}" value="${esc(y.en)}"><input data-o="${k}" data-l="sr" maxlength="300" placeholder="${esc(trText('Serbian'))}" aria-label="${esc(trText('Serbian'))}" value="${esc(y.sr)}"></div>
+          ${x.options.length > 2 ? `<button type="button" class="link danger" data-odel="${k}" aria-label="${esc(trText('Remove'))}">×</button>` : ''}`}</div>`).join('')}</fieldset>
+      ${x.type !== 'tf' && x.options.length < 6 ? `<p><button type="button" class="link" data-oadd>${trText('+ Add answer')}</button></p>` : ''}
+      <label class="check"><input type="checkbox" data-f="critical"${x.critical ? ' checked' : ''}> <span>${trText('Critical: must be right to pass')}</span></label></div>`).join('');
+    view.querySelectorAll('#ck-qs [data-sop-photo]').forEach(async (img) => { const u = await sopFileUrl(img.dataset.sopPhoto).catch(() => null); if (u) img.src = u; });
+    view.querySelectorAll('#ck-qs .sopedit').forEach((el) => {
+      const i = Number(el.dataset.i), x = qs[i];
+      el.querySelectorAll('[data-f]').forEach((f) => { f.oninput = f.onchange = () => { x[f.dataset.f] = f.type === 'checkbox' ? f.checked : f.value; touch_(); }; });
+      el.querySelectorAll('[data-o]').forEach((f) => { f.oninput = () => { x.options[Number(f.dataset.o)][f.dataset.l] = f.value; touch_(); }; });
+      el.querySelectorAll(`[name="ck-c${i}"]`).forEach((f) => { f.onchange = () => { x.correct = Number(f.value); touch_(); }; });
+      el.querySelector('[data-type]').onchange = (e) => { x.type = e.target.value; x.correct = null; if (x.type !== 'tf' && x.options.length < 2) x.options = [{ en: '', sr: '' }, { en: '', sr: '' }]; touch_(); draw(); };
+      el.querySelectorAll('[data-odel]').forEach((b) => { b.onclick = () => { const k = Number(b.dataset.odel); x.options.splice(k, 1); x.correct = x.correct === k ? null : x.correct > k ? x.correct - 1 : x.correct; touch_(); draw(); }; });
+      if (el.querySelector('[data-oadd]')) el.querySelector('[data-oadd]').onclick = () => { x.options.push({ en: '', sr: '' }); touch_(); draw(); };
+      if (el.querySelector('[data-photo]')) el.querySelector('[data-photo]').onchange = (e) => { const f = e.target.files[0]; if (!f) return; x.file = f; x.url = URL.createObjectURL(f); touch_(); draw(); };
+      if (el.querySelector('[data-nophoto]')) el.querySelector('[data-nophoto]').onclick = () => { x.photo = null; delete x.file; delete x.url; touch_(); draw(); };
+      if (el.querySelector('[data-del]')) el.querySelector('[data-del]').onclick = () => { if ((x.en || x.sr) && !confirm(trText('Remove this question?'))) return; qs.splice(i, 1); touch_(); draw(); };
+    });
+  };
+  draw(); acRestBind();
+  const own = () => { $('#ac-own').hidden = !!$('#ac-sop').value; };
+  $('#ac-sop').onchange = own; own();
+  $('#ck-add').onclick = () => { if (qs.length >= 10) { $('#ck-em').textContent = trText('A check has 1 to 10 questions'); return; } qs.push(blank()); touch_(); draw(); $(`#ck-en${qs.length - 1}`).focus(); };
+  $('#ck-e').addEventListener('input', touch_);
+  const save = async () => {
+    const rids = acRestRead();
+    if ($('#ac-en').value.trim().length < 2 && $('#ac-sr').value.trim().length < 2) throw new Error(trText('Give it a title'));
+    if (!$('#ac-sop').value && rids && !rids.length) throw new Error(trText('Choose a restaurant'));
+    for (const x of qs) {
+      if (!x.en.trim() && !x.sr.trim()) throw new Error(trText('Every question needs a few words'));
+      if (x.type === 'photo' && !x.photo && !x.file) throw new Error(trText('A photo question needs a photo'));
+      if (x.type !== 'tf' && x.options.some((y) => !y.en.trim() && !y.sr.trim())) throw new Error(trText('Every answer needs a few words'));
+      if (x.correct == null) throw new Error(trText('Mark the right answer for every question'));
+    }
+    for (const x of qs) if (x.file && x.type === 'photo') { x.photo = await uploadSopFile(x.file); delete x.file; delete x.url; }
+    cid = await q(sb.rpc('save_check', { c: { id: cid || null, title: $('#ac-en').value.trim(), title_sr: $('#ac-sr').value.trim(), sop_id: $('#ac-sop').value || null, dept: $('#ac-dept').value,
+      restaurant_ids: rids, pass_mark: Number($('#ac-pass').value) || 80, questions: qs.map((x) => ({ type: x.type, en: x.en, sr: x.sr, photo: x.type === 'photo' ? x.photo : null, critical: x.critical, correct: x.correct, options: x.type === 'tf' ? [] : x.options })) } }));
+    dirty = false;
+  };
+  const run = async (btn, then) => { btn.disabled = true; $('#ck-em').textContent = ''; try { await save(); await then(); } catch (err) { $('#ck-em').textContent = trText(plainError(err)); } btn.disabled = false; };
+  $('#ck-e').onsubmit = (e) => { e.preventDefault(); run($('#ck-save'), () => { acFlash('Draft saved.'); go(`#/academy/check?id=${cid}`); }); };
+  if ($('#ck-pubs')) $('#ck-pubs').onclick = () => run($('#ck-pubs'), () => publishCheckSheet(cid, got.version || 0));
+}
+
+async function showSkills() {
+  view.className = 'narrowpage';
+  const d = await q(sb.rpc('skill_list'));
+  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/skills')}
+    <p class="muted">${trText('Things a manager or department lead watches you do and signs off.')}</p>
+    ${d.can_create ? `<p><a class="btn primary" href="#/academy/skill-edit">${trText('+ New skill')}</a></p>` : ''}
+    ${d.skills.length ? `<div class="list">${d.skills.map((s) => `<a class="card item linkcard" href="#/academy/skill?id=${s.id}"><div class="t">${acName(s)}<span class="muted">${trText(SOP_DEPT[s.dept])}</span><span class="row sopills">${skillPill(s.my)}</span></div><span class="chev">›</span></a>`).join('')}</div>`
+      : `<div class="notice">${trText('No skills yet.')}</div>`}`;
+}
+const skillPoints = (points) => `<ol class="sopsteps">${(points || []).map((x) => `<li class="card"><p data-raw>${esc(sopText(x))}</p></li>`).join('')}</ol>`;
+async function showSkill(params) {
+  view.className = 'narrowpage';
+  const s = await acGet('skill_get', { p_id: params.get('id') });
+  if (!s) return acGone();
+  view.innerHTML = `${acBack('#/academy/skills', 'Skills')}<h1 data-raw>${esc(sopTitle(s))}</h1>
+    <p class="muted">${[trText(SOP_DEPT[s.dept]), sopWhere(s)].join(' · ')}</p>
+    <p>${skillPill(s.my)}</p>
+    ${s.can_edit ? `<div class="row sopbar"><a class="btn" href="#/academy/skill-edit?id=${s.id}">${trText('Edit')}</a></div>` : ''}
+    <h2>${trText('What is watched')}</h2>${skillPoints(s.points)}
+    ${s.people.length ? `<h2>${trText('Check someone off')}</h2><div class="list" id="sk-people">${s.people.map((p) => `<a class="card item linkcard" href="#/academy/signoff?skill=${s.id}&person=${p.id}"><div class="t"><b data-raw>${esc(p.name)}</b><span class="muted" data-raw>${esc([p.job_title, s.people.some((x) => x.restaurant !== p.restaurant) ? p.restaurant : ''].filter(Boolean).join(' · '))}</span></div>${skillPill(p.state)}<span class="chev">›</span></a>`).join('')}</div>` : ''}
+    ${s.needs.length ? `<h2>${trText('Needed to cover a shift')}</h2><p class="muted">${trText('When a shift of a ticked department or position needs cover, only people with this skill are suggested.')}</p>
+      ${s.needs.map((n) => `<form class="card sk-need" data-r="${n.restaurant_id}"><b data-raw>${esc(n.restaurant)}</b>
+        <fieldset class="sopset"><legend>${trText('Departments')}</legend>${n.departments.map((x) => `<label class="check"><input type="checkbox" name="d" value="${x.id}"${x.on ? ' checked' : ''}> <span>${esc(x.name)}</span></label>`).join('')}</fieldset>
+        <details class="more"${n.positions.some((x) => x.on) ? ' open' : ''}><summary>${trText('Only some positions')}</summary>${n.positions.map((x) => `<label class="check"><input type="checkbox" name="p" value="${esc(x.name)}"${x.on ? ' checked' : ''}> <span data-raw>${esc(x.name)}</span></label>`).join('')}</details>
+        <div class="row end"><button type="submit">${trText('Save')}</button></div><p class="error" role="alert"></p></form>`).join('')}` : ''}
+    ${s.can_edit ? `<p style="margin-top:28px"><button type="button" class="link danger" id="sk-rm">${trText('Remove this skill')}</button></p>` : ''}`;
+  view.querySelectorAll('.sk-need').forEach((f) => { f.onsubmit = async (e) => {
+    e.preventDefault(); const b = f.querySelector('button'); b.disabled = true;
+    try {
+      await q(sb.rpc('set_skill_needs', { p_skill: s.id, p_rid: f.dataset.r, p_positions: [...f.querySelectorAll('[name=p]:checked')].map((c) => c.value), p_departments: [...f.querySelectorAll('[name=d]:checked')].map((c) => c.value) }));
+      acFlash('Saved.'); render();
+    } catch (err) { f.querySelector('.error').textContent = trText(plainError(err)); b.disabled = false; }
+  }; });
+  if ($('#sk-rm')) $('#sk-rm').onclick = async (e) => {
+    if (!confirm(trText('Remove this skill? Past sign-offs stay.'))) return;
+    e.target.disabled = true;
+    try { await q(sb.rpc('archive_skill', { p_id: s.id })); acFlash('Removed.'); go('#/academy/skills'); } catch (err) { e.target.disabled = false; fail(err); }
+  };
+}
+async function showSkillEdit(params) {
+  view.className = 'narrowpage';
+  const id = params.get('id');
+  const [o, got] = await Promise.all([acOptions(), id ? acGet('skill_get', { p_id: id }) : Promise.resolve(null)]);
+  if (!o || !(o.group || o.depts.includes('all')) || (got && !got.can_edit)) return noAccess();
+  if (id && !got) return acGone();
+  const src = got || {};
+  const pts = (src.points || []).map((x) => ({ ...x }));
+  if (!pts.length) pts.push({ en: '', sr: '' }, { en: '', sr: '' }, { en: '', sr: '' });
+  view.innerHTML = `${acBack(id ? `#/academy/skill?id=${id}` : '#/academy/skills', 'Back')}<h1>${trText(id ? 'Edit skill' : 'New skill')}</h1>
+    <form id="sk-e" novalidate><div class="card">
+      <label for="ac-en">${trText('Title in English')}</label><input id="ac-en" maxlength="120" value="${esc(src.title || '')}">
+      <label for="ac-sr">${trText('Title in Serbian')}</label><input id="ac-sr" maxlength="120" value="${esc(src.title_sr || '')}">
+      ${acDeptSelect(o, src.dept || o.depts[0])}${acRestSet(o, acDefaultRids(o, src, !!id))}</div>
+    <h2>${trText('What is watched')}</h2><div id="sk-pts"></div><p><button type="button" id="sk-add">${trText('+ Add point')}</button></p>
+    <p class="error" id="sk-m" role="alert"></p><div class="row end"><button type="submit" class="primary" id="sk-save">${trText('Save')}</button></div></form>`;
+  const draw = () => {
+    $('#sk-pts').innerHTML = pts.map((x, i) => `<div class="card sopedit" data-i="${i}"><div class="row"><b>${i + 1}</b><span class="spacer"></span><button type="button" class="link danger" data-del="${i}">${trText('Remove')}</button></div>
+      <div class="soptwo"><div><label for="sk-en${i}">${trText('English')}</label><input id="sk-en${i}" data-f="en" maxlength="300" value="${esc(x.en || '')}"></div>
+      <div><label for="sk-sr${i}">${trText('Serbian')}</label><input id="sk-sr${i}" data-f="sr" maxlength="300" value="${esc(x.sr || '')}"></div></div></div>`).join('');
+    view.querySelectorAll('#sk-pts .sopedit').forEach((el) => {
+      const x = pts[Number(el.dataset.i)];
+      el.querySelectorAll('[data-f]').forEach((f) => { f.oninput = () => { x[f.dataset.f] = f.value; }; });
+      el.querySelector('[data-del]').onclick = () => { pts.splice(Number(el.dataset.i), 1); draw(); };
+    });
+  };
+  draw(); acRestBind();
+  $('#sk-add').onclick = () => { pts.push({ en: '', sr: '' }); draw(); $(`#sk-en${pts.length - 1}`).focus(); };
+  $('#sk-e').onsubmit = async (e) => {
+    e.preventDefault(); const b = $('#sk-save'); b.disabled = true; $('#sk-m').textContent = '';
+    try {
+      const rids = acRestRead();
+      if (rids && !rids.length) throw new Error(trText('Choose a restaurant'));
+      const sid = await q(sb.rpc('save_skill', { s: { id: id || null, title: $('#ac-en').value.trim(), title_sr: $('#ac-sr').value.trim(), dept: $('#ac-dept').value, restaurant_ids: rids, points: pts } }));
+      acFlash('Saved.'); go(`#/academy/skill?id=${sid}`);
+    } catch (err) { $('#sk-m').textContent = trText(plainError(err)); b.disabled = false; }
+  };
+}
+// The check-off, on the manager's or lead's phone: what to watch, then one of three answers.
+async function showSignoffSkill(params) {
+  view.className = 'narrowpage';
+  const s = await acGet('skill_get', { p_id: params.get('skill') });
+  const p = s?.people.find((x) => x.id === params.get('person'));
+  if (!s || !p) return acGone();
+  const tomorrow = addDays(today(), 1);
+  view.innerHTML = `${acBack(`#/academy/passport?id=${p.id}`, 'Passport')}<h1 data-raw>${esc(p.name)}</h1>
+    <p><b data-raw>${esc(sopTitle(s))}</b> ${skillPill(p.state)}</p>
+    <p class="muted">${trText('Watch them do it, then mark it.')}</p>${skillPoints(s.points)}
+    <form id="so-f" novalidate><fieldset class="sopset"><legend>${trText('Result')}</legend>
+      ${[['competent', 'Competent'], ['practise', 'Practise more'], ['again', 'Check again']].map(([k, l]) => `<label class="ckopt"><input type="radio" name="res" value="${k}"> <span>${trText(l)}</span></label>`).join('')}</fieldset>
+    <div id="so-when" hidden><label for="so-date" id="so-datel"></label><input type="date" id="so-date" min="${tomorrow}"></div>
+    <label for="so-note">${trText('Note (optional)')}</label><textarea id="so-note" rows="3" maxlength="500"></textarea>
+    <p class="muted">${trText('They then confirm on their own phone, with their PIN, that the check happened.')}</p>
+    <p class="error" id="so-m" role="alert"></p><div class="sopsign"><button type="submit" class="primary">${trText('Save')}</button></div></form>`;
+  view.querySelectorAll('[name=res]').forEach((r) => { r.onchange = () => {
+    $('#so-when').hidden = r.value === 'practise';
+    $('#so-datel').textContent = trText(r.value === 'again' ? 'Check again on' : 'Valid until (optional)');
+  }; });
+  $('#so-f').onsubmit = async (e) => {
+    e.preventDefault(); const b = e.target.querySelector('[type=submit]');
+    const res = view.querySelector('[name=res]:checked')?.value;
+    $('#so-m').textContent = '';
+    if (!res) { $('#so-m').textContent = trText('Choose a result'); return; }
+    if (res === 'again' && !$('#so-date').value) { $('#so-m').textContent = trText('Choose the day to check again'); return; }
+    b.disabled = true;
+    try {
+      await q(sb.rpc('sign_off_skill', { p_skill: s.id, p_person: p.id, p_result: res, p_again_on: res === 'practise' ? null : $('#so-date').value || null, p_note: $('#so-note').value.trim() || null }));
+      acFlash('Saved. They get a task to confirm it.'); go(`#/academy/passport?id=${p.id}`);
+    } catch (err) { $('#so-m').textContent = trText(plainError(err)); b.disabled = false; }
+  };
+}
+// The person's side: what was marked, then a tap and their own PIN.
+async function showSkillConfirm(params) {
+  view.className = 'narrowpage';
+  const c = await acGet('skill_check_get', { p_id: params.get('id') });
+  if (!c) return acGone();
+  const word = { competent: 'Competent', practise: 'Practise more', again: 'Check again' }[c.result];
+  view.innerHTML = `${acBack('#/academy/passport', 'My passport')}<h1 data-raw>${esc(sopTitle(c))}</h1>
+    <div class="card"><p><b>${trText(word)}</b>${c.again_on ? ` · ${trText(c.result === 'again' ? 'Check again on' : 'Valid until')} ${fullDate(c.again_on)}` : ''}</p>
+      <p class="muted">${trText('Marked by')} <span data-raw>${esc(c.by || '')}</span> · ${fullDate(isoBG(c.at))}${c.mine ? '' : ` · <span data-raw>${esc(c.person || '')}</span>`}</p>
+      ${c.note ? `<p data-raw>${esc(c.note)}</p>` : ''}</div>
+    ${skillPoints(c.points)}
+    <section class="sopsign">${c.confirmed_at ? `<p class="ok">${esc(trText('Confirmed on {d}.').replace('{d}', fullDate(isoBG(c.confirmed_at))))}</p>`
+      : !c.latest ? `<p class="notice">${trText('There is a newer check-off. Open that one')}</p>`
+      : c.mine ? `<button type="button" class="primary" id="so-ok">${trText('Yes, this check happened')}</button>` : `<p class="notice">${trText('Waiting for their PIN')}</p>`}</section>`;
+  if ($('#so-ok')) $('#so-ok').onclick = () => askPinSign(trText('Confirm the check-off'), esc(trText('You confirm that this check took place. It does not mean you agree with the result.')), async (pin) => {
+    const at = await q(sb.rpc('confirm_skill_check', { p_id: c.id, p_pin: pin }));
+    if (!at) throw new Error(trText('Wrong PIN. Try again.'));
+    acFlash('Thank you. It is recorded.'); render();
+  });
+}
+
+const PATH_TYPE = { sop: 'Procedure', check: 'Check', skill: 'Skill' };
+const PATH_HREF = { sop: '#/academy/sop?id=', check: '#/academy/check?id=', skill: '#/academy/skill?id=' };
+const pathData = () => q(sb.rpc('path_list')).catch((e) => { if (e?.code === '42501') return null; throw e; });
+async function showPaths() {
+  view.className = 'narrowpage';
+  const d = await pathData();
+  if (!d) return noAccess();
+  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/paths')}
+    <p class="muted">${trText('What each position learns, in order. New starters and people who change position get it by themselves: three tasks at a time, 7 days each.')}</p>
+    <p><a class="btn primary" href="#/academy/path-edit">${trText('+ New path')}</a></p>
+    ${d.paths.length ? d.paths.map((p) => `<div class="card pathcard" data-id="${p.id}"><h3 data-raw>${esc(sopTitle(p))}</h3>
+      <p class="muted">${[`<span data-raw>${esc(p.position)}</span>`, p.restaurant ? `<span data-raw>${esc(p.restaurant)}</span>` : trText('All restaurants'), trText('{n} people').replace('{n}', p.people)].join(' · ')}</p>
+      <ol class="pathlist">${p.items.map((x) => `<li><a href="${PATH_HREF[x.t]}${x.id}" data-raw>${esc(sopTitle(x))}</a> <span class="muted">${trText(PATH_TYPE[x.t])}</span></li>`).join('')}</ol>
+      ${p.can_edit ? `<div class="row"><a class="btn" href="#/academy/path-edit?id=${p.id}">${trText('Edit')}</a><button type="button" data-start="${p.id}" data-n="${p.people}">${trText('Start for everyone now')}</button><button type="button" class="link danger" data-arch="${p.id}">${trText('Remove')}</button></div>` : ''}</div>`).join('')
+      : `<div class="notice">${trText('No paths yet.')}</div>`}`;
+  view.querySelectorAll('[data-start]').forEach((b) => { b.onclick = async () => {
+    if (!confirm(trText('Give the first tasks to everyone already in this position ({n} people)?').replace('{n}', b.dataset.n))) return;
+    b.disabled = true;
+    try { const n = await q(sb.rpc('start_path', { p_id: b.dataset.start })); sessionStorage.setItem('flash', trText('Started for {n} people.').replace('{n}', n)); render(); } catch (err) { b.disabled = false; fail(err); }
+  }; });
+  view.querySelectorAll('[data-arch]').forEach((b) => { b.onclick = async () => {
+    if (!confirm(trText('Remove this path? Open tasks from it go too.'))) return;
+    b.disabled = true;
+    try { await q(sb.rpc('archive_path', { p_id: b.dataset.arch })); acFlash('Removed.'); render(); } catch (err) { b.disabled = false; fail(err); }
+  }; });
+}
+async function showPathEdit(params) {
+  view.className = 'narrowpage';
+  const id = params.get('id');
+  const d = await pathData();
+  if (!d) return noAccess();
+  const got = id ? d.paths.find((p) => p.id === id) : null;
+  if (id && !got) return acGone();
+  if (got && !got.can_edit) return noAccess();
+  const items = (got?.items || []).map((x) => ({ ...x }));
+  const positions = [...new Set([...(d.positions || []), ...(got ? [got.position] : [])])];
+  view.innerHTML = `${acBack('#/academy/paths', 'Paths')}<h1>${trText(id ? 'Edit path' : 'New path')}</h1>
+    <form id="pa-f" novalidate><div class="card">
+      <label for="pa-pos">${trText('Position')}</label><select id="pa-pos">${positions.map((p) => `<option value="${esc(p)}"${p === got?.position ? ' selected' : ''} data-raw>${esc(p)}</option>`).join('')}</select>
+      <label for="pa-r">${trText('For')}</label><select id="pa-r">${d.group ? `<option value="">${trText('All restaurants')}</option>` : ''}${d.restaurants.map((r) => `<option value="${r.id}"${r.id === got?.restaurant_id ? ' selected' : ''} data-raw>${esc(r.name)}</option>`).join('')}</select>
+      ${d.group ? '' : `<p class="muted">${trText('Your restaurant’s extras come after the group’s path for the position.')}</p>`}
+    </div>
+    <h2>${trText('In this order')}</h2><div id="pa-items"></div>
+    <label for="pa-add">${trText('Add')}</label><select id="pa-add"></select>
+    <p class="error" id="pa-m" role="alert"></p><div class="row end"><button type="submit" class="primary" id="pa-save">${trText('Save')}</button></div></form>`;
+  const draw = () => {
+    $('#pa-items').innerHTML = items.length ? items.map((x, i) => `<div class="card item row pathrow"><div class="t"><b data-raw>${i + 1}. ${esc(sopTitle(x))}</b><span class="muted">${trText(PATH_TYPE[x.t])}</span></div>
+      ${i ? `<button type="button" class="link" data-up="${i}" aria-label="${esc(trText('Move up'))}">↑</button>` : ''}${i < items.length - 1 ? `<button type="button" class="link" data-down="${i}" aria-label="${esc(trText('Move down'))}">↓</button>` : ''}
+      <button type="button" class="link danger" data-del="${i}" aria-label="${esc(trText('Remove'))}">×</button></div>`).join('') : `<p class="muted">${trText('Nothing added yet.')}</p>`;
+    const rest = d.options.filter((o) => !items.some((x) => x.t === o.t && x.id === o.id));
+    $('#pa-add').innerHTML = `<option value="">${trText('Choose a procedure, check or skill')}</option>${Object.entries(PATH_TYPE).map(([t, l]) => {
+      const list = rest.filter((o) => o.t === t);
+      return list.length ? `<optgroup label="${esc(trText(l))}">${list.map((o) => `<option value="${t}:${o.id}" data-raw>${esc(sopTitle(o))}</option>`).join('')}</optgroup>` : '';
+    }).join('')}`;
+    view.querySelectorAll('#pa-items [data-up], #pa-items [data-down]').forEach((b) => { b.onclick = () => { const i = Number(b.dataset.up ?? b.dataset.down), j = b.dataset.up ? i - 1 : i + 1; [items[i], items[j]] = [items[j], items[i]]; draw(); }; });
+    view.querySelectorAll('#pa-items [data-del]').forEach((b) => { b.onclick = () => { items.splice(Number(b.dataset.del), 1); draw(); }; });
+  };
+  draw();
+  $('#pa-add').onchange = (e) => { const [t, iid] = e.target.value.split(':'); const o = d.options.find((x) => x.t === t && x.id === iid); if (o) { items.push({ ...o }); draw(); } };
+  $('#pa-f').onsubmit = async (e) => {
+    e.preventDefault(); const b = $('#pa-save'); b.disabled = true; $('#pa-m').textContent = '';
+    try {
+      await q(sb.rpc('save_path', { p: { id: id || null, position: $('#pa-pos').value, restaurant_id: $('#pa-r').value || null, title: got && got.title !== got.position ? got.title : null, items: items.map((x) => ({ t: x.t, id: x.id })) } }));
+      acFlash('Saved.'); go('#/academy/paths');
+    } catch (err) { $('#pa-m').textContent = trText(plainError(err)); b.disabled = false; }
+  };
+}
+
+async function showPassport(params) {
+  view.className = 'narrowpage passpage';
+  const pid = params.get('id') || me.person_id;
+  if (!pid) return noAccess();
+  const d = await q(sb.rpc('passport', { p_person: pid })).catch((e) => { if (e?.code === '42501' || /invalid input|uuid/i.test(String(e?.message))) return null; throw e; });
+  if (!d) return noAccess();
+  const done = d.paths.filter((x) => x.done).length;
+  const row = (href, x, sub, pill) => `<li><div class="t">${href ? `<a href="${href}" data-raw>${esc(sopTitle(x))}</a>` : `<span data-raw>${esc(sopTitle(x))}</span>`}<span class="muted">${sub}</span></div>${pill || ''}</li>`;
+  const sec = (title, list, empty) => `<section class="card passsec"><h2>${trText(title)}</h2>${list.length ? `<ul class="passlist">${list.join('')}</ul>` : `<p class="muted">${trText(empty)}</p>`}</section>`;
+  view.innerHTML = `${d.mine ? `<h1>${trText('Passport')}</h1>${acTabs('/passport')}<p class="passwho"><b data-raw>${esc(d.name)}</b> · <span data-raw>${esc([d.job_title, d.restaurant].filter(Boolean).join(' · '))}</span></p>`
+      : `${acBack('#/academy/team', 'Team training')}<h1 data-raw>${esc(d.name)}</h1><p class="passwho muted" data-raw>${esc([d.job_title, d.restaurant].filter(Boolean).join(' · '))}</p>`}
+    ${d.stuck.map((c) => `<div class="notice noprint">${esc(trText('Three tries without passing:'))} <span data-raw>${esc(sopTitle(c))}</span>${c.can_reset ? ` <button type="button" data-reset="${c.id}">${trText('Give 3 more tries')}</button>` : ''}</div>`).join('')}
+    ${d.can_sign.length ? `<div class="card noprint"><label for="ps-skill">${trText('Check a skill off')}</label><select id="ps-skill"><option value="">${trText('Choose a skill')}</option>${d.can_sign.map((s) => `<option value="${s.id}" data-raw>${esc(sopTitle(s))}</option>`).join('')}</select></div>` : ''}
+    ${d.paths.length ? `<section class="card passsec"><h2>${trText('Path')}</h2><p><b>${esc(trText('{a} of {b} done').replace('{a}', done).replace('{b}', d.paths.length))}</b></p>
+      <div class="passbar" aria-hidden="true"><i style="width:${Math.round((100 * done) / d.paths.length)}%"></i></div>
+      <ul class="passlist">${d.paths.map((x) => row(PATH_HREF[x.t] + x.id, x, trText(PATH_TYPE[x.t]), x.done ? `<span class="pill approved">${trText('Done')}</span>` : `<span class="pill">${trText('Not yet')}</span>`)).join('')}</ul></section>` : ''}
+    ${sec('Skills', d.skills.map((x) => row(x.confirm ? `#/academy/confirm?id=${x.confirm}` : `#/academy/skill?id=${x.id}`, x,
+        [`${fullDate(isoBG(x.at))}`, x.by ? `<span data-raw>${esc(x.by)}</span>` : '', x.restaurant ? `<span data-raw>${esc(x.restaurant)}</span>` : '', x.again_on ? `${trText(x.state === 'again' ? 'Check again on' : 'Valid until')} ${fullDate(x.again_on)}` : ''].filter(Boolean).join(' · ') + (x.note ? `<br><span data-raw>${esc(x.note)}</span>` : ''),
+        x.confirm ? `<span class="pill pending">${trText('Confirm with your PIN')}</span>` : skillPill(x.state))), 'No skills signed off yet.')}
+    ${sec('Checks passed', d.checks.map((x) => row(`#/academy/check?id=${x.id}`, x, `${fullDate(isoBG(x.at))} · ${x.score}%`, x.current ? '' : `<span class="pill pending">${trText('Take it again')}</span>`)), 'No checks passed yet.')}
+    ${sec('Procedures read', d.sops.map((x) => row(`#/academy/sop?id=${x.id}`, x, `${fullDate(isoBG(x.at))} · ${sopVersion(x.version)}`, x.current ? '' : `<span class="pill pending">${trText('Read an older version')}</span>`)), 'No procedures read yet.')}
+    <p class="muted printonly passfoot">${esc(trText('Printed on {d}').replace('{d}', fullDate(today())))}</p>
+    <p class="noprint"><button type="button" id="ps-print">${trText('Print')}</button></p>`;
+  $('#ps-print').onclick = () => window.print();
+  if ($('#ps-skill')) $('#ps-skill').onchange = (e) => { if (e.target.value) go(`#/academy/signoff?skill=${e.target.value}&person=${d.person_id}`); };
+  view.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { await q(sb.rpc('reset_check_tries', { p_id: b.dataset.reset, p_person: d.person_id })); acFlash('They can try again.'); render(); } catch (err) { b.disabled = false; fail(err); }
+  }; });
+}
+async function showTeamTraining(params) {
+  view.className = 'narrowpage';
+  const places = teamPlaces();
+  if (!places.length) return noAccess();
+  const want = params.get('r');
+  const rid = oneRestaurant(places, want, 'Team training') === null ? null : (places.find((r) => r.id === want) || places.find((r) => r.id === currentRestaurant()?.id) || places[0]).id;
+  if (!rid) return;
+  const d = await q(sb.rpc('team_training', { p_rid: rid }));
+  const card = (p) => `<a class="card item linkcard teamrow" href="#/academy/passport?id=${p.id}"><div class="t"><b data-raw>${esc(p.name)}</b><span class="muted" data-raw>${esc(p.job_title || '')}</span>
+    ${p.total ? `<span class="muted">${esc(trText('Path: {a} of {b}').replace('{a}', p.done).replace('{b}', p.total))}</span><span class="passbar" aria-hidden="true"><i style="width:${Math.round((100 * p.done) / p.total)}%"></i></span>` : ''}
+    <span class="row sopills">${p.overdue ? `<span class="pill declined">${esc(trText('{n} overdue').replace('{n}', p.overdue))}</span>` : ''}${p.skills.map((s) => `<span class="pill ${SKILL_STATE[s.state]?.[0] || ''}"><span data-raw>${esc(sopTitle(s))}</span>: ${trText(s.state === 'verified' ? 'Ends soon' : SKILL_STATE[s.state][1])}</span>`).join('')}</span></div><span class="chev">›</span></a>`;
+  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/team')}
+    ${placePick(places.map((r) => [r.id, r.name]), rid, (x) => `#/academy/team?r=${x}`)}
+    ${d.people.length ? `<div class="list">${d.people.map(card).join('')}</div>` : `<div class="notice">${trText('Nobody here yet.')}</div>`}
+    ${d.overrides.length ? `<h2>${trText('Cover without the needed skill')}</h2><div class="list">${d.overrides.map((o) => `<div class="card item"><div class="t"><b data-raw>${esc(o.name)}</b>
+      <span class="muted">${dayLabel(o.day)} · <span data-raw>${esc(o.skills)}</span></span><span data-raw>${esc(o.reason)}</span><span class="muted">${trText('Allowed by')} <span data-raw>${esc(o.by || '')}</span></span></div></div>`).join('')}</div>` : ''}`;
+}
 // ------------------------------------------------------------------ HR hub: one place for people, contracts, leave, pay items, payroll and exports
 // GMs, group HR and owners see every tab; managers see People only. Every tab has the same restaurant and period filters.
 // Five tabs (decision 3). Contracts and checks open from People; Pay items from Pay; Companies from Group set-up.
@@ -9970,7 +10426,7 @@ async function renderOnce() {
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -10134,7 +10590,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 102;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 103;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
