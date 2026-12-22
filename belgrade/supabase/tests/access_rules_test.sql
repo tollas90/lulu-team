@@ -1664,7 +1664,7 @@ select pg_temp.check((select count(*) from public.leave_letters where request_id
                      and (select version from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1' and voided_at is null) = 2,
                      'changed dates void the old letter and issue version 2');
 insert into public.staff_pins (person_id, pin_hash) values ('10000000-0000-0000-0000-00000000000d', crypt('482916', gen_salt('bf', 4)))
-  on conflict (person_id) do update set pin_hash = excluded.pin_hash, failed = 0, locked_until = null, must_change = false;
+  on conflict (person_id) do update set pin_hash = excluded.pin_hash, failed = 0, locked_until = null, must_change = false, set_by = excluded.person_id, is_reset = false;
 set role authenticated; select set_config('request.jwt.claims', '{}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- the staff member
 select pg_temp.check((select count(*) from public.leave_letters where request_id = '50000000-0000-0000-0000-0000000000c1') = 2, 'the person sees their own letters');
@@ -4750,5 +4750,63 @@ reset role; select pg_temp.as_('');
 update public.people set docs_locked = false where id = '10000000-0000-0000-0000-00000000000d';
 set local role authenticated; select pg_temp.as_('0d');
 select pg_temp.check(public.answer_close_signoff('15000000-0000-0000-0000-0000000000a1', true, '482915'), 'after group HR''s code it can (R15)');
+rollback;
+-- round 16: a PIN the person did not choose; owners told at any age; a New start keeps certificates
+begin;
+create temp table t16 as select (select id from public.restaurants where code = 'BOTTEGA-GAL') b;
+grant select on t16 to authenticated;
+delete from public.notifications where kind = 'pin_witness';
+set local session_replication_role = replica;
+insert into public.daily_closes (id, restaurant_id, business_date, net_sales, closed_by)
+  select '16000000-0000-0000-0000-00000000000c', b, '2035-08-01', 100, '10000000-0000-0000-0000-00000000000c' from t16;
+insert into public.close_signoffs (id, close_id, restaurant_id, business_date, role, person_id, named_by, asked_at)
+  select '16000000-0000-0000-0000-0000000000a1', '16000000-0000-0000-0000-00000000000c', b, '2035-08-01', 'witness', '10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000c', now() - interval '3 days' from t16;
+insert into public.extra_hours (id, person_id, restaurant_id, week_start, hours)
+  select '16000000-0000-0000-0000-0000000000e1', '10000000-0000-0000-0000-00000000000d', b, '2035-08-06', 2 from t16;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status)
+  select '16000000-0000-0000-0000-0000000000f2', b, '10000000-0000-0000-0000-00000000000d', 'annual_leave', '2035-09-03', '2035-09-04', 'approved' from t16;
+insert into public.leave_letters (id, request_id, version, person_id, restaurant_id, company_id, number, data, fingerprint)
+  select '16000000-0000-0000-0000-0000000000f1', '16000000-0000-0000-0000-0000000000f2', 1, '10000000-0000-0000-0000-00000000000d', b, r.company_id, 'R16', '{}', 'x' from t16 join public.restaurants r on r.id = b;
+delete from public.staff_pins where person_id = '10000000-0000-0000-0000-00000000000d';
+set local session_replication_role = origin;
+-- a first PIN set by a manager, not yet replaced by the person's own
+insert into public.staff_pins (person_id, pin_hash, must_change, set_at, set_by)
+  values ('10000000-0000-0000-0000-00000000000d', crypt('482915', gen_salt('bf', 8)), true, now() - interval '3 days', '10000000-0000-0000-0000-00000000000c');
+set local role authenticated; select pg_temp.as_('0d');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff('16000000-0000-0000-0000-0000000000a1', true, '482915')$$, 'choose your own PIN'), 'first PIN not chosen: no close confirmation (R16)');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_extra_hours('16000000-0000-0000-0000-0000000000e1', true, '482915')$$, 'choose your own PIN'), 'first PIN not chosen: no extra hours (R16)');
+select pg_temp.check(pg_temp.refused_with($$select public.confirm_leave_letter('16000000-0000-0000-0000-0000000000f1', '482915')$$, 'choose your own PIN'), 'first PIN not chosen: no leave receipt (R16)');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff('16000000-0000-0000-0000-0000000000a1', null, '482915')$$, 'yes or no'), 'yes or no is needed (R16)');
+-- a reset: choosing a new PIN is not enough
+reset role; select pg_temp.as_('');
+update public.staff_pins set must_change = false, is_reset = true where person_id = '10000000-0000-0000-0000-00000000000d';
+set local role authenticated; select pg_temp.as_('0d');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff('16000000-0000-0000-0000-0000000000a1', true, '482915')$$, 'reset by someone else'), 'reset: no close confirmation (R16)');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_extra_hours('16000000-0000-0000-0000-0000000000e1', true, '482915')$$, 'reset by someone else'), 'reset: no extra hours (R16)');
+select pg_temp.check(pg_temp.refused_with($$select public.confirm_leave_letter('16000000-0000-0000-0000-0000000000f1', '482915')$$, 'reset by someone else'), 'reset: no leave receipt (R16)');
+-- the first PIN, chosen by the person: all three work, and owners are told about the close though the PIN is old
+reset role; select pg_temp.as_('');
+update public.staff_pins set is_reset = false where person_id = '10000000-0000-0000-0000-00000000000d';
+delete from public.notifications where kind = 'pin_witness';
+set local role authenticated; select pg_temp.as_('0d');
+select pg_temp.check(public.answer_close_signoff('16000000-0000-0000-0000-0000000000a1', true, '482915'), 'own PIN: close confirmed (R16)');
+select pg_temp.check(public.answer_extra_hours('16000000-0000-0000-0000-0000000000e1', true, '482915'), 'own PIN: extra hours agreed (R16)');
+select pg_temp.check(public.confirm_leave_letter('16000000-0000-0000-0000-0000000000f1', '482915') is not null, 'own PIN: leave receipted (R16)');
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'pin_witness' and person_id = '10000000-0000-0000-0000-00000000000a'), 'owners are told at any age of a PIN set by someone else (R16)');
+-- New start
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, end_date)
+  select '16000000-0000-0000-0000-000000000001', b, 'Cert Person', '2019-01-01', current_date - 2 from t16;
+insert into public.person_checks (person_id, item, done_on, expires_on)
+  values ('16000000-0000-0000-0000-000000000001', 'health_check', '2026-01-01', '2036-01-01'),
+         ('16000000-0000-0000-0000-000000000001', 'hygiene_minimum', '2026-01-01', '2036-01-01'),
+         ('16000000-0000-0000-0000-000000000001', 'contract_signed', '2019-01-01', null);
+set local session_replication_role = origin;
+set local role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
+select set_config('t.n16', public.rehire_person('16000000-0000-0000-0000-000000000001', (select b from t16), current_date)::text, true);
+reset role; select pg_temp.as_('');
+select pg_temp.check((select string_agg(item, ',' order by item) from public.person_checks where person_id = current_setting('t.n16')::uuid) = 'health_check,hygiene_minimum',
+  'a New start keeps the certificates, not the contract (R16)');
 rollback;
 \echo ALL TESTS PASSED
