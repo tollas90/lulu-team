@@ -951,3 +951,10 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .btn.big { min-height: 56px; font-size: 14px; flex: 1; justify-content: center; }
 .alltasks { margin-top: 10px; }
 .ctxcards { margin-bottom: 8px; }
+.ccsec { margin-top: 20px; }
+.ccsec .secb { padding-top: 12px; }
+#set-find { margin-bottom: 4px; }
+.setgrp.hl { border: 2px solid var(--black); }
+.setgrp .setbody { padding-top: 8px; }
+.setgrp .setbody .card { padding: 14px; }
+.nomatch { display: none !important; }
