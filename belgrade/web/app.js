@@ -527,7 +527,7 @@ function moreGroups() {
     ]),
     g('Close the day', [
       mgr || hrView ? t('/end', 'End of day', 'moon', mgr ? 'Takings, cash and confirming hours' : 'Takings and hours, view only') : null,
-      mgr || hrView ? t('/weekhours', 'Hours for the week', 'clock', 'Confirm a week of hours') : null,
+      managedRestaurants().length ? t('/weekhours', 'Hours for the week', 'clock', 'Confirm a week of hours') : null,
       isOwner() ? t('/handhours', 'Hours typed by hand', 'clock', 'Every hour typed or changed by hand') : null,
     ]),
     g('People', [
@@ -1382,7 +1382,7 @@ async function ownerBrief(rests, mode = 'today') {
     return { r, x, parts, light, lost };
   });
   const cell = (p, href) => `<td class="wrap">${lightDot(p[0])} <a href="${href}" data-raw>${esc(srNums(p[1]))}</a></td>`;
-  const href = (r, x) => ({ sales: x?.closed ? `#/cc?r=${r.id}` : `#/close?r=${r.id}&d=${y}`, labour: `#/cc/labour?r=${r.id}`, cash: `#/cc/cash?r=${r.id}`, audit: `#/audits?r=${r.id}`, people: '#/tasks' });
+  const href = (r, x) => ({ sales: x?.closed ? `#/cc?r=${r.id}` : `#/end?r=${r.id}&d=${y}`, labour: `#/cc/labour?r=${r.id}`, cash: `#/cc/cash?r=${r.id}`, audit: `#/audits?r=${r.id}`, people: '#/tasks' });
   const PART = [['sales', 'Against plan'], ['labour', 'Labour'], ['cash', 'Cash and controls'], ['audit', 'Audits'], ['people', 'People']];
   const salesTxt = (x) => (x?.closed ? `<b>${rsd(x.net_sales)}</b> RSD<br><span class="muted">${x.covers ?? '–'} ${trText('covers')} · ${rsd(x.avg_spend)}</span>` : '–');
   const rowsHtml = lines.map(({ r, x, parts, light }) => `<tr><td data-raw>${lightDot(light)} <b>${esc(r.name)}</b></td>
@@ -1424,7 +1424,7 @@ async function ownerBrief(rests, mode = 'today') {
           <a class="rsales" href="${href(r, x).sales}">${x?.closed ? `${rsd(x.net_sales)} <small>RSD</small>` : `<span class="${lost ? 'muted' : 'bad'}">${trText(lost ? 'could not load' : 'Not closed')}</span>`}</a></div>
         ${x?.closed ? `<div class="muted rsub">${x.covers ?? '–'} ${trText('covers')} · ${trText('avg spend')} ${rsd(x.avg_spend)}${vb != null ? ` · <span class="${cls(vb)}">${sgn(vb)} ${trText('vs budget')}</span>` : ''}</div>` : ''}
         ${why ? `<div class="rwhy">${why}</div>` : lost ? '' : `<p class="rok">${trText('All on track')}</p>`}
-        <div class="rchips">${PART.map(([k, t]) => `<a href="${href(r, x)[k]}" title="${esc(srNums(parts[k][1]))}">${lightDot(parts[k][0])} ${trText(t)}</a>`).join('')}</div></div>`;
+        <div class="rchips">${PART.filter(([k]) => !['red', 'amber'].includes(parts[k][0])).map(([k, t]) => `<a href="${href(r, x)[k]}" title="${esc(srNums(parts[k][1]))}">${lightDot(parts[k][0])} ${trText(t)}</a>`).join('')}</div></div>`;
     }).join('');
     return `<section aria-labelledby="h-brief" class="brief brief2"><h2 id="h-brief">${trText('Yesterday')} <span class="muted" style="font-size:15px;font-weight:400">${dayLabel(y)}</span></h2>
       ${repFailNote(rows)}${hero}<div class="rcards">${cards}</div>
@@ -9150,6 +9150,7 @@ async function renderOnce() {
     if (flash) { sessionStorage.removeItem('flash'); view.insertAdjacentHTML('afterbegin', `<div class="ok" role="status">${esc(flash)}</div>`); }
     afterPage(path);
     cachePage(path);
+    helpCard(path);
     if (inGroup && GROUP_PATHS.test(path)) tableDownloads(path);
     renderPicker();
   } catch (e) { if (!showCached(e)) fail(e, true); }
@@ -9161,6 +9162,35 @@ const CACHE_PATHS = ['/', '/team', '/leave'];
 // (only an id, cleared on sign-out) so the saved shifts still show.
 const staffCacheKey = () => { const pid = me ? (!hasManagerRole() ? me.person_id : null) : localStorage.getItem('last_staff_pid');
   return pid ? `cache:${pid}:${location.hash || '#/'}` : null; };
+// First visit to a tab: three lines on what it is for and what to do first. Dismissed once per person and device.
+const HELP = {
+  '/': { mgr: ['What needs you at your restaurant today.', 'Start with the tasks near the top.', 'Close the day with the End of day button.'], staff: ['Your shift today and what waits for you.', 'Clock in here when you arrive.', 'Then look at your tasks.'] },
+  '/g/today': ['Yesterday and what needs you, across your restaurants.', 'Start with any restaurant marked red.', 'Pick one restaurant at the top to see only that one.'],
+  '/rota': ['Who works when.', 'Plan next week, then publish it.', 'Staff see the week only after you publish.'],
+  '/team': ['Your shifts first, then the whole team.', 'Check this week and next.', 'To ask for a day off, open Me.'],
+  '/tasks': ['Everything waiting for you, most urgent first.', 'Do the ones under Now first.', 'A task leaves the list once it is done.'],
+  '/staff': ['Your people and how they sign in.', 'Tap a name to open the person.', 'Reset a PIN or fix clock times here.'],
+  '/people': ['Everyone, with contract, pay and documents.', 'Tap a name to open the person.', 'Only problems are flagged.'],
+  '/me': ['Your hours, leave, payslips and details.', 'Ask for days off here.', 'Check that your phone and email are right.'],
+  '/cc': ['Sales, labour, cash and audits.', 'Start on Overview.', 'Use Exports to download the figures.'],
+  '/hr/payroll': ['The monthly pay file.', 'Check the warnings first.', 'Pay items and payslips are next to it.'],
+  '/more': ['Everything else you can open.', 'The tiles are grouped by job.', 'Sign out is at the bottom.'],
+};
+function helpCard(path) {
+  if (!me?.person_id && !me?.full_name) return;
+  if (!mainPages().some(([h]) => h === path)) return;
+  const lines = Array.isArray(HELP[path]) ? HELP[path] : HELP[path]?.[roleKind() === 'mgr' ? 'mgr' : 'staff'];
+  const key = `help:${me.person_id || me.full_name}:${path}`;
+  if (!lines || localStorage.getItem(key)) return;
+  const card = document.createElement('aside');
+  card.className = 'card helpcard';
+  card.setAttribute('aria-label', trText('How this page works'));
+  card.innerHTML = `<div>${lines.map((l) => `<p>${esc(trText(l))}</p>`).join('')}</div><button type="button">${trText('Got it')}</button>`;
+  card.querySelector('button').onclick = () => { localStorage.setItem(key, '1'); card.remove(); };
+  let at = view.querySelector('h1');
+  while (at && at.parentElement !== view) at = at.parentElement;
+  if (at) at.after(card); else view.prepend(card);
+}
 function cachePage(path) {
   const k = staffCacheKey(); if (!k || !CACHE_PATHS.includes(path)) return;
   if (me) localStorage.setItem('last_staff_pid', me.person_id);
@@ -9274,7 +9304,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 98;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 99;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

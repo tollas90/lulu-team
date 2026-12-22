@@ -966,3 +966,8 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .setgrp .setbody { padding-top: 8px; }
 .setgrp .setbody .card { padding: 14px; }
 .nomatch { display: none !important; }
+
+.helpcard { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 8px 0 16px; border-left: 3px solid var(--black); }
+.helpcard > div { flex: 1; min-width: 220px; }
+.helpcard p { margin: 0 0 2px; font-size: 14px; }
+.helpcard button { min-height: 44px; margin-left: auto; }
