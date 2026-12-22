@@ -366,9 +366,10 @@ async function loadMe() {
     q(sb.rpc('whoami')),
     q(sb.rpc('my_access_all')).catch(() => null),
     q(sb.from('form_templates').select('id, key, title, title_sr, restaurant_id').eq('kind', 'audit').eq('active', true).order('key')).catch(() => []),
+    q(sb.rpc('audit_places')).catch(() => []),
   ]);
-  let [who, rows, aud] = await ask();
-  if (!who) { await sb.rpc('link_me'); [who, rows, aud] = await ask(); }
+  let [who, rows, aud, places] = await ask();
+  if (!who) { await sb.rpc('link_me'); [who, rows, aud, places] = await ask(); }
   me = who;
   // What this person can reach, per restaurant, from the access presets and any extra access.
   if (me) {
@@ -379,6 +380,7 @@ async function loadMe() {
     if (Array.isArray(rows)) { me.acc = {}; for (const x of rows) (me.acc[x.restaurant_id] ||= {})[x.area] = x.level; }
     // HR phase 4: which restaurants have audit checklists (Bottega first).
     me.audits = me.strong ? aud || [] : [];
+    me.auditPlaces = me.strong && Array.isArray(places) ? places : [];
   }
   // "This is my phone" belongs to the person who ticked it, not to the device.
   if (me && localStorage.getItem('my_phone') === '1' && !localStorage.getItem('my_phone_pid')) localStorage.setItem('my_phone_pid', me.person_id);
@@ -441,7 +443,7 @@ const mainPages = () => (inGroup ? groupPages() : isManagerUser() ? MANAGER_MAIN
 const peopleRestaurants = () => groupHrRestaurants();
 const isHeadOffice = (rid) => (me?.restaurants || []).some((r) => r.id === rid && r.kind === 'head_office');
 // Pages that live under one of the main items, so the right menu item stays lit.
-const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/cc/payroll': '/cc', '/letter': '/leave', '/person': '/people', '/health': '/people', '/setup-left': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/checkhistory': '/', '/lead': '/', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
+const SECTION_OF = { '/g/today': '/g/today', '/settings': '/staff', '/g': '/cc', '/exports': '/cc', '/cc/export': '/cc', '/cc/rank': '/cc', '/cc/labour': '/cc', '/cc/forecast': '/cc', '/cc/cash': '/cc', '/cc/team': '/cc', '/cc/payroll': '/cc', '/letter': '/leave', '/person': '/people', '/health': '/people', '/setup-left': '/people', '/hr/checks': '/people', '/hr/forms': '/people', '/form': '/', '/signoff': '/', '/borrow': '/', '/extra': '/', '/checklists': '/', '/checkhistory': '/', '/lead': '/', '/audit-templates': '/', '/cc/audits': '/cc', '/issues': '/', '/audits': '/', '/doc-dates': '/', '/inspect': '/', '/survey': '/', '/hr/surveys': '/people', '/hr/leave': '/people', '/hr/pay': '/people', '/hr/payroll': '/people', '/hr/payslips': '/people', '/hr/export': '/people', '/hr/companies': '/people', '/hr/access': '/people', '/hr/settings': '/people', '/requests': '/', '/close': '/end', '/weekhours': '/end', '/hours': '/end', '/schedule': '/', '/clock': '/', '/myhours': '/' };
 
 function setChrome(signedIn) {
   $('#burger').hidden = !signedIn;
@@ -463,13 +465,13 @@ function renderNav(path) {
   const records = [], more = [];
   if (!inGroup) {
     if (!me.head_office && (mgr || me.restaurant_id)) records.push(link('#/checklists', trText('Checklists'), ['/checklists', '/checkhistory'].includes(path)), link('#/issues', trText('Incidents and repairs'), path === '/issues'));
-    if (auditRestaurants().some((r) => r.id === rc?.id)) records.push(link(`#/audits${rq}`, trText('Audits'), path === '/audits'));
     if (me.lead_department) records.push(link('#/lead', trText('My department'), path === '/lead'));
     if (inspectRestaurants().some((r) => r.id === rc?.id)) records.push(link(`#/inspect${rq}`, trText('Labour inspection'), path === '/inspect'));
     if (mgr) more.push(link('#/staff', 'Staff help', here === '/staff' && path === '/staff'));
     if (!reportRestaurants().length && ccRestaurants().some((r) => r.id === rc?.id)) more.push(link(`#/cc${rq}`, 'Reporting', here === '/cc'));
     if (mgr && isHrOf(rc?.id)) more.push(link(`#/doc-dates${rq}`, trText('Documents: valid until'), path === '/doc-dates'), link('#/settings', 'Restaurant settings', path === '/settings'));
   }
+  if (auditRestaurants().length && (inGroup || auditRestaurants().some((r) => r.id === rc?.id || r.independent))) records.push(link(`#/audits${inGroup || !rc ? '' : rq}`, trText('Audits'), ['/audits', '/audit-templates'].includes(path)));
   if (isOwner()) more.push(link('#/health', trText('System check'), path === '/health'), link('#/setup-left', trText('Settings only you can fill'), path === '/setup-left'));
   const places = (inGroup || (me.restaurants || []).length > 1) && (isManagerUser() || !inGroup)
     ? (me.restaurants || []).filter((r) => r.kind !== 'head_office' && (inGroup || r.code !== rc?.code)).map((r) => `<a href="#/" data-rest="${esc(r.code)}" data-raw>${esc(r.name)}</a>`) : [];
@@ -762,10 +764,12 @@ async function showToday() {
       .concat(xh.map((x) => it(`#/extra?id=${x.id}`, trText('Extra hours?'), `${trText('Week of')} ${dayLabel(x.week_start)} · ${x.hours} h`, trText('To answer'))));
     if (rows.length) staffAsks = `<section class="todo-now"><h2>${trText('To do')}</h2><div class="list">${rows.join('')}</div></section>`;
   }
+  const audMine = !managed.length && me.person_id ? await auditMine() : { html: '', list: [] };
   if (hrOnly) {
     view.innerHTML = `<p class="eyebrow">${esc(where || 'HR')} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
       ${newsHtml}
       ${surveyHtml}
+      ${audMine.html}
       ${todayCard ? `<h2>My shift</h2>${todayCard}` : ''}
       ${todoHtml}
       <div class="goto"><h2>Go to</h2>${tiles(HR_MAIN.slice(1))}</div>`;
@@ -776,6 +780,7 @@ async function showToday() {
     view.innerHTML = `<p class="eyebrow">${esc(where)} · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
       ${swapHtml}
       ${staffAsks}
+      ${audMine.html}
       ${surveyHtml}
       ${todayCard}
       ${checkHtml}
@@ -810,6 +815,7 @@ async function showToday() {
   bindShiftLead();
   wireNews();
   bindSwapAnswers(view);
+  if ($('#aud-mine')) bindActions($('#aud-mine'), audMine.list);
   if ($('#po-no')) $('#po-no').onclick = () => { localStorage.setItem('push_offer_seen', '1'); $('.pushoffer')?.remove(); };
   if ($('#po-yes')) $('#po-yes').onclick = () => { localStorage.setItem('push_offer_seen', '1'); sessionStorage.setItem('push_now', '1'); };
 }
@@ -1272,8 +1278,9 @@ async function ownerBrief(rests, mode = 'today') {
     const au = (scores || []).filter((a) => a.restaurant_id === r.id && a.last_score != null);
     // fresh board I (owner decision 6): outside audits drive the light; self-checks only show, labelled
     const outA = au.filter((a) => !a.self_check), selfA = au.filter((a) => a.self_check);
-    if (outA.length) { const lo = Math.min(...outA.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'red' : lo < 80 ? 'amber' : 'green', `${Math.round(lo)}%`]; }
-    else if (selfA.length) { const lo = Math.min(...selfA.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'amber' : 'grey', `${Math.round(lo)}% · ${trText('self-check')}`]; }
+    if (au.some((a) => a.last_failed)) parts.audit = ['red', trText('Failed - critical')];
+    else if (outA.length) { const lo = Math.min(...outA.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'red' : lo < 80 ? 'amber' : 'green', `${Math.round(lo)}%`]; }
+    else if (selfA.length) { const lo = Math.min(...selfA.map((a) => Number(a.last_score))); parts.audit = [lo < 60 ? 'amber' : 'grey', `${Math.round(lo)}% · ${trText('self-assessment')}`]; }
     else parts.audit = ['grey', trText('No audit in 30 days')];
     // 5 people
     const ser = (alerts || []).filter((a) => a.restaurant_id === r.id && /has expired|decide now|Cannot work yet/.test(a.what)).length;
@@ -1356,7 +1363,8 @@ async function showGroupToday() {
       .is('read_at', null).order('created_at', { ascending: false }).limit(8)).catch(() => []) : [],
     isOwner() ? q(sb.rpc('setup_report')).catch(() => []) : []]);
   const left = Array.isArray(setup) ? setup.filter((x) => x.done === false).length : 0;
-  const act = inTier(items, 'act');
+  // the Audits line shows on Today whenever it is there, also when nothing in it is for right now
+  const act = [...inTier(items, 'act'), ...items.filter((x) => x.audits && x.tier !== 'act')];
   view.innerHTML = `<p class="eyebrow">Lafayette Group · ${dateLine}</p><h1>Hello, <span data-raw>${esc(me.full_name.split(' ')[0])}</span></h1>
     ${svs.length ? `<div class="list" style="margin-bottom:16px">${surveyCards(svs)}</div>` : ''}
     ${newsSection(news || [])}
@@ -1384,12 +1392,11 @@ async function ownerAttention(managed) {
   const slipsP = q(sb.rpc('slips_to_check')).catch(() => []);
   const handP = allRows(() => sb.rpc('hand_hours', { p_from: lastMon, p_to: addDays(lastMon, 6) })).catch(() => []);
   const zgP = Promise.all(ids.filter((id) => salesIds.has(id)).map((id) => q(sb.rpc('z_gaps', { rid: id, p_from: addDays(bd, -7), p_to: y })).then((r) => [id, r || []]).catch(() => [id, []])));
-  const [yrep, rates, items, scores, fixes, alerts, wage, pclosed, gs, usage] = await Promise.all([
+  const [yrep, rates, items, audit, alerts, wage, pclosed, gs, usage] = await Promise.all([
     loadFirstCloses().then(() => q(sb.rpc('report', { d_from: y, d_to: y, only_rid: null }))).catch((e) => { console.error(e); return null; }),
     q(sb.from('pay_rates').select('person_id, set_by, set_at').eq('status', 'pending')).catch(() => []),
     q(sb.from('pay_changes').select('person_id, requested_by, created_at').eq('status', 'pending')).catch(() => []),
-    q(sb.rpc('audit_scores', { d_from: addDays(bd, -30), d_to: bd })).catch(() => []),
-    q(sb.from('audit_fixes').select('restaurant_id, created_at').in('restaurant_id', ids).eq('status', 'open').lt('created_at', addDays(bd, -7))).catch(() => []),
+    q(sb.rpc('audit_attention')).catch(() => []),
     seriousAlerts(),
     q(sb.rpc('min_wage_now')).catch(() => null),
     q(sb.from('payroll_closes').select('restaurant_id, month').eq('month', addDays(bd.slice(0, 8) + '01', -1).slice(0, 8) + '01')).catch(() => []),
@@ -1434,10 +1441,15 @@ async function ownerAttention(managed) {
   const open = managed.filter((r) => r.kind !== 'head_office' && !(pclosed || []).some((c) => c.restaurant_id === r.id));
   if (day >= 5 && open.length) add(day >= 10 ? 'pay_blocked' : 'approve', addDays(bd.slice(0, 8) + '01', 4), '#/hr/payroll', trText('Last month\'s payroll is not closed'), open.map((r) => rname(r.id)).join(', '));
   if (wage && wage.amount == null) add('approve', null, '#/hr/settings', trText('The minimum hourly wage is not set'), trText('Payroll cannot check pay against the legal minimum'));
-  // Standards: weak audits and fixes left open.
-  for (const a of scores || []) if (ids.includes(a.restaurant_id) && a.last_score != null && Number(a.last_score) < 80)
-    add('audit', null, `#/audits?r=${a.restaurant_id}`, `${rname(a.restaurant_id)}: ${esc(trText(a.title || a.key))} ${Math.round(Number(a.last_score))}%${a.self_check ? ` (${trText('self-check')})` : ''}`, Number(a.last_score) === 0 ? trText('A critical item failed') : trText('Last audit below 80%'));
-  for (const id of ids) { const open7 = (fixes || []).filter((f) => f.restaurant_id === id), n = open7.length; if (n) add('audit', addDays(oldest(open7, 'created_at'), 7), `#/audits?r=${id}`, `${rname(id)}: ${n === 1 ? trText('1 audit fix open over a week') : trText('{n} audit fixes open over a week').replace('{n}', n)}`, trText('Ask the GM')); }
+  // Audits: one line, and only when something needs an owner.
+  if (audit?.length) {
+    const WHY = { critical: 'critical failure in the last 7 days', overdue: 'overdue critical action', repeat: 'repeat failure', stale: 'no independent audit for 60 days' };
+    const why = audit.filter((a) => a.kind !== 'recurring').reduce((m, a) => (m.set(a.restaurant_id, [...(m.get(a.restaurant_id) || []), trText(WHY[a.kind])]), m), new Map());
+    const rec = audit.find((a) => a.kind === 'recurring');
+    const sub = [...why].map(([id, list]) => `<span data-raw>${rname(id) || esc(auditPlace(id)?.name || '')}</span>: ${list.join(', ')}`);
+    if (rec) sub.push(trText('Recurring problems: {n}').replace('{n}', rec.n));
+    add(audit.some((a) => a.kind === 'critical' || a.kind === 'overdue') ? 'fix' : 'audit', null, '#/audits', trText('Audits'), sub.join(' · '), { audits: true });
+  }
   // People: only what can stop someone working or costs a deadline.
   const serious = (alerts || []).filter((a) => /has expired|decide now|Cannot work yet/.test(a.what));
   // Someone on today's rota without valid papers is a risk today; the rest can wait until later in the day.
@@ -1556,19 +1568,24 @@ async function managerTodo(managed, hrOnly = false) {
   const audIds = hrOnly ? [] : ids.filter((id) => auditsFor(id).length);
   if (audIds.length) {
     const [aOpen, aFix, aSc] = await Promise.all([
-      q(sb.from('form_entries').select('id, restaurant_id, created_at, form_templates(key, title, title_sr)').in('restaurant_id', audIds).eq('kind', 'audit').eq('status', 'open')).catch(() => []),
-      q(sb.from('audit_fixes').select('restaurant_id, created_at').in('restaurant_id', audIds).eq('status', 'open').order('created_at')).catch(() => []),
+      q(sb.from('form_entries').select('id, restaurant_id, created_at, independent, started_by, form_templates(key, title, title_sr)').in('restaurant_id', audIds).eq('kind', 'audit').eq('status', 'open')).catch(() => []),
+      q(sb.from('audit_fixes').select('id, restaurant_id, label, label_sr, assignee, due_at, status, fixed_by, created_at').in('restaurant_id', audIds).neq('status', 'done').order('created_at')).catch(() => []),
       q(sb.rpc('audit_scores', { d_from: addDays(bd, -365), d_to: bd })).catch(() => []),
     ]);
-    for (const a of aOpen) line('audit', dayOf(a.created_at), `#/form?id=${a.id}`, `${rn(a.restaurant_id)}${trText('Finish the audit')}: ${esc(auditTitle(a.form_templates))}`, `${trText('Started')} ${dayLabel(belgradeTime(a.created_at).slice(0, 10))}`, trText('Started'));
+    for (const a of aOpen.filter((x) => !x.independent || x.started_by === me.person_id)) line('audit', dayOf(a.created_at), `#/form?id=${a.id}`, `${rn(a.restaurant_id)}${trText('Finish the audit')}: ${esc(auditTitle(a.form_templates))}`, `${trText('Started')} ${dayLabel(belgradeTime(a.created_at).slice(0, 10))}`, trText('Started'));
     for (const id of audIds) {
-      const fx = aFix.filter((f) => f.restaurant_id === id);
-      if (fx.length) line('audit', dayOf(fx[0].created_at), `#/audits?r=${id}`, `${rn(id)}${(fx.length === 1 ? trText('Fix 1 thing from audits') : trText('Fix {n} things from audits').replace('{n}', fx.length))}`, `${trText('Oldest')} ${dayLabel(belgradeTime(fx[0].created_at).slice(0, 10))}`, trText('To fix'));
+      const gm = me.roles.some((r) => r.role === 'gm' && (r.restaurant_id === id || r.restaurant_id === null));
+      const fx = aFix.filter((f) => f.restaurant_id === id && f.status === 'open');
+      const late = fx.filter((f) => f.due_at && Date.parse(f.due_at) < Date.now() && (gm || f.assignee === me.person_id));
+      for (const f of late) line('fix', dayOf(f.due_at), `#/audits?r=${id}`, `${rn(id)}${trText('Overdue corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, `${trText('Deadline')} ${auditWhen(f.due_at)}`, trText('Overdue'));
+      if (fx.length > late.length) line('audit', dayOf(fx[0].created_at), `#/audits?r=${id}`, `${rn(id)}${trText('Open corrective actions: {n}').replace('{n}', fx.length - late.length)}`, `${trText('Oldest')} ${dayLabel(belgradeTime(fx[0].created_at).slice(0, 10))}`, trText('To fix'));
+      for (const f of aFix.filter((x) => x.restaurant_id === id && x.status === 'verify' && gm && x.fixed_by !== me.person_id)) line('approve', null, `#/audits?r=${id}`, `${rn(id)}${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, trText('Critical'), trText('To check'));
       for (const t of auditsFor(id)) {
         if (aOpen.some((a) => a.restaurant_id === id && a.form_templates?.key === t.key)) continue;
-        const sc = aSc.find((x) => x.restaurant_id === id && x.key === t.key);
+        const sc = aSc.filter((x) => x.restaurant_id === id && x.key === t.key).sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
         const days = sc ? Math.round((Date.parse(bd) - Date.parse(belgradeTime(sc.last_at).slice(0, 10))) / 864e5) : null;
-        if (days == null || days >= 7) line('audit', days == null ? null : addDays(bd, 7 - days), `#/audits?r=${id}`, `${rn(id)}${esc(auditTitle(t))}`, days == null ? trText('Not done in the app yet') : trText('Last done {n} days ago').replace('{n}', days), trText('Due'));
+        const every = /^audit_(kitchen|bar|pastry)$/.test(t.key) ? 7 : 30;
+        if (days == null || days >= every) line('audit', days == null ? null : addDays(bd, every - days), `#/audits?r=${id}`, `${rn(id)}${esc(auditTitle(t))}`, days == null ? trText('Not done in the app yet') : trText('Last done {n} days ago').replace('{n}', days), trText('Due'));
       }
     }
   }
@@ -4736,7 +4753,7 @@ async function showForm(params) {
   view.className = 'narrowpage';
   const id = params.get('id') || '';
   const back = hrRestaurants().length ? ['#/hr/forms', 'Manager feedback'] : ['#/', 'Today'];
-  const [e] = await q(sb.from('form_entries').select('*, form_templates(title, title_sr), people!form_entries_person_id_fkey(full_name, job_title), filler:people!form_entries_filled_by_fkey(full_name)').eq('id', id)).catch(() => []);
+  const [e] = await q(sb.from('form_entries').select('*, form_templates(key, title, title_sr), people!form_entries_person_id_fkey(full_name, job_title), filler:people!form_entries_filled_by_fkey(full_name)').eq('id', id)).catch(() => []);
   if (!e) return gonePage('This form is not available', 'It may be done already, or it is for another restaurant.', back);
   if (e.kind === 'audit') return showAuditForm(e);
   if (e.kind === 'checklist') return go(`#/checklists?r=${e.restaurant_id}`);
@@ -5054,35 +5071,40 @@ function alsoLogOffer() {
   };
 }
 
-// ------------------------------------------------------------------ audits (HR phase 4): Bottega's scored checklists
-// Yes = full points, Partly = half, No = 0, N/A left out; a No on a critical item makes its section 0.
-// Every Partly or No becomes a fix on Today until a manager marks it fixed. Scores feed Ranking.
+// ------------------------------------------------------------------ audits (HR phase 4; smarter, migration 167)
+// Yes = full points, Partly = half, No = 0, N/A (with a reason) left out. A No or Partly on a critical item is
+// "Failed - critical" whatever the percentage. Self-assessments and independent audits are kept apart everywhere;
+// Ranking uses independent audits only. Every failed item is a corrective action with a person and a deadline.
 const AUD_ANS = [['yes', 'Yes'], ['partly', 'Partly'], ['no', 'No'], ['na', 'N/A']];
+const AUD_SEV = { critical: 'Critical', major: 'Major', minor: 'Minor' };
 const auditTitle = (t) => (srLang() && t?.title_sr) || t?.title || trText('Audit');
-const auditRestaurants = () => {
-  const withT = new Set((me.audits || []).map((t) => t.restaurant_id));
-  const any = (me.audits || []).some((t) => !t.restaurant_id);
-  return (me.restaurants || []).filter((r) => r.kind !== 'head_office' && (any || withT.has(r.id)) && (isManagerOf(r.id) || ccRestaurants().some((x) => x.id === r.id)));
-};
+const auditPlace = (rid) => (me.auditPlaces || []).find((p) => p.id === rid);
+const auditRestaurants = () => (me.auditPlaces || []).filter((p) => auditsFor(p.id).length);
 const auditsFor = (rid) => (me.audits || []).filter((t) => !t.restaurant_id || t.restaurant_id === rid);
-// The same sum the database makes, for the running score while filling in.
+const auditKind = (independent) => trText(independent ? 'Independent audit' : 'Self-assessment');
+const auditWhen = (ts) => { const b = belgradeTime(ts); return `${fullDate(b.slice(0, 10))} ${b.slice(11, 16)}`; };
+// Belgrade wall-clock time from a date-time field, back to a moment.
+const belgradeIso = (local) => { const d = new Date(local + 'Z'); const off = Date.parse(belgradeTime(d).replace(' ', 'T') + 'Z') - d.getTime(); return new Date(d.getTime() - off).toISOString(); };
+// The same sum the database makes, for the running result while filling in.
 function auditScore(fields, ans) {
   const secs = [];
   for (const f of fields.filter((x) => x.type === 'check')) {
     let s = secs.find((x) => x.name === f.section);
-    if (!s) secs.push(s = { name: f.section, earned: 0, max: 0, crit: false, answered: 0, items: 0 });
+    if (!s) secs.push(s = { name: f.section, earned: 0, max: 0, crit: false, answered: 0, items: 0, na: 0 });
     const a = ans[f.id]; s.items++;
     if (a) s.answered++;
-    if (a !== 'na') s.max += f.points;
+    if (a === 'na') s.na++; else s.max += f.points;
     if (a === 'yes') s.earned += f.points; else if (a === 'partly') s.earned += f.points / 2;
     if ((a === 'no' || a === 'partly') && f.critical) s.crit = true;
   }
-  const failed = secs.some((s) => s.crit);
-  secs.forEach((s) => { if (s.crit) s.earned = 0; });
+  secs.forEach((s) => { s.low = s.na * 10 > s.items * 3; });
   const e = secs.reduce((x, s) => x + s.earned, 0), m = secs.reduce((x, s) => x + s.max, 0);
-  return { secs, failed, score: m ? (failed ? 0 : Math.round(1000 * e / m) / 10) : null, answered: secs.reduce((x, s) => x + s.answered, 0), items: secs.reduce((x, s) => x + s.items, 0) };
+  return { secs, failed: secs.some((s) => s.crit), low: secs.some((s) => s.low), score: m ? Math.round(1000 * e / m) / 10 : null,
+    answered: secs.reduce((x, s) => x + s.answered, 0), items: secs.reduce((x, s) => x + s.items, 0) };
 }
 const pctTxt = (v) => (v == null ? '–' : `${Number(v).toFixed(1).replace('.0', '')}%`);
+// A critical failure never hides behind a good percentage.
+const auditResult = (score, failed, low) => `${failed ? `<b class="bad">${trText('Failed - critical')}</b> <span class="muted">${trText('score')} ${pctTxt(score)}</span>` : `<span class="${score != null && score < 80 ? 'bad' : ''}">${pctTxt(score)}</span>`}${low ? ` <span class="pill pending">${trText('Low coverage')}</span>` : ''}`;
 async function uploadAuditPhoto(rid, entry, item, file) {
   if (file.size > 25e6) throw new Error(trText('That photo is too large. Take it again with the camera.'));
   const blob = await shrinkImage(file).catch(() => { throw new Error(trText('This file is not a photo the app can read. Take the photo with the camera.')); });
@@ -5100,41 +5122,115 @@ async function showAuditPhoto(path) {
   sheet.hidden = false;
   $('#ph-c', sheet).onclick = () => { URL.revokeObjectURL(url); sheet.hidden = true; sheet.innerHTML = ''; };
 }
+function auditSheet(title, body, submit, done) {
+  sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2 style="margin-top:0" data-raw>${esc(title)}</h2>${body}
+    <p class="error" id="ax-m" role="alert"></p><div class="row end" style="margin-top:12px"><button type="button" id="ax-c">${trText('Cancel')}</button><button class="primary" type="submit">${submit}</button></div></form>`;
+  sheet.hidden = false;
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+  $('#ax-c', sheet).onclick = close;
+  $('form', sheet).onsubmit = async (ev) => {
+    ev.preventDefault(); const b = $('button[type=submit]', sheet); b.disabled = true; $('#ax-m', sheet).textContent = '';
+    try { await done(); close(); render(); } catch (err) { $('#ax-m', sheet).textContent = trText(plainError(err)); b.disabled = false; }
+  };
+}
+const actionLabel = (f) => (srLang() && f.label_sr) || f.label;
+// One corrective action as a card. can: { done, verify, change }.
+function actionCard(f, can, who = '', extra = '') {
+  const over = f.status === 'open' && f.due_at && Date.parse(f.due_at) < Date.now();
+  return `<div class="card item audact"><div class="t"><b data-raw>${esc(actionLabel(f))}</b>
+    <span class="muted">${extra}<span class="pill ${f.severity === 'critical' ? 'declined' : ''}">${trText(AUD_SEV[f.severity] || 'Minor')}</span>${f.is_repeat ? ` <span class="pill declined">${trText('Repeat failure')}</span>` : ''}${over ? ` ${overPill()}` : ''}${f.status === 'verify' ? ` <span class="pill pending">${trText('Waiting for verification')}</span>` : ''}</span>
+    <span class="muted">${who ? `<span data-raw>${esc(who)}</span> · ` : ''}${f.due_at ? `${trText('Deadline')} ${auditWhen(f.due_at)}` : ''}${f.note ? ` · <span data-raw>${esc(f.note)}</span>` : ''}</span>
+    ${f.verify_note && f.status === 'open' ? `<span class="bad">${trText('Sent back')}: <span data-raw>${esc(f.verify_note)}</span></span>` : ''}
+    ${f.photo ? `<button type="button" class="link" data-ph="${esc(f.photo)}">${trText('See photo')}</button>` : ''}${f.fix_photo ? `<button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</div>
+    <div class="audbtns">${can.done && f.status === 'open' ? `<button class="primary" data-done="${f.id}">${trText('Mark done')}</button>` : ''}${can.verify && f.status === 'verify' ? `<button class="primary" data-ok="${f.id}">${trText('Verify')}</button><button data-back="${f.id}">${trText('Send back')}</button>` : ''}${can.change ? `<button class="link" data-change="${f.id}">${trText('Change')}</button>` : ''}</div></div>`;
+}
+function bindActions(root, list, people = []) {
+  const get = (id) => list.find((x) => x.id === id);
+  root.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
+  root.querySelectorAll('[data-done]').forEach((b) => { b.onclick = () => {
+    const f = get(b.dataset.done);
+    auditSheet(actionLabel(f), `<label for="fx-n">${trText('What was done (optional)')}</label><textarea id="fx-n" rows="2" maxlength="500"></textarea>
+      <label for="fx-p">${trText('Photo of the fix (optional)')}</label><input id="fx-p" type="file" accept="image/*" capture="environment">`, trText('Mark done'), async () => {
+      const file = $('#fx-p', sheet).files[0];
+      const photo = file ? await uploadAuditPhoto(f.restaurant_id, f.entry_id, 'fix', file) : null;
+      await q(sb.rpc('fix_audit_item', { fix: f.id, note_text: $('#fx-n', sheet).value.trim() || null, photo_path: photo }));
+      sessionStorage.setItem('flash', trText(f.severity === 'critical' ? 'Saved. Someone else now verifies it.' : 'Saved: marked as fixed.'));
+    });
+  }; });
+  root.querySelectorAll('[data-ok]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { await q(sb.rpc('verify_audit_action', { p_fix: b.dataset.ok, p_ok: true, p_note: null })); sessionStorage.setItem('flash', trText('Verified and closed.')); render(); }
+    catch (err) { fail(err); b.disabled = false; }
+  }; });
+  root.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => {
+    auditSheet(actionLabel(get(b.dataset.back)), `<label for="vb-n">${trText('What is still wrong?')}</label><input id="vb-n" required minlength="3" maxlength="500">`, trText('Send back'),
+      () => q(sb.rpc('verify_audit_action', { p_fix: b.dataset.back, p_ok: false, p_note: $('#vb-n', sheet).value.trim() })));
+  }; });
+  root.querySelectorAll('[data-change]').forEach((b) => { b.onclick = () => {
+    const f = get(b.dataset.change);
+    auditSheet(actionLabel(f), `<label for="ac-w">${trText('Who does it')}</label><select id="ac-w">${people.map((p) => `<option value="${p.id}"${p.id === f.assignee ? ' selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>
+      <label for="ac-d">${trText('Deadline')}</label><input id="ac-d" type="datetime-local" required value="${belgradeTime(f.due_at || new Date()).slice(0, 16).replace(' ', 'T')}">`, trText('Save'),
+      () => q(sb.rpc('set_audit_action', { p_fix: f.id, p_assignee: $('#ac-w', sheet).value, p_due: belgradeIso($('#ac-d', sheet).value) })));
+  }; });
+}
+// Actions given to me (and ones waiting for my check), for Today of people without the Inbox.
+async function auditMine() {
+  const list = (await q(sb.rpc('my_audit_actions')).catch(() => [])) || [];
+  if (!list.length) return { html: '', list };
+  return { list, html: `<section class="todo-now" id="aud-mine"><h2>${trText('Corrective actions')}</h2><div class="list">${list.map((f) => actionCard(f, { done: f.mine, verify: !f.mine }, f.restaurant)).join('')}</div></section>` };
+}
+const recurringHtml = (rec) => (rec.length ? `<h2>${trText('Recurring problems')}</h2><p class="muted" style="margin-top:-8px">${trText('The same item failed at two or more restaurants in the last 60 days.')}</p>
+  <div class="list">${rec.map((x) => `<div class="card item"><div class="t"><b data-raw>${esc(actionLabel(x))}</b><span class="muted" data-raw>${esc((srLang() && x.title_sr) || x.title)} · ${esc(x.restaurants)} · ${x.times}×</span></div></div>`).join('')}</div>` : '');
+const groupAudits = () => !!me.strong && (isOwner() || !!me.is_group_hr || !!me.is_ceo);
 
 async function showAudits(params) {
   view.className = 'narrowpage';
   const list = auditRestaurants();
-  if (!list.length) return outcomePage('Audits', trText('No audits here yet'), trText('Audits are set up for Bottega first. Other restaurants follow.'));
+  if (!list.length) return outcomePage('Audits', trText('No audits here yet'), trText('Audits are set up for each restaurant by an owner or group HR.'));
   const rid = list.some((r) => r.id === params.get('r')) ? params.get('r') : (list.find((r) => r.id === currentRestaurant()?.id) || list[0]).id;
-  const canDo = isManagerOf(rid);
+  const place = auditPlace(rid), canDo = place.self || place.independent;
   const canVoid = !!(me.strong && (me.is_group_hr || isOwner()));
-  const [scores, open, fixes, hist] = await Promise.all([
-    q(sb.rpc('audit_scores', { d_from: addDays(today(), -365), d_to: today() })).catch(() => []),
-    q(sb.from('form_entries').select('id, template_id, stage, created_at, answers').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'open').order('created_at')).catch(() => []),
-    q(sb.from('audit_fixes').select('id, entry_id, section, label, label_sr, answer, note, photo, status, created_at').eq('restaurant_id', rid).eq('status', 'open').order('created_at')).catch(() => []),
-    q(sb.from('form_entries').select('id, score, filled_at, voided_at, void_reason, form_templates(key, title, title_sr), filler:people!form_entries_filled_by_fkey(full_name)').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'done')
-      .gte('filled_at', addDays(today(), -120)).order('filled_at', { ascending: false }).limit(60)).catch(() => []),
+  const entryCols = 'id, template_id, score, crit_fail, low_coverage, independent, started_by, filled_by, filled_at, voided_at, void_reason, form_templates(key, title, title_sr), filler:people!form_entries_filled_by_fkey(full_name)';
+  const fixCols = 'id, entry_id, restaurant_id, item_id, label, label_sr, note, photo, fix_photo, status, severity, assignee, due_at, is_repeat, fixed_by, fixed_at, verified_by, verify_note';
+  const [open, fixes, closed, hist, people, rec, auditors] = await Promise.all([
+    q(sb.from('form_entries').select('id, template_id, independent, started_by, created_at').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'open').order('created_at')).catch(() => []),
+    q(sb.from('audit_fixes').select(fixCols).eq('restaurant_id', rid).neq('status', 'done').order('due_at')).catch(() => []),
+    q(sb.from('audit_fixes').select(fixCols).eq('restaurant_id', rid).eq('status', 'done').order('fixed_at', { ascending: false }).limit(10)).catch(() => []),
+    q(sb.from('form_entries').select(entryCols).eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'done').order('filled_at', { ascending: false }).limit(60)).catch(() => []),
+    canDo || place.manages ? q(sb.rpc('audit_people', { p_rid: rid })).catch(() => []) : [],
+    groupAudits() ? q(sb.rpc('audit_recurring')).catch(() => []) : [],
+    isOwner() ? q(sb.rpc('auditors_list')).catch(() => []) : [],
   ]);
-  const ts = auditsFor(rid);
+  const name = (id) => (people || []).find((p) => p.id === id)?.full_name || (id === me.person_id ? me.full_name : '');
+  const mineOpen = (t) => (open || []).find((o) => o.template_id === t.id && (o.independent ? o.started_by === me.person_id : place.self));
   const card = (t) => {
-    const s = scores.filter((x) => x.restaurant_id === rid && x.key === t.key).sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0], o = open.find((x) => x.template_id === t.id);
-    const days = s?.last_at ? Math.round((Date.parse(today()) - Date.parse(belgradeTime(s.last_at).slice(0, 10))) / 864e5) : null;
-    return `<div class="card"><div class="row"><b data-raw>${esc(auditTitle(t))}</b><span class="spacer"></span>${s ? `<span class="${s.last_score < 80 ? 'bad' : ''}">${pctTxt(s.last_score)}${s.self_check ? ` <span class="pill">${trText('self-check')}</span>` : ''}</span>` : ''}</div>
-      <p class="muted" style="margin:4px 0 10px">${s ? `${trText('Last done')} ${fullDate(belgradeTime(s.last_at).slice(0, 10))}${days > 7 ? ` · <span class="bad">${trText('{n} days ago').replace('{n}', days)}</span>` : ''} · ${trText('Average this year')} ${pctTxt(s.avg_score)} (${s.audits})` : trText('Not done in the app yet')}</p>
-      ${canDo ? `<button class="${o ? 'primary' : ''}" data-start="${esc(t.key)}">${o ? trText('Carry on') : trText('Start')}</button>` : ''}</div>`;
+    const last = (ind) => (hist || []).find((h) => h.template_id === t.id && !!h.independent === ind && !h.voided_at);
+    const line = (ind) => { const h = last(ind); return `<div class="row audline"><span class="muted">${auditKind(ind)}</span><span class="spacer"></span>${h ? `${auditResult(h.score, h.crit_fail, h.low_coverage)} <span class="muted">${dayLabel(belgradeTime(h.filled_at).slice(0, 10))}</span>` : `<span class="muted">${trText('Not done yet')}</span>`}</div>`; };
+    const o = mineOpen(t);
+    return `<div class="card"><b data-raw>${esc(auditTitle(t))}</b>${line(true)}${line(false)}
+      ${canDo ? `<button class="${o ? 'primary' : ''}" data-start="${esc(t.key)}">${o ? trText('Carry on') : trText(place.independent ? 'Start independent audit' : 'Start self-assessment')}</button>` : ''}</div>`;
   };
+  const entryOf = (f) => (hist || []).find((h) => h.id === f.entry_id);
+  const canOf = (f) => { const e = entryOf(f), auditor = e && e.filled_by === me.person_id;
+    return { done: f.assignee === me.person_id || place.manages || (auditor && e.independent),
+      verify: f.fixed_by !== me.person_id && (isOwner() || auditor || me.roles.some((r) => r.role === 'gm' && (r.restaurant_id === rid || r.restaurant_id === null))),
+      change: place.manages || auditor }; };
+  const from = (f) => { const e = entryOf(f); return e ? `<span data-raw>${esc(auditTitle(e.form_templates))}</span> · ${auditKind(e.independent)} · ` : ''; };
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Audits')}</h1>
     ${list.length > 1 ? `<p class="subtabs">${list.map((r) => `<a href="#/audits?r=${r.id}" class="${r.id === rid ? 'on' : ''}" data-raw>${esc(r.name)}</a>`).join(' · ')}</p>` : `<p class="muted" data-raw>${esc(list[0].name)}</p>`}
-    <div class="list">${ts.map(card).join('')}</div>
-    <h2>${trText('To fix')} <span class="muted" style="font-weight:300">${fixes.length}</span></h2>
-    ${fixes.length ? `<div class="list">${fixes.map((f) => `<div class="card item"><div class="t"><b data-raw>${esc((srLang() && f.label_sr) || f.label)}</b><span class="muted" data-raw>${esc(f.section || '')} · ${trText(f.answer === 'no' ? 'No' : 'Partly')} · ${dayLabel(belgradeTime(f.created_at).slice(0, 10))}${f.note ? ` · ${esc(f.note)}` : ''}</span>
-      ${f.photo ? `<button type="button" class="link" data-ph="${esc(f.photo)}">${trText('See photo')}</button>` : ''}</div>${canDo ? `<button data-fix="${f.id}">${trText('Fixed')}</button>` : ''}</div>`).join('')}</div>`
-      : `<div class="ok">${trText('Nothing to fix.')}</div>`}
-    <h2>${trText('Done')}</h2>
-    ${hist.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Audit')}</th><th class="n">${trText('Score')}</th><th>${trText('By')}</th>${canVoid ? '<th></th>' : ''}</tr></thead><tbody>
-      ${hist.map((h) => `<tr ${h.voided_at ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td><a href="#/form?id=${h.id}">${fullDate(belgradeTime(h.filled_at).slice(0, 10))}</a></td><td data-raw>${esc(auditTitle(h.form_templates))}${h.voided_at ? ` <span class="muted">(${trText('voided')}: <span data-raw>${esc(h.void_reason || '')}</span>)</span>` : ''}</td><td class="n ${h.score < 80 ? 'bad' : ''}">${pctTxt(h.score)}</td><td data-raw>${esc(h.filler?.full_name || '')}</td>${canVoid ? `<td>${h.voided_at ? '' : `<button class="link" data-void="${h.id}">${trText('Void')}</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>`
+    <p class="audlinks">${ccRestaurants().length ? `<a href="#/cc/audits">${trText('Trends')} ›</a>` : ''}${isOwner() || me.is_group_hr ? ` <a href="#/audit-templates">${trText('Audit templates')} ›</a>` : ''}</p>
+    <div class="list">${auditsFor(rid).map(card).join('')}</div>
+    <h2>${trText('Corrective actions')} <span class="muted" style="font-weight:300">${(fixes || []).length}</span></h2>
+    ${(fixes || []).length ? `<div class="list">${fixes.map((f) => actionCard(f, canOf(f), name(f.assignee), from(f))).join('')}</div>` : `<div class="ok">${trText('Nothing to fix.')}</div>`}
+    ${(closed || []).length ? `<details class="card fold"><summary>${trText('Recently closed')}</summary>${closed.map((f) => `<p style="margin:8px 0"><b data-raw>${esc(actionLabel(f))}</b><br><span class="muted">${trText('Done by')} <span data-raw>${esc(name(f.fixed_by) || '–')}</span>${f.verified_by ? ` · ${trText('verified by')} <span data-raw>${esc(name(f.verified_by) || '–')}</span>` : ''}</span></p>`).join('')}</details>` : ''}
+    <h2>${trText('Done audits')}</h2>
+    ${(hist || []).length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Audit')}</th><th>${trText('Type')}</th><th>${trText('Result')}</th><th>${trText('By')}</th>${canVoid ? '<th></th>' : ''}</tr></thead><tbody>
+      ${hist.map((h) => `<tr ${h.voided_at ? 'style="text-decoration:line-through;opacity:.6"' : ''}><td><a href="#/form?id=${h.id}">${fullDate(belgradeTime(h.filled_at).slice(0, 10))}</a></td><td data-raw>${esc(auditTitle(h.form_templates))}${h.voided_at ? ` <span class="muted">(${esc(trText('voided'))}: ${esc(h.void_reason || '')})</span>` : ''}</td><td>${auditKind(h.independent)}</td><td>${auditResult(h.score, h.crit_fail, h.low_coverage)}</td><td data-raw>${esc(h.filler?.full_name || '')}</td>${canVoid ? `<td>${h.voided_at ? '' : `<button class="link" data-void="${h.id}">${trText('Void')}</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>`
       : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}
-    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing, N/A is left out. A No or Partly on a critical item fails the whole audit (score 0) and needs a note; a critical item cannot be N/A. Mark at most half the items N/A. Every Partly or No goes on Today until it is fixed.'))}</p>`;
+    ${recurringHtml(rec || [])}
+    ${isOwner() && (auditors || []).length ? `<details class="card fold" id="auditors"><summary>${trText('Cross-restaurant auditors')}</summary><p class="muted">${trText('A GM with this can run independent audits at other restaurants, never at their own.')}</p>
+      ${auditors.map((a) => `<div class="row audline"><span><b data-raw>${esc(a.full_name)}</b> <span class="muted" data-raw>${esc(a.restaurant || '')}${a.granted ? ` · ${esc(a.reason)}` : ''}</span></span><span class="spacer"></span><button class="link" data-aud="${a.person_id}" data-on="${a.granted ? 1 : 0}">${trText(a.granted ? 'Remove' : 'Give')}</button></div>`).join('')}</details>` : ''}
+    <p class="muted" style="font-size:13px">${esc(trText('Yes counts the full points, Partly half, No nothing. N/A needs a reason and is left out. A No or Partly on a critical item is "Failed - critical" whatever the score. Every Partly or No becomes a corrective action with a person and a deadline: critical 24 hours, major 3 days, minor 7 days.'))}</p>`;
   view.querySelectorAll('[data-start]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { const id = await q(sb.rpc('start_audit', { tkey: b.dataset.start, rid })); go(`#/form?id=${id}`); } catch (err) { fail(err); b.disabled = false; }
@@ -5145,32 +5241,17 @@ async function showAudits(params) {
     b.disabled = true;
     try { await q(sb.rpc('void_audit', { entry: b.dataset.void, reason: why.trim() })); render(); } catch (err) { fail(err); b.disabled = false; }
   }; });
-  view.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
-  view.querySelectorAll('[data-fix]').forEach((b) => { b.onclick = () => {
-    const f = fixes.find((x) => x.id === b.dataset.fix);
-    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Fixed'))}"><h2 style="margin-top:0" data-raw>${esc(f.label)}</h2>
-      <label for="fx-n">${trText('What was done (optional)')}</label><textarea id="fx-n" rows="2" maxlength="500"></textarea>
-      <label for="fx-p">${trText('Photo of the fix (optional)')}</label><input id="fx-p" type="file" accept="image/*" capture="environment">
-      <p class="error" id="fx-m" role="alert"></p>
-      <div class="row end" style="margin-top:12px"><button type="button" id="fx-c">${trText('Cancel')}</button><button class="primary" type="submit">${trText('Fixed')}</button></div></form>`;
-    sheet.hidden = false; $('#fx-n', sheet).focus();
-    $('#fx-c', sheet).onclick = () => { sheet.hidden = true; sheet.innerHTML = ''; };
-    $('form', sheet).onsubmit = async (ev) => {
-      ev.preventDefault(); ev.submitter.disabled = true;
-      try {
-        const file = $('#fx-p', sheet).files[0];
-        const photo = file ? await uploadAuditPhoto(rid, f.entry_id, 'fix', file) : null;
-        await q(sb.rpc('fix_audit_item', { fix: f.id, note_text: $('#fx-n', sheet).value.trim() || null, photo_path: photo }));
-        sheet.hidden = true; sheet.innerHTML = ''; sessionStorage.setItem('flash', trText('Saved: marked as fixed.')); render();
-      } catch (err) { $('#fx-m', sheet).textContent = plainError(err); ev.submitter.disabled = false; }
-    };
+  view.querySelectorAll('[data-aud]').forEach((b) => { b.onclick = async () => {
+    if (b.dataset.on === '1') { b.disabled = true; try { await q(sb.rpc('set_auditor', { p_pid: b.dataset.aud, p_on: false })); render(); } catch (err) { fail(err); b.disabled = false; } return; }
+    askReason(trText('Cross-restaurant auditors'), trText('Reason'), async (why) => { await q(sb.rpc('set_auditor', { p_pid: b.dataset.aud, p_on: true, p_reason: why })); render(); });
   }; });
+  bindActions(view, fixes || [], people || []);
 }
 
 // Filling in an audit: one tap per item, a note and a photo when it is not right. Saved as you go.
 async function showAuditForm(e) {
   const back = ['#/audits?r=' + e.restaurant_id, 'Audits'];
-  const done = e.status === 'done', editable = !done && isManagerOf(e.restaurant_id);
+  const done = e.status === 'done', editable = !done && (e.independent ? e.started_by === me.person_id : !!auditPlace(e.restaurant_id)?.self);
   const ans = { ...(e.answers || {}) };
   // Answers are kept on the phone until the server has them (store rooms have no signal).
   const draftKey = `audit-draft-${e.id}`;
@@ -5179,22 +5260,31 @@ async function showAuditForm(e) {
   const sections = [...new Set(checks.map((f) => f.section))];
   // Fresh board G: headings and items in the screen's language (the Serbian wording is kept as label_sr).
   const secName = (sn) => (!srLang() && checks.find((f) => f.section === sn && f.section_en)?.section_en) || sn;
-  const rname = (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name || '';
-  const fixes = done ? await q(sb.from('audit_fixes').select('item_id, status, fix_note, fixed_at').eq('entry_id', e.id)).catch(() => []) : [];
-  const item = (f) => { const a = ans[f.id] || '', bad = a === 'partly' || a === 'no' || (f.critical && a === 'na');
-    return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(fLabel(f))} <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}</div>
+  const rname = auditPlace(e.restaurant_id)?.name || (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name || '';
+  const [fixes, people, lists] = await Promise.all([
+    done ? q(sb.from('audit_fixes').select('item_id, status, is_repeat').eq('entry_id', e.id)).catch(() => []) : [],
+    editable ? q(sb.rpc('audit_people', { p_rid: e.restaurant_id })).catch(() => []) : [],
+    e.form_templates?.key === 'audit_openclose' ? q(sb.rpc('checklist_days', { p_rid: e.restaurant_id, p_days: 14 })).catch(() => []) : []]);
+  const failedA = (a) => a === 'partly' || a === 'no';
+  const item = (f) => { const a = ans[f.id] || '', x = done ? (fixes || []).find((y) => y.item_id === f.id) : null;
+    return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl"><span data-raw>${esc(fLabel(f))}</span> <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}${f.photo_required && editable ? ` <small class="muted">${trText('photo needed if not right')}</small>` : ''}</div>
       <div class="seg aseg" role="radiogroup" aria-label="${esc(fLabel(f))}">${AUD_ANS.filter(([k]) => !(f.critical && k === 'na') || a === 'na').map(([k, t]) => `<button type="button" role="radio" aria-checked="${a === k}" class="${a === k ? 'on' : ''}" data-a="${k}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
-      <div class="more" ${bad || ans[f.id + '_note'] || ans[f.id + '_photo'] ? '' : 'hidden'}>
-        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText(f.critical ? 'What is wrong (needed for a critical item)' : 'What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
-        <label class="btn photo">${trText(ans[f.id + '_photo'] ? 'Change photo' : 'Add photo')}<input type="file" accept="image/*" capture="environment" hidden data-photo></label>` : `<span data-raw>${esc(ans[f.id + '_note'] || '')}</span>`}
+      <div class="more" ${failedA(a) || a === 'na' || ans[f.id + '_note'] || ans[f.id + '_photo'] ? '' : 'hidden'}>
+        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText(a === 'na' ? 'Why is it not applicable? (needed)' : f.critical ? 'What is wrong (needed for a critical item)' : 'What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
+        <label class="btn photo"><span>${trText(ans[f.id + '_photo'] ? 'Change photo' : 'Add photo')}</span><input type="file" accept="image/*" capture="environment" hidden data-photo></label>
+        <label class="audwho" ${failedA(a) ? '' : 'hidden'}>${trText('Who does it')} <select data-who><option value="">${esc(trText('The GM'))}</option>${(people || []).map((p) => `<option value="${p.id}"${ans[f.id + '_who'] === p.id ? ' selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>` : `<span data-raw>${esc(ans[f.id + '_note'] || '')}</span>`}
         ${ans[f.id + '_photo'] ? `<button type="button" class="link" data-ph="${esc(ans[f.id + '_photo'])}">${trText('See photo')}</button>` : ''}
-        ${done && bad ? (() => { const x = fixes.find((y) => y.item_id === f.id); return x ? ` <span class="pill ${x.status === 'done' ? 'approved' : 'pending'}">${trText(x.status === 'done' ? 'Fixed' : 'To fix')}</span>` : ''; })() : ''}</div></div>`; };
+        ${x ? ` <span class="pill ${x.status === 'done' ? 'approved' : 'pending'}">${trText(x.status === 'done' ? 'Fixed' : x.status === 'verify' ? 'Waiting for verification' : 'To fix')}</span>${x.is_repeat ? ` <span class="pill declined">${trText('Repeat failure')}</span>` : ''}` : ''}</div></div>`; };
   const head = () => { const s = auditScore(e.fields || [], ans);
-    return `<div class="card audscore"><div class="row"><b>${trText(done ? 'Score' : 'Score so far')}</b><span class="spacer"></span><b class="big ${s.score != null && s.score < 80 ? 'bad' : ''}">${pctTxt(done ? e.score : s.score)}</b></div>
-      <p class="muted" style="margin:4px 0 0">${done ? '' : `${trText('{a} of {n} answered').replace('{a}', s.answered).replace('{n}', s.items)} · `}${s.secs.map((x) => `<span data-raw>${esc(secName(x.name))}</span> ${x.max ? Math.round(100 * x.earned / x.max) + '%' : '–'}${x.crit ? ' (' + trText('critical') + ')' : ''}`).join(' · ')}</p></div>`; };
+    const score = done ? e.score : s.score, failed = done ? e.crit_fail : s.failed, low = done ? e.low_coverage : s.low;
+    return `<div class="card audscore${failed ? ' failed' : ''}">${failed ? `<div class="big bad">${trText('Failed - critical')}</div>` : ''}<div class="row"><b>${trText(failed ? 'Score (shown separately)' : done ? 'Score' : 'Score so far')}</b><span class="spacer"></span><b class="${failed ? '' : 'big'} ${!failed && score != null && score < 80 ? 'bad' : ''}">${pctTxt(score)}</b></div>
+      ${low ? `<p class="warn" style="margin:4px 0 0">${trText('Low coverage: over 30% of a section is N/A. This audit is not ranked.')}</p>` : ''}
+      <p class="muted" style="margin:4px 0 0">${done ? '' : `${trText('{a} of {n} answered').replace('{a}', s.answered).replace('{n}', s.items)} · `}${s.secs.map((x) => `<span data-raw>${esc(secName(x.name))}</span> ${x.max ? Math.round(100 * x.earned / x.max) + '%' : '–'}${x.crit ? ' (' + trText('critical') + ')' : ''}${x.low ? ' (' + trText('low coverage') + ')' : ''}`).join(' · ')}</p></div>`; };
+  const history = (lists || []).length ? `<details class="card fold" open><summary>${trText('Daily checklists, last 14 days')}</summary><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Checklist')}</th><th>${trText('Done')}</th><th>${trText('By')}</th><th class="n">${trText('No')}</th></tr></thead><tbody>
+    ${lists.map((l) => `<tr><td>${dayLabel(l.day)}</td><td>${trText(CHECK_TITLE[l.which])}</td><td class="${l.done ? '' : 'bad'}">${l.done ? auditWhen(l.at) : trText('Not done')}</td><td data-raw>${esc(l.by_name || '')}</td><td class="n">${l.done ? l.noes : ''}</td></tr>`).join('')}</tbody></table></div></details>` : '';
   view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(auditTitle(e.form_templates))}</h1>
-    <p class="muted" data-raw>${esc(rname)} · ${fullDate(e.due_on)}${done ? ` · ${esc(e.filler?.full_name || '')}` : ''}</p>
-    <div id="ahead">${head()}</div>
+    <p class="muted"><span class="pill ${e.independent ? 'approved' : ''}">${auditKind(e.independent)}</span> <span data-raw>${esc(rname)}</span> · ${fullDate(e.due_on)}${done ? ` · <span data-raw>${esc(e.filler?.full_name || '')}</span>` : ''}</p>
+    <div id="ahead">${head()}</div>${history}
     ${sections.map((s, si) => `<section class="audsec"><div class="row"><h2 data-raw style="margin-right:auto">${esc(secName(s))}</h2>${editable ? `<button type="button" class="link" data-allyes="${si}">${trText('All the rest: Yes')}</button>` : ''}</div>${checks.filter((f) => f.section === s).map(item).join('')}</section>`).join('')}
     <section class="audsec">${texts.map((f) => `<label for="f-${esc(f.id)}">${esc(fLabel(f))}</label><textarea id="f-${esc(f.id)}" rows="2" maxlength="2000" ${editable ? '' : 'disabled'}>${esc(ans[f.id] || '')}</textarea>`).join('')}</section>
     <p class="error" id="fm-m" role="alert"></p><p class="muted" id="fm-s" aria-live="polite" style="font-size:13px"></p>
@@ -5209,38 +5299,121 @@ async function showAuditForm(e) {
       .then((r) => { localStorage.removeItem(draftKey); $('#fm-m').textContent = ''; return r; });
     saving = run; return run;
   };
-  const later = () => { clearTimeout(timer); $('#fm-s').textContent = ''; try { localStorage.setItem(draftKey, JSON.stringify(collect())); } catch { /* storage full */ } timer = setTimeout(() => save().then(() => { $('#fm-s').textContent = trText('Saved as you go.'); }).catch((err) => { $('#fm-m').textContent = plainError(err); }), 1200); };
+  const later = () => { clearTimeout(timer); $('#fm-s').textContent = ''; try { localStorage.setItem(draftKey, JSON.stringify(collect())); } catch { /* storage full */ } timer = setTimeout(() => save().then(() => { $('#fm-s').textContent = trText('Saved as you go.'); }).catch((err) => { $('#fm-m').textContent = trText(plainError(err)); }), 1200); };
   // One tap for a clean section: every item not answered yet becomes Yes (answers already given stay).
   view.querySelectorAll('[data-allyes]').forEach((b) => { b.onclick = () => {
     b.closest('.audsec').querySelectorAll('.auditem').forEach((row) => { if (!ans[row.dataset.id]) row.querySelector('[data-a="yes"]')?.click(); });
   }; });
   view.querySelectorAll('.auditem').forEach((row) => {
-    const id = row.dataset.id;
+    const id = row.dataset.id, f = checks.find((x) => x.id === id), n = $('[data-note]', row), who = $('[data-who]', row);
     row.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => {
       ans[id] = b.dataset.a;
       row.querySelectorAll('[data-a]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
       row.className = `auditem a-${b.dataset.a}`;
-      $('.more', row).hidden = !['partly', 'no'].includes(b.dataset.a) && !(row.querySelector('.pill.declined') && b.dataset.a === 'na') && !ans[id + '_note'] && !ans[id + '_photo'];
+      $('.more', row).hidden = !failedA(b.dataset.a) && b.dataset.a !== 'na' && !ans[id + '_note'] && !ans[id + '_photo'];
+      $('.audwho', row).hidden = !failedA(b.dataset.a);
+      if (!failedA(b.dataset.a)) delete ans[id + '_who'];
+      n.placeholder = trText(b.dataset.a === 'na' ? 'Why is it not applicable? (needed)' : f.critical ? 'What is wrong (needed for a critical item)' : 'What is wrong? (optional)');
       $('#ahead').innerHTML = head(); later();
     }; });
-    const n = $('[data-note]', row); if (n) n.oninput = () => { if (n.value.trim()) ans[id + '_note'] = n.value.trim(); else delete ans[id + '_note']; later(); };
+    if (n) n.oninput = () => { if (n.value.trim()) ans[id + '_note'] = n.value.trim(); else delete ans[id + '_note']; later(); };
+    if (who) who.onchange = () => { if (who.value) ans[id + '_who'] = who.value; else delete ans[id + '_who']; later(); };
     const p = $('[data-photo]', row); if (p) p.onchange = async () => {
       const file = p.files[0]; if (!file) return;
       $('#fm-s').textContent = trText('Saving the photo…');
-      try { ans[id + '_photo'] = await uploadAuditPhoto(e.restaurant_id, e.id, id, file); await save(); $('#fm-s').textContent = trText('Photo saved.'); p.parentElement.firstChild.textContent = trText('Change photo'); }
-      catch (err) { $('#fm-m').textContent = plainError(err); $('#fm-s').textContent = ''; }
+      try { ans[id + '_photo'] = await uploadAuditPhoto(e.restaurant_id, e.id, id, file); await save(); $('#fm-s').textContent = trText('Photo saved.'); p.parentElement.firstElementChild.textContent = trText('Change photo'); }
+      catch (err) { $('#fm-m').textContent = trText(plainError(err)); $('#fm-s').textContent = ''; }
     };
   });
   texts.forEach((f) => { $(`#f-${CSS.escape(f.id)}`).oninput = later; });
   $('#finish').onclick = async () => {
     const b = $('#finish'); b.disabled = true; clearTimeout(timer); $('#fm-m').textContent = '';
-    try { const r = await save(true); sessionStorage.setItem('flash', `${trText('Audit saved')}: ${pctTxt(r?.score)}`); go(back[0]); }
-    catch (err) { $('#fm-m').textContent = plainError(err); b.disabled = false; const first = view.querySelector('.auditem:not([class*="a-"])'); if (first) first.scrollIntoView({ block: 'center' }); }
+    try { const r = await save(true); sessionStorage.setItem('flash', r?.crit_fail ? `${trText('Audit saved')}: ${trText('Failed - critical')} (${pctTxt(r.score)})` : `${trText('Audit saved')}: ${pctTxt(r?.score)}`); go(back[0]); }
+    catch (err) { $('#fm-m').textContent = trText(plainError(err)); b.disabled = false; const first = view.querySelector('.auditem:not([class*="a-"])'); if (first) first.scrollIntoView({ block: 'center' }); }
   };
   $('#discard').onclick = async () => {
     if ($('#discard').dataset.sure !== '1') { $('#discard').dataset.sure = '1'; $('#discard').textContent = trText('Tap again to discard'); return; }
     try { clearTimeout(timer); await q(sb.rpc('discard_audit', { entry: e.id })); go(back[0]); } catch (err) { fail(err); }
   };
+}
+
+// ---- Audit templates: owners and group HR, for the whole group. An audit keeps the items it was started with.
+async function showAuditTemplates(params) {
+  view.className = 'narrowpage';
+  if (!(isOwner() || (me.strong && me.is_group_hr))) return noAccessPage('Audit templates are changed by owners and group HR.');
+  const ts = (await q(sb.from('form_templates').select('key, title, title_sr, restaurant_id, version, fields, active').eq('kind', 'audit').order('key'))) || [];
+  const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
+  const where = (id) => (id ? rests.find((r) => r.id === id)?.name || '' : trText('All restaurants'));
+  const live = (t) => (t.fields || []).filter((f) => f.type === 'check' && !f.retired).length;
+  const k = params.get('k'), t = k === 'new' ? { key: '', title: '', title_sr: '', restaurant_id: null, active: true, fields: [] } : ts.find((x) => x.key === k);
+  if (!t) {
+    view.innerHTML = `<p class="eyebrow"><a href="#/audits">${trText('Audits')}</a></p><h1>${trText('Audit templates')}</h1>
+      <div class="list">${ts.map((x) => `<a class="card item linkcard" href="#/audit-templates?k=${esc(x.key)}"><div class="t"><b data-raw>${esc(auditTitle(x))}</b><span class="muted"><span data-raw>${esc(where(x.restaurant_id))}</span> · ${trText('{n} items').replace('{n}', live(x))} · ${trText('version')} ${x.version}${x.active ? '' : ` · ${trText('switched off')}`}</span></div><span class="chev">›</span></a>`).join('')}</div>
+      <p style="margin-top:14px"><a class="btn" href="#/audit-templates?k=new">${trText('New template')}</a></p>`;
+    return;
+  }
+  const inp = (attr, label, v) => `<label>${trText(label)}<input type="text" maxlength="200" ${attr} value="${esc(v || '')}"></label>`;
+  const row = (f) => `<details class="card fold audtpl" data-row data-iid="${esc(f.id || '')}" data-sev="${esc(f.severity || '')}"${f.id ? '' : ' open'}><summary><span data-raw>${esc(fLabel(f) || trText('New item'))}</span>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}${f.retired ? ` <span class="pill">${trText('Retired')}</span>` : ''}</summary>
+    ${inp('data-en', 'English', f.label)}${inp('data-sr', 'Serbian', f.label_sr)}
+    <div class="two">${inp('data-se', 'Section (English)', f.section_en)}${inp('data-ss', 'Section (Serbian)', f.section)}</div>
+    <label>${trText('Points')}<input type="number" min="1" max="100" data-pts value="${f.points || 10}"></label>
+    <label class="check"><input type="checkbox" data-crit ${f.critical ? 'checked' : ''}> ${trText('Critical')}</label>
+    <label class="check"><input type="checkbox" data-photo ${f.photo_required ? 'checked' : ''}> ${trText('Photo needed if not right')}</label>
+    <label class="check"><input type="checkbox" data-ret ${f.retired ? 'checked' : ''}> ${trText('Retired (not in new audits)')}</label></details>`;
+  view.innerHTML = `<p class="eyebrow"><a href="#/audit-templates">${trText('Audit templates')}</a></p><h1 data-raw>${esc(k === 'new' ? trText('New template') : auditTitle(t))}</h1>
+    <form id="tpl">${inp('id="tp-en" required', 'Name in English', t.title)}${inp('id="tp-sr" required', 'Name in Serbian', t.title_sr)}
+      <label>${trText('Used at')}<select id="tp-r"><option value="">${esc(trText('All restaurants'))}</option>${rests.map((r) => `<option value="${r.id}"${r.id === t.restaurant_id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+      <label class="check"><input type="checkbox" id="tp-on" ${t.active ? 'checked' : ''}> ${trText('In use')}</label>
+      <p class="muted">${trText('Audits already started keep the items they started with.')}</p>
+      <div id="tp-rows">${(t.fields || []).filter((f) => f.type === 'check').map(row).join('')}</div>
+      <p><button type="button" id="tp-add">${trText('Add item')}</button></p>
+      <p class="error" id="tp-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Save template')}</button></div></form>`;
+  $('#tp-add').onclick = () => { const last = [...view.querySelectorAll('[data-row]')].pop();
+    $('#tp-rows').insertAdjacentHTML('beforeend', row(last ? { section: $('[data-ss]', last).value, section_en: $('[data-se]', last).value } : {})); };
+  $('#tpl').onsubmit = async (ev) => {
+    ev.preventDefault(); const b = $('#tpl button[type=submit]'); b.disabled = true; $('#tp-m').textContent = '';
+    const items = [...view.querySelectorAll('[data-row]')].map((r) => ({ id: r.dataset.iid, severity: r.dataset.sev || null, label: $('[data-en]', r).value.trim(), label_sr: $('[data-sr]', r).value.trim(),
+      section_en: $('[data-se]', r).value.trim(), section: $('[data-ss]', r).value.trim(), points: Number($('[data-pts]', r).value) || 10,
+      critical: $('[data-crit]', r).checked, photo_required: $('[data-photo]', r).checked, retired: $('[data-ret]', r).checked }));
+    try {
+      await q(sb.rpc('save_audit_template', { p_key: t.key || null, p_title: $('#tp-en').value.trim(), p_title_sr: $('#tp-sr').value.trim(), p_rid: $('#tp-r').value || null, p_items: items, p_active: $('#tp-on').checked }));
+      sessionStorage.setItem('flash', trText('Template saved.')); await loadMe(); go('#/audit-templates');
+    } catch (err) { $('#tp-m').textContent = trText(plainError(err)); b.disabled = false; }
+  };
+}
+
+// ---- Reporting > Audits: per restaurant and checklist, month by month; independent and self kept apart.
+function auditChart(months, rows, label) {
+  const W = 320, H = 110, L = 30, R = 8, T = 8, B = 20;
+  const x = (i) => L + (months.length < 2 ? (W - L - R) / 2 : i * (W - L - R) / (months.length - 1)), y = (v) => T + (H - T - B) * (1 - v / 100);
+  const mon = (m) => parseYmd(m).toLocaleDateString(srLang() ? 'sr-Latn-RS' : 'en-GB', { month: 'short' });
+  const series = (ind) => {
+    const pts = months.map((m, i) => { const r = rows.find((z) => z.month === m && z.independent === ind); return r ? { i, r } : null; }).filter(Boolean);
+    const cls = ind ? 'ind' : 'self';
+    return `${pts.length > 1 ? `<polyline class="${cls}" points="${pts.map((p) => `${x(p.i)},${y(p.r.avg_score)}`).join(' ')}"/>` : ''}${pts.map((p) => `<circle class="${cls}${p.r.crit_fails ? ' crit' : ''}" cx="${x(p.i)}" cy="${y(p.r.avg_score)}" r="4"><title>${esc(`${mon(p.r.month)} · ${auditKind(ind)} · ${pctTxt(p.r.avg_score)}${p.r.crit_fails ? ` · ${trText('Failed - critical')}` : ''}`)}</title></circle>`).join('')}`;
+  };
+  return `<svg class="audchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${[0, 50, 100].map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`).join('')}${months.map((m, i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${esc(mon(m))}</text>`).join('')}${series(true)}${series(false)}</svg>`;
+}
+async function showCCAudits(params) {
+  const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
+  view.className = '';
+  const n = [3, 6, 12].includes(Number(params.get('m'))) ? Number(params.get('m')) : 6;
+  const [all, rec] = await Promise.all([q(sb.rpc('audit_trend', { p_months: n })).then((r) => r || []), groupAudits() ? q(sb.rpc('audit_recurring')).catch(() => []) : []]);
+  const rows = all.filter((x) => st.ids.includes(x.restaurant_id));
+  const months = Array.from({ length: n }, (_, i) => addMonths(today(), i - n + 1));
+  const groups = [...new Map(rows.map((x) => [x.restaurant_id + x.key, x])).values()];
+  const mon = (m) => parseYmd(m).toLocaleDateString(srLang() ? 'sr-Latn-RS' : 'en-GB', { month: 'short', year: '2-digit' });
+  const tl = (g) => (srLang() && g.title_sr) || g.title;
+  view.innerHTML = `${ccHead(st, trText('Audits'))}${ccTabs('/cc/audits', st)}
+    <p class="subtabs">${[3, 6, 12].map((v) => `<a href="#/cc/audits?r=${st.rsel}&m=${v}" class="${v === n ? 'on' : ''}">${trText('{n} months').replace('{n}', v)}</a>`).join(' · ')}</p>
+    ${rows.length ? `<p class="audkey"><span><i class="ind"></i> ${trText('Independent audit')}</span> <span><i class="self"></i> ${trText('Self-assessment')}</span> <span><i class="crit"></i> ${trText('Failed - critical')}</span></p>
+    <div class="audcharts">${groups.map((g) => `<div class="card"><b data-raw>${esc(g.restaurant)} · ${esc(tl(g))}</b>${auditChart(months, rows.filter((x) => x.restaurant_id === g.restaurant_id && x.key === g.key), `${g.restaurant} ${tl(g)}`)}</div>`).join('')}</div>
+    <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th>${trText('Audit')}</th><th>${trText('Type')}</th>${months.map((m) => `<th class="n">${esc(mon(m))}</th>`).join('')}</tr></thead><tbody>
+      ${groups.flatMap((g) => [true, false].map((ind) => { const mine = rows.filter((x) => x.restaurant_id === g.restaurant_id && x.key === g.key && x.independent === ind);
+        return mine.length ? `<tr><td data-raw>${esc(g.restaurant)}</td><td data-raw>${esc(tl(g))}</td><td>${auditKind(ind)}</td>${months.map((m) => { const x = mine.find((z) => z.month === m); return `<td class="n ${x && (x.crit_fails || x.avg_score < 80) ? 'bad' : ''}">${x ? `${pctTxt(x.avg_score)}${x.crit_fails ? ` <b title="${esc(trText('Failed - critical'))}">!</b>` : ''}` : '–'}</td>`; }).join('')}</tr>` : ''; })).join('')}</tbody></table></div>
+    <p class="muted" style="font-size:13px">${trText('! = at least one audit that month failed on a critical item.')}</p>` : `<div class="notice">${trText('No audits in this period yet.')}</div>`}
+    ${recurringHtml(rec || [])}
+    <p><a href="#/audits">${trText('Open audits and corrective actions')} ›</a></p>`;
 }
 // ------------------------------------------------------------------ HR documents (HR phase 5)
 // Group HR adds and opens them; the person opens their own on their own phone after confirming with the PIN.
@@ -7325,7 +7498,7 @@ async function showExports(params) {
 
 // ------------------------------------------------------------------ control centre: tabs, smart filters, deeper reports
 // Four tabs (decision 3). Ranking, Forecast and Team come back when restaurant 4-5 opens; their pages still answer old links.
-const CC_TABS = [['/cc', 'Overview'], ['/cc/forecast', 'Forecast'], ['/cc/labour', 'Labour'], ['/cc/team', 'Team'], ['/cc/payroll', 'Payroll change'], ['/cc/cash', 'Cash'], ['/exports', 'Exports']];
+const CC_TABS = [['/cc', 'Overview'], ['/cc/forecast', 'Forecast'], ['/cc/labour', 'Labour'], ['/cc/team', 'Team'], ['/cc/payroll', 'Payroll change'], ['/cc/cash', 'Cash'], ['/cc/audits', 'Audits'], ['/exports', 'Exports']];
 // The same five periods everywhere (Reporting and HR): quarters and years go through Pick dates.
 const CC_PERIODS = [['y', 'Yesterday'], ['lw', 'Last week'], ['mtd', 'This month'], ['lm', 'Last month'], ['c', 'Pick dates']];
 const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
@@ -7456,10 +7629,12 @@ async function showCCRank(params) {
       cash: cl.length ? 100 * (1 - issues / cl.length) : null, time: due ? 100 * onTime / due : null };
     // HR phase 4: the average audit score in the period, when the restaurant does audits in the app.
     // fresh board I (owner decision 6): self-checks stay out of Ranking until independent audits start
-    const au = aud.filter((x) => x.restaurant_id === r.id && !x.self_check), auN = au.reduce((x, y) => x + y.audits, 0);
-    s.audit = auN ? au.reduce((x, y) => x + Number(y.avg_score) * y.audits, 0) / auN : null;
+    // a critical failure counts as 0 and audits with low coverage are left out (rank_score)
+    const au = aud.filter((x) => x.restaurant_id === r.id && !x.self_check && x.rank_audits), auN = au.reduce((x, y) => x + y.rank_audits, 0);
+    s.audit = auN ? au.reduce((x, y) => x + Number(y.rank_score) * y.rank_audits, 0) / auN : null;
+    const auFail = aud.some((x) => x.restaurant_id === r.id && !x.self_check && x.crit_fails);
     const parts = Object.values(s).filter((v) => v != null);
-    return { r, a, budPct, growth, tgt, issues, cl: cl.length, onTime, due, s, score: parts.length ? parts.reduce((x, y) => x + y, 0) / parts.length : null };
+    return { r, a, auFail, budPct, growth, tgt, issues, cl: cl.length, onTime, due, s, score: parts.length ? parts.reduce((x, y) => x + y, 0) / parts.length : null };
   }).sort((x, y) => (y.score ?? -1) - (x.score ?? -1));
   const shown = rows.filter((x) => !st.only || (x.score != null && x.score < 70));
   view.innerHTML = `${ccHead(st, 'Ranking')}${ccBar('/cc/rank', st)}${repFailNote(rep, prev)}
@@ -7469,9 +7644,9 @@ async function showCCRank(params) {
         <td class="n ${x.budPct != null && x.budPct < 100 ? 'bad' : ''}">${x.budPct != null ? pct(x.budPct, 0) : x.growth != null ? `<span class="muted">no budget,</span> ${x.growth >= 0 ? '+' : ''}${x.growth.toFixed(1)}%` : '–'}</td>
         <td class="n ${x.a.labourPct != null && x.a.labourPct > x.tgt ? 'bad' : ''}">${x.a.labourPct != null ? `${pct(x.a.labourPct)} / ${x.tgt}%` : '–'}</td>
         <td class="n ${x.issues ? 'bad' : ''}">${x.cl ? `${x.cl - x.issues}/${x.cl}` : '–'}</td><td class="n ${x.due && x.onTime < x.due ? 'warn' : ''}">${x.due ? `${x.onTime}/${x.due}` : '–'}</td>
-        <td class="n ${x.s.audit != null && x.s.audit < 80 ? 'bad' : ''}">${x.s.audit != null ? pctTxt(x.s.audit) : '–'}</td><td class="n">${rsd(x.a.sales)}</td><td class="n ${x.growth == null ? '' : x.growth >= 0 ? 'good' : 'bad'}">${x.growth == null ? '–' : (x.growth >= 0 ? '+' : '') + x.growth.toFixed(1) + '%'}</td></tr>`).join('')}</tbody></table></div>`
+        <td class="n ${x.auFail || (x.s.audit != null && x.s.audit < 80) ? 'bad' : ''}">${x.s.audit != null ? pctTxt(x.s.audit) : '–'}${x.auFail ? ` <small>${trText('Failed - critical')}</small>` : ''}</td><td class="n">${rsd(x.a.sales)}</td><td class="n ${x.growth == null ? '' : x.growth >= 0 ? 'good' : 'bad'}">${x.growth == null ? '–' : (x.growth >= 0 ? '+' : '') + x.growth.toFixed(1) + '%'}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="ok">No restaurant scores under 70.</div>'}
-    <p class="muted" style="font-size:13px">${trText("The score is the average of four parts, each out of 100 (five where the restaurant does audits in the app: the average audit score): sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on {x}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within 500 RSD), and days closed by 11:00 the next morning. Under 70 is flagged.").replace('{x}', trText(st.vsLabel))}${st.seesPay ? '' : ` ${trText('Labour cost is only in the score for those who see pay.')}`}</p>`;
+    <p class="muted" style="font-size:13px">${trText("The score is the average of four parts, each out of 100 (five where the restaurant does audits in the app: the average audit score): sales against budget (100% of budget = 50, each point above or below moves it by 5; without a budget, growth on {x}), labour cost against the restaurant's target (10 off for each point over), days with the cash and cards right (within 500 RSD), and days closed by 11:00 the next morning. Under 70 is flagged.").replace('{x}', trText(st.vsLabel))}${st.seesPay ? '' : ` ${trText('Labour cost is only in the score for those who see pay.')}`} ${trText('In the Audits column a critical failure counts as 0, and audits with low coverage are left out.')}</p>`;
   bindCcBar('/cc/rank', st);
 }
 
@@ -8088,7 +8263,7 @@ async function renderOnce() {
     if (/^\/cc(\/|$)/.test(path)) sessionStorage.setItem('hub', 'cc'); else if (/^\/(people|person|hr)(\/|$)/.test(path)) sessionStorage.setItem('hub', 'hr');
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/inbox': showInbox, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/health': showHealth, '/setup-left': showSetupLeft, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/hr/companies': showHrCompanies, '/hr/access': showHrAccess, '/hr/settings': showHrSettings, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/health': showHealth, '/setup-left': showSetupLeft, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -8219,7 +8394,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 84;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 85;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
