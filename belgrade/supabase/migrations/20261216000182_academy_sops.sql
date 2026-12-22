@@ -118,10 +118,11 @@ language sql stable security definer set search_path = public, pg_temp as $$
 $$;
 
 -- who must read it: home restaurant, then positions when chosen, otherwise the department
-create function app.sop_audience(s public.sops) returns table (person_id uuid, restaurant_id uuid)
+create function app.sop_audience(s public.sops, only_person uuid default null) returns table (person_id uuid, restaurant_id uuid)
 language sql stable security definer set search_path = public, pg_temp as $$
   select p.id, p.restaurant_id from public.people p join public.restaurants r on r.id = p.restaurant_id and r.active
    where not p.is_system
+     and (only_person is null or p.id = only_person)
      and (p.end_date is null or p.end_date >= app.task_today())
      and (p.start_date is null or p.start_date <= app.task_today())
      and case when s.restaurant_ids is null then r.kind <> 'head_office' else r.id = any (s.restaurant_ids) end
@@ -139,6 +140,13 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select case when max(r.version) >= s.required_version then 'read' when max(r.version) is not null then 'old' else 'no' end
     from public.sops s left join public.sop_reads r on r.sop_id = s.id and r.person_id = pid
    where s.id = sid group by s.required_version
+$$;
+
+-- whose readers the person signed in may see (worked out once per list: app.manages is not cheap)
+create function app.sop_boss_of() returns uuid[]
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case when app.is_group_hr() or app.is_owner() then array(select id from public.restaurants)
+              else array(select id from public.restaurants where app.manages(id)) end
 $$;
 
 -- row rules: writes only through the functions below
@@ -384,18 +392,19 @@ begin
 end $$;
 
 -- reading -------------------------------------------------------------------------------------------------------------------
-create function app.sop_json(s public.sops) returns jsonb
+create function app.sop_json(s public.sops, boss uuid[]) returns jsonb
 language sql stable security definer set search_path = public, pg_temp as $$
   with me as (select app.me() as id),
   t as (select min(k.due_on) as due from public.tasks k, me where k.kind = 'training' and k.status <> 'done' and k.owner_id = me.id
           and k.source_key like 'sop:' || s.id || ':%'),
   -- "read by 12 of 15": the people of the restaurants I manage (group HR and owners: everyone)
-  n as (select count(*) as total, count(*) filter (where app.sop_state(s.id, u.person_id) = 'read') as done
-          from app.sop_audience(s) u where s.status = 'published' and (app.is_group_hr() or app.is_owner() or app.manages(u.restaurant_id)))
+  n as (select count(*) as total, count(*) filter (where exists (select 1 from public.sop_reads r
+                   where r.sop_id = s.id and r.person_id = u.person_id and r.version >= s.required_version)) as done
+          from app.sop_audience(s) u where s.status = 'published' and u.restaurant_id = any (boss))
   select jsonb_build_object('id', s.id, 'title', s.title, 'title_sr', s.title_sr, 'dept', s.dept, 'status', s.status, 'version', s.version,
     'restaurant_ids', s.restaurant_ids, 'positions', s.positions, 'review_on', s.review_on,
     'restaurants', (select jsonb_agg(r.name order by r.name) from public.restaurants r where r.id = any (s.restaurant_ids)),
-    'must', s.status = 'published' and (t.due is not null or exists (select 1 from app.sop_audience(s) u, me where u.person_id = me.id)),
+    'must', s.status = 'published' and (t.due is not null or exists (select 1 from me, app.sop_audience(s, me.id))),
     'state', app.sop_state(s.id, me.id), 'due', t.due,
     'can_edit', s.status <> 'archived' and app.sop_may_draft(s.dept, s.restaurant_ids), 'can_publish', app.sop_may_publish(s.restaurant_ids),
     'has_draft', app.sop_may_draft(s.dept, s.restaurant_ids) and exists (select 1 from public.sop_drafts d where d.sop_id = s.id),
@@ -406,10 +415,12 @@ $$;
 
 create function public.sop_list() returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare boss uuid[];
 begin
   if app.me() is null then raise exception 'Sign in first' using errcode = '42501'; end if;
+  boss := app.sop_boss_of();
   return jsonb_build_object('can_create', app.sop_editor(),
-    'sops', (select coalesce(jsonb_agg(app.sop_json(s) order by lower(s.title), s.id), '[]'::jsonb) from public.sops s
+    'sops', (select coalesce(jsonb_agg(app.sop_json(s, boss) order by lower(s.title), s.id), '[]'::jsonb) from public.sops s
               where s.status <> 'archived' and app.sop_visible(s.id)));
 end $$;
 
@@ -419,7 +430,7 @@ declare s public.sops; j jsonb;
 begin
   select * into s from public.sops where id = p_id and status <> 'archived';
   if s.id is null or not app.sop_visible(p_id) then return null; end if;
-  j := app.sop_json(s) - 'text' || jsonb_build_object('steps', s.steps, 'pdf_path', s.pdf_path, 'owner_id', s.owner_id,
+  j := app.sop_json(s, app.sop_boss_of()) - 'text' || jsonb_build_object('steps', s.steps, 'pdf_path', s.pdf_path, 'owner_id', s.owner_id,
     'owner', (select full_name from public.people where id = s.owner_id), 'published_at', s.published_at,
     'read_at', (select max(at) from public.sop_reads where sop_id = p_id and person_id = app.me()),
     'read_version', (select max(version) from public.sop_reads where sop_id = p_id and person_id = app.me()));
@@ -434,18 +445,18 @@ end $$;
 
 create function public.sop_read_status(p_id uuid) returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare s public.sops;
+declare s public.sops; boss uuid[];
 begin
   select * into s from public.sops where id = p_id;
-  if app.me() is null or s.id is null or not app.sop_visible(p_id)
-     or not (app.is_group_hr() or app.is_owner() or exists (select 1 from public.restaurants r where app.manages(r.id))) then
+  if app.me() is not null then boss := app.sop_boss_of(); end if;
+  if app.me() is null or s.id is null or not app.sop_visible(p_id) or cardinality(boss) = 0 then
     raise exception 'Only a manager sees who has read it' using errcode = '42501';
   end if;
   return (select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name, 'restaurant', r.name, 'state', app.sop_state(p_id, p.id),
             'at', l.at, 'version', l.version) order by r.name, app.sop_state(p_id, p.id) = 'read', p.full_name, p.id), '[]'::jsonb)
     from app.sop_audience(s) u join public.people p on p.id = u.person_id join public.restaurants r on r.id = u.restaurant_id
     left join lateral (select x.at, x.version from public.sop_reads x where x.sop_id = p_id and x.person_id = p.id order by x.version desc, x.at desc limit 1) l on true
-   where s.status = 'published' and (app.is_group_hr() or app.is_owner() or app.manages(u.restaurant_id)));
+   where s.status = 'published' and u.restaurant_id = any (boss));
 end $$;
 
 -- the Checks part of a person's page
@@ -461,7 +472,7 @@ begin
             'state', app.sop_state(s.id, p_person), 'at', l.at, 'read_version', l.version) order by app.sop_state(s.id, p_person) = 'read', lower(s.title), s.id), '[]'::jsonb)
     from public.sops s
     left join lateral (select x.at, x.version from public.sop_reads x where x.sop_id = s.id and x.person_id = p_person order by x.version desc, x.at desc limit 1) l on true
-   where s.status = 'published' and (l.at is not null or exists (select 1 from app.sop_audience(s) u where u.person_id = p_person)));
+   where s.status = 'published' and (l.at is not null or exists (select 1 from app.sop_audience(s, p_person))));
 end $$;
 
 -- what the editor can choose
@@ -498,7 +509,7 @@ end $$;
 
 do $$ declare f text; begin
   for f in select p.oid::regprocedure::text from pg_proc p where p.pronamespace = 'app'::regnamespace
-      and p.proname in ('dept_re', 'is_gm', 'sop_audience', 'sop_state', 'sop_make_tasks', 'sop_files', 'sop_clean', 'sop_apply', 'sop_json') loop
+      and p.proname in ('dept_re', 'is_gm', 'sop_audience', 'sop_boss_of', 'sop_state', 'sop_make_tasks', 'sop_files', 'sop_clean', 'sop_apply', 'sop_json') loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
   -- used by the row and file rules, so the signed-in role must be able to run them
