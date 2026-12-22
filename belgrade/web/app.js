@@ -3274,6 +3274,8 @@ async function showLead(params) {
   const day = days.includes(params.get('d')) ? params.get('d') : days.includes(businessDay()) ? businessDay() : days[0];
   const rid = data.restaurant_id, locked = data.status === 'locked', past = day < today();
   const nm = (id) => data.people.find((p) => p.id === id)?.name || '';
+  const lacks = data.missing || {}, gaps = data.gaps || [];
+  const lackTxt = (pid) => trText('Lacks: {x}').replace('{x}', lacks[pid]);
   const can = data.hours.filter((h) => h.can);
   const net = (h) => { const m = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)); let d = m(h.end) - m(h.start); if (d <= 0) d += 1440; return Math.max(0, d - (h.break_min || 0)) / 60; };
   const rowOf = (p) => {
@@ -3283,7 +3285,7 @@ async function showLead(params) {
     const today_ = off.filter((a) => a.from <= day && a.to >= day), okOff = today_.find((a) => !a.pending), asked = today_.find((a) => a.pending);
     const offTxt = (a) => trText({ leave: a.pending ? 'Leave asked' : 'On leave', 'day off': a.pending ? 'Day off asked' : 'Day off', away: a.pending ? 'Away asked' : 'Away' }[a.what] || 'Away');
     const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || (okOff && !s);
-    const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted" data-raw>${esc(p.job_title)}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}${okOff ? ` <span class="pill declined">${offTxt(okOff)}</span>` : ''}${asked ? ` <span class="pill pending">${offTxt(asked)}</span>` : ''}${off.length ? `<small class="muted" style="display:block">${off.map((a) => `${offTxt(a)}: ${dayLabel(a.from)}${a.to !== a.from ? ` – ${dayLabel(a.to)}` : ''}`).join(' · ')}</small>` : ''}`;
+    const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted" data-raw>${esc(p.job_title)}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}${okOff ? ` <span class="pill declined">${offTxt(okOff)}</span>` : ''}${asked ? ` <span class="pill pending">${offTxt(asked)}</span>` : ''}${lacks[p.id] ? `<small class="ldlack" style="display:block;color:var(--warn)" data-raw>${esc(lackTxt(p.id))}</small>` : ''}${off.length ? `<small class="muted" style="display:block">${off.map((a) => `${offTxt(a)}: ${dayLabel(a.from)}${a.to !== a.from ? ` – ${dayLabel(a.to)}` : ''}`).join(' · ')}</small>` : ''}`;
     if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by the GM')}` : ''}</span></div></div>`;
     return `<div class="card item leadrow" data-ask="${asked ? esc(offTxt(asked)) : ''}" data-p="${p.id}" data-s="${s?.start || ''}" data-e="${s?.end || ''}" data-b="${s?.break_min ?? ''}"><div class="t">${who}</div>
       <div class="row leadtimes"><label>${trText('Start')}${timeField('', s?.start || '', 'ls')}</label><label>${trText('End')}${timeField('', s?.end || '', 'le')}</label>
@@ -3295,6 +3297,7 @@ async function showLead(params) {
       <button id="ld-next" aria-label="${esc(trText('Next week'))}">›</button></div>
     ${locked ? `<div class="notice">${trText('This week is locked: hours and pay are final.')}</div>` : ''}
     ${warns.length ? `<div class="notice ldwarn"><b>${trText('Labour rule warnings')}</b><ul class="warnlist">${warns.map((x) => `<li>${x.full_name ? `<span data-raw>${esc(x.full_name)}</span>${x.work_date ? `, ${dayLabel(x.work_date)}` : ''}: ` : ''}<span>${esc(trText(x.warning))}</span></li>`).join('')}</ul></div>` : ''}
+    ${gaps.length ? `<details class="notice warn" id="ld-gaps"><summary>${esc(trText('Shifts needing a skill the person does not have yet: {n}').replace('{n}', gaps.length))}</summary><ul class="plain">${gaps.map((x) => `<li><span data-raw>${esc(x.name)}</span> · ${esc(dayLabel(x.day))} · <span data-raw>${esc(x.skills)}</span></li>`).join('')}</ul></details>` : ''}
     <section aria-labelledby="h-ld-r"><h2 id="h-ld-r">${trText('Rota')}</h2>
       <div class="row ld-days">${days.map((d) => `<button type="button" class="chipbtn${d === day ? ' on' : ''}" data-d="${d}"${d === day ? ' aria-current="true"' : ''}>${dayLabel(d)}</button>`).join('')}</div>
       <div class="list" style="margin-top:12px">${data.people.map(rowOf).join('') || `<div class="card">${trText('Nobody in this department yet.')}</div>`}</div>
@@ -3372,6 +3375,12 @@ async function showLead(params) {
       if (ask.length && btn.dataset.sure !== askKey) {
         btn.dataset.sure = askKey; btn.disabled = false;
         $('#ld-m').textContent = `${ask.map((y) => `${y.t.who}: ${trText({ leave: 'Leave asked', 'day off': 'Day off asked' }[y.a.what] || 'Away asked')}`).join(', ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
+      }
+      // someone without a needed skill: say so once before saving
+      const lack = todo.filter((t) => t.x.p_start && lacks[t.x.p_pid]), lackKey = lack.map((t) => t.key).join();
+      if (lack.length && btn.dataset.lack !== lackKey) {
+        btn.dataset.lack = lackKey; btn.disabled = false;
+        $('#ld-m').textContent = `${lack.map((t) => `${t.who}: ${lackTxt(t.x.p_pid)}`).join('; ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
       }
       let saved = 0;
       for (const t of todo) {   // oldest day first; one refusal never blocks the rest
@@ -3580,7 +3589,7 @@ async function showEnd(params) {
         ${filled.length ? `<span class="pill" data-raw>${esc(trText(`${filled.length} ${filled.length === 1 ? 'note' : 'notes'}`))}</span>` : ''}
         ${c.terminal_file ? `<button class="link" id="tphoto" type="button">${trText('Card slip photo')}</button> ` : ''}
         ${!c.closed_all_day && day >= '2026-12-17' && (Number(c.card_payments) > 0 || Number(c.net_sales) > 0) ? (c.slip_checked_at ? (c.slip_ok ? `<span class="pill approved">${trText(Number(c.card_payments) > 0 ? 'Slip checked' : 'Z report checked')}</span>` : `<span class="pill declined">${trText(Number(c.card_payments) > 0 ? 'Slip does not match' : 'Z report does not match')}${c.slip_note ? ` · ${esc(c.slip_note)}` : ''}</span>`)
-          : c.closed_by !== me.person_id && c.witness_id !== me.person_id && !viewOnly ? `<button class="link" id="slipchk" type="button">${trText(Number(c.card_payments) > 0 ? 'Check the card slip' : 'Check the Z report')}</button> ` : `<span class="pill pending">${trText(Number(c.card_payments) > 0 ? 'Slip not checked yet' : 'Z report not checked yet')}</span> `) : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
+          : c.closed_by !== me.person_id && c.witness_id !== me.person_id && (!viewOnly || me.is_group_hr) ? `<button class="link" id="slipchk" type="button">${trText(Number(c.card_payments) > 0 ? 'Check the card slip' : 'Check the Z report')}</button> ` : `<span class="pill pending">${trText(Number(c.card_payments) > 0 ? 'Slip not checked yet' : 'Z report not checked yet')}</span> `) : ''}${c.report_file ? '<button class="link" id="zphoto" type="button">Z report photo</button>' : `<span class="pill pending">No Z photo</span>${locked ? '' : ' <button class="link" id="zadd" type="button">Add photo</button><input type="file" id="zfile" accept="image/*" capture="environment" hidden>'}`}</div>
       ${c.closed_all_day ? `<p class="note"><b>${trText('Closed all day')}</b>: ${esc(c.closed_reason || '')}</p>` : ''}
       ${c.late_reason ? `<p class="muted" style="font-size:13px">${trText('Closed late')}: <span data-raw>${esc(c.late_reason)}</span></p>` : ''}
       <div class="kvs">
@@ -5776,7 +5785,7 @@ async function showChecklists(params) {
   const note = (f) => `<div class="more" ${itemBad(f, ans) ? '' : 'hidden'}><input type="text" maxlength="200" data-note aria-label="${esc(trText('Short note: what is wrong?'))}" placeholder="${esc(trText('Short note: what is wrong?'))}" value="${esc(ans[f.id + '_note'] || '')}" ${editable ? '' : 'disabled'}></div>`;
   const item = (f) => (f.type === 'number'
     ? `<div class="auditem${numBad(f, ans[f.id]) ? ' a-no' : ans[f.id] !== undefined ? ' a-yes' : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(fLabel(f))}</div>
-    <div class="numrow"><input type="text" inputmode="text" autocomplete="off" maxlength="9" class="ck-num" data-num aria-label="${esc(fLabel(f))}" value="${esc(ans[f.id] ?? '')}" ${editable ? '' : 'disabled'}><span>${esc(f.unit || '')}</span><span class="muted">${f.min != null || f.max != null ? `${trText('Allowed')}: ${esc(rangeText(f))}` : ''}${f.optional ? ` · ${trText('only if it applies')}` : ''}</span></div>${note(f)}${was(f)}</div>`
+    <div class="numrow"><input type="text" inputmode="${f.min != null && Number(f.min) >= 0 ? 'decimal' : 'text'}" autocomplete="off" maxlength="9" class="ck-num" data-num aria-label="${esc(fLabel(f))}" value="${esc(ans[f.id] ?? '')}" ${editable ? '' : 'disabled'}><span>${esc(f.unit || '')}</span><span class="muted">${f.min != null || f.max != null ? `${trText('Allowed')}: ${esc(rangeText(f))}` : ''}${f.optional ? ` · ${trText('only if it applies')}` : ''}</span></div>${note(f)}${was(f)}</div>`
     : `<div class="auditem${ans[f.id] ? ' a-' + ans[f.id] : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(fLabel(f))}</div>
     <div class="seg aseg" role="radiogroup" aria-label="${esc(fLabel(f))}">${[['yes', 'Yes'], ['no', 'No']].map(([v, t]) => `<button type="button" role="radio" aria-checked="${ans[f.id] === v}" class="${ans[f.id] === v ? 'on' : ''}" data-a="${v}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
     ${note(f)}${was(f)}</div>`);
@@ -5860,25 +5869,29 @@ async function showCheckHistory(params) {
   const h = await q(sb.rpc('checklist_history', { p_rid: rid, p_month: `${month}-01` }));
   const lists = h?.lists || [], days = h?.days || [];
   const step = (n) => { const d = parseYmd(`${month}-01`); d.setMonth(d.getMonth() + n); return `#/checkhistory?r=${rid}&m=${ymd(d).slice(0, 7)}`; };
-  let missed = 0;
+  let missed = 0, unfinished = 0;
   const one = (d, l) => {
     const e = d.lists?.[l.which];
-    if (!e || !e.done) {
+    const filled = !!e && (e.fields || []).some((f) => e.answers?.[f.id] != null || e.answers?.[f.id + '_note']);
+    if (!e || (!e.done && !filled)) {
       if (d.day < l.since || d.closed) return '';
       if (d.day >= h.today) return `<p class="muted">${trText(CHECK_TITLE[l.which])}: ${trText('Not done yet')}</p>`;
       missed++;
       return `<p><span class="pill declined">${trText('Missed')}</span> ${trText(CHECK_TITLE[l.which])}</p>`;
     }
-    const lines = e.fields.filter((f) => itemBad(f, e.answers) || f.type === 'number' || (e.original && e.original[f.id] !== e.answers[f.id])).map((f) => `<li${itemBad(f, e.answers) ? ' class="bad"' : ''}><span data-raw>${esc(fLabel(f))}</span>: <b>${answerText(f, e.answers[f.id])}</b>${f.type === 'number' && (f.min != null || f.max != null) ? ` <span class="muted">(${trText('Allowed')}: <span data-raw>${esc(rangeText(f))}</span>)</span>` : ''}${e.answers[f.id + '_note'] ? `, <span data-raw>${esc(e.answers[f.id + '_note'])}</span>` : ''}${e.original && (e.original[f.id] !== e.answers[f.id] || (e.original[f.id + '_note'] || '') !== (e.answers[f.id + '_note'] || '')) ? ` <span class="muted">(${trText('Was')}: ${answerText(f, e.original[f.id])}${e.original[f.id + '_note'] ? `, <span data-raw>${esc(e.original[f.id + '_note'])}</span>` : ''})</span>` : ''}</li>`).join('');
-    return `<p><b>${trText(CHECK_TITLE[l.which])}</b> · <span data-raw>${esc(e.by || '')}</span> ${e.at ? hhmm(belgradeTime(e.at)) : ''}${e.corrected_at ? ` · ${trText('Corrected by')} <span data-raw>${esc(e.corrected_by || '')}</span> ${dayLabel(belgradeTime(e.corrected_at).slice(0, 10))} ${hhmm(belgradeTime(e.corrected_at))}` : ''}</p>${lines ? `<ul>${lines}</ul>` : ''}`;
+    if (!e.done) unfinished++;
+    // every item with its answer goes on paper; the screen keeps to the readings and what was not right
+    const notable = (f) => !e.done || itemBad(f, e.answers) || f.type === 'number' || !!e.answers[f.id + '_note'] || (e.original && e.original[f.id] !== e.answers[f.id]);
+    const lines = e.fields.map((f) => `<li class="${itemBad(f, e.answers) ? 'bad' : notable(f) ? '' : 'onpaper'}"><span data-raw>${esc(fLabel(f))}</span>: <b>${e.answers[f.id] == null ? trText('Not answered') : answerText(f, e.answers[f.id])}</b>${f.type === 'number' && (f.min != null || f.max != null) ? ` <span class="muted">(${trText('Allowed')}: <span data-raw>${esc(rangeText(f))}</span>)</span>` : ''}${e.answers[f.id + '_note'] ? `, <span data-raw>${esc(e.answers[f.id + '_note'])}</span>` : ''}${e.original && (e.original[f.id] !== e.answers[f.id] || (e.original[f.id + '_note'] || '') !== (e.answers[f.id + '_note'] || '')) ? ` <span class="muted">(${trText('Was')}: ${answerText(f, e.original[f.id])}${e.original[f.id + '_note'] ? `, <span data-raw>${esc(e.original[f.id + '_note'])}</span>` : ''})</span>` : ''}</li>`).join('');
+    return `<p>${e.done ? '' : `<span class="pill declined">${trText('Not finished')}</span> `}<b>${trText(CHECK_TITLE[l.which])}</b>${e.by ? ` · <span data-raw>${esc(e.by)}</span>` : ''} ${e.at ? hhmm(belgradeTime(e.at)) : ''}${e.corrected_at ? ` · ${trText('Corrected by')} <span data-raw>${esc(e.corrected_by || '')}</span> ${dayLabel(belgradeTime(e.corrected_at).slice(0, 10))} ${hhmm(belgradeTime(e.corrected_at))}` : ''}</p>${lines ? `<ul>${lines}</ul>` : ''}`;
   };
   const body = days.map((d) => { const x = lists.map((l) => one(d, l)).join(''); return `<div class="card chday"><h3>${dayLabel(d.day)}${d.closed ? ` · ${trText('Closed all day')}` : ''}</h3>${x}</div>`; }).join('');
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/checklists?r=${rid}">${trText('Checklists')}</a></p>
     <h1>${trText('Checklist history')}</h1><p><b data-raw>${esc(h?.restaurant || '')}</b> · ${parseYmd(`${month}-01`).toLocaleDateString(srLang() ? 'sr-Latn-RS' : 'en-GB', { month: 'long', year: 'numeric' })}</p>
     ${places.length > 1 ? placePick(places.map((r) => [r.id, r.name]), rid, (id) => `#/checkhistory?r=${id}&m=${month}`) : ''}
     <div class="row noprint"><a href="${step(-1)}">‹ ${trText('Month before')}</a><a href="${step(1)}">${trText('Month after')} ›</a><span class="spacer"></span><button type="button" id="ch-print">${trText('Print')}</button></div>
-    <p>${missed ? `<span class="pill declined">${trText('Missed: {n}').replace('{n}', missed)}</span>` : days.length ? trText('No list missed.') : ''}</p>
-    <p class="muted" style="font-size:13px">${trText('Each day shows who signed, every reading, everything not right and every correction. Items not listed were answered Yes.')}</p>
+    <p>${missed ? `<span class="pill declined">${trText('Missed: {n}').replace('{n}', missed)}</span> ` : ''}${unfinished ? `<span class="pill declined">${trText('Not finished: {n}').replace('{n}', unfinished)}</span>` : !missed && days.length ? trText('No list missed.') : ''}</p>
+    <p class="muted" style="font-size:13px">${trText('Each day shows who signed, every reading, everything not right and every correction. The printout lists every item with its answer.')}</p>
     ${h?.changes?.length ? `<div class="card"><h3>${trText('Changes to limits')}</h3><ul>${h.changes.map((x) => `<li>${dayLabel(belgradeTime(x.at).slice(0, 10))} ${hhmm(belgradeTime(x.at))} · ${trText(CHECK_TITLE[x.which] || '')} · <span data-raw>${esc((srLang() && x.label_sr) || x.label)}</span>: <b>${esc(limitWord(x.old))}</b> → <b>${esc(limitWord(x.new))}</b> · <span data-raw>${esc(x.by || '')}</span></li>`).join('')}</ul></div>` : ''}
     ${body || `<div class="notice">${trText('Nothing recorded for this month.')}</div>`}`;
   $('#ch-print').onclick = () => window.print();
@@ -7837,8 +7850,37 @@ function acTabs(on) {
   const t = [['', 'Procedures'], ['/checks', 'Checks'], ['/skills', 'Skills']];
   if (me.is_group_hr || isOwner() || isGmSomewhere()) t.push(['/paths', 'Paths']);
   if (teamPlaces().length) t.push(['/team', 'Team training']);
+  if (registerPlaces().length) t.push(['/register', 'Training register']);
   if (me.person_id) t.push(['/passport', 'My passport']);
-  return `<p class="subtabs noprint">${t.map(([h, l]) => `<a href="#/academy${h}" class="${h === on ? 'on' : ''}">${trText(l)}</a>`).join(' · ')}</p>`;
+  return `<p class="subtabs actabs noprint">${t.map(([h, l]) => `<a href="#/academy${h}" class="${h === on ? 'on' : ''}">${trText(l)}</a>`).join(' · ')}</p>`;
+}
+const registerPlaces = () => (me.is_group_hr || isOwner() ? teamPlaces() : managedRestaurants());
+// Who was trained on what, and when: for an inspector. People who have left stay in it.
+const REG_KIND = { read: 'Procedure read', check: 'Check passed', skill: 'Skill verified' };
+async function showTrainingRegister(params) {
+  view.className = 'checkhist';
+  const places = registerPlaces();
+  if (!places.length) return noAccessPage();
+  const rid = places.find((r) => r.id === params.get('r'))?.id || places.find((r) => r.id === currentRestaurant()?.id)?.id || places[0].id;
+  const day = (k) => (/^\d{4}-\d\d-\d\d$/.test(params.get(k) || '') ? params.get(k) : '');
+  const from = day('from'), to = day('to');
+  const rows = (await q(sb.rpc('training_register', { p_rid: rid, p_from: from || null, p_to: to || null }))) || [];
+  const name = places.find((r) => r.id === rid)?.name || '';
+  const cells = (x) => [x.person, x.position || '', trText(REG_KIND[x.kind]), sopTitle(x), x.version ?? '', fullDate(x.date), x.score == null ? '' : `${x.score}%`, x.by || '', x.left ? fullDate(x.left) : ''];
+  const head = ['Name', 'Position', 'What', 'Title', 'Version', 'Date', 'Score', 'Checked by', 'Left on'];
+  const link = (r, a, b) => `#/academy/register?r=${r}${a ? `&from=${a}` : ''}${b ? `&to=${b}` : ''}`;
+  view.innerHTML = `<h1>${trText('Training register')}</h1>${acTabs('/register')}
+    <p><b data-raw>${esc(name)}</b>${from ? ` · ${trText('From')} ${fullDate(from)}` : ''}${to ? ` · ${trText('Until')} ${fullDate(to)}` : ''}</p>
+    ${places.length > 1 ? placePick(places.map((r) => [r.id, r.name]), rid, (id) => link(id, from, to)) : ''}
+    <div class="row noprint" style="gap:8px;flex-wrap:wrap;align-items:end"><label>${trText('From')}<input type="date" id="tr-a" value="${from}"></label><label>${trText('Until')}<input type="date" id="tr-b" value="${to}"></label>
+      <span class="spacer"></span>${rows.length ? `<button type="button" id="tr-csv">${trText('Download (CSV)')}</button><button type="button" id="tr-print">${trText('Print')}</button>` : ''}</div>
+    ${rows.length ? `<div class="grid-wrap"><table class="board" id="tr-t"><thead><tr>${head.map((h) => `<th>${trText(h)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((x) => `<tr>${cells(x).map((v) => `<td data-raw>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<div class="notice">${trText('Nothing recorded yet.')}</div>`}`;
+  const pickDay = () => go(link(rid, $('#tr-a').value, $('#tr-b').value));
+  $('#tr-a').onchange = pickDay; $('#tr-b').onchange = pickDay;
+  if ($('#tr-print')) $('#tr-print').onclick = () => window.print();
+  if ($('#tr-csv')) $('#tr-csv').onclick = () => downloadCsv(`training-register-${today()}.csv`, head,
+    rows.map((x) => [x.person, x.position || '', REG_KIND[x.kind], sopTitle(x), x.version == null ? '' : Number(x.version), x.date, x.score == null ? '' : Number(x.score), x.by || '', x.left || '']));
 }
 const acBack = (href, label) => `<p class="eyebrow noprint"><a href="${href}">${trText(label)}</a></p>`;
 const acGone = () => gonePage('This is not there', 'It may have been removed, or it is for another restaurant.', ['#/academy', 'Academy']);
@@ -8556,7 +8598,7 @@ async function showRewardsAdmin(params) {
     <div class="list">${d.restaurants.map((r) => `<div class="card"><b data-raw>${esc(r.name)}</b><br><span class="muted">${esc(trText('{n} points given').replace('{n}', r.points))} · ${esc(trText('Rewards: {n}').replace('{n}', r.count))}</span><br>
       <span>${r.budget == null ? `${esc(trText('No budget set'))} · ${esc(trText('Cost {c} RSD').replace('{c}', rsdL(r.cost)))}` : esc(trText('Cost {c} of {b} RSD').replace('{c}', rsdL(r.cost)).replace('{b}', rsdL(r.budget)))}</span><br>
       <span class="muted">${esc(trText('{n} points not spent yet').replace('{n}', r.unspent))}</span></div>`).join('')}</div>
-    <h2>${trText('Rewards register')}</h2><p class="muted">${trText('What was given this month. Benefit in kind for payroll.')}</p>
+    <h2>${trText('Rewards register (not for payroll)')}</h2><p class="muted">${trText('What was given this month, disputed ones included. Not for payroll: the file for the accountant is on the Payroll page.')} <a href="#/hr/payroll?m=${month.slice(0, 7)}">${trText('Payroll')} ›</a></p>
     ${d.given.length ? `<div class="grid-wrap"><table class="board" id="ra-reg"><thead><tr>${REG_HEAD.map((h) => `<th>${trText(h)}</th>`).join('')}</tr></thead>
       <tbody>${d.given.map((g) => `<tr>${regRow(g).map((v) => `<td data-raw>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       <p><button type="button" id="ra-csv">${trText('Download the register (CSV)')}</button></p>` : `<p class="muted">${trText('Nothing was given this month.')}</p>`}
@@ -8580,7 +8622,7 @@ async function showRewardsAdmin(params) {
       <form id="cs-f" novalidate>${f('cs-a', 'From position', '', 'maxlength="60"')}${f('cs-b', 'To position', '', 'maxlength="60"')}<p class="error" id="cs-m" role="alert"></p><button type="submit" id="cs-ok">${trText('Add step')}</button></form>
       <p class="muted">${trText('Each step suggests what is on the path of the position it leads to.')}</p></details>`;
   rcPhotos();
-  if ($('#ra-csv')) $('#ra-csv').onclick = () => downloadCsv(`rewards-benefit-in-kind-${month.slice(0, 7)}.csv`, [...REG_HEAD, 'Payroll no.', 'Tax note'], d.given.map((g) => [...regRow(g, true), g.payroll_no, 'Benefit in kind for payroll']));
+  if ($('#ra-csv')) $('#ra-csv').onclick = () => downloadCsv(`rewards-register-not-for-payroll-${month.slice(0, 7)}.csv`, [...REG_HEAD, 'Payroll no.'], d.given.map((g) => [...regRow(g, true), g.payroll_no]));
   const send = (form, btn, msg, fn, to) => { $(form).onsubmit = async (e) => {
     e.preventDefault(); const b = $(btn); b.disabled = true; $(msg).textContent = '';
     try { await fn(); sessionStorage.setItem('flash', trText('Saved.')); if (to && location.hash !== to) go(to); else render(); } catch (err) { errLine($(msg), err); b.disabled = false; }
@@ -8967,7 +9009,7 @@ async function showLawSettings(params, slot) {
 
 // ---- Package X: system check, and the settings only the owners can fill
 const canSystem = () => !!me?.strong && (isOwner() || !!me.is_ceo || !!me.is_group_hr);
-const HEALTH_NAME = { push: 'Messages to phones', jobs: 'Automatic jobs', db_size: 'Database space', notifications: 'Unread notifications', closes: 'End-of-day closes', file_queue: 'Files waiting for deletion', migrations: 'Database version' };
+const HEALTH_NAME = { push: 'Messages to phones', jobs: 'Automatic jobs', db_size: 'Database space', notifications: 'Unread notifications', closes: 'End-of-day closes', file_queue: 'Files waiting for deletion', migrations: 'Database version', task_run: 'Task run' };
 async function showHealth() {
   if (!canSystem()) return noAccessPage('This page is for owners, the CEO and group HR.');
   view.className = 'narrowpage';
@@ -9394,20 +9436,26 @@ async function rewardsInto(slot, rests, m0, emp) {
   const got = await Promise.all(rests.map((r) => q(sb.rpc('reward_payroll', { p_rid: r.id, p_month: m0 })).catch((e) => { console.error(e); failed = true; return null; })));
   const lines = got.flatMap((x) => x?.lines || []).filter((g) => g && g.person_id && (emp === 'all' || g.employer_id === emp));
   const waiting = got.reduce((n, x) => n + Number(x?.waiting || 0), 0);
-  if (!slot?.isConnected || (!lines.length && !waiting && !failed)) return;
+  const agency = got.flatMap((x) => x?.agency || []);
+  if (!slot?.isConnected || (!lines.length && !waiting && !failed && !agency.length)) return;
+  // like the main file: a preview until the month is closed, and no final file while a šifra is missing
+  const open = got.some((x) => !x?.closed), noNo = [...new Set(lines.filter((g) => !g.payroll_no).map((g) => g.person))];
   const what = (g) => (srLang() && g.title_sr) || g.title;
   const note = (g) => (g.kind === 'correction' ? trText('Refunded: correction for {m}').replace('{m}', monthName(g.for_month)) : g.for_month !== m0 ? trText('Given in {m}').replace('{m}', monthName(g.for_month)) : '');
   const companies = [...new Map(lines.map((g) => [g.employer_id || '', g.employer || ''])).entries()];
   slot.innerHTML = `<h2 style="margin-top:28px">${trText('Rewards given: benefit in kind for payroll')}</h2>
     ${failed ? `<div class="notice warn">${trText('Rewards could not be loaded. Reload the page before you send the file.')}</div>` : ''}
     ${waiting ? `<div class="notice warn">${esc(trText('{n} disputed rewards are left out until they are settled.').replace('{n}', waiting))}</div>` : ''}
+    ${lines.length && open ? `<div class="notice warn">${trText('The month is still open: figures can change until it is closed.')}</div>` : ''}
+    ${!open && noNo.length ? `<div class="notice warn" id="pm-rwnosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} <span data-raw>${esc(noNo.join(', '))}</span></div>` : ''}
     ${lines.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Payroll no.')}</th><th>${trText('Company')}</th><th>${trText('What')}</th><th>${trText('Date given')}</th><th>${trText('Confirmed with PIN')}</th><th class="n">${trText('Real cost RSD')}</th></tr></thead>
     <tbody>${lines.map((g) => `<tr><td data-raw>${esc(g.person)}</td><td data-raw>${esc(g.payroll_no || '')}</td><td data-raw>${esc(g.employer || '')}</td><td data-raw>${esc([what(g), note(g)].filter(Boolean).join(' · '))}</td><td data-raw>${fullDate(g.given)}</td><td data-raw>${g.received ? fullDate(g.received) : esc(trText('No'))}</td><td class="n">${rsd(g.amount)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="row" style="margin-top:12px">${companies.map(([id, n], i) => `<button type="button" id="${i ? '' : 'pm-rwcsv'}" data-co="${esc(id)}">${trText('Download rewards (CSV)')}${companies.length > 1 ? `: <span data-raw>${esc(n)}</span>` : ''}</button>`).join('')}</div>` : ''}`;
+    <div class="row" style="margin-top:12px">${companies.map(([id, n], i) => `<button type="button" id="${i ? '' : 'pm-rwcsv'}" data-co="${esc(id)}"${!open && lines.some((g) => (g.employer_id || '') === id && !g.payroll_no) ? ' disabled' : ''}>${trText(open ? 'Download a preview (not for the provider)' : 'Download rewards (CSV)')}${companies.length > 1 ? `: <span data-raw>${esc(n)}</span>` : ''}</button>`).join('')}</div>` : ''}
+    ${agency.length ? `<h3>${trText('Agency and student-service workers: not for your payroll')}</h3><p class="muted">${trText('Their employer is the agency or student service. Tell them what was given.')}</p><ul id="pm-rwagency">${agency.map((g) => `<li data-raw>${esc([g.person, g.restaurant, what(g), `${rsd(g.amount)} RSD`, fullDate(g.given)].join(' · '))}</li>`).join('')}</ul>` : ''}`;
   slot.querySelectorAll('[data-co]').forEach((b) => { b.onclick = () => {
     const mine = lines.filter((g) => (g.employer_id || '') === b.dataset.co), name = fold(mine[0]?.employer || '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    downloadCsv(`rewards-benefit-in-kind-${m0.slice(0, 7)}${name ? `-${name}` : ''}.csv`, ['Month', 'Company', 'Restaurant', 'Name', 'Payroll no.', 'What', 'Real cost RSD', 'Date given', 'Confirmed with PIN', 'Correction for month', 'Tax note'],
-      mine.map((g) => [m0.slice(0, 7), g.employer || '', g.restaurant, g.person, g.payroll_no, g.title, Number(g.amount), g.given, g.received || 'No', g.kind === 'correction' ? g.for_month.slice(0, 7) : '', 'Benefit in kind for payroll']));
+    downloadCsv(`rewards-benefit-in-kind-${open ? 'PREVIEW-' : ''}${m0.slice(0, 7)}${name ? `-${name}` : ''}.csv`, ['Month', 'Company', 'PIB', 'Restaurant', 'Name', 'Payroll no.', 'What', 'Real cost RSD', 'Date given', 'Confirmed with PIN', 'Correction for month', 'Tax note'],
+      mine.map((g) => [m0.slice(0, 7), g.employer || '', g.pib || '', g.restaurant, g.person, g.payroll_no, g.title_sr || g.title, Number(g.amount), g.given, g.received || 'No', g.kind === 'correction' ? g.for_month.slice(0, 7) : '', 'Benefit in kind for payroll']));
   }; });
 }
 async function showHrPayroll(params) {
@@ -10863,7 +10911,7 @@ async function renderOnce() {
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
@@ -11027,7 +11075,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 106;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 107;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
