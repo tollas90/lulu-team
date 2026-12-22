@@ -7,6 +7,28 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { startI18n, tr as trText, lang as uiLang, srNums, srLabel, toSr, SERVER_NOTE } from './i18n.js';
 startI18n();
 
+// Board r19: the app of a newer release can arrive on a page an older one kept on the phone (the v98 page has no More
+// button). Fetch the new page and reload: first through the new service worker, then by dropping the kept copies.
+if (!document.getElementById('more-btn') || !document.getElementById('pickbar')) {
+  const tries = Number(sessionStorage.getItem('shell-reload') || 0);
+  if (tries < 2) {
+    sessionStorage.setItem('shell-reload', String(tries + 1));
+    const update = async () => {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update();
+      const w = reg?.installing || reg?.waiting;
+      if (w) await new Promise((ok) => w.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'redundant') ok(); }));
+      if (tries && navigator.onLine) for (const k of await caches.keys()) await caches.delete(k);
+    };
+    await Promise.race([update().catch((e) => console.error(e)), new Promise((ok) => setTimeout(ok, 8000))]);
+    location.reload();
+  } else {
+    document.querySelector('#view').innerHTML = `<div class="narrow" style="margin-top:4vh"><h1>${trText('The app was updated')}</h1><p class="lead">${trText('Close the app and open it again.')}</p><p><a href="">${trText('Try again')}</a></p></div>`;
+  }
+  await new Promise(() => {});   // nothing below may run on the old page
+}
+sessionStorage.removeItem('shell-reload');
+
 // Pinned to an exact version so a new release can never change sign-in without us testing it first.
 let lib = null;
 try { lib = window.__MOCK_SB__ || window.__SB__ ? null : await import('/vendor/supabase-js-2.120.0.js'); }
@@ -118,7 +140,8 @@ function fail(err, page = pageLoading) {
     <div class="row" style="margin:18px 0">${signin ? '<button type="button" class="primary signout-x">Sign in again</button>' : '<button type="button" class="primary retry">Try again</button>'}
       ${me && !signin ? '<a class="btn" href="#/">Go to Today</a>' : ''}${!me && !signin && !/fetch|network|load failed|timed out|abort/i.test(String(err?.message || err) + (err?.name || '')) ? '<button type="button" class="link signout-x">Sign out</button>' : ''}</div>
     <details class="muted"><summary>Details for support</summary><code data-raw>${esc(String(err?.message || err || ''))}</code></details></div>`;
-  view.querySelector('.retry')?.addEventListener('click', () => render());
+  // A network fault only needs the page drawn again; anything else may be an old copy of the app, so load it afresh.
+  view.querySelector('.retry')?.addEventListener('click', () => (/fetch|network|load failed|timed out|abort/i.test(String(err?.message || err) + (err?.name || '')) ? render() : location.reload()));
   view.querySelector('.signout-x')?.addEventListener('click', async () => { await dropPush(); await sb.auth.signOut({ scope: 'local' }).catch(() => {}); me = null; location.hash = '#/'; location.reload(); });
 }
 // What went wrong, as a person would say it.
@@ -472,11 +495,34 @@ function renderNav(path) {
 // people who work in more than one restaurant: which one). The logo always goes home: there is no other frame.
 const pickerRests = () => (me.restaurants || []).filter((r) => !r.closed && (groupKind() ? true : r.kind !== 'head_office'));
 const pickedRest = () => (me.restaurants || []).find((r) => r.id === localStorage.getItem('hub_r') && !r.closed) || null;
+// Board r19: the picker is the one source of the restaurant. An address that names one (a task or a link) sets it.
+function syncPick(want) {
+  if (want === 'all') { if (groupKind()) localStorage.setItem('hub_r', 'all'); return; }
+  const r = pickerRests().find((x) => x.id === want);
+  if (!r) return;
+  if (groupKind()) localStorage.setItem('hub_r', r.id);
+  if (r.kind !== 'head_office') localStorage.setItem('restaurant', r.code);
+}
+// The picker at the top already offers each of these: the page needs no selector of its own.
+const pickerCovers = (ids) => { const top = pickerRests(); return top.length > 1 && ids.every((id) => top.some((r) => r.id === id)); };
+// A page for one restaurant. With "All restaurants" picked (or one this page does not have) it says so and asks:
+// null. Otherwise the restaurant the address or the picker names (undefined: the page's own default).
+function oneRestaurant(places, want, title, el = view) {
+  if (places.some((p) => p.id === want)) return want;
+  if (!groupKind()) return want || undefined;
+  const top = pickedRest()?.id;
+  if (places.some((p) => p.id === top)) return top;
+  if (places.length < 2) return places[0]?.id;
+  el.innerHTML = `${el === view ? `<h1>${esc(trText(title))}</h1>` : ''}<p class="notice">${esc(trText('This page is for one restaurant. Pick one.'))}</p>
+    <div class="row pickone">${places.map((p) => `<button type="button" data-one="${esc(p.id)}" data-raw>${esc(p.name)}</button>`).join('')}</div>`;
+  el.querySelectorAll('[data-one]').forEach((b) => { b.onclick = () => { syncPick(b.dataset.one); render(); }; });
+  return null;
+}
 // A restaurant choice inside a page: a filter (never a second row of tabs), and left out when the picker at the top
 // already names one of these.
 function placePick(places, rid, href) {
   if (places.length < 2) return places.length ? `<p class="muted" data-raw>${esc(places[0][1])}</p>` : '';
-  const top = pickerRests(), covered = top.length > 1 && places.every(([id]) => top.some((r) => r.id === id)) && (!groupKind() || pickedRest()?.id === rid);
+  const covered = pickerCovers(places.map(([id]) => id)) && (!groupKind() || pickedRest()?.id === rid);
   return covered ? `<p class="muted" data-raw>${esc(places.find(([id]) => id === rid)?.[1] || '')}</p>`
     : `<div class="placesel noprint"><select data-places aria-label="${esc(trText('Restaurant'))}">${places.map(([id, n]) => `<option value="${esc(href(id))}"${id === rid ? ' selected' : ''} data-raw>${esc(n)}</option>`).join('')}</select></div>`;
 }
@@ -491,7 +537,11 @@ function renderPicker() {
   if (bar.dataset.opts !== opts) { bar.dataset.opts = opts; bar.innerHTML = `<label for="rpick">${esc(trText('Restaurant'))}</label><select id="rpick">${opts}</select>`; }
   const sel = bar.querySelector('select');
   sel.value = group ? (list.some((r) => r.id === localStorage.getItem('hub_r')) ? localStorage.getItem('hub_r') : 'all') : currentRestaurant()?.id;
+  const was = sel.value;
   sel.onchange = () => {
+    // Ask about unsaved typing before anything is written: on Cancel the picker keeps naming the page on screen.
+    if (leaveGuard?.('nav') && !confirm(trText('Leave the page? What you typed is not saved yet.'))) { sel.value = was; return; }
+    leaveGuard = null;
     const r = list.find((x) => x.id === sel.value);
     if (group) localStorage.setItem('hub_r', r ? r.id : 'all');
     if (r && r.kind !== 'head_office') localStorage.setItem('restaurant', r.code);
@@ -508,7 +558,7 @@ function renderPicker() {
 // Only what this role can open. Tile names are the page headings.
 function moreGroups() {
   const k = roleKind(), mgr = isManagerUser(), hr = groupHrRestaurants().length > 0, hrView = hrViewRestaurants().length > 0;
-  const rc = currentRestaurant(), rq = rc ? `?r=${rc.id}` : '';
+  const rc = currentRestaurant(), rq = rc && !groupKind() ? `?r=${rc.id}` : '';
   const tabs = new Set(mainPages().map(([h]) => h));
   const t = (h, name, icon, desc) => ({ h, name, icon, desc });
   const g = (name, list) => [name, list.filter(Boolean).filter((x) => !tabs.has(x.h.split('?')[0]))];
@@ -551,7 +601,7 @@ function moreGroups() {
       inspectRestaurants().length ? t(`/inspect${rq}`, 'Labour inspection', 'lock', 'Who is here today and their papers, for an inspector') : null,
     ]),
     g('Settings', [
-      isHrOf(rc?.id) || hr ? t('/settings', 'Settings', 'gear', 'Restaurant, group, law and access') : null,
+      isHrOf(rc?.id) || hr ? t('/settings', 'Settings', 'gear', hr ? 'Restaurant, group, law and access' : 'Restaurant settings') : null,
     ]),
     g('Me', [
       me.person_id ? t('/me', 'Me', 'me', 'Hours, days off, payslips and your details') : null,
@@ -765,7 +815,7 @@ const leaveWhy = (r) => (r.kind === 'paid_leave' && r.reason && r.reason !== '-'
   ? `<span class="leavewhy">${trText('Reason')}: <span data-raw style="display:inline">${esc(srLang() ? reasonTxt(r.reason) : WHY_CARD[r.reason] || r.reason)}</span>${/^Religious holiday/.test(r.reason) ? ` · ${trText('Paid holiday by law')}` : ''}</span>` : '');
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
   <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${leaveWhy(r)}${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
-  <div class="row">${readOnly ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
+  <div class="row">${readOnly ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
 
 // Owners and group HR who also work shifts: their own clock-in and shifts, nothing about a restaurant.
 async function showMyShift() {
@@ -787,6 +837,7 @@ async function showToday() {
   const where = currentRestaurant()?.name || (managed.length > 1 ? trText('All restaurants') : managed[0]?.name || '');
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
+  itemsFailed = null;
   const [mine, todo, st, glance, news, borrowAsks, own] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : hrOnly ? managerTodo(hrRestaurants(), true) : null,
@@ -841,7 +892,7 @@ async function showToday() {
       ${todoHtml}
       ${newsHtml}
       ${glance.html}
-      ${todayCard ? `<details class="more myshift"${st && st !== 'failed' && (st.open || st.stale) ? ' open' : ''}><summary>${trText('My shift')}</summary>${todayCard}${myHoursLink()}</details>` : ''}`;
+      ${todayCard ? `<details class="more myshift"${(st && st !== 'failed' && (st.open || st.stale)) || mine?.todayText.includes('class="shift"') ? ' open' : ''}><summary>${trText('My shift')}</summary>${todayCard}${myHoursLink()}</details>` : ''}`;
   }
   bindDecisions(view, () => render());
   bindWaiting();
@@ -855,7 +906,7 @@ async function showToday() {
 }
 
 // The person's own two weeks, as text for Today.
-async function myShifts() {
+async function myShifts(swap = false) {
   const t = businessDay(), start = monday(t), end = addDays(t, 13);
   // home restaurant and the one picked now (someone covering sees that restaurant's week and notes too)
   const here = currentRestaurant()?.id;
@@ -885,7 +936,8 @@ async function myShifts() {
       if (d === monday(d) || i === 1) upcoming += `<div class="card day"><span>Week of ${dayLabel(monday(d))}</span><span class="muted">Not published yet</span></div>`;
       continue;
     }
-    upcoming += `<div class="card day"><span>${dayLabel(d)}</span><span>${on(d).length ? on(d).map(txt).join(', ') : '<span class="muted">Off</span>'}</span>${notesFor(d)}</div>`;
+    const mayAsk = swap && on(d).some((x) => x.kind === 'work' && x.restaurant_id === me.restaurant_id);
+    upcoming += `<div class="card day"><span>${dayLabel(d)}</span><span>${on(d).length ? on(d).map(txt).join(', ') : '<span class="muted">Off</span>'}</span>${mayAsk ? `<a class="btn swapbtn" href="#/leave?swap=${d}">${trText('Ask to swap')}</a>` : ''}${notesFor(d)}</div>`;
   }
   upcoming += '</div>';
   const total = shifts.filter((s) => isPub(s.work_date)).reduce((a, s) => a + shiftHours(s), 0);
@@ -1129,7 +1181,7 @@ function inboxCard(it) {
   if (it.card) return it.card(it);
   return `<a class="card item todo ${it.tier === 'act' ? 'bad' : ''}" href="${it.href}"><div class="t"><b>${it.title}</b><span class="muted"><span>${it.sub}</span>${it.age == null ? '' : ` · <span>${ageText(it.age)}</span>`}</span></div>${it.overdue ? overPill() : it.tag ? `<span class="pill ${it.tier === 'act' ? 'declined' : 'pending'}">${it.tag}</span>` : ''}<span class="chev">›</span></a>`;
 }
-const byAge = (a, b) => b.overdue - a.overdue || (b.age ?? -1) - (a.age ?? -1);
+const byAge = (a, b) => !!b.soon - !!a.soon || b.overdue - a.overdue || (b.age ?? -1) - (a.age ?? -1);
 const inTier = (items, k) => items.filter((x) => x.tier === k).sort(byAge);
 // Fresh board G: another restaurant asks to borrow one of my people.
 const borrowItems = (asks) => (asks.length ? [inboxItem('soon', null, { href: '#/borrow', title: trText('Cover asked by other restaurants'),
@@ -1139,9 +1191,11 @@ const borrowItems = (asks) => (asks.length ? [inboxItem('soon', null, { href: '#
 const byUrgency = (items) => TIERS.flatMap(([k]) => inTier(items, k));
 function topTasks(items) {
   const ctx = items.filter((x) => x.ctx), rest = byUrgency(items.filter((x) => !x.ctx)), act = inTier(items, 'act');
-  return `${ctx.length ? `<div class="list ctxcards">${ctx.map(inboxCard).join('')}</div>` : ''}
+  const asks = items.filter((x) => x.req), soon = asks.filter((x) => x.soon).length;
+  const asksLine = asks.length ? `<a class="card item linkcard reqline ${soon ? 'todo bad' : ''}" href="#/tasks?f=requests"><div class="t"><b>${trText('Day-off and leave requests waiting: {n}').replace('{n}', asks.length)}</b>${soon ? `<span class="muted">${trText('Starting within 2 days: {n}').replace('{n}', soon)}</span>` : ''}</div><span class="chev">›</span></a>` : '';
+  return `${asksLine ? `<div class="list">${asksLine}</div>` : ''}${ctx.length ? `<div class="list ctxcards">${ctx.map(inboxCard).join('')}</div>` : ''}
     <section class="todo-now" aria-labelledby="h-todo"><h2 id="h-todo">${trText('Tasks')}${act.length ? ` <span class="muted" style="font-size:15px">${trText('{n} to act on now').replace('{n}', act.length)}</span>` : ''}</h2>
-    ${rest.length ? `<div class="list">${rest.slice(0, 3).map(inboxCard).join('')}</div>` : `<div class="ok">${trText('Nothing to act on right now.')}</div>`}
+    ${failedNote()}${rest.length ? `<div class="list">${rest.slice(0, 3).map(inboxCard).join('')}</div>` : itemsFailed ? '' : `<div class="ok">${trText('Nothing to act on right now.')}</div>`}
     <a class="card item linkcard alltasks" href="#/tasks"><div class="t"><b>${trText('All tasks ({n})').replace('{n}', items.length)}</b></div><span class="chev">›</span></a></section>`;
 }
 // What waits for this person themselves: one reader per source, all drawn the same way. Step 2 adds sources here.
@@ -1168,11 +1222,18 @@ const TASK_SOURCES = {
     .filter((a) => a.status !== 'open' && String(a.created_at || '').slice(0, 10) >= addDays(today(), -14))
     .map((a) => inboxItem('other', null, { href: `#/myhours?d=${a.work_date}`, title: trText('Your request to fix hours is answered'), sub: `${dayLabel(a.work_date)} · ${trText(FIX_PILL[a.status]?.[1] || a.status)}` })),
 };
+// Board r19: what failed to load ('offline' or 'error'), so an empty list never reads as done.
+let itemsFailed = null;
+const failedNote = () => (itemsFailed ? `<div class="notice" role="alert">${esc(trText(itemsFailed === 'offline' ? 'No connection. Check wifi or mobile data, then try again.' : 'Some of the list could not load. Try again.'))} <button type="button" class="link" onclick="location.reload()">${esc(trText('Try again'))}</button></div>` : '');
 async function myItems(skip = []) {
   if (!me.person_id) return [];
   const own = !me.head_office && !!me.restaurant_id;
   const keys = Object.keys(TASK_SOURCES).filter((k) => !skip.includes(k) && (own || k === 'signoff' || k === 'survey'));
-  return (await Promise.all(keys.map((k) => TASK_SOURCES[k]().catch((e) => { console.error(e); return []; })))).flat();
+  return (await Promise.all(keys.map((k) => TASK_SOURCES[k]().catch((e) => {
+    console.error(e);
+    itemsFailed = navigator.onLine === false || /fetch|network|load failed|timed out|abort/i.test(String(e?.message || e) + (e?.name || '')) ? 'offline' : 'error';
+    return [];
+  })))).flat();
 }
 // Owners and group HR: what needs them across the restaurants, closes to confirm and hours waiting for them.
 async function groupInbox() {
@@ -1196,20 +1257,24 @@ async function groupInbox() {
     sub: `${trText(ISSUE_CAT[i.category] || 'Other')}${i.urgent ? ` · ${trText('Act now')}` : ''}`, tag: trText('Still open') }));
   for (const c of Array.isArray(health) ? health : []) if (c.ok === false) items.push(inboxItem(c.check === 'jobs' || c.check === 'push' ? 'health_cron' : 'health', null, { href: '#/health', title: `${trText('System check')}: ${trText(HEALTH_NAME[c.check] || c.check)}`, sub: `<span data-raw>${esc(srLang() ? c.detail_sr : c.detail_en)}</span>` }));
   for (const x of signs) items.push(inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: `${trText('Confirm the close')}: <span data-raw>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</span>`, sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') }));
-  for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h · ${trText('typed by')} <span data-raw>${esc(h.edited_by || '')}</span> · <span>${ageText(it.age)}</span></span></div>
+  for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { rid: h.restaurant_id, card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h · ${trText('typed by')} <span data-raw>${esc(h.edited_by || '')}</span> · <span>${ageText(it.age)}</span></span></div>
     ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>` }));
   return items;
 }
 // A group list narrowed to the restaurant picked at the top: items that name another restaurant are left out.
 const forPicked = (items) => { const p = groupKind() ? pickedRest() : null;
-  return !p ? items : items.filter((x) => { const id = /[?&]r=([^&'"]+)/.exec(x.href || '')?.[1]; return !id || id === 'all' || id === p.id; }); };
-async function showTasks() {
+  return !p ? items : items.filter((x) => { const id = x.rid || /[?&]r=([^&'"]+)/.exec(x.href || '')?.[1]; return !id || id === 'all' || id === p.id; }); };
+async function showTasks(params) {
   view.className = 'narrowpage';
   const group = groupKind();
   const managed = managedRestaurants();
   const boss = group || managed.length > 0 || hrRestaurants().length > 0;
   let items = [];
-  if (group) items = forPicked(await groupInbox());
+  // "Decide in Tasks" (Days off requests, Rota, Today): only the requests, to answer in place.
+  const only = params?.get('f') === 'requests' && managed.length > 0;
+  itemsFailed = null;
+  if (only) items = (await managerTodo(managed)).items.filter((x) => x.req);
+  else if (group) items = forPicked(await groupInbox());
   else if (boss) {
     const [todo, asks, glance] = await Promise.all([
       managed.length ? managerTodo(managed) : managerTodo(hrRestaurants(), true),
@@ -1218,9 +1283,9 @@ async function showTasks() {
     ]);
     items = todo.items.concat(borrowItems(asks), glance.lateItems || [], glance.opsItems || []);
   }
-  if (boss) items = items.concat(await doctorNoteItems());
+  if (boss && !only) items = items.concat(await doctorNoteItems());
   // their own pending things too (managers: sign-offs and checklists are in the lists above already)
-  items = items.concat(await myItems(boss ? (group ? ['signoff'] : ['signoff', 'checklist']) : []));
+  if (!only) items = items.concat(await myItems(boss ? (group ? ['signoff'] : ['signoff', 'checklist']) : []));
   const aud = !boss && me.person_id ? await auditMine() : { html: '', list: [] };
   // group HR has no Today tab: what is new for them shows here
   const news = group && roleKind() === 'hr' && me.person_id ? await q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
@@ -1235,10 +1300,11 @@ async function showTasks() {
       ${list.length > 15 ? `<details class="more"><summary>${trText('Show {n} more').replace('{n}', list.length - 15)}</summary>${cards(list.slice(15))}</details>` : ''}</section>`;
   }).join('');
   view.innerHTML = `<p class="eyebrow">${esc(where)}</p><h1>${trText('Tasks')}</h1>
-    <p class="muted">${trText('{a} now · {t} today · {w} later').replace('{a}', count('act')).replace('{t}', count('today')).replace('{w}', count('week'))}</p>
+    ${only ? `<p class="muted">${trText('Day-off and leave requests')} · <a href="#/tasks">${trText('Show all tasks')}</a></p>` : `<p class="muted">${trText('{a} now · {t} today · {w} later').replace('{a}', count('act')).replace('{t}', count('today')).replace('{w}', count('week'))}</p>`}
+    ${failedNote()}
     ${newsSection(news)}
     ${aud.html}
-    ${sections || (aud.html ? '' : `<div class="ok">${trText('All done. Nothing is waiting for you.')}</div>`)}
+    ${sections || (aud.html || itemsFailed ? '' : `<div class="ok">${trText(only ? 'No requests waiting.' : 'All done. Nothing is waiting for you.')}</div>`)}
     ${boss && !group ? `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>` : ''}`;
   bindDecisions(view, () => render());
   bindWaiting();
@@ -1451,6 +1517,7 @@ async function showGroupToday() {
   const dateLine = parseYmd(businessDay()).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
   // One restaurant picked: who is on, who is late and last night's notes, as on its own Today.
   const glanceP = picked && isManagerOf(picked.id) ? managerGlance([picked]).catch((e) => { console.error(e); return { html: '', late: '' }; }) : { html: '', late: '' };
+  itemsFailed = null;
   const [brief, allItems, svs, news, setup] = await Promise.all([
     ownerish ? ownerBrief(rests).catch((e) => { console.error(e); return ''; }) : '',
     groupInbox(),
@@ -1524,10 +1591,10 @@ async function ownerAttention(managed) {
     const nm = addMonths(bd.slice(0, 8) + '01', 1);
     const set = await q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget').eq('month', nm).in('restaurant_id', ids)).catch(() => null);
     const no = set ? managed.filter((r) => r.kind !== 'head_office' && !set.some((x) => x.restaurant_id === r.id && x.sales_budget != null)) : [];
-    if (no.length) add('other', bd, `#/people?r=${no[0].id}`, trText('Next month\'s sales budget is not set'), `<span data-raw>${no.map((r) => esc(r.name)).join(', ')}</span>`);
+    if (no.length) add('other', bd, `#/people?r=${no[0].id}&budget=1`, trText('Next month\'s sales budget is not set'), `<span data-raw>${no.map((r) => esc(r.name)).join(', ')}</span>`);
   }
   // Card slips nobody compared with the typed total for over two days (fresh board A).
-  for (const id of ids) { const old = (slips || []).filter((x) => x.restaurant_id === id && x.business_date < addDays(bd, -1)); if (old.length) add('slip', addDays(old[0].business_date, 1), `#/end?r=${id}&d=${old[0].business_date}`, `${rname(id)}: ${old.length === 1 ? trText('1 close not checked by a second person') : trText('{n} closes not checked by a second person').replace('{n}', old.length)}`, trText('A manager or the witness compares the slip and Z report photos with the typed figures')); }
+  for (const id of ids) { const old = (slips || []).filter((x) => x.restaurant_id === id && x.business_date < addDays(bd, -1)); if (old.length) add('slip', addDays(old[0].business_date, 1), `#/end?r=${id}&d=${old[0].business_date}&at=takings`, `${rname(id)}: ${old.length === 1 ? trText('1 close not checked by a second person') : trText('{n} closes not checked by a second person').replace('{n}', old.length)}`, trText('A manager or the witness compares the slip and Z report photos with the typed figures')); }
   // fresh board I: hours typed by hand (not from the clock) last week, with who typed and who confirmed them
   const hand = await handP;
   for (const id of ids) { const hs = hand.filter((x) => x.restaurant_id === id); if (hs.length)
@@ -1536,7 +1603,7 @@ async function ownerAttention(managed) {
   // fresh board N8: Z numbers repeated or skipped. Owners keep the line until one of them explains it.
   const zg = await zgP;
   for (const [id, bad] of zg) { if (bad.length)
-    add('cash', addDays(bad[0].business_date, 1), isOwner() ? `#/cc/cash?r=${id}` : `#/end?r=${id}&d=${bad[0].business_date}`, `${rname(id)}: ${trText('Z numbers missing, repeated or skipped')}`, bad.slice(0, 5).map((x) => `${dayLabel(x.business_date)} ${x.problem === 'missing' ? trText('no Z number') : `Z ${esc(x.z_number || '')}`}`).join(' · ') + (bad.length > 5 ? ` · +${bad.length - 5}` : '')); }
+    add('cash', addDays(bad[0].business_date, 1), isOwner() ? `#/cc/cash?r=${id}` : `#/end?r=${id}&d=${bad[0].business_date}&at=takings`, `${rname(id)}: ${trText('Z numbers missing, repeated or skipped')}`, bad.slice(0, 5).map((x) => `${dayLabel(x.business_date)} ${x.problem === 'missing' ? trText('no Z number') : `Z ${esc(x.z_number || '')}`}`).join(' · ') + (bad.length > 5 ? ` · +${bad.length - 5}` : '')); }
   // Decisions only an owner or group HR takes.
   const myRateList = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id), myRates = myRateList.length;
   if (myRates) add('approve', oldest(myRateList, 'set_at'), '#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'));
@@ -1638,7 +1705,7 @@ async function managerTodo(managed, hrOnly = false) {
   // Card slips to compare with the typed terminal total: someone other than the closer (fresh board A).
   const slips = hrOnly ? [] : await q(sb.rpc('slips_to_check')).catch(() => []);
   for (const x of (slips || []).filter((z) => z.can_check && ids.includes(z.restaurant_id)))
-    line('slip', addDays(x.business_date, 1), `#/end?r=${x.restaurant_id}&d=${x.business_date}`, `${rn(x.restaurant_id)}${trText(Number(x.card_payments) > 0 ? 'Check the card slip' : 'Check the Z report')}: ${dayLabel(x.business_date)}`, `${trText('Closed by')} ${esc(x.closer || '')} · ${rsd(Number(x.card_payments) > 0 ? x.card_terminal : x.net_sales)} RSD`, trText('To check'));
+    line('slip', addDays(x.business_date, 1), `#/end?r=${x.restaurant_id}&d=${x.business_date}&at=takings`, `${rn(x.restaurant_id)}${trText(Number(x.card_payments) > 0 ? 'Check the card slip' : 'Check the Z report')}: ${dayLabel(x.business_date)}`, `${trText('Closed by')} ${esc(x.closer || '')} · ${rsd(Number(x.card_payments) > 0 ? x.card_terminal : x.net_sales)} RSD`, trText('To check'));
   // Shifts freed by approved leave in the next two weeks: someone has to cover them.
   const openS = hrOnly ? [] : await q(sb.from('open_shifts').select('restaurant_id, work_date').in('restaurant_id', ids).is('filled_at', null)
     .gte('work_date', bd).lte('work_date', addDays(bd, 13)).order('work_date')).catch(() => []);
@@ -1654,13 +1721,14 @@ async function managerTodo(managed, hrOnly = false) {
   (alerts || []).filter((a) => ids.includes(a.restaurant_id)).forEach((a) => {
     const when = a.due == null ? 'Missing' : a.days < 0 ? `${-a.days} ${a.days === -1 ? 'day' : 'days'} ago` : a.days === 0 ? 'Today' : `In ${a.days} ${a.days === 1 ? 'day' : 'days'}`;
     const kind = /has expired|Cannot work yet/.test(a.what) && onToday.has(a.person_id) ? 'papers_today' : /has expired|decide now|Cannot work yet|contract has ended/.test(a.what) ? 'papers' : /Probation/.test(a.what) ? 'probation' : 'docs';
-    line(kind, a.due && a.days < 0 ? a.due : null, `#/person?id=${a.person_id}`, `${rn(a.restaurant_id)}${esc(alertText(a.what))}: <span data-raw>${esc(a.full_name)}</span>`, a.due ? dayLabel(a.due) : 'Add it on their starter list', when);
+    const sec = /certificate|permit|hygiene|cannot work|CROSO|signed|missing/i.test(a.what) ? 'checks' : /contract|probation/i.test(a.what) ? 'contract' : /document/i.test(a.what) ? 'documents' : 'checks';
+    line(kind, a.due && a.days < 0 ? a.due : null, `#/person?id=${a.person_id}&section=${sec}`, `${rn(a.restaurant_id)}${esc(alertText(a.what))}: <span data-raw>${esc(a.full_name)}</span>`, a.due ? dayLabel(a.due) : 'Add it on their starter list', when);
   });
   // Leaves with days worked in them, for whoever can fix them (hours at any restaurant count).
   const wol = await q(sb.rpc('worked_on_leave_list')).catch(() => []);
   for (const w of wol || []) {
     if (w.person_id === me.person_id) continue;
-    line('other', w.first_day, `#/person?id=${w.person_id}`, `${rn(w.restaurant_id)}${esc(trText('Worked during leave'))}: ${esc(w.full_name)}`,
+    line('other', w.first_day, `#/person?id=${w.person_id}&section=leave`, `${rn(w.restaurant_id)}${esc(trText('Worked during leave'))}: ${esc(w.full_name)}`,
       w.days > 1 ? `${dayLabel(w.first_day)} +${w.days - 1}` : dayLabel(w.first_day), trText('To fix'));
   }
   // HR phase 3: starter checks and monthly HR feedback due in the next 3 days (or late).
@@ -1707,8 +1775,12 @@ async function managerTodo(managed, hrOnly = false) {
     const o = reqs.filter((x) => x.id !== r.id && x.restaurant_id === r.restaurant_id && x.start_date <= r.end_date && x.end_date >= r.start_date).length;
     const swapLine = r.kind === 'swap' && r.swap_person_id ? `<span style="display:block"><b><span data-raw>${esc(nameOf(r.person_id))}</span> → <span data-raw>${esc(nameOf(r.swap_person_id))}</span></b>: ${
       (swapShifts || []).filter((x) => x.person_id === r.person_id && x.work_date >= r.start_date && x.work_date <= r.end_date).map((x) => `${dayLabel(x.work_date)} ${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(', ')}</span>` : '';
-    items.push(inboxItem('request', dayOf(r.created_at), { card: (it) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
-      `${swapLine}${it.overdue ? overPill() + ' ' : ''}${it.age == null ? '' : `<span>${ageText(it.age)}</span>. `}${n < 0 ? '' : `<b>${n === 0 ? trText('Starts today') : n === 1 ? trText('Starts tomorrow') : trText('In {n} days').replace('{n}', n)}</b>`}${o ? `${trText('{n} more asked off then').replace('{n}', o)}. ` : ''}<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `) }));
+    // a request that starts within two days is for now, and comes first
+    const soon = n <= 2;
+    const item = inboxItem('request', dayOf(r.created_at), { req: true, soon, card: (it) => requestCard(r, (multi ? `${managed.find((x) => x.id === r.restaurant_id)?.name || ''}: ` : '') + nameOf(r.person_id),
+      `${swapLine}${it.overdue ? overPill() + ' ' : ''}${it.age == null ? '' : `<span>${ageText(it.age)}</span>. `}${n < 0 ? '' : `<b>${n === 0 ? trText('Starts today') : n === 1 ? trText('Starts tomorrow') : trText('In {n} days').replace('{n}', n)}</b>`}${o ? `${trText('{n} more asked off then').replace('{n}', o)}. ` : ''}<a href="#/rota?r=${r.restaurant_id}&w=${monday(r.start_date)}">See the rota for that week</a>. `) });
+    if (soon) item.tier = 'act';
+    items.push(item);
   }
   return { items };
 }
@@ -1809,7 +1881,9 @@ async function showRota(params) {
   const viewOnly = !mine.length && hrViewRestaurants().length > 0;
   if (viewOnly) mine = hrViewRestaurants();
   if (!mine.length) { return noAccess(); }
-  const rid = pageRestaurant(mine, params.get('r'));
+  const want = oneRestaurant(mine, params.get('r'), 'Rota');
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want);
   // Opens on this week (who is on today); planning next week is one tap away.
   const week = monday(/^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? params.get('w') : businessDay());
   const end = addDays(week, 6);
@@ -1944,7 +2018,7 @@ async function showRota(params) {
       ${list || '<p class="muted">No staff yet. People are added by group HR: ask HR to add them.</p>'}`;
   };
   const canSetUp = me?.acc ? canAt(rid, 'rota_edit', 2) : isManagerOf(rid);
-  const restaurantPicker = mine.length > 1
+  const restaurantPicker = mine.length > 1 && !pickerCovers(mine.map((r) => r.id))
     ? `<select id="pick-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : '';
   let actions = {
     none: `<button id="start">Start empty</button><button class="primary" id="startcopy">Start from last week</button>`,
@@ -2051,7 +2125,7 @@ async function showRota(params) {
       if (cell) { cell.scrollIntoView({ block: "center" }); cell.click(); } else go(`#/rota?r=${rid}&w=${week}&d=${b.dataset.d}`);
     }; }));
   if ($('#show-asks')) $('#show-asks').onclick = () => openSheet('Requests waiting this week',
-    `<p class="muted">${trText('Requests are decided on Today.')}</p><div class="list">${pendingAsks.map((a) => requestCard(a, nameOfP(a.person_id), '', true)).join('')}</div>`,
+    `<p class="muted">${trText('Requests are decided in Tasks.')}</p><div class="list">${pendingAsks.map((a) => requestCard(a, nameOfP(a.person_id), '', true)).join('')}</div>`,
     () => sheet.querySelectorAll('a.golink').forEach((a) => { a.onclick = () => { sheet.hidden = true; sheet.innerHTML = ''; }; }));
   view.querySelectorAll('button.ask[data-req]').forEach((b) => { b.onclick = (e) => {
     e.stopPropagation();
@@ -2215,7 +2289,7 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
   sheet.innerHTML = `<div class="card" role="dialog" aria-label="Edit shift">
     <div class="row"><strong>${esc(name)}</strong><span class="spacer"></span><span class="muted">${dayLabel(day)}</span></div>
     <div class="kinds">${Object.entries(KIND_LABEL).filter(([k]) => k === 'work' || k === 'off' || k === kind).map(([k, t]) => `<button type="button" data-k="${k}" aria-pressed="${k === kind}" class="${k === kind ? 'on' : ''}">${t}</button>`).join('')}</div>
-    <p class="fine" style="margin:4px 0 8px"><a href="#/requests?absent=sick&p=${encodeURIComponent(pid || '')}&d=${day}">${trText('Record sickness or leave')} ›</a> ${trText('Absences are recorded in Requests, so they are paid and counted.')}</p>
+    <p class="fine" style="margin:4px 0 8px"><a href="#/requests?absent=sick&p=${encodeURIComponent(pid || '')}&d=${day}">${trText('Record sickness or leave')} ›</a> ${trText('Absences are recorded in Days off requests, so they are paid and counted.')}</p>
     <div id="times">
       ${presets.length ? `<div class="presets" role="group" aria-label="Usual shifts">${presets.map((x, i) => `<button type="button" class="chipbtn" data-pre="${i}">${x.s}–${x.e}${x.b ? ` <small>${x.b}′</small>` : ''}</button>`).join('')}</div>` : ''}
       <div class="two"><div><label for="s">Start</label>${timeField('id="s"', hhmm(existing?.start_at) || '09:00')}</div>
@@ -2591,7 +2665,12 @@ async function showCC(params) {
     <p class="muted" style="margin:0 0 16px;font-size:13px">From End of day and confirmed hours${seesPay ? `; labour cost includes salaries, night, holiday and overtime premiums and employer contributions` : ``}.</p>
     <div class="kpis">${kpis}</div>
     <h2>Restaurants</h2>
-    <div class="grid-wrap sticky1"><table class="board sortable" id="cc-rt"><thead><tr><th data-sort="t">Restaurant</th><th class="n" data-sort="n">Sales, RSD</th><th class="n" data-sort="n">vs before</th><th class="n" data-sort="n">Budget, RSD</th><th class="n" data-sort="n">vs budget</th><th class="n" data-sort="n">vs last year</th><th class="n" data-sort="n">Covers</th>
+    <div class="ccphone">${boardRows.filter(({ a }) => !st.only || a.missing || a.cash || (a.labourPct != null && a.labourPct > a.target) || (a.bud && a.budSales < a.bud)).map(({ r, a }) => `<div class="card"><b><a href="#/cc?p=${esc(p)}&r=${esc(r.id)}" data-raw>${esc(r.name)}</a></b><div class="kvs">
+      <div class="kv"><span>${trText('Sales without VAT, RSD')}</span><b>${rsd(a.sales)}</b></div>
+      ${seesPay ? `<div class="kv"><span>${trText('Labour %')}</span><b class="${a.labourPct > a.target ? 'bad' : ''}">${pct(a.labourPct)}</b></div>` : ''}
+      <div class="kv"><span>${trText('Cash and card differences, RSD')}</span><b class="${a.cash ? 'bad' : ''}">${a.cash ? rsd(a.cash) : '0'}</b></div>
+      ${a.missing ? `<div class="kv"><span>${trText('Days not closed')}</span><b class="bad">${a.missing}</b></div>` : ''}</div></div>`).join('')}</div>
+    <div class="grid-wrap sticky1 cctable"><table class="board sortable" id="cc-rt"><thead><tr><th data-sort="t">Restaurant</th><th class="n" data-sort="n">Sales, RSD</th><th class="n" data-sort="n">vs before</th><th class="n" data-sort="n">Budget, RSD</th><th class="n" data-sort="n">vs budget</th><th class="n" data-sort="n">vs last year</th><th class="n" data-sort="n">Covers</th>
       <th class="n" data-sort="n">Avg spend, RSD</th>${seesPay ? '<th class="n" data-sort="n">Labour</th><th class="n" data-sort="n">Labour target</th>' : ''}<th class="n" data-sort="n">Sales / hour, RSD</th><th class="n" data-sort="n">Days not closed</th><th class="n" data-sort="n">Cash and card differences, RSD</th></tr></thead>
       <tbody>${boardRows.filter(({ a }) => !st.only || a.missing || a.cash || (a.labourPct != null && a.labourPct > a.target) || (a.bud && a.budSales < a.bud)).map(({ r, a, d }) => `<tr><td><a href="#/cc?p=${esc(p)}&r=${esc(r.id)}">${esc(r.name)}</a></td><td class="n" data-v="${a.sales || 0}">${rsd(a.sales)}</td>
         <td class="n ${d == null || Math.abs(d) < 0.05 ? '' : d > 0 ? 'good' : 'bad'}" data-v="${d ?? ''}">${d == null ? '–' : Math.abs(d) < 0.05 ? '0.0%' : (d > 0 ? '+' : '') + d.toFixed(1) + '%'}</td>
@@ -2723,9 +2802,9 @@ function insights(now, prev, t, tp, mine, pending, seesPay, mt = t, mp = tp) {
   else for (const r of cards) {
     out.push({ level: 'bad', tag: 'Cards', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${trText('terminal {x} RSD against the POS.').replace('{x}', (Number(r.card_diff) > 0 ? '+' : '') + rsd(r.card_diff))} ${esc(r.card_diff_reason || '')}` });
   }
-  if (inc.length > 3) out.push({ level: 'warn', tag: 'Incident', text: `${trText('{n} days with an incident note').replace('{n}', inc.length)}: ${inc.slice(-3).map((r) => `<a href="#/end?r=${r.restaurant_id}&d=${r.business_date}">${name(r.restaurant_id)}${dayLabel(r.business_date)}</a>`).join(', ')}…` });
+  if (inc.length > 3) out.push({ level: 'warn', tag: 'Incident', text: `${trText('{n} days with an incident note').replace('{n}', inc.length)}: ${inc.slice(-3).map((r) => `<a href="#/end?r=${r.restaurant_id}&d=${r.business_date}&at=takings">${name(r.restaurant_id)}${dayLabel(r.business_date)}</a>`).join(', ')}…` });
   else for (const r of inc) {
-    out.push({ level: 'warn', tag: 'Incident', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${esc(r.incidents)} <a href="#/end?r=${r.restaurant_id}&d=${r.business_date}">Open the day</a>` });
+    out.push({ level: 'warn', tag: 'Incident', text: `${name(r.restaurant_id)}${dayLabel(r.business_date)}: ${esc(r.incidents)} <a href="#/end?r=${r.restaurant_id}&d=${r.business_date}&at=takings">Open the day</a>` });
   }
   if (seesPay) {
     if (t.noRate) out.push({ level: 'bad', tag: 'Pay', text: trText('People with hours but no pay rate: {n}. Labour cost is too low until you add it in People.').replace('{n}', t.noRate) });
@@ -2984,7 +3063,9 @@ async function markLocked(rid) {
 async function showWeekHours(params) {
   const mine = managedRestaurants();
   if (!mine.length) return noAccess();
-  const rid = pageRestaurant(mine, params.get('r'));
+  const want = oneRestaurant(mine, params.get('r'), 'Hours for the week');
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want);
   const w = /^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? monday(params.get('w')) : monday(addDays(businessDay(), -1));
   const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(w, i));
   const [rows, wk] = await Promise.all([
@@ -3050,7 +3131,9 @@ async function showEnd(params) {
   const viewOnly = !mine.length && hrViewRestaurants().length > 0;
   if (viewOnly) mine = hrViewRestaurants();
   if (!mine.length) { return noAccess(); }
-  const rid = pageRestaurant(mine, params.get('r'));
+  const want = oneRestaurant(mine, params.get('r'), 'End of day');
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want);
   let day = /^\d{4}-\d\d-\d\d$/.test(params.get('d') || '') ? params.get('d') : endOfDayDefault();
   if (day > businessDay()) day = businessDay();
   // Opened from the menu: start on the oldest day of the last week that still needs work (not closed, or hours to confirm).
@@ -3323,7 +3406,7 @@ async function showEnd(params) {
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
     ${olderNote ? `<div class="notice" role="status">${esc(olderNote)}</div>` : ''}
     <div class="row weekbar"><h1 style="margin:0">End of day</h1>${viewOnly && !(late && mayLate) ? viewOnlyPill() : ''}
-      ${mine.length > 1 ? `<div style="min-width:200px"><select id="e-r" aria-label="Restaurant">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+      ${mine.length > 1 && !pickerCovers(mine.map((r) => r.id)) ? `<div style="min-width:200px"><select id="e-r" aria-label="Restaurant">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
       <span class="spacer"></span>
       <button class="icon" id="prev" aria-label="Previous day">‹</button>
       <label class="daypick"><span class="sr">Day</span><input type="date" id="e-d" value="${day}" max="${businessDay()}"><strong>${dayLabel(day)}</strong></label>
@@ -3445,14 +3528,34 @@ async function showEnd(params) {
     sessionStorage.setItem('end_step', `${stepKey}:${n}`);
   };
   const kept = (sessionStorage.getItem('end_step') || '').startsWith(`${stepKey}:`) ? Number(sessionStorage.getItem('end_step').split(':').pop()) : 0;
-  showStep(params.get('at') === 'hours' ? 2 : params.get('edit') === '1' ? 1 : kept || (c && unconfirmed ? 2 : 1));
-  view.querySelectorAll('.stepper [data-step]').forEach((b) => { b.onclick = () => showStep(Number(b.dataset.step)); });
+  // Step 2 opens for a link about hours, or from the menu on a closed day with hours to confirm; money links open step 1.
+  const at = params.get('at');
+  showStep(at === 'hours' ? 2 : at === 'takings' || params.get('edit') === '1' ? 1 : kept || (!params.get('d') && c && unconfirmed ? 2 : 1));
+  view.querySelectorAll('.stepper [data-step]').forEach((b) => { b.onclick = () => {
+    const n = Number(b.dataset.step);
+    if (n === 1 && $('.endgrid').dataset.step === '2' && hoursDirty() && !confirm(trText('The hour corrections are not saved yet. Go to the takings anyway? They stay on step 2.'))) return;
+    showStep(n);
+    // the step picked by hand wins over the one in the address when the page is drawn again
+    if (params.get('at')) { const h = location.hash.replace(/&at=[a-z]+/, ''); history.replaceState(null, '', h); shownHash = h; params.delete('at'); }
+  }; });
 
   markLocked(rid);
   // Step 1: takings, payments, money checks, tips and notes
   let typed = false;
   const closeDirty = () => typed && !!$('#f-close') && document.body.contains($('#f-close'));
-  leaveGuard = closeDirty;
+  // Corrected times not yet saved (step 2). A reload of this same day keeps them; going anywhere else asks first.
+  const hKey = `end_hours:${rid}:${day}`;
+  const hourRows = () => [...view.querySelectorAll('table.board.hours tr[data-id]:not([data-own="1"])')];
+  const hourInputs = (tr) => ['.hs', '.he', '.hb'].map((k) => tr.querySelector(k));
+  const rowDirty = (tr) => hourInputs(tr).some((el) => el && el.value !== el.defaultValue);
+  const hoursDirty = () => hourRows().some(rowDirty);
+  const stashHours = () => {
+    const v = {}; hourRows().filter(rowDirty).forEach((tr) => { const els = hourInputs(tr); v[tr.dataset.id] = { was: els.map((el) => el.defaultValue), now: els.map((el) => el.value) }; });
+    if (Object.keys(v).length) sessionStorage.setItem(hKey, JSON.stringify(v)); else sessionStorage.removeItem(hKey);
+  };
+  const hoursSaved = () => { sessionStorage.removeItem(hKey); hourRows().forEach((tr) => hourInputs(tr).forEach((el) => { el.defaultValue = el.value; })); };
+  const sameDay = () => { const [path, qs] = location.hash.slice(1).split('?'), p = new URLSearchParams(qs || ''); return path === '/end' && p.get('d') === day && (p.get('r') || rid) === rid; };
+  leaveGuard = (why) => closeDirty() || (hoursDirty() && !(why === 'nav' && sameDay()));
   if ($('#c-closed')) {
     $('#c-closed').onclick = () => { $('#closedbox').hidden = !$('#closedbox').hidden; };
     $('#c-closedok').onclick = async (e) => {
@@ -3483,6 +3586,7 @@ async function showEnd(params) {
     } catch (e) { localStorage.removeItem(dKey); }
     let dTimer = null;
     $('#f-close').addEventListener('input', () => { clearTimeout(dTimer); dTimer = setTimeout(() => {
+      if (!$('#f-close')) return;   // saved or left meanwhile: keep no draft of it
       const v = {}; fields().forEach((el) => { v[el.id] = el.value; });
       try { localStorage.setItem(dKey, JSON.stringify({ at: nowBG().slice(11, 16), v })); } catch (e) { /* full: skip */ }
     }, 400); });
@@ -3695,8 +3799,17 @@ async function showEnd(params) {
     if ($('#paytot-h')) $('#paytot-h').textContent = `${[...view.querySelectorAll('tr[data-id]')].reduce((a, r) => a + (rowHours(r) || 0), 0).toFixed(1)} h`;
   };
   const showSave = () => { if ($('#h-bar')) $('#h-bar').hidden = false; };
-  view.querySelectorAll('tr[data-id]').forEach((tr) => tr.querySelectorAll('.hs, .he, .hb').forEach((el) => { el.addEventListener('input', () => { refresh(tr); showSave(); }); el.addEventListener('change', () => { refresh(tr); showSave(); }); }));
-  const useClock = (tr) => { tr.querySelector('.hs').value = tr.dataset.cin; tr.querySelector('.he').value = tr.dataset.cout; tr.classList.add('changed'); refresh(tr); showSave(); };
+  view.querySelectorAll('tr[data-id]').forEach((tr) => tr.querySelectorAll('.hs, .he, .hb').forEach((el) => { el.addEventListener('input', () => { refresh(tr); showSave(); stashHours(); }); el.addEventListener('change', () => { refresh(tr); showSave(); stashHours(); }); }));
+  const useClock = (tr) => { tr.querySelector('.hs').value = tr.dataset.cin; tr.querySelector('.he').value = tr.dataset.cout; tr.classList.add('changed'); refresh(tr); showSave(); stashHours(); };
+  { let kept2 = {}; try { kept2 = JSON.parse(sessionStorage.getItem(hKey) || '{}'); } catch (_) { sessionStorage.removeItem(hKey); }
+    let back = 0;
+    hourRows().forEach((tr) => {
+      const x = kept2[tr.dataset.id], els = hourInputs(tr);
+      // only on top of the times they were typed over: if someone else saved the row since, theirs stay
+      if (!x || !els.every((el, i) => el && !el.disabled && el.defaultValue === x.was[i])) return;
+      els.forEach((el, i) => { el.value = x.now[i]; }); refresh(tr); showSave(); back++;
+    });
+    if (back) view.querySelector('table.board.hours')?.parentElement.insertAdjacentHTML('beforebegin', `<div class="notice" role="status">${esc(trText('Your hour changes are back. They are not saved yet.'))}</div>`); }
   // Decision 7: an early start is paid only once a manager approves it (rounded to 15 minutes).
   view.querySelectorAll('button.early').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
@@ -3754,6 +3867,8 @@ async function showEnd(params) {
         const [start_at, end_at] = stamps(s1, e1, h?.start_at);
         if (h) await q(sb.rpc('confirm_hours_v2', { rows: [{ id: h.id, start_at, end_at, break_min: brk }] }));
         else await q(sb.from('hours').insert({ restaurant_id: rid, person_id: f.person_id, work_date: day, start_at, end_at, break_min: 0, source: 'changed' }));
+        if (tr) hourInputs(tr).forEach((el) => { el.defaultValue = el.value; });
+        stashHours();
         return await answerFix(f.id, true, null);
       }
       if ((ss || se) && !differs) return await answerFix(f.id, true, null);
@@ -3843,6 +3958,7 @@ async function showEnd(params) {
     try {
       const res = todo.length ? await q(sb.rpc('confirm_hours_v2', { rows: todo.map(([, id, patch]) => ({ id, ...patch })) })) : null;
       const wait = res?.waiting || [];
+      hoursSaved();
       // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner or group HR when you are the GM)
       sessionStorage.setItem('flash', wait.length
         ? trText('Hours saved. Waiting for someone else to confirm what was typed: {x}').replace('{x}', wait.map((w) => w.person).join(', '))
@@ -3867,49 +3983,56 @@ const isOwner = () => me?.strong && me.roles.some((r) => r.role === 'owner');
 async function showPeople(params) {
   const mine = peopleRestaurants();
   if (!mine.length) { return noAccess(); }
-  const rid = [params.get('r'), groupKind() ? localStorage.getItem('hub_r') : null].find((x) => mine.some((r) => r.id === x)) || (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id;
+  // Board r19: the picker decides. "All restaurants" lists every one; adding, importing and budgets need one (rid null).
+  const sel = params.get('r') || (groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
+  const rid = mine.find((r) => r.id === sel)?.id || (groupKind() && mine.length > 1 ? null : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id);
+  const shown = rid ? mine.filter((r) => r.id === rid) : mine;
+  const rids = shown.map((r) => r.id);
   const [people, depts, pins] = await Promise.all([
-    allRows(() => sb.from('people').select('id, full_name, department_id, email, phone, employment_type, start_date, end_date, hr_pending, job_title').eq('restaurant_id', rid).eq('is_system', false).order('full_name').order('id')),
-    q(sb.from('departments').select('id, name, section').eq('restaurant_id', rid).order('sort_order')),
-    q(sb.rpc('pin_status', { rid })),
+    allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, email, phone, employment_type, start_date, end_date, hr_pending, job_title').in('restaurant_id', rids).eq('is_system', false).order('full_name').order('id')),
+    q(sb.from('departments').select('id, restaurant_id, name, section').in('restaurant_id', rids).order('sort_order')),
+    Promise.all(rids.map((r) => q(sb.rpc('pin_status', { rid: r })))).then((x) => x.flat()),
   ]);
-  const roles = isHrOf(rid) && people.length ? await inChunks(people.map((p) => p.id), (c) => sb.from('role_assignments').select('person_id, role').in('person_id', c).order('id')) : [];
+  const roles = rids.some((r) => isHrOf(r)) && people.length ? await inChunks(people.map((p) => p.id), (c) => sb.from('role_assignments').select('person_id, role').in('person_id', c).order('id')) : [];
   const showLeft = params.get('left') === '1';
   // From "Settings only you can fill": only the people whose šifra is missing.
   const noSifra = params.get('nosifra') === '1' && !showLeft;
-  const sifra = noSifra ? await allRows(() => sb.from('people').select('id, payroll_no, agency').eq('restaurant_id', rid).order('id')) : [];
+  const sifra = noSifra ? await allRows(() => sb.from('people').select('id, payroll_no, agency').in('restaurant_id', rids).order('id')) : [];
   const lacks = new Set(sifra.filter((x) => !x.agency && !String(x.payroll_no || '').trim()).map((x) => x.id));
   const list = people.filter((p) => showLeft ? p.end_date && p.end_date < today() : (!p.end_date || p.end_date >= today()) && (!noSifra || lacks.has(p.id)));
   const pin = (id) => pins.find((x) => x.person_id === id);
   const rolesOf = (id) => roles.filter((r) => r.person_id === id && r.role !== 'staff').map((r) => ROLE_LABEL[r.role]);
   const doneStarter = async (id, b) => { b.disabled = true; try { await q(sb.from('people').update({ hr_pending: false }).eq('id', id)); render(); } catch (e) { b.disabled = false; b.textContent = plainError(e); } };
   view.className = '';
-  const hr = isHrOf(rid);
+  const hr = rids.some((r) => isHrOf(r));
   let place = null;
   let budgets = [];
-  if (hr) [place, budgets] = await Promise.all([
+  if (rid && hr) [place, budgets] = await Promise.all([
     q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float').eq('id', rid)).then((r) => r[0] || null).catch(() => null),
     q(sb.from('restaurant_budgets').select('month, sales_budget, labour_target_pct').eq('restaurant_id', rid).gte('month', addDays(today().slice(0, 8) + '01', -62)).order('month')).catch(() => []),
   ]);
   const months = [0, 1, 2, 3].map((k) => { const d = parseYmd(today().slice(0, 8) + '01'); return ymd(new Date(d.getFullYear(), d.getMonth() + k, 1)); });
   const budgetShut = (m) => !isOwner() && m <= monthStart(today());   // board R11: this month is the owner's
-  view.innerHTML = `<p class="eyebrow">${hrRestaurants().length ? 'HR · ' : ''}${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
+  const rName = (id) => mine.find((r) => r.id === id)?.name || '';
+  const rq = rid ? `?r=${encodeURIComponent(rid)}` : '';
+  view.innerHTML = `<p class="eyebrow">${roleKind() === 'hr' ? 'HR · ' : ''}${rid ? esc(rName(rid)) : trText('All restaurants')}</p>
     <div class="row"><h1 style="margin:0">People</h1>
-      ${mine.length > 1 && !(groupKind() && pickedRest()?.id === rid) ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
-      <span class="spacer"></span>${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button></div>
-    ${hrRestaurants().length ? `<div class="row peoplelinks noprint"><a class="btn" href="#/hr/checks${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Contracts and checks')}</a><a class="btn" href="#/hr/leave${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Leave and absence')}</a><a class="btn" href="#/hr/forms${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Manager feedback')}</a>${canSurvey() ? `<a class="btn" href="#/hr/surveys">${trText('Staff surveys')}</a>` : ''}<span class="spacer"></span>${exportsBtn(rid)}</div>` : ''}
+      ${rid && mine.length > 1 && !pickerCovers(mine.map((r) => r.id)) ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+      <span class="spacer"></span>${rid ? `${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button>` : ''}</div>
+    ${rid ? '' : `<p class="muted">${trText('Pick one restaurant at the top to add a person, import a list or print PIN slips.')}</p>`}
+    ${hrRestaurants().length ? `<div class="row peoplelinks noprint"><a class="btn" href="#/hr/checks${rq}">${trText('Contracts and checks')}</a><a class="btn" href="#/hr/leave${rq}">${trText('Leave and absence')}</a><a class="btn" href="#/hr/forms${rq}">${trText('Manager feedback')}</a>${canSurvey() ? `<a class="btn" href="#/hr/surveys">${trText('Staff surveys')}</a>` : ''}<span class="spacer"></span>${exportsBtn(rid || 'all')}</div>` : ''}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
-    ${noSifra ? `<div class="notice">${trText('Only people without a payroll number (šifra) are shown.')} <a href="#/people?r=${esc(rid)}">${trText('Show everyone')}</a></div>` : ''}
+    ${noSifra ? `<div class="notice">${trText('Only people without a payroll number (šifra) are shown.')} <a href="#/people${rq}">${trText('Show everyone')}</a></div>` : ''}
     ${(() => { const waiting = list.filter((p) => p.hr_pending); const canDo = me.strong && (me.is_group_hr || isOwner());
       return waiting.length ? `<section class="card" style="margin:0 0 16px"><h2 style="margin-top:0">${trText('New starters waiting for HR')} <span class="muted" style="font-weight:300">${waiting.length}</span></h2>
         <p class="muted" style="margin-top:-8px">${trText('Added by the GM. Complete the contract, CROSO and pay, then mark them done.')}</p>
         <div class="list">${waiting.map((p) => `<div class="card item"><div class="t"><a href="#/person?id=${p.id}"><b data-raw>${esc(p.full_name)}</b></a><span class="muted">${esc(p.job_title || '')}${p.start_date ? ' · ' + trText('first day') + ' ' + dayLabel(p.start_date) : ''}</span></div>
           ${canDo ? `<button class="link" data-done="${p.id}">${trText('Done')}</button>` : `<span class="pill pending">${trText('Waiting for HR')}</span>`}</div>`).join('')}</div></section>` : ''; })()}
     <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code. Only problems are flagged.</p>
-    ${depts.concat([{ id: null, name: 'No department' }]).map((d) => {
-      const ps = list.filter((p) => (p.department_id || null) === d.id);
-      return ps.length ? `<section class="dept"><h2><span data-raw>${esc(d.name)}</span> <span class="muted" style="font-weight:300">${ps.length}</span></h2><div class="list">${ps.map((p) => {
+    ${shown.flatMap((r) => depts.filter((d) => d.restaurant_id === r.id || !d.restaurant_id).concat([{ id: null, name: 'No department' }]).map((d) => ({ ...d, r }))).map((d) => {
+      const ps = list.filter((p) => (p.department_id || null) === d.id && (!p.restaurant_id || p.restaurant_id === d.r.id));
+      return ps.length ? `<section class="dept"><h2>${rid ? '' : `<span data-raw>${esc(d.r.name)}</span> · `}<span${d.id ? ' data-raw' : ''}>${esc(d.name)}</span> <span class="muted" style="font-weight:300">${ps.length}</span></h2><div class="list">${ps.map((p) => {
         const pi = pin(p.id), rl = rolesOf(p.id);
         return `<a class="card item person" href="#/person?id=${p.id}" data-name="${esc(fold(p.full_name))}" style="text-decoration:none">
           <div class="t"><b>${esc(p.full_name)}</b><span class="muted">${p.employment_type === 'casual' ? 'Casual' : ''}${p.start_date ? `${p.employment_type === 'casual' ? ', since' : 'Since'} ` + parseYmd(p.start_date).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : ''}</span></div>
@@ -3919,8 +4042,9 @@ async function showPeople(params) {
     }).join('')}
     <p class="muted" id="nomatch" hidden></p>
     <section id="elsewhere" hidden></section>
+    ${!rid && hr ? `<h2>${trText('Budgets')}</h2><p class="muted">${trText('Budgets are set for one restaurant. Pick one.')}</p><div class="row">${shown.filter((r) => r.kind !== 'head_office').map((r) => `<a class="btn" href="#/people?r=${r.id}&budget=1" data-raw>${esc(r.name)}</a>`).join('')}</div>` : ''}
     ${hr && place ? `<h2>${trText('Budgets')}</h2><p class="muted">Clock-in location, card terminals and the float are set by the GM in <a href="#/settings">Settings</a> at restaurant level.</p>
-      <details class="card fold"><summary>Budget and labour target <span class="muted">${budgets.some((b) => b.month === months[0]) ? 'This month set' : 'This month not set'}</span></summary>
+      <details class="card fold" id="bud" ${params.get('budget') === '1' ? 'open' : ''}><summary>Budget and labour target <span class="muted">${budgets.some((b) => b.month === months[0]) ? 'This month set' : 'This month not set'}</span></summary>
         <p class="muted">Monthly sales budget without VAT, and the labour target for the month. The control centre and the rota compare against them. Leave the target empty to use the group's ${LABOUR_TARGET}%.</p>
         ${isOwner() ? '' : `<p class="muted">${trText('Only an owner can change this month. Owners are told when you change a later month.')}</p>`}
         <div class="grid-wrap"><table class="board"><thead><tr><th>Month</th><th class="n">Sales budget, RSD</th><th class="n">Labour target %</th></tr></thead><tbody>
@@ -3944,16 +4068,17 @@ async function showPeople(params) {
       sessionStorage.setItem('flash', 'Budgets saved.'); render();
     } catch (err) { $('#b-msg').textContent = plainError(err); e.target.disabled = false; }
   };
+  if (params.get('budget') === '1') setTimeout(() => $('#bud')?.scrollIntoView({ block: 'start' }), 0);
   if ($('#p-r')) $('#p-r').onchange = (e) => go(`#/people?r=${e.target.value}`);
-  $('#left').onclick = () => go(`#/people?r=${rid}${showLeft ? '' : '&left=1'}`);
+  $('#left').onclick = () => go(`#/people${rq}${showLeft ? '' : `${rq ? '&' : '?'}left=1`}`);
   view.querySelectorAll('[data-done]').forEach((b) => { b.onclick = () => doneStarter(b.dataset.done, b); });
-  $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
+  if ($('#add')) $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
   if ($('#imp')) $('#imp').onclick = () => importPeople(rid, depts, people);
   if ($('#slips')) $('#slips').onclick = () => pinSlips(rid, people.filter((p) => (!p.end_date || p.end_date >= today()) && !rolesOf(p.id).length && !pin(p.id)?.has_pin));
   // Someone in another restaurant you manage: searched too, loaded once on the first search.
   let others = null;
   const loadOthers = async () => {
-    if (others || mine.length < 2) return others || [];
+    if (others || !rid || mine.length < 2) return others || [];
     const ids = mine.filter((r) => r.id !== rid).map((r) => r.id), out = [];
     for (let from = 0; ; from += 1000) {
       const page = await q(sb.from('people').select('id, full_name, restaurant_id, end_date').in('restaurant_id', ids).order('full_name').range(from, from + 999));
@@ -3964,7 +4089,7 @@ async function showPeople(params) {
   };
   const showElsewhere = async (words) => {
     const box = $('#elsewhere');
-    if (!words.length || mine.length < 2) { box.hidden = true; return 0; }
+    if (!words.length || !rid || mine.length < 2) { box.hidden = true; return 0; }
     const list = (await loadOthers()).filter((p) => words.every((w) => p.key.includes(w)) && (showLeft ? p.end_date && p.end_date < today() : !p.end_date || p.end_date >= today())).slice(0, 30);
     box.hidden = !list.length;
     box.innerHTML = list.length ? `<h2>In your other restaurants</h2><div class="list">${list.map((p) => `<a class="card item" href="#/person?id=${p.id}" style="text-decoration:none"><div class="t"><b>${esc(p.full_name)}</b><span class="muted">${esc(mine.find((r) => r.id === p.restaurant_id)?.name || '')}</span></div><span class="chev">›</span></a>`).join('')}</div>` : '';
@@ -3979,7 +4104,7 @@ async function showPeople(params) {
     try { n += await showElsewhere(words); } catch (err) { console.error(err); }
     nm.hidden = n > 0;
     nm.innerHTML = n ? '' : `Nobody called "${esc(e.target.value.trim())}"${showLeft ? '.' : ` here. <button class="link" id="nm-left">Search people who left</button>`}`;
-    if ($('#nm-left')) $('#nm-left').onclick = () => go(`#/people?r=${rid}&left=1`);
+    if ($('#nm-left')) $('#nm-left').onclick = () => go(`#/people${rq}${rq ? '&' : '?'}left=1`);
   };
 }
 
@@ -4578,7 +4703,7 @@ async function showPerson(params) {
     if (p.shift_lead) pills.push(['', 'Shift lead']);
     if (p.agency) pills.push(['', 'Agency staff']);
     if (p.end_date) pills.push(['pending', trText('Last day {d}').replace('{d}', dayLabel(p.end_date))]);
-    personSections(p, { restaurant: restName(rid), contract: ho ? 'Head office' : CONTRACT_LABEL[p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')], pills, photo, open: missingStart.length ? 'checks' : 'contract' });
+    personSections(p, { restaurant: restName(rid), contract: ho ? 'Head office' : CONTRACT_LABEL[p.contract_type || (p.employment_type === 'casual' ? 'temporary' : 'indefinite')], pills, photo, open: missingStart.length ? 'checks' : 'contract', want: params.get('section') });
   }
   if ($('#f-rate')) $('#f-rate').onsubmit = async (e) => {
     e.preventDefault();
@@ -4593,7 +4718,22 @@ async function showPerson(params) {
 }
 
 // The person page: a summary card, then six sections. The forms are built above and moved into their section here.
-const PSECTIONS = [['contract', 'Contract'], ['pay', 'Pay'], ['leave', 'Leave'], ['docs', 'Documents'], ['checks', 'Checks'], ['history', 'History']];
+const PSECTIONS = [['contract', 'Contract'], ['pay', 'Pay'], ['leave', 'Leave and sickness'], ['docs', 'Documents'], ['checks', 'Checks'], ['history', 'History']];
+// A section shows its content directly: a fold inside it becomes a plain block (the heading only when it adds something).
+function unfold(box) {
+  box.querySelectorAll('.psec-b details.fold:not(#hist)').forEach((det) => {
+    const sum = det.querySelector(':scope > summary'), sec = det.closest('.psec');
+    const own = [...sum.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+    const same = [sec.dataset.title, trText(sec.dataset.title)].includes(own);
+    const div = document.createElement('div'); div.className = 'card psec-part';
+    const head = document.createElement(same ? 'p' : 'h3');
+    head.append(...[...sum.childNodes].filter((n) => !(same && n.nodeType === 3)));
+    sum.remove();
+    if (head.textContent.trim()) div.append(head);
+    div.append(...det.childNodes);
+    det.replaceWith(div);
+  });
+}
 function personSections(p, info) {
   const form = $('#f-p');
   const h1 = view.querySelector('h1');
@@ -4614,9 +4754,11 @@ function personSections(p, info) {
   };
   const box = document.createElement('div'); box.className = 'psecs';
   const kept = (sessionStorage.getItem('psec') || '').split(':');
-  const first = kept[0] === p.id ? kept[1] : info.open;
+  // A task or warning link names its section (#section=pay); it wins over the one used last time.
+  const want = info.want === 'documents' ? 'docs' : info.want;
+  const first = PSECTIONS.some(([k]) => k === want) ? want : kept[0] === p.id ? kept[1] : info.open;
   for (const [key, title] of PSECTIONS) {
-    const d = document.createElement('details'); d.className = 'card fold psec'; d.dataset.sec = key;
+    const d = document.createElement('details'); d.className = 'card fold psec'; d.dataset.sec = key; d.dataset.title = title;
     d.innerHTML = `<summary>${trText(title)}</summary><div class="psec-b"></div>`;
     d.lastElementChild.append(...parts[key].filter(Boolean));
     d.open = key === first;
@@ -4629,6 +4771,9 @@ function personSections(p, info) {
   }
   $('#hrx-slot')?.remove();
   view.append(...notices, box);
+  unfold(box);
+  new MutationObserver(() => unfold(box)).observe(box, { childList: true, subtree: true });   // parts that load later
+  if (want) setTimeout(() => box.querySelector('.psec[open]')?.scrollIntoView({ block: 'start' }), 0);
 }
 
 // A rate under the legal minimum hourly wage is shown before it is saved or approved.
@@ -4789,8 +4934,9 @@ function transferSheet(p, companies) {
     if (!el) return;
     // after the closing sheet has handed focus back to the Transfer button
     setTimeout(() => {
+      const sec = el.closest('details.psec'); if (sec) sec.open = true;
       if (fold) fold.open = true;
-      (fold ? $('summary', fold) : el).focus({ preventScroll: true });
+      ((fold && $('summary', fold)) || el).focus({ preventScroll: true });
       el.scrollIntoView({ block: 'center' });
     }, 60);
   };
@@ -4838,7 +4984,7 @@ async function showTeamRota(params) {
   const depts = [...new Set(on.map((r) => r.department || 'Other'))];
   view.className = 'narrowpage';
   const thisWk = monday(businessDay());
-  const own = me.person_id && me.restaurant_id && !me.head_office ? await myShifts().catch((e) => { console.error(e); return null; }) : null;
+  const own = me.person_id && me.restaurant_id && !me.head_office ? await myShifts(true).catch((e) => { console.error(e); return null; }) : null;
   view.innerHTML = `<p class="eyebrow" data-raw>${esc(currentRestaurant()?.name || '')}</p><h1>${trText('My rota')}</h1>
     ${own ? `<section class="myrota"><h2>${trText('My shifts')}</h2><div class="card todaycard"><p class="eyebrow" style="margin:0 0 6px">${trText('Today')}</p><div class="big">${own.todayText}</div>${own.notesFor(businessDay())}</div>${own.upcoming}</section>` : ''}
     <h2>${trText('Team rota')}</h2>
@@ -4850,14 +4996,14 @@ async function showTeamRota(params) {
       : depts.map((dn) => `<p class="label" data-raw>${esc(dn)}</p><div class="list">${on.filter((r) => (r.department || 'Other') === dn).sort(byRota).map((r) =>
         `<div class="card item ${r.person_id === me.person_id ? 'me' : ''}"><div class="t" data-raw><b>${esc(r.full_name)}</b>${r.job_title ? `<span class="muted">${esc(r.job_title)}</span>` : ''}</div>
           <span class="shift">${hhmm(r.start_at)}–${hhmm(r.end_at)}</span></div>`).join('')}</div>`).join('')}
-    <p class="muted" style="font-size:13px;margin-top:16px">View only. To give a shift away, use "Ask someone to take my shift" in Days off, or talk to your manager.</p>`;
+    <p class="muted" style="font-size:13px;margin-top:16px">${trText(own?.upcoming.includes('swapbtn') ? 'View only. To give a shift away, tap "Ask to swap" on your shift above, or talk to your manager.' : 'View only. To give a shift away, talk to your manager.')}</p>`;
   $('#tw-prev').onclick = () => nav(addDays(week, -7));
   $('#tw-next').onclick = () => nav(addDays(week, 7));
   if ($('#tw-today')) $('#tw-today').onclick = () => nav(thisWk, businessDay());
   view.querySelectorAll('.daychips button').forEach((b) => { b.onclick = () => nav(week, b.dataset.d); });
 }
 
-async function showLeave() {
+async function showLeave(params) {
   await loadHolidays();
   view.className = 'narrowpage';
   if (me.head_office) { return gonePage('No leave at head office', 'Head office has no contracts, leave or pay in the app.', ['#/', 'Today']); }
@@ -4966,6 +5112,13 @@ async function showLeave() {
       render();
     } catch (err) { $('#rmsg').textContent = plainError(err); btn.disabled = false; }
   };
+  // From "Ask to swap" in My rota: the swap form opens on that shift.
+  const swapDay = params?.get('swap');
+  if (swapDay && $('#sw-d') && myShiftsAhead.some((x) => x.work_date === swapDay)) {
+    view.querySelector('#rk [data-k="swap"]').click();
+    $('#sw-d').value = swapDay; $('#sw-d').dispatchEvent(new Event('change'));
+    setTimeout(() => $('#f-req')?.scrollIntoView({ block: 'start' }), 0);
+  }
   bindSwapAnswers(view);
   bindSickNotes(view, mine);
   view.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = async () => {
@@ -5026,7 +5179,7 @@ async function showRequests(params) {
       <div class="t"><b>${esc(nameOf(r.person_id))}${rname(r.restaurant_id)}</b>
         <span>${trText(REQ_LABEL[r.kind])}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(nameOf(r.swap_person_id))}</span>` : ''} · ${range(r)}</span>
         <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
-      ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/">${trText('Decide on Today')} ›</a>`
+      ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
         : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
@@ -5256,8 +5409,9 @@ async function showChecklists(params) {
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Checklists')}</h1>`;
   if (!all.length) { view.innerHTML = `${head}<div class="notice">${trText('Checklists are for people on shift today and for managers.')}</div>`; return; }
   const places = [...new Map(all.map((c) => [c.restaurant_id, c.restaurant]))];
-  const want = params.get('r') || currentRestaurant()?.id;
-  const rid = places.some(([id]) => id === want) ? want : places[0][0];
+  const want = oneRestaurant(places.map(([id, name]) => ({ id, name })), params.get('r'), 'Checklists');
+  if (want === null) return;
+  const rid = [want, currentRestaurant()?.id].find((x) => places.some(([id]) => id === x)) || places[0][0];
   const k = CHECK_KINDS.includes(params.get('k')) ? params.get('k') : checklistNow() || (Number(nowBG().slice(11, 13)) < 15 ? 'opening' : 'closing');
   const c = all.find((x) => x.restaurant_id === rid && x.which === k);
   if (!c) return gonePage('This checklist is not available', 'It is not set up for this restaurant.', ['#/', 'Today']);
@@ -5344,7 +5498,9 @@ async function showCheckHistory(params) {
   view.className = 'narrowpage checkhist';
   const places = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && canSeeChecks(r.id));
   if (!places.length) return noAccessPage();
-  const rid = places.find((r) => r.id === params.get('r'))?.id || places.find((r) => r.id === currentRestaurant()?.id)?.id || places[0].id;
+  const want = oneRestaurant(places, params.get('r'), 'Checklist history');
+  if (want === null) return;
+  const rid = places.find((r) => r.id === want)?.id || places.find((r) => r.id === currentRestaurant()?.id)?.id || places[0].id;
   const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : businessDay().slice(0, 7);
   const h = await q(sb.rpc('checklist_history', { p_rid: rid, p_month: `${month}-01` }));
   const lists = h?.lists || [], days = h?.days || [];
@@ -5377,8 +5533,9 @@ async function showIssues(params) {
   const { places, issues, hidden } = await myIssues();
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Incidents and repairs')}</h1>`;
   if (!places.length && !issues.length && !Object.keys(hidden).length) { view.innerHTML = `${head}<div class="notice">${trText('There is no restaurant for you to report about.')}</div>`; return; }
-  const want = params.get('r') || currentRestaurant()?.id;
-  const rid = places.find((p) => p.id === want)?.id || places[0]?.id;
+  const want = places.length ? oneRestaurant(places, params.get('r'), 'Incidents and repairs') : undefined;
+  if (want === null) return;
+  const rid = places.find((p) => p.id === want)?.id || places.find((p) => p.id === currentRestaurant()?.id)?.id || places[0]?.id;
   const list = issues.filter((i) => !rid || i.restaurant_id === rid);
   const mgr = !!places.find((p) => p.id === rid)?.manager;
   const open = list.filter((i) => i.status === 'open');
@@ -5634,7 +5791,9 @@ async function showAudits(params) {
   view.className = 'narrowpage';
   const list = auditRestaurants();
   if (!list.length) return outcomePage('Audits', trText('No audits here yet'), trText('Audits are set up for each restaurant by an owner or group HR.'));
-  const rid = list.some((r) => r.id === params.get('r')) ? params.get('r') : (list.find((r) => r.id === currentRestaurant()?.id) || list[0]).id;
+  const want = oneRestaurant(list, params.get('r'), 'Audits');
+  if (want === null) return;
+  const rid = list.some((r) => r.id === want) ? want : (list.find((r) => r.id === currentRestaurant()?.id) || list[0]).id;
   const place = auditPlace(rid), canDo = place.self || place.independent;
   // an independent audit is voided only by an owner or its auditor; a self-assessment by group HR or an owner who did not do it
   const canVoid = (h) => !!(me.strong && (h.independent ? isOwner() || h.filled_by === me.person_id : (me.hr_role || isOwner()) && h.filled_by !== me.person_id));
@@ -6148,11 +6307,15 @@ async function personDocsInto(slot, p) {
   };
   slot.querySelectorAll('[data-doc]').forEach((b) => { b.onclick = () => openDoc(all.find((d) => d.id === b.dataset.doc)).catch(fail); });
   unlockBtn();
-  $('#f-pno', slot).onsubmit = async (ev) => {
-    ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#pnomsg', slot).textContent = '';
-    try { await q(sb.rpc('set_payroll_no', { pid: p.id, no: $('#pno', slot).value.trim() })); p.payroll_no = $('#pno', slot).value.trim() || null; b.textContent = trText('Saved'); }
-    catch (err) { $('#pnomsg', slot).textContent = plainError(err); } finally { b.disabled = false; }
+  const pnoForm = $('#f-pno', slot), pnoIn = $('#pno', slot);
+  const pnoMsg = document.createElement('p'); pnoMsg.className = 'error'; pnoMsg.id = 'pnonomsg'; pnoMsg.setAttribute('role', 'alert');
+  pnoForm.onsubmit = async (ev) => {
+    ev.preventDefault(); const b = ev.submitter; b.disabled = true; pnoMsg.textContent = '';
+    try { await q(sb.rpc('set_payroll_no', { pid: p.id, no: pnoIn.value.trim() })); p.payroll_no = pnoIn.value.trim() || null; b.textContent = trText('Saved'); }
+    catch (err) { pnoMsg.textContent = plainError(err); } finally { b.disabled = false; }
   };
+  // Board r19: a pay code is looked for under Pay, at the top.
+  view.querySelector('.psec[data-sec="pay"] .psec-b')?.prepend(pnoForm, pnoMsg);
   slot.querySelectorAll('[data-docrm]').forEach((b) => { b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = trText('Tap again to remove'); return; }
     try { await q(sb.rpc('remove_hr_document', { doc: b.dataset.docrm })); personDocsInto(slot, p); } catch (err) { fail(err); }
@@ -6282,6 +6445,7 @@ async function showSignoff(params) {
 // Fresh board G: another restaurant asks to borrow one of my people for a shift. Yes lends them for that day.
 // Fresh board I (owner decision 1): hours typed or changed by hand, not from the clock, for one week: who typed, who confirmed.
 async function showHandHours(params) {
+  if (!managedRestaurants().length && !hrRestaurants().length && !isOwner()) return noAccess();
   const from = /^\d{4}-\d\d-\d\d$/.test(params.get('from') || '') ? monday(params.get('from')) : addDays(monday(businessDay()), -7);
   const to = addDays(from, 6), only = params.get('r');
   const rows = await allRows(() => sb.rpc('hand_hours', { p_from: from, p_to: to })).catch((e) => { console.error(e); return null; });
@@ -6303,6 +6467,7 @@ async function showHandHours(params) {
 }
 
 async function showBorrow() {
+  if (!managedRestaurants().length) return noAccess();
   view.className = 'narrowpage';
   const asks = (await q(sb.rpc('borrow_inbox')).catch(() => [])) || [];
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Cover asked by other restaurants')}</h1>
@@ -6494,7 +6659,9 @@ async function showInspect(params) {
   view.className = '';
   const mine = inspectRestaurants();
   if (!mine.length) return noAccess();
-  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
+  const want = oneRestaurant(mine, params.get('r'), 'Labour inspection');
+  if (want === null) return;
+  const rid = mine.some((r) => r.id === want) ? want : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
   const full = inspectFull(rid);
   const tab = full && ['today', 'certs', 'hours', 'leave', 'rota'].includes(params.get('t')) ? params.get('t') : 'today';
   const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : today().slice(0, 7);
@@ -6595,7 +6762,9 @@ async function showDocDates(params) {
   view.className = 'narrowpage';
   const mine = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && isHrOf(r.id));
   if (!mine.length) return noAccess();
-  const rid = mine.some((r) => r.id === params.get('r')) ? params.get('r') : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
+  const want = oneRestaurant(mine, params.get('r'), 'Documents: valid until');
+  if (want === null) return;
+  const rid = mine.some((r) => r.id === want) ? want : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
   const rows = await q(sb.rpc('doc_valid_until', { rid })).catch(() => []);
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Documents: valid until')}</h1>
     <p class="muted" data-raw>${esc(mine.find((r) => r.id === rid)?.name || '')} · ${fullDate(today())}</p>
@@ -6878,7 +7047,7 @@ async function showPrivacyFirst() {
       <div class="row end"><button class="primary" type="submit">${esc(trText('Confirm'))}</button></div></form>`;
   $('#pv-f').onsubmit = async (e) => {
     e.preventDefault(); const b = $('#pv-f button[type=submit]'); b.disabled = true; $('#pv-m').textContent = '';
-    try { if (!(await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null, wording: PRIVACY_WORDING })))) throw new Error(trText('Wrong PIN.')); me.privacy_seen = true; $('#burger').hidden = false; render(); }
+    try { if (!(await q(sb.rpc('confirm_privacy', { pin: pin ? $('#pv-pin').value.trim() : null, wording: PRIVACY_WORDING })))) throw new Error(trText('Wrong PIN.')); me.privacy_seen = true; render(); }
     catch (err) { $('#pv-m').textContent = plainError(err); b.disabled = false; }
   };
 }
@@ -6986,9 +7155,9 @@ function hrPeriod(params, def = 'm') {
 // Which restaurants: one, or all you do HR for ('all' only when there is more than one).
 function hrPick(params) {
   const mine = hrRestaurants();
-  const want = params.get('r') || localStorage.getItem('hub_r');
-  if (params.get('r')) localStorage.setItem('hub_r', params.get('r'));
-  const rsel = mine.some((r) => r.id === want) ? want : (want === 'all' && mine.length > 1) ? 'all'
+  // the picker: group users see all until they pick one; others the restaurant named at the top
+  const want = params.get('r') || (groupKind() ? localStorage.getItem('hub_r') || 'all' : currentRestaurant()?.id);
+  const rsel = mine.some((r) => r.id === want) ? want : ((groupKind() || want === 'all') && mine.length > 1) ? 'all'
     : (mine.find((r) => r.id === me.restaurant_id) || mine[0])?.id;
   return { mine, rsel, chosen: mine.filter((r) => rsel === 'all' || r.id === rsel), rn: (id) => mine.find((r) => r.id === id)?.name || '' };
 }
@@ -7171,7 +7340,7 @@ async function showAccessSettings(params, slot) {
     <p class="muted lvkey">${dot(2)} Full ${dot(1)} Limited ${dot(0)} <span>No access</span></p>
     <h2>${trText('Acting managers and staff on loan')}</h2>
     <p class="muted" style="margin-top:-8px">${trText('A GM makes an acting manager or lends staff to another restaurant of the group, always with an end date. It ends by itself. Hours worked in another company\'s restaurant are recharged at month end.')}</p>
-    ${loans.length ? `<div class="list">${loans.map((l) => `<a class="card item todo" href="#/person?id=${l.person_id}"><div class="t"><b>${esc(l.full_name)}</b>
+    ${loans.length ? `<div class="list">${loans.map((l) => `<a class="card item todo" href="#/person?id=${l.person_id}&section=pay"><div class="t"><b>${esc(l.full_name)}</b>
       <span class="muted">${l.role === 'manager' ? trText('Acting manager at {x}').replace('{x}', esc(l.restaurant)) : trText('From {a} to {b}').replace('{a}', esc(l.home)).replace('{b}', esc(l.restaurant))} · ${l.valid_from ? dayLabel(l.valid_from) + ' – ' : ''}${dayLabel(l.valid_until)}</span></div>
       <span class="pill ${l.valid_until < today0 ? '' : 'approved'}">${l.valid_until < today0 ? trText('Ended') : trText('Now')}</span><span class="chev">›</span></a>`).join('')}</div>`
       : `<div class="ok">${trText('Nobody is acting manager or on loan.')}</div>`}
@@ -7396,7 +7565,7 @@ async function showHrChecks(params) {
     <div class="kpis" style="margin-top:20px">${groups.map((g) => `<div class="kpi"><span class="k">${g}</span><span class="v">${rows.filter((r) => r.group === g).length}</span></div>`).join('')}</div>
     ${rows.length ? groups.map((g) => { const rs = rows.filter((r) => r.group === g); return rs.length ? `<h2>${g} <span class="muted" style="font-weight:300">${rs.length}</span></h2>
       <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>What</th><th>Date</th><th>When</th></tr></thead><tbody>
-      ${rs.map((r) => `<tr><td><a href="#/person?id=${r.p.id}" data-raw>${esc(r.p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.p.restaurant_id))}</td>` : ''}<td class="wrap">${r.list ? `Missing: ${r.list.map((x) => `<span>${esc(x)}</span>`).join(', ')}` : esc(r.what)}</td>
+      ${rs.map((r) => `<tr><td><a href="#/person?id=${r.p.id}&section=${r.group === 'Contracts' ? 'contract' : 'checks'}" data-raw>${esc(r.p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.p.restaurant_id))}</td>` : ''}<td class="wrap">${r.list ? `Missing: ${r.list.map((x) => `<span>${esc(x)}</span>`).join(', ')}` : esc(r.what)}</td>
         <td>${fullDate(r.due)}</td><td class="${r.days != null && r.days < 0 ? 'bad' : r.days != null && r.days <= 14 ? 'warn' : ''}">${when(r)}</td></tr>`).join('')}</tbody></table></div>` : ''; }).join('')
     : '<div class="card"><p style="margin:0">Nothing to do in this window.</p></div>'}
     <div class="row noprint" style="margin-top:20px"><button id="hc-csv">Download this list (CSV)</button><button id="hc-print">${trText('Print the valid-until list')}</button></div>`;
@@ -7448,7 +7617,7 @@ async function showHrLeave(params) {
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote') && r.doctor_note != null ? (r.doctor_note ? ' · note in' : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
-        <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isOwner()) ? `<a href="#/person?id=${r.person_id}">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
     <div class="row" style="margin-top:20px"><button id="hl-csv1">Download totals by person (CSV)</button><button id="hl-csv2">Download requests (CSV)</button>
       ${reqs.some((x) => x.status === 'pending' && isManagerOf(x.restaurant_id)) ? '<a class="btn" href="#/requests">Answer waiting requests</a>' : ''}</div>`;
@@ -7505,13 +7674,13 @@ async function showHrPay(params) {
       <div class="kpi"><span class="k">Waiting for approval</span><span class="v">${items.filter((i) => i.status === 'pending').length}</span></div></div>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Date</th><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Type</th><th class="n">Amount, RSD</th><th class="n">Per month</th><th>Status</th><th>Asked by</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
+      ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}&section=pay" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
         <td>${PAY_KIND[i.kind] || esc(i.kind)}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
         <td><span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || esc(i.status)}</span></td><td data-raw>${esc(nameOf(i.requested_by))}</td><td class="wrap" data-raw>${esc(i.note || '')}</td>
         <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? '<span class="muted">Group HR approves</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
     ${rates.length ? `<h2 style="margin-top:28px">${trText('Pay rates waiting for a second approval')}</h2><div class="list">${rates.map((r) => `<div class="card item"><div class="t">
-      <b><a href="#/person?id=${r.person_id}" data-raw>${esc(rname(r.person_id))}</a>: ${r.monthly_gross ? rsd(r.monthly_gross) + ' RSD a month' : rsd(r.hourly_rate) + ' RSD an hour'}</b>
+      <b><a href="#/person?id=${r.person_id}&section=pay" data-raw>${esc(rname(r.person_id))}</a>: ${r.monthly_gross ? rsd(r.monthly_gross) + ' RSD a month' : rsd(r.hourly_rate) + ' RSD an hour'}</b>
       <span class="muted">${trText('From {d}.').replace('{d}', dayLabel(r.effective_from))} <span data-raw>${esc(trText('Asked by {x}').replace('{x}', rname(r.set_by) || trText('a manager')))}</span>${pick.rsel === 'all' ? ' · ' + esc(pick.rn(r.restaurant_id)) : ''}</span></div>
       ${groupHr && r.set_by !== me.person_id && r.person_id !== me.person_id ? `<button data-rno="${r.id}">Turn down</button><button class="primary" data-rok="${r.id}">Approve</button>` : r.set_by === me.person_id ? `<span class="pill pending">${trText('Another person approves')}</span>` : '<span class="pill pending">Waiting</span>'}</div>`).join('')}</div>` : ''}
     <p class="error" id="hp-m" role="alert"></p>
@@ -7724,6 +7893,7 @@ async function showHrPayroll(params) {
   // Head office is not a restaurant: nobody there is paid through this file (round 12).
   const pick0 = hrPick(params), noHo = (r) => r.kind !== 'head_office';
   const pick = { ...pick0, mine: pick0.mine.filter(noHo), chosen: pick0.chosen.filter(noHo) };
+  if (!pick.chosen.length && pick.mine.length) { view.innerHTML = `${hrHead('Payroll', '/hr/payroll', pick0)}<p class="notice">${esc(trText('Head office has no payroll here. Pick a restaurant at the top, or all restaurants.'))}</p>`; return; }
   // Payroll is done after the month ends, so last month opens first.
   const mParam = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') + '-01' : addMonths(today(), -1);
   const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
@@ -7765,18 +7935,18 @@ async function showHrPayroll(params) {
       <input type="month" id="pm-m" aria-label="Pick a month" value="${m0.slice(0, 7)}" max="${today().slice(0, 7)}" style="max-width:180px"></div>
     ${employers.length > 1 ? `<div class="hrfilters"><div><label for="pm-e">Employer</label><select id="pm-e"><option value="all">All employers</option>${employers.map(([id, n]) => `<option value="${id}" ${id === emp ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>` : ''}
     ${m0 === monthStart(today()) ? '<div class="notice">This month is not over yet: figures will still change.</div>' : ''}
-    ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
-    ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
+    ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
+    ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${closedHere.length ? `<div class="notice"><span data-raw>${esc(trText('Payroll closed for {x} on {d}.').replace('{x}', closedHere.map((r) => r.name).join(', ')).replace('{d}', closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]))}</span> <span>${trText('Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.')}</span></div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
     ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
     ${overLimit.length ? `<div class="notice warn">${trText('Over the legal limits (more than 12 h on a day or 48 h in a week):')} ${overLimit.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
     ${(() => { const ne = allPay.filter((x) => !x.employer_id); return ne.length ? `<div class="notice warn">${trText('No employer set, so they are in no payroll file:')} ${ne.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''; })()}
-    ${noSifra.length ? `<div class="notice warn" id="pm-nosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} ${noSifra.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>${x.closed && docsHr() ? ` <button type="button" class="link pm-addno" data-p="${x.person_id}" data-r="${x.restaurant_id}">${trText('Add šifra to the closed month')}</button>` : ''}`).join(', ')}</div>` : ''}
-    ${rows.some((x) => x.notes_missing) ? `<div class="notice warn">${trText('Doctor\'s note missing for paid sick days:')} ${rows.filter((x) => x.notes_missing).map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
-    ${rows.some((x) => x.owed) ? `<div class="notice warn">${trText('Leaving with an advance or loan not fully repaid:')} ${rows.filter((x) => x.owed).map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a> (${rsd(x.owed)} RSD)`).join(', ')}</div>` : ''}
-    ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
+    ${noSifra.length ? `<div class="notice warn" id="pm-nosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} ${noSifra.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>${x.closed && docsHr() ? ` <button type="button" class="link pm-addno" data-p="${x.person_id}" data-r="${x.restaurant_id}">${trText('Add šifra to the closed month')}</button>` : ''}`).join(', ')}</div>` : ''}
+    ${rows.some((x) => x.notes_missing) ? `<div class="notice warn">${trText('Doctor\'s note missing for paid sick days:')} ${rows.filter((x) => x.notes_missing).map((x) => `<a href="#/person?id=${x.person_id}&section=leave" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
+    ${rows.some((x) => x.owed) ? `<div class="notice warn">${trText('Leaving with an advance or loan not fully repaid:')} ${rows.filter((x) => x.owed).map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a> (${rsd(x.owed)} RSD)`).join(', ')}</div>` : ''}
+    ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
     <div class="kpis">${[['People', paid.length, ''], ['Hours', n2(sum(rows, 'hours')), `${n2(sum(rows, 'overtime_hours'))} overtime, ${n2(sum(rows, 'night_hours'))} night`],
       ['Gross pay', rsd(gross), 'RSD incl. leave, sick pay and bonuses'], [`Employer contributions ${n2(contrib)}%`, rsd(gross * contrib / 100), 'RSD, estimate'],
       ['Bonuses', rsd(sum(rows, 'bonus')), 'RSD, in gross pay'], ['Allowances', rsd(sum(rows, 'allowance')), 'RSD, paid on top'], ['Leaving pay', rsd(sum(rows, 'settle') + sum(rows, 'severance') + sum(rows, 'unusedPay')), 'RSD, severance, unused leave and settlements'], ['Advances, loans and deductions', rsd(sum(rows, 'minus')), 'RSD, taken this month']]
@@ -7922,7 +8092,7 @@ async function showHrPayslips(params) {
         <button type="button" class="primary" id="mc-go">${trText('Make codes')}</button></div>
       <p class="muted" style="font-size:13px;margin:0 0 8px">${esc(trText('Makes a new code for everyone listed at that restaurant (earlier codes stop working). Valid 14 days. Print one slip per person before leaving this page. Do not give the sheet to a manager.'))}</p>
       <p class="error" id="mc-m" role="alert"></p><div id="mc-out"></div>
-      <ul class="plain">${locked.map((x) => `<li data-p="${x.person_id}"><a href="#/person?id=${x.person_id}">${esc(x.full_name)}</a> ${x.own_pin ? `<button class="dl-unlock">${trText('Make an unlock code')}</button>` : `<span class="muted">${trText('waiting for their own PIN')}</span>`} <span class="dl-msg" data-raw></span></li>`).join('')}</ul></div>` : ''}
+      <ul class="plain">${locked.map((x) => `<li data-p="${x.person_id}"><a href="#/person?id=${x.person_id}&section=documents">${esc(x.full_name)}</a> ${x.own_pin ? `<button class="dl-unlock">${trText('Make an unlock code')}</button>` : `<span class="muted">${trText('waiting for their own PIN')}</span>`} <span class="dl-msg" data-raw></span></li>`).join('')}</ul></div>` : ''}
     <p class="lead" style="max-width:64ch">${esc(trText('Ask the payroll provider for one PDF per person, with the payroll number (šifra) as the file name, e.g. 0042.pdf. Check the match below, then publish.'))}</p>
     <div class="hrfilters">
       ${cos.length > 1 ? `<div><label for="ps-e">${trText('Employer')}</label><select id="ps-e">${cos.map((c) => `<option value="${c.id}" ${c.id === emp ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
@@ -7930,7 +8100,7 @@ async function showHrPayslips(params) {
       <div><label for="ps-k">${trText('Kind')}</label><select id="ps-k">${Object.entries(SLIP_KIND).map(([k, t]) => `<option value="${k}">${esc(trText(t))}</option>`).join('')}</select></div>
     </div>
     <p class="muted" style="font-size:13px">${consented} ${trText('of')} ${people.filter(inMonth).length} ${trText('people agreed to payslips in the app; the others get paper.')}</p>
-    ${noNo.length ? `<div class="notice warn">${noNo.length} ${trText('people have no payroll number yet, so their payslips cannot be matched')}: ${noNo.slice(0, 12).map((x) => `<a href="#/person?id=${x.id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}${noNo.length > 12 ? ' …' : ''}</div>` : ''}
+    ${noNo.length ? `<div class="notice warn">${noNo.length} ${trText('people have no payroll number yet, so their payslips cannot be matched')}: ${noNo.slice(0, 12).map((x) => `<a href="#/person?id=${x.id}&section=pay" data-raw>${esc(x.full_name)}</a>`).join(', ')}${noNo.length > 12 ? ' …' : ''}</div>` : ''}
     <div class="card"><label for="ps-f">${trText('Payslip PDFs (you can pick many at once)')}</label><input type="file" id="ps-f" accept="application/pdf,.pdf" multiple>
       <div id="ps-prev"></div><p class="error" id="ps-msg" role="alert"></p></div>
     <h2 style="margin-top:28px">${monthName(m0)}: ${mine.length} ${trText('payslips')}</h2>
@@ -8145,8 +8315,7 @@ async function showExports(params) {
   const cc = ccRestaurants(), hr = hrRestaurants();
   const all = cc.concat(hr.filter((r) => !cc.some((x) => x.id === r.id)));
   if (!all.length) { noAccessPage('Exports are for reporting and HR.'); return; }
-  const want = params.get('r') || localStorage.getItem('hub_r');
-  if (params.get('r')) localStorage.setItem('hub_r', params.get('r'));
+  const want = params.get('r') || (groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
   const rsel = all.some((r) => r.id === want) ? want : (all.length > 1 ? 'all' : all[0].id);
   const pick = { mine: all, rsel, chosen: all.filter((r) => rsel === 'all' || r.id === rsel), rn: (id) => all.find((r) => r.id === id)?.name || '' };
   const per = hrPeriod(params, 'pm');
@@ -8276,7 +8445,7 @@ async function ccState(params) {
   const saved = params.get('p') ? null : localStorage.getItem('hub_p');
   const p = CC_PERIODS.some(([k]) => k === (params.get('p') || saved)) ? (params.get('p') || saved) : 'lw';
   if (params.get('p') && params.get('p') !== 'c') localStorage.setItem('hub_p', params.get('p'));
-  const wantR = params.get('r') || (params.has('r') ? null : localStorage.getItem('hub_r'));
+  const wantR = params.get('r') || (params.has('r') ? null : groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
   const rsel = mine.some((r) => r.id === wantR) ? wantR : 'all';
   if (params.has('r')) localStorage.setItem('hub_r', params.get('r'));
   const vs = params.get('vs') === 'ly' ? 'ly' : 'prev';
@@ -8479,7 +8648,12 @@ async function showCCLabour(params) {
   const hrsShown = used.length ? (() => { const order = [...Array(24).keys()].map((k) => (k + 6) % 24); return order.filter((k) => used.includes(k)); })() : [];
   const maxV = Math.max(0.1, ...avg.flat());
   const salesWd = [0, 1, 2, 3, 4, 5, 6].map((i) => { const c = rep.filter((r) => r.closed && wdIndex(r.business_date) === i); return c.length ? sum(c, 'net_sales') / c.length : null; });
-  view.innerHTML = `${ccHead(st, 'Labour')}${ccBar('/cc/labour', st, { dept: true, compare: false })}${repFailNote(rep)}
+  // Board r19: the first thing asked of this tab is labour % and what it costs, per restaurant.
+  const costCards = rep.some((r) => r.labour_cost != null) ? `<h2>${trText('Labour cost by restaurant')}</h2><div class="kpis">${st.chosen.map((r) => {
+    const rows = rep.filter((x) => x.restaurant_id === r.id), t = totals(rows), own = rows.find((x) => x.labour_target != null), target = own ? Number(own.labour_target) : LABOUR_TARGET;
+    return `<div class="kpi labc"><span class="k" data-raw>${esc(r.name)}</span><span class="v ${t.labourPct > target ? 'warn' : ''}">${pct(t.labourPct)}</span>
+      <span class="d"><span>${trText('Labour cost')}</span> ${t.cost == null ? '–' : rsd(t.cost)} RSD · <span>${trText('Target')}</span> ${target}%${t.provisional ? ` · <span>${trText('provisional')}</span>` : ''}</span></div>`; }).join('')}</div>` : '';
+  view.innerHTML = `${ccHead(st, 'Labour')}${ccBar('/cc/labour', st, { dept: true, compare: false })}${repFailNote(rep)}${costCards}
     <h2>Rota against hours worked</h2>
     <p class="muted" style="margin-top:-8px">Planned = published and draft rota shifts, less unpaid breaks. Worked = hours from clock-in or End of day, confirmed or not. More than 10% either way, or any no-show, is flagged.</p>
     ${rvaShown.length ? `<div class="grid-wrap"><table class="board"><thead><tr>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Department</th><th class="n">Planned h</th><th class="n">Worked h</th><th class="n">Difference</th><th class="n">No-shows</th><th class="n">Shifts not on the rota</th></tr></thead><tbody>
@@ -8691,7 +8865,7 @@ async function showCCCash(params) {
     <p class="muted" style="font-size:13px">${trText('A difference is {a} RSD or more in cash or on the card terminals against the POS, or payments more than {b} RSD away from the Z sales.').replace('{a}', rsd(LIMIT)).replace('{b}', rsd(gapTol))} ${trText('A closer is flagged with 3 or more such days, or a difference on 30% of their closes.')}</p>
     ${(() => { const lt = closes.filter((c) => c.late_reason).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return lt.length ? `<h2>${trText('Closed late')} <span class="muted" style="font-weight:300">${lt.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th class="n">${trText('Sales incl. VAT')}</th><th>${trText('Why')}</th></tr></thead><tbody>
-      ${lt.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td class="n">${rsd(c.net_sales)}</td><td class="wrap" data-raw>${esc(c.late_reason)}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
+      ${lt.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td class="n">${rsd(c.net_sales)}</td><td class="wrap" data-raw>${esc(c.late_reason)}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
     ${zSection(st, closes, zOpen, zSaid || [], (id) => zWho.find((p) => p.id === id)?.full_name || nm(id))}
     ${perR.length > 1 ? `<h2>By restaurant</h2><div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">Closes</th><th class="n">Days with a difference</th><th class="n">Cash net, RSD</th><th class="n">Cash either way</th><th class="n">Cards either way</th></tr></thead><tbody>
       ${perR.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${x.n}</td><td class="n ${x.days ? 'bad' : ''}">${x.days}</td><td class="n">${sgn(x.net)}</td><td class="n">${rsd(x.abs)}</td><td class="n">${rsd(x.card)}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -8703,25 +8877,25 @@ async function showCCCash(params) {
       ${weeks.map((w) => `<tr><td>${dayLabel(w.w)}</td><td class="n">${w.n}</td><td class="n ${w.days ? 'bad' : ''}">${w.days}</td><td class="n">${sgn(w.net)}</td><td><span class="dbar"><i style="width:${(100 * (w.abs + w.card) / maxW).toFixed(0)}%"></i></span> ${rsd(w.abs + w.card)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(() => { const big = closes.filter((c) => Number(c.paid_outs) > poLimit).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return big.length ? `<h2>Paid-outs over ${rsd(poLimit)} RSD <span class="muted" style="font-weight:300">${big.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>Day</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Closed by</th><th>Approved by</th><th class="n">Paid out, RSD</th><th>What for</th></tr></thead><tbody>
-      ${big.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${c.paid_out_approver_id ? esc(nm(c.paid_out_approver_id)) : '<span class="warn">Nobody</span>'}</td><td class="n">${rsd(c.paid_outs)}</td><td class="wrap" data-raw>${esc(c.paid_out_reason || '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
+      ${big.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${c.paid_out_approver_id ? esc(nm(c.paid_out_approver_id)) : '<span class="warn">Nobody</span>'}</td><td class="n">${rsd(c.paid_outs)}</td><td class="wrap" data-raw>${esc(c.paid_out_reason || '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
     ${list.length ? `<h2>Every difference <span class="muted" style="font-weight:300">${list.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>Day</th>${st.chosen.length > 1 ? '<th>Restaurant</th>' : ''}<th>Closed by</th><th class="n">Cash</th><th class="n">Cards</th><th class="n">${trText('Payments vs sales')}</th><th>Reason</th></tr></thead><tbody>
-      ${list.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td>
+      ${list.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td>
         <td class="n">${Number(c.cash_diff) ? sgn(Number(c.cash_diff)) : ''}</td><td class="n">${Number(c.card_diff) ? sgn(Number(c.card_diff)) : ''}</td><td class="n">${isGap(c) ? sgn(-Number(c.pay_gap)) : ''}</td><td class="wrap" data-raw>${esc([c.diff_reason, c.card_diff_reason, c.pay_gap_reason].filter(Boolean).join(' · '))}${c.changed_after_close ? ` <span class="pill pending">${trText('Changed after the close')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(() => { const op = closes.filter((c) => Number(c.other_payments) > 0).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return op.length ? `<h2>${trText('Other payments')} <span class="muted" style="font-weight:300">${op.length} · ${rsd(sum(op, 'other_payments'))} RSD</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Transfers, vouchers and invoices counted as payment. Check each one against the bank or the voucher list.')}</p>
       <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th class="n">RSD</th><th>${trText('What and reference')}</th></tr></thead><tbody>
-      ${op.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td class="n">${rsd(c.other_payments)}</td><td class="wrap" data-raw>${c.other_payments_note ? esc(c.other_payments_note) : `<span class="warn">${trText('No note')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
+      ${op.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td class="n">${rsd(c.other_payments)}</td><td class="wrap" data-raw>${c.other_payments_note ? esc(c.other_payments_note) : `<span class="warn">${trText('No note')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
     ${signs.length ? `<h2>${trText('Not confirmed by the people named')} <span class="muted" style="font-weight:300">${signs.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Witnesses and approvers confirm a close with their own PIN. These are waiting, or the person said it was not them.')}</p>
       <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th>${trText('Named')}</th><th>${trText('As')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
-      ${signs.map((x) => ({ x, c: closes.find((c) => c.id === x.close_id) })).filter((o) => o.c).sort((a, b) => b.c.business_date.localeCompare(a.c.business_date)).slice(0, 60).map(({ x, c }) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${esc(nm(x.person_id))}</td><td>${trText(SIGN_ROLE[x.role] || x.role)}</td>
+      ${signs.map((x) => ({ x, c: closes.find((c) => c.id === x.close_id) })).filter((o) => o.c).sort((a, b) => b.c.business_date.localeCompare(a.c.business_date)).slice(0, 60).map(({ x, c }) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${esc(nm(x.person_id))}</td><td>${trText(SIGN_ROLE[x.role] || x.role)}</td>
         <td>${x.answer === 'no' ? `<span class="pill declined">${trText('not me')}</span> <span data-raw>${esc(x.note || '')}</span>` : `<span class="pill pending">${trText('Waiting')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(() => { const ch = closes.filter((c) => c.changed_after_close).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return ch.length ? `<h2>${trText('Changed after the close')} <span class="muted" style="font-weight:300">${ch.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Figures changed after the day was saved. A second manager approved each change.')}</p>
       <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th class="n">${trText('Sales before')}</th><th class="n">${trText('Sales now')}</th><th class="n">${trText('Cash counted before')}</th><th class="n">${trText('Cash counted now')}</th><th class="n">${trText('Cards before and now')}</th><th class="n">${trText('First cash difference')}</th><th class="n">${trText('Cash difference now')}</th><th>${trText('Why')}</th><th>${trText('Approved by')}</th></tr></thead><tbody>
-      ${ch.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}
+      ${ch.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}
         <td class="n">${c.original_sales == null ? '–' : rsd(c.original_sales)}</td><td class="n">${rsd(c.net_sales)}</td><td class="n">${c.original_cash == null ? '–' : rsd(c.original_cash)}</td><td class="n">${rsd(c.cash_counted)}</td><td class="n">${c.original_card == null ? '–' : `${rsd(c.original_card)} → ${rsd(c.card_payments)}`}</td><td class="n">${c.original_cash_diff == null ? '–' : sgn(Number(c.original_cash_diff))}</td><td class="n">${sgn(Number(c.cash_diff) || 0)}</td><td class="wrap" data-raw>${esc(c.edit_reason || '')}</td><td data-raw>${esc(c.edit_approver_id ? nm(c.edit_approver_id) : '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
   bindCcBar('/cc/cash', st);
   view.querySelectorAll('[data-zx]').forEach((b) => { b.onclick = async () => {
@@ -8738,7 +8912,7 @@ const Z_PROBLEM = { missing: 'No Z number', repeat: 'Repeated', back: 'Lower tha
 function zSection(st, closes, open, said, nm) {
   const many = st.chosen.length > 1, rows = open.filter(Boolean).sort((a, b) => b.business_date.localeCompare(a.business_date));
   const days = closes.filter((c) => !c.closed_all_day).sort((a, b) => b.business_date.localeCompare(a.business_date));
-  const end = (rid, d) => `<a href="#/end?r=${rid}&d=${d}">${dayLabel(d)}</a>`;
+  const end = (rid, d) => `<a href="#/end?r=${rid}&d=${d}&at=takings">${dayLabel(d)}</a>`;
   const head = `<th>${trText('Day')}</th>${many ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Z number')}</th>`;
   const state = (c) => { const x = said.find((y) => y.restaurant_id === c.restaurant_id && y.business_date === c.business_date && (y.z_number || '') === (c.z_number || ''));
     if (x) return `${trText('Explained')}: <span data-raw>${esc(x.reason)} (${esc(nm(x.explained_by))})</span>`;
@@ -8827,9 +9001,9 @@ async function showCCTeam(params, slot) {
 // Pay and names only where the person signed in sees pay (isHrOf), as on the Payroll page.
 const payOf = (x) => (Number(x.gross) || 0) + (Number(x.allowance) || 0) + (Number(x.settle) || 0) + (Number(x.severance) || 0) + (Number(x.unusedPay) || 0);
 async function showCCPayroll(params, slot) {
-  const st = await ccState(params); if (!st.mine.length) return;
+  const st = await ccState(params);
   const may = st.mine.filter((r) => isHrOf(r.id));
-  if (!may.length) return;
+  if (!may.length) return slot ? undefined : noAccess();
   const rsel = may.some((r) => r.id === st.rsel) ? st.rsel : 'all';
   const rs = may.filter((r) => rsel === 'all' || r.id === rsel);
   const now0 = monthStart(businessDay());
@@ -8902,8 +9076,9 @@ async function showCCPayroll(params, slot) {
 // Budgets and labour targets stay with the group (HR › People).
 async function showRestaurantSettings(params, slot) {
   const mine = (me?.restaurants || []).filter((r) => isHrOf(r.id));
-  const cur = currentRestaurant();
-  const rid = pageRestaurant(mine, params?.get('r') || cur?.id);
+  const want = oneRestaurant(mine.filter((r) => r.kind !== 'head_office'), params?.get('r'), 'Settings', slot);
+  if (want === null) return;
+  const rid = pageRestaurant(mine, want || currentRestaurant()?.id);
   if (!rid) return;
   const place = await q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float, clock_photo').eq('id', rid)).then((r) => r[0] || null);
   if (!place) { slot.innerHTML = `<p class="muted">${trText('This restaurant is not available')}</p>`; return; }
@@ -9131,6 +9306,7 @@ async function renderOnce() {
     const moved = OLD_ROUTES[path]?.();
     if (moved) { const [to, extra] = moved; const qs = [params.toString(), extra].filter(Boolean).join('&'); location.replace(`#${to}${qs ? '?' + qs : ''}`); return; }
     // Account pages (my details, security, your data) stay in the group frame for group users: the frame never flips.
+    if (params.get('r')) syncPick(params.get('r'));
     inGroup = groupKind() || (GROUP_PATHS.test(path) && isGroupUser());
     document.body.classList.toggle('grp', inGroup);
     const cur = currentRestaurant();
@@ -9139,7 +9315,7 @@ async function renderOnce() {
     view.className = '';
     if (path === '/endofday') { go(`#/end?${params.toString()}`); return; }
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
-    if (path === '/report') { go(ccRestaurants().length ? `#/cc${currentRestaurant() ? '?r=' + currentRestaurant().id : ''}` : '#/'); return; }
+    if (path === '/report') { go(ccRestaurants().length ? `#/cc${currentRestaurant() && !groupKind() ? '?r=' + currentRestaurant().id : ''}` : '#/'); return; }
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
     const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
@@ -9307,7 +9483,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 99;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 100;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
@@ -9319,7 +9495,7 @@ if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol ===
   window.addEventListener('hashchange', () => { if (fresh) location.reload(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (fresh) { location.reload(); return; }
+    if (fresh) { if (!leaveGuard?.()) location.reload(); return; }
     navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
     checkAppVersion();
   });
