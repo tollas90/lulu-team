@@ -5386,19 +5386,19 @@ insert into public.role_assignments (person_id, role, restaurant_id) values (pg_
 set local session_replication_role = replica;
 update public.people set user_id = '00000000-0000-0000-0183-000000000010' where id = pg_temp.k(10);
 set local session_replication_role = origin;
-select pg_temp.check(pg_temp.open(pg_temp.k(10)) = 'quiz,quiz,quiz', 'a new starter gets three training tasks (183)');
+select pg_temp.check(pg_temp.open(pg_temp.k(10)) = 'quiz,quiz,quiz,skill', 'a new starter gets three reading tasks and the check-off (183, 186)');
 select pg_temp.check((select bool_and(due_on = app.task_today() + 7) from public.tasks where owner_id = pg_temp.k(10)), 'due in 7 days (183)');
 select app.path_sync(pg_temp.k(10)); select app.path_sync_all();
-select pg_temp.check(pg_temp.open(pg_temp.k(10)) = 'quiz,quiz,quiz' and (select count(*) from public.tasks where owner_id = pg_temp.k(10)) = 3, 'assigned once (183)');
+select pg_temp.check(pg_temp.open(pg_temp.k(10)) = 'quiz,quiz,quiz,skill' and (select count(*) from public.tasks where owner_id = pg_temp.k(10)) = 4, 'assigned once (183)');
 set local role authenticated; select pg_temp.be(10);
 select public.submit_check(pg_temp.id('q1'), '{"q1":"a"}');
 reset role;
-select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(10) and status <> 'done') = 3 and (select count(*) from public.tasks where owner_id = pg_temp.k(10) and status = 'done') = 1,
+select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(10) and status <> 'done') = 4 and (select count(*) from public.tasks where owner_id = pg_temp.k(10) and status = 'done') = 1,
   'passing one opens the next (183)');
 set local role authenticated; select pg_temp.be(7);
 select pg_temp.check(public.start_path(pg_temp.id('path')) >= 4, 'start everyone in the position (183)');
 reset role;
-select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(9) and status <> 'done' and source_key like '%:path') = 3, 'at most three open (183)');
+select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(9) and status <> 'done' and source_key not like 'skill:%' and source_key like '%:path') = 3, 'at most three open (183)');
 update public.people set job_title = 'Waiter' where id = pg_temp.k(9);
 select pg_temp.check((select count(*) from public.tasks where owner_id = pg_temp.k(9) and status <> 'done' and source_key like '%:path') = 0, 'a change of position drops the old path (183)');
 update public.people set job_title = 'Cook' where id = pg_temp.k(9);
@@ -5822,6 +5822,8 @@ select pg_temp.be(4);
 select public.dispute_reward(pg_temp.id('q1'), 'I did not get it');
 select pg_temp.check(pg_temp.refused($$select public.reward_register(current_date)$$), 'staff see no register (185)');
 select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.resolve_reward('%s', true)$$, pg_temp.id('q1')), 'did not approve'), 'the approver or hander cannot settle the dispute (186)');
+select pg_temp.be(7);
 select public.resolve_reward(pg_temp.id('q1'), true);
 reset role;
 select pg_temp.check(pg_temp.pts(4) >= 100 and (select stock from public.rewards where id = pg_temp.id('v')) = 5
@@ -5928,7 +5930,8 @@ do $$ declare i int; s uuid; begin
     perform public.publish_sop(s);
   end loop;
 end $$;
-select pg_temp.check(app.training_open(pg_temp.k(6)) = 3 and (select count(*) from public.notifications where person_id = pg_temp.k(6) and kind = 'training') = 1, 'three at a time, one message (185)');
+select pg_temp.check(app.training_open(pg_temp.k(6)) = 3, 'three at a time (185)');
+select pg_temp.check((select count(*) from public.notifications where person_id = pg_temp.k(6) and kind = 'training') + (select count(*) from public.training_waiting where person_id = pg_temp.k(6)) = 1, 'one message, or it waits for the shift (185, 186)');
 select pg_temp.be(6);
 select public.confirm_sop_read((select split_part(source_key, ':', 2)::uuid from public.tasks where owner_id = pg_temp.k(6) and kind = 'training' and status <> 'done' and source_key like 'sop:%' limit 1), '482916');
 select pg_temp.check(app.training_open(pg_temp.k(6)) = 3, 'the next one opens (185)');
@@ -5962,5 +5965,215 @@ select pg_temp.check(public.copy_restaurant_setup(pg_temp.k(90), pg_temp.k(95)) 
 reset role;
 select pg_temp.check(not has_function_privilege('anon', 'public.reward_register(date,uuid)', 'execute') and not has_function_privilege('anon', 'public.manage_task(uuid,uuid)', 'execute')
   and not has_function_privilege('authenticated', 'app.forget_records(uuid[])', 'execute') and not has_function_privilege('authenticated', 'app.passport_full(uuid)', 'execute'), 'nothing for anon, helpers closed (185)');
+rollback;
+-- Board round 21 (migration 186) -------------------------------------------------------------------------------------------
+begin;
+select pg_temp.as_('');
+create function pg_temp.td() returns date language sql security definer as $$ select app.task_today() $$;
+create function pg_temp.m0() returns date language sql security definer as $$ select date_trunc('month', app.task_today())::date $$;
+create function pg_temp.at(t time, plus int default 0) returns timestamptz language sql security definer as $$ select (app.task_today() + plus + t) at time zone 'Europe/Belgrade' $$;
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18600000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0186-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.told(n int, t text) returns int language sql security definer as $$ select count(*)::int from public.notifications where person_id = pg_temp.k(n) and title_en ~ t $$;
+create function pg_temp.hr_has(k text) returns boolean language sql security definer as $$ select exists (select 1 from public.tasks t join public.role_assignments ra on ra.person_id = t.owner_id and ra.role::text = 'group_hr' and ra.restaurant_id is null
+  join public.notifications n on n.person_id = t.owner_id where t.source_key = k and n.kind = 'reward') $$;
+create temp table ids (k text primary key, v uuid);
+grant all on ids to public;
+create function pg_temp.id(t text) returns uuid language sql as $$ select v from ids where k = t $$;
+set local session_replication_role = replica;
+insert into public.companies (id, name) values (pg_temp.k(80), 'R21 One doo');
+insert into public.restaurants (id, code, name, company_id) values (pg_temp.k(90), 'R21A', 'R21 A', pg_temp.k(80));
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0186-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r21-' || n || '@test' from generate_series(1, 9) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, job_title, work_days, start_date)
+select pg_temp.k(n), ('00000000-0000-0000-0186-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', current_date - 40
+  from (values (1, 'M Gm', pg_temp.k(92), null::uuid, 'General manager'), (2, 'M Manager', pg_temp.k(92), null, 'Manager'), (3, 'M Chef', pg_temp.k(91), pg_temp.k(91), 'Chef'),
+               (4, 'M Cook', pg_temp.k(91), null, 'Cook'), (5, 'Jovana Waiter', pg_temp.k(92), null, 'Waiter'), (6, 'M Waiter Two', pg_temp.k(92), null, 'Waiter'),
+               (7, 'M Ghr', null, null, 'HR'), (8, 'M Owner', null, null, 'Owner'), (9, 'M Closer', pg_temp.k(92), null, 'Shift lead')) v(n, nm, dp, ld, job);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(90)), (7, 'group_hr', null::uuid), (8, 'owner', null), (9, 'manager', pg_temp.k(90))) v(n, r, rid);
+insert into public.staff_pins (person_id, pin_hash, set_by) select pg_temp.k(n), crypt('482916', gen_salt('bf', 4)), pg_temp.k(n) from unnest('{3,4,5,6}'::int[]) n;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at)
+  select pg_temp.k(90), pg_temp.k(n), pg_temp.td(), 'work', pg_temp.at('00:00'), pg_temp.at('23:59') from generate_series(1, 6) n;
+set local session_replication_role = origin;
+
+-- H1. disputes
+set local role authenticated; select pg_temp.be(7);
+insert into ids select 'v', public.save_reward('{"title":"Voucher","cost":10,"cost_rsd":3000}');
+select public.save_recog_settings(jsonb_build_object('budgets', jsonb_build_object(pg_temp.k(90), 50000)));
+reset role; select pg_temp.be(0);
+select app.xp_give(pg_temp.k(n), 'shout', 'seed', 300) from unnest('{4,5,6}'::int[]) n;
+set local role authenticated; select pg_temp.be(4);
+insert into ids select 'q1', public.request_reward(pg_temp.id('v'));
+select pg_temp.be(1); select public.decide_reward(pg_temp.id('q1'), true); select public.hand_reward(pg_temp.id('q1'));
+select pg_temp.be(4); select public.dispute_reward(pg_temp.id('q1'), 'I did not get it');
+reset role; select pg_temp.be(0);
+select pg_temp.check(pg_temp.hr_has('reward:' || pg_temp.id('q1') || ':dispute') and pg_temp.told(8, 'not received') = 1 and pg_temp.told(1, 'not received') = 0, 'a dispute goes to group HR, owners told (186)');
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format($$select public.resolve_reward('%s', false, 'He has it')$$, pg_temp.id('q1')), 'did not approve'), 'the GM who handed it cannot settle it (186)');
+select pg_temp.be(7);
+select pg_temp.check(pg_temp.refused_with(format($$select public.resolve_reward('%s', false)$$, pg_temp.id('q1')), 'Say why'), 'a refusal needs a reason (186)');
+select pg_temp.check((public.reward_payroll(pg_temp.k(90), pg_temp.td()) ->> 'waiting')::int = 1 and public.reward_payroll(pg_temp.k(90), pg_temp.td()) -> 'lines' = '[]', 'a disputed reward waits outside payroll (186)');
+select public.resolve_reward(pg_temp.id('q1'), false, 'Signed paper');
+select pg_temp.be(4); select public.dispute_reward(pg_temp.id('q1'), 'Still not');
+select pg_temp.be(7); select public.resolve_reward(pg_temp.id('q1'), false, 'Camera shows it');
+select pg_temp.be(4);
+select pg_temp.check(pg_temp.refused_with(format($$select public.dispute_reward('%s')$$, pg_temp.id('q1')), 'no longer'), 'once more, not twice (186)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(pg_temp.told(8, 'refused') >= 1, 'owners hear of a refused complaint (186)');
+
+-- money: employer, PIN receipt, frozen at close, refund later as a correction
+set local role authenticated; select pg_temp.be(5);
+insert into ids select 'q2', public.request_reward(pg_temp.id('v'));
+select pg_temp.be(1); select public.decide_reward(pg_temp.id('q2'), true); select public.hand_reward(pg_temp.id('q2'));
+select pg_temp.be(7);
+select pg_temp.check((select count(*) = 2 and bool_and(x ->> 'employer' = 'R21 One doo') and bool_and(x ->> 'received' is null)
+  from jsonb_array_elements(public.reward_payroll(pg_temp.k(90), pg_temp.td()) -> 'lines') x), 'payroll lines carry the company and the receipt (186)');
+reset role; select pg_temp.be(0);
+select app.reward_freeze(pg_temp.k(90), pg_temp.m0());
+set local session_replication_role = replica;
+insert into public.payroll_closes (restaurant_id, month) values (pg_temp.k(90), pg_temp.m0());
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(5); select public.dispute_reward(pg_temp.id('q2'), 'Lost');
+select pg_temp.be(7); select public.resolve_reward(pg_temp.id('q2'), true);
+select pg_temp.check((select count(*) = 2 and sum((x ->> 'amount')::numeric) = 6000 from jsonb_array_elements(public.reward_payroll(pg_temp.k(90), pg_temp.td()) -> 'lines') x), 'the closed month does not change (186)');
+select pg_temp.check((select count(*) = 1 and min(x ->> 'kind') = 'correction' and sum((x ->> 'amount')::numeric) = -3000
+  from jsonb_array_elements(public.reward_payroll(pg_temp.k(90), (pg_temp.m0() + interval '1 month')::date) -> 'lines') x), 'a later refund is a correction next month (186)');
+reset role; select pg_temp.be(0);
+
+-- M16. GM on leave: the request goes to group HR
+set local session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, kind) values (pg_temp.k(90), pg_temp.k(1), pg_temp.td() + 1, 'annual_leave');
+update public.shifts set kind = 'annual_leave', start_at = null, end_at = null where person_id = pg_temp.k(1) and work_date = pg_temp.td();
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(6);
+insert into ids select 'q3', public.request_reward(pg_temp.id('v'));
+reset role; select pg_temp.be(0);
+select pg_temp.check(pg_temp.hr_has('reward:' || pg_temp.id('q3') || ':approve'), 'GM on leave: group HR decides, with a push (186)');
+set local session_replication_role = replica;
+delete from public.shifts where person_id = pg_temp.k(1) and work_date = pg_temp.td() + 1;
+update public.shifts set kind = 'work', start_at = pg_temp.at('00:00'), end_at = pg_temp.at('23:59') where person_id = pg_temp.k(1) and work_date = pg_temp.td();
+set local session_replication_role = origin;
+
+-- H3. reading slots; H2. no answer key in the download
+set local role authenticated; select pg_temp.be(7);
+insert into ids select 'sk' || n, public.save_skill(jsonb_build_object('title', 'Skill ' || n, 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'points', '[{"en":"x"}]'::jsonb)) from generate_series(1, 4) n;
+insert into ids select 'path', public.save_path(jsonb_build_object('position', 'Cook', 'restaurant_id', pg_temp.k(90), 'items', (select jsonb_agg(jsonb_build_object('t', 'skill', 'id', v) order by k) from ids where k like 'sk_')));
+select public.start_path(pg_temp.id('path'));
+do $$ declare i int; s uuid; begin
+  for i in 1 .. 5 loop
+    s := public.save_sop(jsonb_build_object('title', 'Kitchen rule ' || i, 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'steps', '[{"en":"x"}]'::jsonb));
+    perform public.publish_sop(s);
+    insert into ids values ('s' || i, s);
+  end loop;
+end $$;
+reset role; select pg_temp.be(0);
+select pg_temp.check(app.training_open(pg_temp.k(4)) = 3 and (select count(*) from public.tasks where owner_id = pg_temp.k(4) and source_key like 'skill:%' and status <> 'done') = 3,
+  'check-offs do not fill the reading slots (186)');
+set local role authenticated; select pg_temp.be(7);
+insert into ids select 'crit', public.save_sop(jsonb_build_object('title', 'Allergens', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'steps', '[{"en":"x","critical":true}]'::jsonb));
+select public.publish_sop(pg_temp.id('crit'));
+reset role; select pg_temp.be(0);
+select pg_temp.check(exists (select 1 from public.tasks where owner_id = pg_temp.k(4) and source_key like 'sop:' || pg_temp.id('crit') || ':%' and status <> 'done'), 'a critical procedure always opens (186)');
+set local role authenticated; select pg_temp.be(4);
+select public.confirm_sop_read(pg_temp.id('s1'), '482916');
+select pg_temp.be(7);
+select public.publish_sop(pg_temp.id('s1'), true);
+reset role; select pg_temp.be(0);
+select pg_temp.check(exists (select 1 from public.tasks where owner_id = pg_temp.k(4) and source_key like 'sop:' || pg_temp.id('s1') || ':%' and status <> 'done'), 'read again always opens (186)');
+
+set local role authenticated; select pg_temp.be(7);
+insert into ids select 'quiz', public.save_check(jsonb_build_object('title', 'Allergen test', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'questions', '[{"type":"tf","en":"Nuts?","correct":0}]'::jsonb));
+select public.publish_check(pg_temp.id('quiz'));
+select pg_temp.be(4);
+select public.submit_check(pg_temp.id('quiz'), '{"q1":"b"}');
+select pg_temp.check(public.my_data_more()::text !~ '"correct"' and public.my_data_more()::text ~ 'Nuts\?' and public.my_data_more()::text ~ '"wrong"', 'the download never carries the answer key (186)');
+
+-- M15, M11. watch tasks: sign off only, come back, at most 5 new a day
+reset role; select pg_temp.be(0);
+select pg_temp.check((select count(*) from public.tasks where source_key like 'watch:%:' || pg_temp.k(4) and status <> 'done') = 3, 'someone is asked to watch (186)');
+insert into ids select 'w', id from public.tasks where source_key like 'watch:%:' || pg_temp.k(4) order by source_key limit 1;
+set local role authenticated; select pg_temp.be(3);
+select pg_temp.check(pg_temp.refused_with(format($$select public.set_task_status('%s', 'done')$$, pg_temp.id('w')), 'Sign it off'), 'a watch task is not ticked away (186)');
+reset role; select pg_temp.be(0);
+update public.tasks set status = 'done' where id = pg_temp.id('w');
+select app.path_sync(pg_temp.k(4));
+select pg_temp.check((select status from public.tasks where id = pg_temp.id('w')) = 'open', 'closed without a sign-off it comes back (186)');
+select pg_temp.check((select count(*) from public.notifications where person_id = pg_temp.k(3) and title_en ~ 'practical check') = 1, 'one push a day for practical checks (186)');
+do $$ declare i record; begin
+  for i in select s.id as sid, p.n from public.skills s cross join (values (5), (6)) p(n) where s.title like 'Skill %' order by 1, 2 loop perform app.watch_task(i.sid, pg_temp.k(i.n)); end loop;
+end $$;
+select pg_temp.check((select max(c) from (select count(*) c from public.tasks where source_key like 'watch:%' and status <> 'done' group by owner_id) z) <= 5, 'at most 5 new watch tasks a lead a day (186)');
+
+-- M5. training is told near a shift, not on a day off
+delete from public.notifications where person_id = pg_temp.k(4) and kind = 'training';
+select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.people set work_days = array[(extract(isodow from pg_temp.td() + 7)::int % 7) + 1] where id = pg_temp.k(4);
+set local session_replication_role = origin;
+select app.training_tell(pg_temp.k(4), pg_temp.at('10:00', 7));
+select pg_temp.check(not exists (select 1 from public.notifications where person_id = pg_temp.k(4) and kind = 'training') and exists (select 1 from public.training_waiting where person_id = pg_temp.k(4)), 'no training push on a day off (186)');
+select app.training_tell(pg_temp.k(4), pg_temp.at('10:00', 8));
+select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.k(4) and kind = 'training' and body_en ~ 'during your shift'), 'told on the next working day (186)');
+
+-- M8. two late tasks the same day: both step-ups are sent
+delete from public.notifications;
+set local role authenticated; select pg_temp.be(2);
+insert into ids select 't1', public.create_task(jsonb_build_object('restaurant_id', pg_temp.k(90), 'owner_id', pg_temp.k(6), 'title', 'Polish glasses', 'due_now', true));
+insert into ids select 't2', public.create_task(jsonb_build_object('restaurant_id', pg_temp.k(90), 'owner_id', pg_temp.k(5), 'title', 'Check napkins', 'due_now', true));
+reset role; select pg_temp.be(0);
+update public.tasks set created_at = pg_temp.at('06:00') where id = pg_temp.id('t1');
+update public.tasks set created_at = pg_temp.at('09:30') where id = pg_temp.id('t2');
+select app.task_overdue_push(pg_temp.at('09:00'));
+select app.task_overdue_push(pg_temp.at('11:35'));
+select app.task_overdue_push(pg_temp.at('12:00'));
+update public.notifications set push_state = 'sent' where ref like 'esc:%';
+select app.task_overdue_push(pg_temp.at('14:45'));
+select pg_temp.check((select count(*) from public.task_events where task_id in (pg_temp.id('t1'), pg_temp.id('t2')) and what = 'escalated' and told) = 2
+  and (select count(*) from public.notifications where ref like 'esc:%' and push_state = 'waiting') = 1, 'the second step-up of the day is sent too (186)');
+update public.notifications set push_state = 'failed' where ref like 'esc:%' and push_state = 'waiting';
+select app.task_overdue_push(pg_temp.at('15:45'));
+select pg_temp.check(exists (select 1 from public.notifications where ref like 'esc:%' and push_state = 'waiting'), 'a failed step-up goes again (186)');
+
+-- M6. daily recurring: reminded at its time or 2 h before closing, missed told to the lead, no stacking
+delete from public.notifications;
+insert into public.task_templates (restaurant_id, title, rule, sched) values (pg_temp.k(90), 'Closing list', 'mod', 'daily');
+select app.make_recurring_tasks(true, pg_temp.td());
+update public.tasks set owner_id = pg_temp.k(6) where title = 'Closing list';
+select app.task_overdue_push(pg_temp.at('12:00'));
+select pg_temp.check(not exists (select 1 from public.task_events e join public.tasks t on t.id = e.task_id where t.title = 'Closing list' and e.what = 'reminded'), 'not early (186)');
+select app.task_overdue_push(pg_temp.at('22:30'));
+select pg_temp.check(exists (select 1 from public.task_events e join public.tasks t on t.id = e.task_id where t.title = 'Closing list' and e.what = 'reminded'), 'reminded before closing (186)');
+select app.make_recurring_tasks(true, pg_temp.td() + 1);
+select app.task_overdue_push(pg_temp.at('09:00', 1));
+select pg_temp.check((select count(*) from public.tasks where title = 'Closing list' and status <> 'done') = 1
+  and exists (select 1 from public.notifications where title_en = 'Tasks were missed: 1'), 'missed: one line to the lead, no stacking (186)');
+
+-- M7, M12. a slip nobody touched reaches the owners, who can open it
+delete from public.notifications;
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, card_payments, net_sales, closed_by) values (pg_temp.k(90), date '2026-12-17', 60000, 60000, pg_temp.k(9));
+set local session_replication_role = origin;
+select app.slip_chase((date '2026-12-19' + time '09:00') at time zone 'Europe/Belgrade');
+select app.slip_chase((date '2026-12-19' + time '10:00') at time zone 'Europe/Belgrade');
+select pg_temp.check(pg_temp.told(8, 'card slip') = 1 and exists (select 1 from public.notifications where person_id = pg_temp.k(8) and url = '#/tasks?f=owners' and body_en ~ 'R21 A'), 'an untouched slip reaches the owners once (186)');
+set local role authenticated; select pg_temp.be(8);
+select pg_temp.check((select count(*) from jsonb_array_elements(public.owner_tasks()) x where x ->> 'key' like 'slip:%' and x ->> 'restaurant' = 'R21 A') = 1, 'the owner sees it (186)');
+select pg_temp.be(6);
+select pg_temp.check(public.owner_tasks() = '[]', 'others see nothing there (186)');
+
+-- M9. a task that names the person is in their download
+select pg_temp.be(2);
+select public.create_task(jsonb_build_object('restaurant_id', pg_temp.k(90), 'owner_id', pg_temp.k(6), 'title', 'Talk about lateness with Jovana Waiter', 'note', 'Three times', 'due_now', true));
+select pg_temp.be(5);
+select pg_temp.check(public.my_data_more()::text ~ 'Talk about lateness', 'a task that names them is in the download (186)');
+reset role; select pg_temp.be(0);
+
+-- M13. a fully trained restaurant beats a half-trained one that only caught up late
+select pg_temp.check(app.cup_index(0, 95, 100) > app.cup_index(100, 80, 58.3), 'cup: 95 audit and all trained beats 80 and 58% (186)');
+select pg_temp.check(not has_function_privilege('anon', 'public.owner_tasks()', 'execute') and not has_function_privilege('anon', 'public.reward_payroll(uuid,date)', 'execute')
+  and not has_function_privilege('authenticated', 'app.reward_freeze(uuid,date)', 'execute') and not has_function_privilege('authenticated', 'app.training_tell(uuid,timestamptz)', 'execute'), 'nothing for anon, helpers closed (186)');
 rollback;
 \echo ALL TESTS PASSED
