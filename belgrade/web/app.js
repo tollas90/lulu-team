@@ -1878,7 +1878,7 @@ async function showRota(params) {
     // GM or above until the payroll cut-off, group HR after it; the database checks the date.
     locked: (me.is_group_hr || coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid)) ? '<button id="unlock">Reopen week</button>' : '',
   }[status];
-  if (viewOnly) actions = ''; else actions = `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>` + actions;
+  if (viewOnly) actions = status === 'locked' && me.is_group_hr ? '<button id="unlock">Reopen week</button>' : ''; else actions = `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>` + actions;
 
   view.innerHTML = `
     <p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
@@ -2757,10 +2757,13 @@ async function showLead(params) {
   const rowOf = (p) => {
     const ss = data.shifts.filter((s) => s.person_id === p.id && s.day === day), s = ss[0];
     const own = p.id === me.person_id && data.status === 'published';
-    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own;
-    const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted" data-raw>${esc(p.job_title)}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}`;
+    const off = (data.away || []).filter((a) => a.person_id === p.id);
+    const today_ = off.filter((a) => a.from <= day && a.to >= day), okOff = today_.find((a) => !a.pending), asked = today_.find((a) => a.pending);
+    const offTxt = (a) => trText({ leave: a.pending ? 'Leave asked' : 'On leave', 'day off': a.pending ? 'Day off asked' : 'Day off', away: a.pending ? 'Away asked' : 'Away' }[a.what] || 'Away');
+    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || (okOff && !s);
+    const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted" data-raw>${esc(p.job_title)}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}${okOff ? ` <span class="pill declined">${offTxt(okOff)}</span>` : ''}${asked ? ` <span class="pill pending">${offTxt(asked)}</span>` : ''}${off.length ? `<small class="muted" style="display:block">${off.map((a) => `${offTxt(a)}: ${dayLabel(a.from)}${a.to !== a.from ? ` – ${dayLabel(a.to)}` : ''}`).join(' · ')}</small>` : ''}`;
     if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by the GM')}` : ''}</span></div></div>`;
-    return `<div class="card item leadrow" data-p="${p.id}" data-s="${s?.start || ''}" data-e="${s?.end || ''}" data-b="${s?.break_min ?? ''}"><div class="t">${who}</div>
+    return `<div class="card item leadrow" data-ask="${asked ? esc(offTxt(asked)) : ''}" data-p="${p.id}" data-s="${s?.start || ''}" data-e="${s?.end || ''}" data-b="${s?.break_min ?? ''}"><div class="t">${who}</div>
       <div class="row leadtimes"><label>${trText('Start')}${timeField('', s?.start || '', 'ls')}</label><label>${trText('End')}${timeField('', s?.end || '', 'le')}</label>
       <label>${trText('Break, min')}<input type="text" inputmode="numeric" class="lb" value="${s?.break_min ?? ''}" placeholder="0"></label></div></div>`;
   };
@@ -2802,6 +2805,13 @@ async function showLead(params) {
         todo.push({ p_pid: tr.dataset.p, p_day: day, p_start: s || null, p_end: en || null, p_break: Number(brk || 0) });
       }
       if (!todo.length) { $('#ld-m').textContent = trText('Nothing changed.'); btn.disabled = false; return; }
+      // a shift over a request that still waits: say so once before saving
+      const ask = todo.filter((x) => x.p_start).map((x) => [...view.querySelectorAll('.leadrow')].find((tr) => tr.dataset.p === x.p_pid)).filter((tr) => tr?.dataset.ask);
+      const askKey = ask.map((tr) => tr.dataset.p).join();
+      if (ask.length && btn.dataset.sure !== askKey) {
+        btn.dataset.sure = askKey; btn.disabled = false;
+        $('#ld-m').textContent = `${ask.map((tr) => `${nm(tr.dataset.p)}: ${tr.dataset.ask}`).join(', ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
+      }
       for (const x of todo) await q(sb.rpc('lead_save_shift', x));
       sessionStorage.setItem('flash', trText('Saved.')); render();
     } catch (err) { $('#ld-m').textContent = plainError(err); btn.disabled = false; }
@@ -2962,7 +2972,7 @@ async function showEnd(params) {
   const money = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${rsd(v)}</b></div>`;
   const exVat = (x) => Number(x.sales_ex_vat ?? (Number(x.net_sales) - Number(x.vat_20 || 0) - Number(x.vat_10 || 0)));
   const whenBG = (iso) => new Date(iso).toLocaleString(srLang() ? 'sr-Latn-RS' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Belgrade' });
-  const step1 = !c && locked ? `<div class="card"><p style="margin:0">This week is locked, so no close can be added. ${trText(LOCK_RULE)}</p></div>`
+  const step1 = !c && locked ? `<div class="card" id="lockedbox"><p style="margin:0">${trText('This week is locked, so no close can be added.')} ${trText(LOCK_RULE)}</p>${me.is_group_hr || isOwner() ? `<p style="margin:10px 0 0"><a class="btn" href="#/rota?r=${rid}&w=${monday(day)}">${trText('Reopen week')}</a></p>` : ''}</div>`
     : late && !mayLate ? `<div class="card" id="latebox"><p style="margin:0">${trText('This day is more than 7 days ago and is not closed. Ask group HR or an owner to close it. It stays on the list until then.')}</p></div>`
     : !editing ? `<div class="card done">
       <div class="row"><div class="t" style="flex:1"><b data-raw>${esc(trText('{x} RSD without VAT').replace('{x}', rsdL(exVat(c))))} · ${esc(trText(`${c.covers} covers`))}</b>
@@ -3182,7 +3192,7 @@ async function showEnd(params) {
       ${notIn.length ? `<div class="notice row">${trText(notIn.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notIn.length)}<span class="spacer"></span>${fillable ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
-      ${addable.length ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
+      ${addable.length && !locked ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
       <p class="error" id="h-msg" role="alert"></p>
     </section></div>
     ${rows.some((h) => h.person_id !== me.person_id) && !locked ? `<div class="stickybar" id="h-bar"${unconfirmed ? '' : ' hidden'}><span id="bar-t">${unconfirmed ? `${unconfirmed} to check for ${dayLabel(day)}` : trText('Changed hours are not saved yet')}</span><button class="primary" id="confirm">${unconfirmed ? `Confirm hours (${unconfirmed})` : trText('Save changes')}</button></div>` : ''}`;
@@ -4612,6 +4622,7 @@ async function showTeamRota(params) {
 }
 
 async function showLeave() {
+  await loadHolidays();
   view.className = 'narrowpage';
   if (me.head_office) { return gonePage('No leave at head office', 'Head office has no contracts, leave or pay in the app.', ['#/', 'Today']); }
   const yr = new Date().getFullYear();
@@ -4658,7 +4669,7 @@ async function showLeave() {
       <p class="muted" id="rk-help" style="font-size:13px"></p>
       <p class="muted" style="font-size:13px">Ill? Call your manager. They record your sick days, and you bring the doctor's note (doznaka).</p>
       <div id="pl-box" hidden><label for="pl-r">Reason</label><select id="pl-r"><option value="">Choose…</option>
-        ${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}</select></div>
+        ${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select></div>
       <div id="sw-box" hidden><div class="two"><div><label for="sw-d">Your shift</label><select id="sw-d">${myShiftsAhead.map((x) => `<option value="${x.work_date}">${dayLabel(x.work_date)}, ${hhmm(x.start_at)}–${hhmm(x.end_at)}</option>`).join('')}</select></div>
         <div><label for="sw-p">Who takes it</label><select id="sw-p">${mateOptions(myShiftsAhead[0]?.work_date)}</select></div></div></div>
       <div class="two" id="dates-box"><div><label for="rs">From</label><input id="rs" type="date" min="${t}" value="${addDays(t, 7)}" required></div>
@@ -4696,6 +4707,7 @@ async function showLeave() {
     if (kind === 'annual_leave') $('#rk-help').textContent = leaveHelp();
   }; });
   $('#rs').onchange = () => { if ($('#re').value < $('#rs').value) $('#re').value = $('#rs').value; if (kind === 'annual_leave') $('#rk-help').textContent = leaveHelp(); };
+  $('#pl-r').onchange = () => pickHoliday($('#pl-r'), $('#rs'), $('#re'));
   if ($('#sw-d')) $('#sw-d').onchange = () => { const v = $('#sw-p').value; $('#sw-p').innerHTML = mateOptions($('#sw-d').value); if (!busy[$('#sw-d').value]?.has(v)) $('#sw-p').value = v; };
   $('#f-req').onsubmit = async (e) => {
     e.preventDefault();
@@ -4751,6 +4763,7 @@ function bindSwapAnswers(view) {
 
 // ------------------------------------------------------------------ requests (managers)
 async function showRequests(params) {
+  await loadHolidays();
   const mine = managedRestaurants();
   if (!mine.length) { return noAccess(); }
   view.className = 'narrowpage';
@@ -4793,7 +4806,7 @@ async function showRequests(params) {
       <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option></select>
       <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))}</p>
       <div class="two"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
-      <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}</select>
+      <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
       <div id="ab-db"><label class="check" for="ab-d"${me.hr_role ? '' : ' hidden'}><input type="checkbox" id="ab-d"> <span>Doctor's note (doznaka) received</span></label>
       <label class="check" for="ab-w"><input type="checkbox" id="ab-w"> <span>Injury at work or work-related illness (paid at 100%)</span></label></div>
@@ -4805,6 +4818,7 @@ async function showRequests(params) {
     const close = () => { sheet.hidden = true; sheet.innerHTML = ''; $('#absent').focus(); };
     $('#ab-c', sheet).onclick = close;
     $('#ab-k', sheet).onchange = (e) => { $('#ab-rb', sheet).hidden = e.target.value !== 'paid_leave'; $('#ab-db', sheet).hidden = e.target.value !== 'sick'; };
+    $('#ab-r', sheet).onchange = () => pickHoliday($('#ab-r', sheet), $('#ab-s', sheet), $('#ab-e', sheet));
     $('#ab-s', sheet).onchange = () => { if ($('#ab-e', sheet).value < $('#ab-s', sheet).value) $('#ab-e', sheet).value = $('#ab-s', sheet).value; };
     $('form', sheet).onsubmit = async (e) => {
       e.preventDefault(); e.submitter.disabled = true;
@@ -4867,6 +4881,22 @@ const noteTxt = (n) => (SERVER_NOTE.test(n || '') ? trText(n) : n || '');
 // The stored paid-leave reason (a form option) in the screen language; anything typed stays as it is.
 const REASON_SR = { 'Your wedding': 'Venčanje', 'Birth of your child': 'Rođenje deteta', 'Death in the family': 'Smrt u porodici', 'Moving house': 'Selidba', 'Blood donation': 'Davanje krvi', Other: 'Drugo' };
 const reasonTxt = (r) => (srLang() && REASON_SR[r]) || r;
+// Religious holidays (paid, outside the 5 days): HR's list, read once.
+let holidayList = null;
+async function loadHolidays(again) {
+  if (!holidayList || again) holidayList = (await q(sb.from('religious_holidays').select('id, year, name_en, name_sr, first_day, last_day').order('year').order('first_day')).catch(() => null)) || [];
+  for (const h of holidayList) REASON_SR[`Religious holiday: ${h.name_en}`] = `Verski praznik: ${h.name_sr}`;
+  return holidayList;
+}
+const holidayDates = (h) => (h.first_day ? `${fullDate(h.first_day)}${h.last_day !== h.first_day ? ` – ${fullDate(h.last_day)}` : ''}` : `${h.year}, ${trText('your own day')}`);
+function holidayOptions(list) {
+  const t = today(), seen = new Set();
+  const next = list.filter((h) => h.year >= Number(t.slice(0, 4)) && (!h.last_day || h.last_day >= addDays(t, -7)))
+    .filter((h) => h.first_day || (!seen.has(h.name_en) && seen.add(h.name_en)));
+  return next.length ? `<optgroup label="${esc(trText('Religious holiday (paid, not one of the 5 days)'))}">${next.map((h) =>
+    `<option value="${esc(`Religious holiday: ${h.name_en}`)}" data-s="${h.first_day || ''}" data-e="${h.last_day || ''}" data-raw>${esc(srLang() ? h.name_sr : h.name_en)}${h.first_day ? ` · ${esc(holidayDates(h))}` : ''}</option>`).join('')}</optgroup>` : '';
+}
+const pickHoliday = (sel, from, to) => { const o = sel.selectedOptions[0]; if (o?.dataset.s) { from.value = o.dataset.s; to.value = o.dataset.e; } };
 // What was typed or stored, in its own element so the sentences around it still translate.
 const typed = (s) => (s ? `<span data-raw>${esc(s)}</span> ` : '');
 const fLabel = (f) => (srLang() && f.label_sr) || f.label;
@@ -5749,7 +5779,7 @@ function hrExtrasInto(slot, p) {
     <form id="f-hrx"><div class="two"><div><label for="hx-k">${trText('Type')}</label><select id="hx-k"><option value="sick">${trText('Sick')}</option><option value="annual_leave">${trText('Annual leave')}</option><option value="paid_leave">${trText('Paid leave')}</option><option value="unpaid_leave">${trText('Unpaid leave')}</option><option value="maternity">${trText('Maternity leave')}</option></select></div><div></div></div>
       <div class="two"><div><label for="hx-s">${trText('From')}</label><input id="hx-s" type="date" required></div><div><label for="hx-e">${trText('To')}</label><input id="hx-e" type="date" required></div></div>
       <label for="hx-n">${trText('Note (e.g. sick note number, or why it is late)')}</label><input id="hx-n" maxlength="200" required>
-      <div id="hx-rb" hidden><label for="hx-r">${trText('Reason')}</label><input id="hx-r" maxlength="120"></div>
+      <div id="hx-rb" hidden><label for="hx-r">${trText('Reason')}</label><input id="hx-r" maxlength="120" list="hx-rl"><datalist id="hx-rl"></datalist></div>
       <div id="hx-bb" hidden><label for="hx-b">${trText('Child\'s birth date (once born)')}</label><input id="hx-b" type="date" max="${today()}">
         <p class="muted" style="font-size:13px;margin:2px 0 0">${esc(trText('The leave lasts at least until the child is 3 months old.'))}</p></div>
       <p class="error" id="hx-m" role="alert"></p><div class="row end"><button class="primary" type="submit">${trText('Record')}</button></div></form></details>
@@ -5801,6 +5831,7 @@ function hrExtrasInto(slot, p) {
       catch (err) { $('#hra-m', box).textContent = plainError(err); b.disabled = false; }
     }; });
   });
+  loadHolidays().then((l) => { const d = $('#hx-rl', slot); if (d) d.innerHTML = [...new Set(l.map((h) => `Religious holiday: ${h.name_en}`))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
   $('#hx-k', slot).onchange = (e) => { $('#hx-rb', slot).hidden = e.target.value !== 'paid_leave'; $('#hx-bb', slot).hidden = e.target.value !== 'maternity'; };
   $('#hx-s', slot).onchange = () => { if (!$('#hx-e', slot).value || $('#hx-e', slot).value < $('#hx-s', slot).value) $('#hx-e', slot).value = $('#hx-s', slot).value; };
   $('#f-hrx', slot).onsubmit = async (ev) => {
@@ -6346,14 +6377,16 @@ async function showLetter(params) {
   const zIns = gf('zaposlenim', 'zaposlenom', 'zaposlenim/om'), zDatL = zDat.toLowerCase();
   const kind = d.kind || 'annual_leave', paid = kind === 'paid_leave';
   const LETTER_WHY = { 'Your wedding': 'zaključenja braka', 'Birth of your child': 'rođenja deteta', 'Death in the family': 'smrti člana uže porodice', 'Moving house': 'selidbe', 'Blood donation': 'dobrovoljnog davanja krvi', Other: 'drugih ličnih razloga' };
+  const relig = /^Religious holiday: /.test(d.reason || '');
+  if (relig) { await loadHolidays(); LETTER_WHY[d.reason] = `praznovanja verskog praznika (${(REASON_SR[d.reason] || d.reason).replace(/^[^:]*: /, '')})`; }
   const why = d.reason ? `, radi${LETTER_WHY[d.reason] ? '' : ':'} <b>${esc(LETTER_WHY[d.reason] || srLabel(d.reason))}</b>` : '';
   const other = kind === 'annual_leave' ? null : {
-    law: paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
+    law: relig ? 'člana 192. a u vezi sa članom 114. Zakona o radu i Zakonom o državnim i drugim praznicima u Republici Srbiji, a na osnovu' : paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
     title: paid ? 'REŠENJE<br>o korišćenju plaćenog odsustva' : 'REŠENJE<br>o neplaćenom odsustvu',
     body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : calDaysSr(Number(d.days))}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>2. ${paid ? `Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.` : `Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).`}</p>
       <h3>Obrazloženje</h3>
-      <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
+      <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa ${relig ? 'Zakonom o državnim i drugim praznicima u Republici Srbiji i članom 114. Zakona o radu' : `članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca`}. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
     en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} days, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)} 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText(kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</h1>
@@ -6528,17 +6561,17 @@ function privacyHtml(n, sr) {
   const co = privacyCo(n, sr), photo = !!n?.clock_photo, where = n?.restaurant ? esc(n.restaurant) : '';
   if (sr) return `<p><b>Rukovalac.</b> ${co}${where ? ` (restoran ${where})` : ''}. Za sva pitanja o svojim podacima obrati se HR-u grupe.</p>
   <p><b>Koje podatke obrađujemo.</b> Ime i prezime, datum rođenja, kontakt podatke, ugovor o radu, radno mesto, zaradu, dodatke, akontacije i zajmove, raspored, odrađene sate i prijave na posao (vreme i samo udaljenost od restorana, nikada gde se nalazite)${photo ? ', fotografiju pri prijavi na posao' : ''}, profilnu fotografiju ako je dodaš, odmore i odsustva sa rešenjima, obračune zarade, provere pri zaposlenju i odlasku, kopije lične karte ili pasoša, radne dozvole i bankovnog računa, CV i sertifikate, ankete zaposlenih (anonimno, bez imena i vremena), tvoj PIN (samo šifrovan) i evidenciju ko je i kada otvorio tvoja dokumenta, doznake i fotografije incidenata i kontrola, prijave incidenata i kvarova sa fotografijama, fotografije sa kontrola i popravki i beleške uz zatvaranje dana.</p>
-  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
+  <p><b>Podaci o zdravlju.</b> Bolovanje i doznake, povrede na radu, porodiljsko odsustvo i datum rođenja deteta, sanitarna knjižica i, za mlađe od 18 godina, lekarsko uverenje i saglasnost roditelja. Ako zatražiš verski praznik, njegov naziv otkriva tvoju veroispovest: koristi se samo da dobiješ taj plaćeni dan i čitaš ga ti, oni koji ga odobravaju i HR. Obrađujemo ih samo kada to zahteva zakon o radu, zdravstvenom osiguranju i bezbednosti na radu (član 17. Zakona o zaštiti podataka o ličnosti). Fotografije doznaka i sve što je upisano o bolovanju čitaš samo ti i HR grupe. Menadžeri i GM vide samo datume, vrstu odsustva i da li je doznaka predata. Prijave povreda čitaju onaj ko ih je prijavio, GM i menadžeri tog restorana i HR grupe. Lekarska i sanitarna uverenja vide tvoji menadžeri i HR. Vlasnici vide samo dane odsustva i da je povreda prijavljena, bez dokumenata i podataka o zdravlju (vlasnik koji je i HR grupe vidi što i HR grupe). Lekarske doznake proverava i prihvata HR grupe. Beleške o zaposlenima i incidentima uz zatvaranje dana čitaju menadžeri, vođe smene i GM tog restorana i HR grupe, ne vlasnici. Za svaki incident vlasnici dobijaju samo restoran, vrstu i hitnost, bez teksta. Izmena beleške posle zatvaranja dana traži razlog; stari tekst se čuva i vide ga GM i HR grupe. Ono što upišeš pod „Šta je pokvareno“ vide i vlasnici. U beleške ne upisuj podatke o zdravlju. Obaveštenja o bolovanju i porodiljskom ne navode razlog.</p>
   <p><b>Pravni osnov.</b> Izvršenje ugovora o radu; zakonske obaveze (Zakon o radu, poreski propisi, propisi o evidencijama); legitimni interes za bezbednost sistema i evidenciju pristupa${photo ? ' i za fotografiju pri prijavi, kao dokaz da se prijavila prava osoba' : ''}; tvoj pristanak za prijem obračuna zarade u aplikaciji, koji možeš povući u svakom trenutku (tada ih dobijaš na papiru).</p>
-  <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć. Fotografije pri prijavi na posao vide menadžeri tvog restorana.</p>
+  <p><b>Ko vidi podatke.</b> Ti vidiš svoje podatke. Menadžeri vide zaposlene u svom restoranu. Zaradu vide generalni menadžer, HR, vlasnici i izvršni direktor grupe. Kolege vide raspored smena, tvoje ime, odeljenje i radno mesto. Dokumente i platne listiće vide samo HR i ti. Menadžeri drugih restorana grupe mogu videti tvoje ime i radno mesto kada traže ispomoć. Fotografije pri prijavi na posao vide menadžeri tvog restorana. Šef odeljenja vidi raspored i sate svog tima, datume zdravstvenih i higijenskih potvrda, dane odsustva i kontrole svog odeljenja; vođa smene vidi ko radi tog dana.</p>
   <p><b>Primaoci.</b> Knjigovodstvena agencija ili obračunska služba koja obračunava zarade, spoljni savetnik za ljudske resurse i državni organi kada to zakon zahteva. Obrađivači u naše ime: Supabase (baza podataka i fajlovi, u EU, Frankfurt), Cloudflare (dostavljanje aplikacije), Google Fonts (slova), a za obaveštenja na telefonu servis tvog telefona (Apple ili Google).</p>
   <p><b>Koliko dugo.</b> Obračuni zarade i platni listići: trajno, kako nalaže Zakon o računovodstvu. Ugovori, rešenja i evidencije o zaposlenima: trajno, kako nalaže Zakon o evidencijama u oblasti rada. Sati i prijave na posao: 5 godina. Evidencija izmena (zarada, sati, raspored, PIN): 5 godina. Kontakt podaci, fotografije i kopije ličnih dokumenata: 1 godinu posle odlaska. Fotografije pri prijavi: 90 dana. Fotografije sa kontrola: ono što je bilo u redu 90 dana, nedostaci i popravke 3 godine. Prijave incidenata i kvarova, tekst i fotografije: 5 godina. Beleške uz zatvaranje dana i istorija njihovih izmena: 5 godina. Evidencija otvaranja fotografija: 5 godina. Posle 10 godina tvoje ime se uklanja iz svega osim dokumenata koji se čuvaju trajno.</p>
   <p><b>Tvoja prava.</b> Pristup i preuzimanje podataka (dugme ispod), ispravka, brisanje, ograničenje obrade, prigovor, prenosivost, povlačenje pristanka bez uticaja na raniju obradu, i pritužba Povereniku za informacije od javnog značaja i zaštitu podataka o ličnosti (www.poverenik.rs). Za ostvarivanje prava obrati se HR-u.</p>`;
   return `<p><b>Controller.</b> ${co}${where ? ` (restaurant ${where})` : ''}. For any question about your data, ask the group's HR.</p>
   <p><b>What we process.</b> Your name, date of birth, contact details, employment contract, job, pay, allowances, advances and loans, rota, hours worked and clock-ins (the time and only the distance from the restaurant, never where you are)${photo ? ', a photo at clock-in' : ''}, a profile photo if you add one, leave and absences with their decisions, payslips, starter and leaver checks, copies of your ID card or passport, work permit and bank account, CV and certificates, staff surveys (anonymous, with no name or time), your PIN (stored only encrypted) and a log of who opened your documents, doctor\'s notes and incident and audit photos and when, incident and repair reports with their photos, audit and fix photos, and the end-of-day notes.</p>
-  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
+  <p><b>Health data.</b> Sick leave and doctor's notes, injuries at work, maternity leave and the child's date of birth, the health certificate and, for under-18s, the medical fitness certificate and parent's consent. If you ask for a religious holiday, its name shows your faith: it is used only to give you that paid day, and is read by you, those who approve it and HR. We process them only where labour, health insurance and safety law require it (Article 17 of the Personal Data Protection Act). Doctor's-note photos and anything written about a sickness are read only by you and group HR. Managers and the GM see only the dates, the kind of absence and whether the doctor's note is in. Injury reports are read by whoever reported them, the GM and managers of that restaurant and group HR. Health certificates are seen by your managers and HR. The owners see only the days of absence and that an injury was reported, with no documents or health details (an owner who is also group HR sees what group HR sees). Group HR checks and accepts doctor\'s notes. The end-of-day notes about the team and about incidents are read by the managers, shift leads and GM of that restaurant and group HR, not by the owners. For every incident the owners are told only the restaurant, the kind and how urgent it is, not the text. Changing a note after the day is closed needs a reason; the old text is kept and the GM and group HR can read it. What you write under “What is broken?” is read by the owners too. Do not write health details in notes. Notifications about sick and maternity leave do not say why.</p>
   <p><b>Legal basis.</b> The employment contract; legal duties (Labour Law, tax rules, record-keeping rules); legitimate interest for system security and the access log${photo ? ' and for the clock-in photo, as proof that the right person clocked in' : ''}; your consent to receive payslips in the app, which you can withdraw at any time (you then get them on paper).</p>
-  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover. Clock-in photos are seen by the managers of your restaurant.</p>
+  <p><b>Who sees it.</b> You see your own record. Managers see the people in their restaurant. Pay is seen by the GM, HR, the owners and the group CEO. Colleagues see the rota, your name, department and job title. Documents and payslips are seen only by HR and you. Managers of the group's other restaurants can see your name and job when they look for cover. Clock-in photos are seen by the managers of your restaurant. A department lead sees their team's rota, hours, health and hygiene certificate dates, the dates of time off and their department's audits; a shift lead sees who is working that day.</p>
   <p><b>Recipients.</b> The accounting firm or payroll provider that calculates pay, an external HR adviser, and public authorities where the law requires it. Processors on our behalf: Supabase (database and files, in the EU, Frankfurt), Cloudflare (delivers the app), Google Fonts (fonts) and, for phone notifications, your phone's push service (Apple or Google).</p>
   <p><b>How long.</b> Payroll and payslips: permanently, as the Accounting Act requires. Contracts, decisions and employment records: permanently, as the Act on Records in the Field of Labour requires. Hours and clock-ins: 5 years. The log of changes (pay, hours, rota, PIN): 5 years. Contact details, photos and ID copies: 1 year after you leave. Clock-in photos: 90 days. Audit photos: of items that passed 90 days, of failures and fixes 3 years. Incident and repair reports, text and photos: 5 years. End-of-day notes and their change history: 5 years. The log of opened photos: 5 years. After 10 years your name is removed from everything except the records kept permanently.</p>
   <p><b>Your rights.</b> Access and download your data (button below), correction, erasure, restriction, objection, portability, withdrawing consent without affecting what was done before, and a complaint to the Commissioner for Information of Public Importance and Personal Data Protection (www.poverenik.rs). Ask HR to use any of them.</p>`;
@@ -6878,6 +6911,13 @@ async function showHrSettings(params) {
           <label class="check" style="margin:0"><input type="checkbox" role="switch" data-law="${k}"${r.is_on ? ' checked' : ''}${canSwitch ? '' : ' disabled'} aria-label="${esc(trText(t))}"> <span>${r.is_on ? trText('On') : trText('Off')}</span></label></div>`; }).join('')}</div>`).join('')}
     <p class="muted" style="margin-top:24px">${trText('Pay rates (night 26%, holiday 110%, overtime 26%, seniority 0.4% a year, sick pay 65%) are set in the rule pack, not switched here.')}</p>
     <p class="error" id="law-m" role="alert"></p>
+    <h2 style="margin-top:28px">${trText('Religious holidays')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('Paid days off by faith, outside the 5 personal days: one request per holiday. Muslim and Jewish dates follow the moon, so check them each year. Leave both dates empty for a day each person picks, such as the slava.')}</p>
+    <div id="rhl" class="list"></div>
+    ${canSwitch ? `<details class="card fold"><summary>${trText('Add a holiday')}</summary><form id="f-rhd"><div class="two"><div><label for="rhd-y">${trText('Year')}</label><input id="rhd-y" type="number" min="2025" max="2100" required value="${Number(today().slice(0, 4)) + 1}"></div><div></div></div>
+      <div class="two"><div><label for="rhd-en">${trText('Name in English')}</label><input id="rhd-en" maxlength="80" required></div><div><label for="rhd-sr">${trText('Name in Serbian')}</label><input id="rhd-sr" maxlength="80" required></div></div>
+      <div class="two"><div><label for="rhd-s">${trText('From')}</label><input id="rhd-s" type="date"></div><div><label for="rhd-e">${trText('To')}</label><input id="rhd-e" type="date"></div></div>
+      <p class="error" id="rhd-m" role="alert"></p><div class="row end"><button type="submit" class="primary">${trText('Add')}</button></div></form></details>` : ''}
     <h2 style="margin-top:28px">${trText('Minimum wage')}</h2>
     <p class="muted" style="margin-top:-8px">${trText('Sick pay is never below the minimum wage (ZOR čl. 115). The government decision gives the NET hourly minimum. Ask the payroll provider for its GROSS equivalent and enter that, with the month it starts. A rate already set for a later month stays.')}</p>
     <div id="mw-now" class="muted"></div>
@@ -6897,6 +6937,25 @@ async function showHrSettings(params) {
       catch (err) { $('#lv-m').textContent = plainError(err); e.target.disabled = false; }
     };
   }).catch((err) => { const el = $('#lv-due'); if (el) el.textContent = plainError(err); });
+  const drawHolidays = async (again) => {
+    const list = (await loadHolidays(again)).filter((h) => h.year >= Number(today().slice(0, 4))), el = $('#rhl');
+    if (!el) return;
+    el.innerHTML = list.map((h) => `<div class="card item row"><div class="t"><b data-raw>${esc(srLang() ? h.name_sr : h.name_en)}</b><span class="muted">${esc(holidayDates(h))}</span></div>${canSwitch ? `<span class="spacer"></span><button type="button" class="link" data-rhx="${h.id}">${trText('Remove')}</button>` : ''}</div>`).join('') || `<div class="card">${trText('Nothing here yet.')}</div>`;
+    el.querySelectorAll('[data-rhx]').forEach((b) => { b.onclick = async () => {
+      b.disabled = true;
+      try { await q(sb.from('religious_holidays').delete().eq('id', b.dataset.rhx)); await drawHolidays(true); } catch (err) { fail(err); b.disabled = false; }
+    }; });
+  };
+  drawHolidays(true);
+  if ($('#f-rhd')) $('#f-rhd').onsubmit = async (e) => {
+    e.preventDefault(); e.submitter.disabled = true; $('#rhd-m').textContent = '';
+    try {
+      const a = $('#rhd-s').value || null, z = $('#rhd-e').value || a;
+      await q(sb.from('religious_holidays').insert({ year: Number($('#rhd-y').value), name_en: $('#rhd-en').value.trim(), name_sr: $('#rhd-sr').value.trim(), first_day: a, last_day: a ? z : null }));
+      e.target.reset(); await drawHolidays(true);
+    } catch (err) { $('#rhd-m').textContent = trText('Not saved. Check the year and the dates, and that the holiday is not on the list already.'); }
+    e.submitter.disabled = false;
+  };
   q(sb.rpc('min_wage_now')).then((r) => { const el = $('#mw-now'); if (el) el.textContent = (r?.amount ? `${trText('Now')}: ${rsd(r.amount)} RSD` : trText('Not set yet: the sick-pay floor is off.')) + (r?.later || []).map((x) => ` · ${trText('from')} ${fullDate(x.from)}: ${rsd(x.amount)} RSD`).join(''); }).catch(() => {});
   if ($('#f-mw')) $('#f-mw').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#mw-msg').textContent = '';
@@ -7370,7 +7429,8 @@ async function showHrPayroll(params) {
   const prevM = addMonths(m0, -1), nextM = addMonths(m0, 1);
   const warns = await warnP;
   const ended = warns.flatMap((x) => (x.w?.contract_ended || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
-  const endedTxt = (p) => trText('contract ended on {d}, no decision').replace('{d}', fullDate(p.ended));
+  const endedTxt = (p) => trText('contract ended on {d}, no decision').replace('{d}', fullDate(p.ended))
+    + (Number(p.hours_after) > 0 ? `; ${trText('worked after contract end: decide ({h} h, paid as worked hours)').replace('{h}', n2(p.hours_after))}` : '');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const belowMin = warns.flatMap((x) => (x.w?.below_min || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const rateTxt = (p) => (p.monthly_gross != null ? `${rsd(p.monthly_gross)} RSD ${trText('a month')}` : `${rsd(p.hourly_rate)} RSD ${trText('an hour')}`);
@@ -7382,7 +7442,7 @@ async function showHrPayroll(params) {
     ${employers.length > 1 ? `<div class="hrfilters"><div><label for="pm-e">Employer</label><select id="pm-e"><option value="all">All employers</option>${employers.map(([id, n]) => `<option value="${id}" ${id === emp ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>` : ''}
     ${m0 === monthStart(today()) ? '<div class="notice">This month is not over yet: figures will still change.</div>' : ''}
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
-    ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. Salary is counted only up to the end date.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
+    ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${closedHere.length ? `<div class="notice">Payroll closed for ${closedHere.map((r) => esc(r.name)).join(', ')} on ${closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]}. Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.</div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
@@ -8239,7 +8299,7 @@ async function showCCForecast(params) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, net_sales, cash_counted, card_payments, edit_reason, edit_approver_id, other_payments, other_payments_note').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, net_sales, cash_counted, card_payments, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')).catch(() => []),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -8266,6 +8326,9 @@ async function showCCCash(params) {
       ['Paid-outs', rsd(sum(closes, 'paid_outs')), `RSD; ${closes.filter((c) => Number(c.paid_outs) > poLimit).length} over ${rsd(poLimit)}`], ['Card tips paid from the till', rsd(sum(closes, 'tips_paid_cash')), 'RSD']]
       .map(([k, v, d]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('')}</div>
     <p class="muted" style="font-size:13px">${trText('A difference is {a} RSD or more in cash or on the card terminals against the POS, or payments more than {b} RSD away from the Z sales.').replace('{a}', rsd(LIMIT)).replace('{b}', rsd(gapTol))} ${trText('A closer is flagged with 3 or more such days, or a difference on 30% of their closes.')}</p>
+    ${(() => { const lt = closes.filter((c) => c.late_reason).sort((a, b) => b.business_date.localeCompare(a.business_date));
+      return lt.length ? `<h2>${trText('Closed late')} <span class="muted" style="font-weight:300">${lt.length}</span></h2><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th class="n">${trText('Sales incl. VAT')}</th><th>${trText('Why')}</th></tr></thead><tbody>
+      ${lt.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td class="n">${rsd(c.net_sales)}</td><td class="wrap" data-raw>${esc(c.late_reason)}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
     ${perR.length > 1 ? `<h2>By restaurant</h2><div class="grid-wrap"><table class="board"><thead><tr><th>Restaurant</th><th class="n">Closes</th><th class="n">Days with a difference</th><th class="n">Cash net, RSD</th><th class="n">Cash either way</th><th class="n">Cards either way</th></tr></thead><tbody>
       ${perR.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${x.n}</td><td class="n ${x.days ? 'bad' : ''}">${x.days}</td><td class="n">${sgn(x.net)}</td><td class="n">${rsd(x.abs)}</td><td class="n">${rsd(x.card)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <h2>By who closed</h2>
@@ -8752,7 +8815,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 91;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 92;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

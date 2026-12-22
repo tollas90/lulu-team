@@ -4439,4 +4439,96 @@ select pg_temp.check(exists (select 1 from jsonb_array_elements(public.issues_li
 reset role; select pg_temp.as_('');
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'checklist_out' and person_id = '10000000-0000-0000-0000-00000000000d'), 'and is told (R11)');
 update public.people set lead_department = null where id = '10000000-0000-0000-0000-00000000000d';
+-- ---------------------------------------------------------------- board round 12
+reset role; select pg_temp.as_('');
+delete from public.notifications;
+-- nothing is paid after an ended fixed-term contract; hours worked after it are paid as hours
+begin;
+set local session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2026-11-01' and '2026-11-30';
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and end_date >= '2026-11-01';
+delete from public.pay_rates where person_id = '10000000-0000-0000-0000-00000000000d';
+insert into public.pay_rates (restaurant_id, person_id, hourly_rate, effective_from, status) select b, '10000000-0000-0000-0000-00000000000d', 600, '2026-01-01', 'approved' from t9;
+update public.people set contract_type = 'fixed_term', contract_end = '2026-10-15', end_date = null where id = '10000000-0000-0000-0000-00000000000d';
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select b, '10000000-0000-0000-0000-00000000000d', 'annual_leave', '2026-11-23', '2026-11-27', 'approved' from t9;
+select pg_temp.check(not exists (select 1 from app.absence_cost(array[(select b from t9)], '2026-11-01', '2026-11-30') where person_id = '10000000-0000-0000-0000-00000000000d'),
+  'no holiday or leave pay for hourly staff after the contract ended (R12)');
+delete from public.pay_rates where person_id = '10000000-0000-0000-0000-00000000000d';
+insert into public.pay_rates (restaurant_id, person_id, monthly_gross, effective_from, status) select b, '10000000-0000-0000-0000-00000000000d', 120000, '2026-01-01', 'approved' from t9;
+set local session_replication_role = origin;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, confirmed_at)
+  select b, '10000000-0000-0000-0000-00000000000d', g.x::date, g.x::date + time '10:00', g.x::date + time '18:00', 0, 'rota', '10000000-0000-0000-0000-00000000000c', now()
+    from t9, generate_series('2026-11-16'::date, '2026-11-20'::date, interval '1 day') g(x);
+select pg_temp.check((select cost between 27000 and 30000 from app.payroll_month_live((select b from t9), '2026-11-01') where person_id = '10000000-0000-0000-0000-00000000000d'),
+  'salaried: the 40 hours after the end are paid as hours, nothing else (R12)');
+select pg_temp.check(exists (select 1 from jsonb_array_elements(app.payroll_warnings((select b from t9), '2026-11-01') -> 'contract_ended') x
+  where x ->> 'person_id' = '10000000-0000-0000-0000-00000000000d' and (x ->> 'hours_after')::numeric = 40), 'and HR is told to decide (R12)');
+select pg_temp.check((select sum(cost) between 27000 and 30000 from app.hour_rows(array[(select b from t9)], '2026-11-16', '2026-11-20') where person_id = '10000000-0000-0000-0000-00000000000d'),
+  'labour cost counts them too (R12)');
+rollback;
+-- religious holidays: paid, outside the 5 days, one request per holiday
+begin;
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and end_date >= '2027-01-01';
+set local role authenticated; select pg_temp.as_('0d');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason)
+  select b, app.me(), 'paid_leave', '2027-12-25', '2027-12-25', 'Religious holiday: Katolički i protestantski Božić' from t9;
+select pg_temp.check((select reason = 'Religious holiday: Catholic and Protestant Christmas' from public.requests where person_id = app.me() and start_date = '2027-12-25'), 'kept under one name (R12)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-03-12', '2027-03-12', 'Religious holiday: Ramadan Bajram, first day' from t9$$, 'That holiday is from'), 'only on its date (R12)');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-12-06', '2027-12-10', 'Moving house' from t9;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-11-21', '2027-11-21', 'Religious holiday: Krsna slava' from t9;
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason) select b, app.me(), 'paid_leave', '2027-05-06', '2027-05-06', 'Religious holiday: Krsna slava' from t9$$, 'one request per holiday'), 'one slava a year, and it did not use the 5 days (R12)');
+select pg_temp.check(pg_temp.refused($$insert into public.religious_holidays (year, name_en, name_sr) values (2028, 'Mine', 'Moj')$$), 'staff do not edit the list (R12)');
+rollback;
+-- a late close and a reopened week reach the owners
+begin;
+set local role authenticated; select pg_temp.as_('10');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by, late_reason)
+  select b, app.business_day() - 45, 150000, 10, 150000, 155000, 5000, 'none today', b || '/r12.jpg', app.me(), 'GM was away' from t9;
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%150000%GM was away'), 'owner told of late takings (R12)');
+insert into public.rota_weeks (restaurant_id, week_start, status) select b, date '2026-09-07', 'draft' from t9 on conflict (restaurant_id, week_start) do nothing;
+update public.rota_weeks set status = 'locked' where week_start = '2026-09-07' and restaurant_id = (select b from t9);
+set local role authenticated; select pg_temp.as_('10');
+update public.rota_weeks set status = 'published', reopen_reason = 'a day was never closed' where week_start = '2026-09-07' and restaurant_id = (select b from t9);
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'week_reopened' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%a day was never closed'), 'owner told of the reopened week (R12)');
+rollback;
+-- a report stays open: a worse reading the next day joins it and alerts, at most once an hour
+begin;
+delete from public.ops_issues where restaurant_id = (select b from t9);
+delete from public.form_entries where restaurant_id = (select b from t9) and kind = 'checklist' and due_on = app.business_day();
+delete from public.notifications;
+set local role authenticated; select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k13": "5"}');
+reset role; select pg_temp.as_('');
+update public.ops_issues set client_key = gen_random_uuid(), alerted_at = now() - interval '1 day', detail = 'Bad again after: fixed' where restaurant_id = (select b from t9);
+delete from public.notifications;
+set local role authenticated; select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k13": "24", "k13_note": "fridge dead"}');
+reset role; select pg_temp.as_('');
+select pg_temp.check((select count(*) = 1 and bool_and(title like '%24%' and detail like '%: 24%fridge dead%') from public.ops_issues where restaurant_id = (select b from t9)),
+  'one report, with the new reading (R12)');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'checklist_out' and person_id = '10000000-0000-0000-0000-00000000000c'), 'and it alerts again (R12)');
+delete from public.notifications;
+set local role authenticated; select pg_temp.as_('0b');
+select public.save_checklist((select b from t9), 'kitchen_closing', '{"k13": "25"}');
+reset role; select pg_temp.as_('');
+select pg_temp.check(not exists (select 1 from public.notifications where kind = 'checklist_out') and (select detail like '%: 25%' from public.ops_issues where restaurant_id = (select b from t9)),
+  'within the hour: noted, not alerted twice (R12)');
+rollback;
+-- the department lead knows who is off
+begin;
+update public.people set lead_department = (select id from public.departments where restaurant_id = (select b from t9) and name = 'Kitchen') where id = '10000000-0000-0000-0000-00000000000d';
+create temp table r12p on commit drop as select p.id from public.people p, t9 where p.restaurant_id = t9.b and p.id <> '10000000-0000-0000-0000-00000000000d' and not p.off_rota and app.person_rank(p.id) = 0 limit 1;
+grant select on r12p to authenticated;
+update public.people set department_id = (select lead_department from public.people where id = '10000000-0000-0000-0000-00000000000d') where id = (select id from r12p);
+set local session_replication_role = replica;
+delete from public.requests where person_id = (select id from r12p);
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) select b, (select id from r12p), 'sick', date '2027-02-01', date '2027-02-02', 'approved' from t9;
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.as_('0d');
+select pg_temp.check(public.lead_week('2027-02-01') -> 'away' @> '[{"what": "away", "pending": false}]' and (public.lead_week('2027-02-01') -> 'away')::text !~* 'sick', 'away, without the reason (R12)');
+select pg_temp.check(pg_temp.refused_with($$select public.lead_save_shift((select id from r12p), '2027-02-01', '10:00', '18:00', 0)$$, 'approved leave'), 'no shift on approved leave (R12)');
+rollback;
 \echo ALL TESTS PASSED
