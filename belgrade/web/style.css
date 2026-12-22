@@ -1010,3 +1010,29 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .tasksheet label.person .who b, .tasksheet label.person .who span { display: block; }
 #ts-days { flex-wrap: wrap; gap: 4px 14px; }
 .taskrow.bad { border-left: 3px solid var(--bad); }
+
+/* Academy: the SOP library */
+.sopfind { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
+.sopfind input { flex: 2 1 260px; } .sopfind select { flex: 1 1 220px; }
+.sopcard .sopills { gap: 6px; margin-top: 6px; }
+.sopcard[hidden] { display: none; }
+.sopsteps { padding: 0; margin: 16px 0; list-style: none; counter-reset: sop; }
+.sopsteps li { counter-increment: sop; padding: 14px 16px 14px 54px; position: relative; margin-bottom: 10px; }
+.sopsteps li::before { content: counter(sop); position: absolute; left: 16px; top: 14px; font-size: 20px; font-weight: 500; }
+.sopsteps li.crit { border: 2px solid var(--bad); }
+.sopsteps p { margin: 0; white-space: pre-line; font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; }
+.sopsteps li.crit .pill { margin-bottom: 8px; }
+.sopsteps img { display: block; max-width: 100%; margin-top: 10px; }
+.sopbar { margin: 8px 0; }
+.sopsign { margin: 24px 0; } .sopsign button { width: 100%; }
+.sopwho { list-style: none; padding: 0; margin: 0 0 8px; }
+.sopwho li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sopset { border: 0; padding: 0; margin: 12px 0 0; }
+.sopset legend { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); padding: 0; }
+.sopedit { margin-bottom: 12px; }
+.soptwo { display: grid; grid-template-columns: 1fr; gap: 0 12px; }
+@media (min-width: 640px) { main.narrowpage .soptwo { grid-template-columns: 1fr 1fr; } }
+.sopthumb { width: 96px; height: 72px; object-fit: cover; }
+.sopqr { text-align: center; padding: 24px; }
+.sopqr svg { width: min(100%, 320px); height: auto; display: block; margin: 12px auto; }
+@media print { .sopqr { border: 0; box-shadow: none; } .sopqr svg { width: 110mm; } }
