@@ -971,3 +971,20 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 .helpcard > div { flex: 1; min-width: 220px; }
 .helpcard p { margin: 0 0 2px; font-size: 14px; }
 .helpcard button { min-height: 44px; margin-left: auto; }
+
+/* Board r19 */
+.ccphone { display: none; }
+.ccphone .card { margin-bottom: 10px; }
+.swapbtn { flex-basis: 100%; justify-content: center; min-height: 44px; display: inline-flex; align-items: center; }
+.psec .psec-b > .psec-part, .psec .psec-b > div > .psec-part { margin-top: 12px; border-width: 0; border-top-width: 1px; border-radius: 0; padding-left: 0; padding-right: 0; box-shadow: none; }
+.psec .psec-part > h3 { margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .1em; display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
+.psec .psec-part > h3 .muted { font-weight: 300; text-transform: none; letter-spacing: .02em; font-size: 13px; }
+.psec .psec-b > form#f-pno { margin: 8px 0 0; }
+.psec #hist { border: 0; padding: 0; }
+.psec #hist > summary { display: none; }
+@media (max-width: 640px) {
+  .ccphone { display: block; }
+  .cctable { display: none; }
+  .rcard .rchips a, .lang button { min-height: 44px; min-width: 40px; }
+}
+@media (max-width: 420px) { .hrtabs a { padding: 12px 8px; letter-spacing: .06em; } }
