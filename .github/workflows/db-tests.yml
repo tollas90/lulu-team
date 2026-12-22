@@ -41,7 +41,7 @@ jobs:
       - name: JavaScript syntax check
         run: for f in belgrade/web/*.js; do node --input-type=module --check < "$f" || exit 1; done
       - name: No English left in Serbian
-        run: node belgrade/tests/i18n_check.mjs
+        run: node belgrade/tests/i18n_check.mjs && node belgrade/tests/payroll_file_check.mjs
       - name: Build step works (esbuild)
         run: bash belgrade/build.sh
   migration-tool:
