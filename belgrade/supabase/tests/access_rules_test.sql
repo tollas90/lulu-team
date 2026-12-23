@@ -7647,5 +7647,47 @@ select pg_temp.u('0d');
 select pg_temp.check(pg_temp.refused_with($q$select public.stop_pay_item('70000000-0000-0000-0000-0000000002f2', 'mine')$q$, 'Only group HR'), 'staff cannot (299)');
 select pg_temp.check(not exists (select 1 from public.requests_for_me()), 'nor see a GM''s request (299)');
 reset role;
+-- five boards, round 58 (300)
+set local session_replication_role = replica;
+delete from public.requests where person_id = current_setting('t.w')::uuid;
+delete from public.shifts where person_id = current_setting('t.w')::uuid;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values ('70000000-0000-0000-0000-000000000301', pg_temp.r(), current_setting('t.w')::uuid, 'unpaid_leave', pg_temp.d(70), pg_temp.d(75), 'approved');
+set local session_replication_role = origin;
+select pg_temp.u('10');
+select public.correct_request('70000000-0000-0000-0000-000000000301', pg_temp.d(72), pg_temp.d(75), false, 'dates agreed again');
+select pg_temp.check((select count(*) = 1 from public.notifications where kind = 'leave_changed' and person_id = current_setting('t.w')::uuid and body_en like '%is now from%'), 'moved leave is told to the person (300)');
+select public.correct_request('70000000-0000-0000-0000-000000000301', null, null, true, 'cancelled for the test');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'leave_changed' and person_id = current_setting('t.w')::uuid and body_en like '%was cancelled%'), 'cancelled leave too (300)');
+select set_config('app.lead_warn', 'on', true);
+select set_config('t.mon', (date_trunc('week', pg_temp.d(100))::date)::text, true);
+set local session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind)
+select pg_temp.r(), current_setting('t.w')::uuid, d, d + time '12:00', d + time '18:00', 0, 'work' from (select current_setting('t.mon')::date + g as d from generate_series(0, 6) g) x;
+set local session_replication_role = origin;
+select pg_temp.check(exists (select 1 from app.rota_warnings_base(pg_temp.r(), current_setting('t.mon')::date) w where w.person_id = current_setting('t.w')::uuid and w.warning like 'longest rest%'), 'seven days in a row warn (300)');
+set local session_replication_role = replica;
+delete from public.shifts where person_id = current_setting('t.w')::uuid and work_date = current_setting('t.mon')::date + 6;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind)
+select pg_temp.r(), current_setting('t.w')::uuid, d, d + time '17:00', d + time '23:00', 0, 'work' from (select current_setting('t.mon')::date + 7 as d) x;
+update public.shifts set start_at = work_date + time '19:00', end_at = work_date + 1 + time '03:00' where person_id = current_setting('t.w')::uuid and work_date = current_setting('t.mon')::date + 5;
+set local session_replication_role = origin;
+select pg_temp.check(not exists (select 1 from app.rota_warnings_base(pg_temp.r(), current_setting('t.mon')::date) w where w.person_id = current_setting('t.w')::uuid and w.warning like 'longest rest%'), 'a free Sunday after a late Saturday is enough (300)');
+set local session_replication_role = replica;
+insert into public.ops_issues (id, restaurant_id, kind, title, injury, status, created_by) values ('70000000-0000-0000-0000-000000000302', pg_temp.r(), 'maintenance', 'Tap leaks', false, 'open', pg_temp.p('0c'));
+set local session_replication_role = origin;
+select pg_temp.u('0c');
+select public.hand_over_task('issue:70000000-0000-0000-0000-000000000302', pg_temp.p('0d'), 'please fix');
+select pg_temp.check(coalesce(app.task_level(pg_temp.p('0d'), pg_temp.r()), 0) = 0, 'test person is plain staff (300)');
+select pg_temp.u('0d'); set local role authenticated;
+select pg_temp.check(public.close_issue('70000000-0000-0000-0000-000000000302', 'New washer') = 'done', 'staff handed a repair can close it (300)');
+reset role;
+set local session_replication_role = replica;
+insert into public.ops_issues (id, restaurant_id, kind, title, injury, status, created_by) values ('70000000-0000-0000-0000-000000000303', pg_temp.r(), 'maintenance', 'Lamp', false, 'open', pg_temp.p('0c'));
+insert into public.audit_fixes (id, entry_id, restaurant_id, item_id, label, answer, status, assignee) values ('70000000-0000-0000-0000-000000000304', '70000000-0000-0000-0000-000000000305', pg_temp.r(), 'k1', 'Labels', 'no', 'cancelled', pg_temp.p('0d'));
+set local session_replication_role = origin;
+set local role authenticated;
+select pg_temp.check(pg_temp.refused_with($q$select public.close_issue('70000000-0000-0000-0000-000000000303', 'mine now')$q$, 'Only a manager'), 'but not one that was not handed over (300)');
+reset role;
+select pg_temp.check((select not is_open from app.key_info('auditfix:70000000-0000-0000-0000-000000000304')), 'the action of a voided audit is closed (300)');
 rollback;
 \echo ALL TESTS PASSED

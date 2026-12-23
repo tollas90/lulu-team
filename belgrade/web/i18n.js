@@ -3257,6 +3257,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "{x} has leave or a day off that day": "{x} ima odsustvo ili slobodan dan tog dana",
   "Someone above them decides": "Odlučuje neko iznad njih",
   "Stop this pay item": "Zaustavi ovu stavku zarade",
   "Stopped. What was already taken in closed months stays.": "Zaustavljeno. Ono što je već obračunato u zatvorenim mesecima ostaje.",
