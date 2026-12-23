@@ -3257,6 +3257,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Someone who clocked in that day, or a manager.": "Neko ko se tog dana prijavio na posao ili menadžer.",
   "This list has one line for all fridges or freezers. Give each unit its own line with its name, so a warm one is never missed.": "Ova lista ima jedan red za sve frižidere ili zamrzivače. Svakom uređaju daj svoj red sa nazivom, da se topao uređaj nikad ne propusti.",
   "Add fridge": "Dodaj frižider",
   "Add freezer": "Dodaj zamrzivač",
