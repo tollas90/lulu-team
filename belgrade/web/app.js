@@ -1966,7 +1966,7 @@ async function ownerBrief(rests, mode = 'today', figures = null) {
     return { r, x, parts, light, lost, unknown };
   });
   const cell = (p, href) => `<td class="wrap">${lightDot(p[0])} <a href="${href}" data-raw>${esc(srNums(p[1]))}</a></td>`;
-  const href = (r, x) => ({ sales: x?.closed ? `#/cc?r=${r.id}` : `#/end?r=${r.id}&d=${y}`, labour: `#/cc/labour?r=${r.id}`, cash: `#/cc/cash?r=${r.id}`, audit: `#/audits?r=${r.id}`, people: '#/tasks' });
+  const href = (r, x) => ({ sales: x?.closed ? `#/cc?r=${r.id}&p=y&once=1` : `#/end?r=${r.id}&d=${y}`, labour: `#/cc/labour?r=${r.id}&p=y&once=1`, cash: `#/cc/cash?r=${r.id}&p=y&once=1`, audit: `#/audits?r=${r.id}`, people: '#/tasks' });
   const PART = [['sales', 'Against plan'], ['labour', 'Labour'], ['cash', 'Cash and controls'], ['audit', 'Audits'], ['people', 'People']];
   const salesTxt = (x) => (x?.closed_all_day ? `<span class="muted">${trText('Closed')}</span>` : x?.closed ? `<b>${rsd(x.net_sales)}</b> RSD<br><span class="muted">${x.covers ?? '–'} ${trText('covers')} · ${rsd(x.avg_spend)}</span>` : '–');
   const rowsHtml = lines.map(({ r, x, parts, light }) => `<tr><td data-raw>${lightDot(light)} <b>${esc(r.name)}</b></td>
@@ -2111,11 +2111,11 @@ async function ownerAttention(managed) {
     if (r.kind === 'head_office' || !salesIds.has(r.id) || notYet(r.id, y)) continue;
     const x = (yrep || []).find((z) => z.restaurant_id === r.id && z.business_date === y);
     if (!x || !x.closed) { add('close', bd, `#/close?r=${r.id}&d=${y}`, `${rname(r.id)}: ${trText('yesterday is not closed')}`, trText('No end-of-day close for yesterday')); continue; }
-    if (Number(x.signoffs_refused)) add('cash', bd, `#/cc/cash?r=${r.id}`, `${rname(r.id)}: ${trText('a close was refused by the witness or approver')}`, trText('Check the cash with the GM'));
-    for (const k of cashChecks(x, tol)) add('cash', bd, `#/cc/cash?r=${r.id}`, `${rname(r.id)}: ${esc(k.t)}`, trText('Check the cash with the GM'));
+    if (Number(x.signoffs_refused)) add('cash', bd, `#/cc/cash?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${trText('a close was refused by the witness or approver')}`, trText('Check the cash with the GM'));
+    for (const k of cashChecks(x, tol)) add('cash', bd, `#/cc/cash?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${esc(k.t)}`, trText('Check the cash with the GM'));
     const b = Number(x.budget_sales);
-    if (b && Number(x.net_sales) < b * 0.9) add('other', bd, `#/cc?r=${r.id}`, `${rname(r.id)}: ${trText('sales {p}% below budget').replace('{p}', Math.round((1 - Number(x.net_sales) / b) * 100))}`, `${rsd(x.net_sales)} / ${rsd(b)} RSD`);
-    if (x.labour_pct != null && x.labour_target != null && Number(x.labour_pct) > Number(x.labour_target) + 2) add('other', bd, `#/cc/labour?r=${r.id}`, `${rname(r.id)}: ${trText('labour {p}% of sales').replace('{p}', Number(x.labour_pct).toFixed(1))}`, trText('Target {p}%').replace('{p}', Number(x.labour_target).toFixed(1)));
+    if (b && Number(x.net_sales) < b * 0.9) add('other', bd, `#/cc?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${trText('sales {p}% below budget').replace('{p}', Math.round((1 - Number(x.net_sales) / b) * 100))}`, `${rsd(x.net_sales)} / ${rsd(b)} RSD`);
+    if (x.labour_pct != null && x.labour_target != null && Number(x.labour_pct) > Number(x.labour_target) + 2) add('other', bd, `#/cc/labour?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${trText('labour {p}% of sales').replace('{p}', Number(x.labour_pct).toFixed(1))}`, trText('Target {p}%').replace('{p}', Number(x.labour_target).toFixed(1)));
   }
   if (isOwner()) for (const [id, ds] of Object.entries((await unclosedDays()).reduce((m, x) => ({ ...m, [x.restaurant_id]: [...(m[x.restaurant_id] || []), x.business_date] }), {})))
     add('close', addDays(ds[0], 1), `#/end?r=${id}&d=${ds[0]}`, `${rname(id)}: ${trText(ds.length === 1 ? '1 day older than a week is not closed' : '{n} days older than a week are not closed').replace('{n}', ds.length)}`, `${trText('Oldest')}: ${dayLabel(ds[0])}`);
@@ -2190,6 +2190,7 @@ async function managerTodo(managed, hrOnly = false) {
   const signsP = q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, asked_at').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(lostSrc);
   const firstsP = hrOnly ? Promise.resolve({}) : loadFirstCloses();
   const unclosedP = unclosedDays();
+  const gapsP = hrOnly ? none : q(sb.rpc('hours_missing', { p_rids: ids, p_from: addDays(bd, -14), p_to: addDays(bd, -1) })).then((r) => r || []).catch(lostSrc);
   const slipsP = q(sb.rpc('slips_to_check')).catch(lostSrc);
   const openSP = hrOnly ? none : q(sb.from('open_shifts').select('restaurant_id, work_date').in('restaurant_id', ids).is('filled_at', null)
     .gte('work_date', bd).lte('work_date', addDays(bd, 13)).order('work_date')).catch(lostSrc);
@@ -2262,6 +2263,14 @@ async function managerTodo(managed, hrOnly = false) {
     const since = addDays(ds.map(([d]) => d).sort()[0], 1);
     if (ds.length === 1) { const [d] = ds[0]; line('hours', since, `#/end?r=${id}&d=${d}&at=hours`, `${rn(id)}Confirm hours for ${dayLabel(d)}`, `${n} ${n === 1 ? 'person' : 'people'} to check`, `${n} to check`, `hours:${id}:${w}`); return; }
     line('hours', since, `#/weekhours?r=${id}&w=${w}`, `${rn(id)}${trText('Confirm hours for the week of')} ${dayLabel(w)}`, `${ds.length} ${trText('days')} · ${n} ${trText('rows to check')}`, `${n} ${trText('to check')}`, `hours:${id}:${w}`);
+  });
+  // On the rota with no hours and no absence: paid as nothing until someone looks (round 59).
+  const gapsBy = {};
+  (await gapsP).forEach((g) => { (gapsBy[g.restaurant_id + '|' + monday(g.work_date)] ||= []).push(g); });
+  Object.entries(gapsBy).forEach(([k, gs]) => {
+    const [id, w] = k.split('|'), ds = [...new Set(gs.map((g) => g.work_date))], who = [...new Set(gs.map((g) => g.full_name))];
+    line('hours', addDays(ds[0], 1), ds.length === 1 ? `#/end?r=${id}&d=${ds[0]}&at=hours` : `#/weekhours?r=${id}&w=${w}`, `${rn(id)}${trText('On the rota, no hours')}: ${ds.length === 1 ? dayLabel(ds[0]) : `${trText('Week of')} ${dayLabel(w)}`}`,
+      `<span data-raw>${esc(who.slice(0, 3).join(', '))}${who.length > 3 ? ` +${who.length - 3}` : ''}</span>`, trText('To check'));
   });
   // Card slips to compare with the typed terminal total: someone other than the closer (fresh board A).
   // group HR is the fallback checker: theirs are the ones left over two days
@@ -3693,6 +3702,7 @@ async function showWeekHours(params) {
   const pids = [...new Set(rows.map((h) => h.person_id))];
   const ppl = pids.length ? await inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
   const nm = (id) => ppl.find((p) => p.id === id)?.full_name || '';
+  const gaps = await q(sb.rpc('hours_missing', { p_rids: [rid], p_from: w, p_to: days[6] })).then((r) => r || []).catch(lostSrc);
   const net = (h) => Math.max(0, (tsMs(h.end_at) - tsMs(h.start_at)) / 36e5 - (h.break_min || 0) / 60);
   // fresh board I: only hours that came from the clock are clean; anything typed, filled from the rota or told afterwards needs a look
   const odd = (h) => h.person_id === me.person_id ? trText('your own hours') : h.no_show ? trText('no-show') : net(h) > 12 ? trText('over 12 h')
@@ -3713,7 +3723,8 @@ async function showWeekHours(params) {
     <div class="row" style="margin:8px 0 12px;gap:8px">
       ${clean.length && !locked ? `<button class="primary" id="wh-ok">${trText('Confirm {n} clean rows').replace('{n}', clean.length)}</button>` : ''}
       ${canLock ? `<button id="wh-lock">${trText('Lock the week')}</button>` : ''}
-      <span class="muted">${waiting.length ? trText('{n} rows still to confirm').replace('{n}', waiting.length) : rows.length ? trText('All hours confirmed') : trText('No hours this week')}</span></div>
+      <span class="muted">${waiting.length ? trText('{n} rows still to confirm').replace('{n}', waiting.length) : gaps.length ? '' : rows.length ? trText('All hours confirmed') : trText('No hours this week')}</span></div>
+    ${gaps.length ? `<div class="notice warn">${trText('On the rota, but no hours and no absence. Nothing is paid for these shifts:')} ${gaps.map((g) => `<a href="#/end?r=${rid}&d=${g.work_date}&at=hours" data-raw>${esc(g.full_name)}, ${dayLabel(g.work_date)}</a>`).join(' · ')}</div>` : ''}
     ${notMine.lost ? loadFail('Who can confirm these hours could not load.') : ''}${notMine.size && !locked ? `<p class="muted" data-raw>${esc(waitText([...notMine.values()]))}</p>` : ''}
     <p class="error" id="wh-m" role="alert"></p>
     ${rows.length ? `<div class="grid-wrap"><table class="board weekhours"><thead><tr><th>${trText('Name')}</th>${days.map((d) => `<th><a style="color:inherit" href="#/end?r=${rid}&d=${d}&at=hours">${dayLabel(d)}</a></th>`).join('')}<th class="n">${trText('Total')}</th></tr></thead><tbody>
@@ -3815,14 +3826,18 @@ async function showEnd(params) {
   const rows = hours.slice().sort((a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id)));
   const leftBy = new Set(people.filter((p) => p.end_date && p.end_date < day).map((p) => p.id));   // a shift left after the last day is not missing hours
   const planned = shifts.filter((s) => s.kind === 'work' && !leftBy.has(s.person_id));
-  const notIn = planned.filter((s) => !hours.some((h) => h.person_id === s.person_id));
+  // One shift, one row (round 59): on a split day each half needs its own hours.
+  const cuts = (a, b) => tsMs(a.start_at) < tsMs(b.end_at) && tsMs(a.end_at) > tsMs(b.start_at);
+  const countOf = (list, id) => list.filter((x) => x.person_id === id).length;
+  const notIn = planned.filter((s) => countOf(hours, s.person_id) < countOf(planned, s.person_id) && !hours.some((h) => h.person_id === s.person_id && cuts(h, s)));
+  const notInP = [...new Set(notIn.map((s) => s.person_id))];
   // Only shifts that have ended, and nobody with a clock-in: their real times come from the clock.
   const fillable = new Set(notIn.filter((s) => tsMs(s.end_at) <= tsMs(nowBG().replace(' ', 'T')) && !clocks.some((x) => x.person_id === s.person_id)).map((s) => s.person_id)).size;
   const notMine = viewOnly ? new Map() : await notMineOf(rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id));
   // Round 29: only what this person may confirm is counted; the rest is shown with who confirms it.
   const unconfirmed = rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id && h.edited_by !== me.person_id && !notMine.has(h.id)).length;
   const total = rows.reduce((a, h) => a + hrsOf(h), 0);
-  const addable = people.filter((p) => (!p.end_date || p.end_date >= day) && !hours.some((h) => h.person_id === p.id));
+  const addable = people.filter((p) => (!p.end_date || p.end_date >= day) && (!hours.some((h) => h.person_id === p.id) || notInP.includes(p.id)));
   const editing = (!c || (params.get('edit') === '1' && !c.closed_all_day)) && !locked;
   // Board R11: a day missed for more than 7 days is closed by group HR (with a reason) or an owner; say so before the form.
   const late = !c && day < addDays(businessDay(), -7), mayLate = !!me.strong && (isOwner() || !!me.is_group_hr);
@@ -4066,7 +4081,7 @@ async function showEnd(params) {
       ${clockNotesHtml}
       ${fixesElsewhere.length ? `<div class="notice">${fixesElsewhere.map((f) => `<div><b data-raw>${esc(nameOf(f.person_id))}</b>${fixHtml(f)}</div>`).join('')}</div>` : ''}
       ${stillIn.length ? `<div class="notice">${trText('Still clocked in:')} ${stillIn.map((x) => `<span data-raw>${esc(nameOf(x.person_id))}</span> ${trText('since')} ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
-      ${notIn.length ? `<div class="notice row">${trText(notIn.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notIn.length)}<span class="spacer"></span>${fillable ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
+      ${notIn.length ? `<div class="notice row">${trText(notInP.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notInP.length)} <span data-raw>${notIn.map((x) => `${esc(nameOf(x.person_id))} ${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(', ')}</span><span class="spacer"></span>${fillable ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
       ${addable.length && !locked ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
@@ -4490,9 +4505,12 @@ async function showEnd(params) {
   view.querySelectorAll('[data-fixok]').forEach((b) => { b.onclick = async () => {
     if (!okToLeave()) return;
     const f = fixes.find((x) => x.id === b.dataset.fixok); if (!f) return;
-    const h = rows.find((x) => x.person_id === f.person_id && !x.no_show);
-    const tr = h && view.querySelector(`tr[data-id="${h.id}"]`);
     const ss = String(f.suggested_start || '').slice(0, 5), se = String(f.suggested_end || '').slice(0, 5);
+    // The row these times belong to; a half of a split day with no hours yet gets its own row (round 59).
+    const own = rows.filter((x) => x.person_id === f.person_id && !x.no_show), asked = ss && se && ss !== se ? (([start_at, end_at]) => ({ start_at, end_at }))(stamps(ss, se, null)) : null;
+    const hit = asked && own.find((x) => cuts(x, asked));
+    const h = hit || (asked && notIn.some((x) => x.person_id === f.person_id && cuts(x, asked)) ? null : own[0]);
+    const tr = h && view.querySelector(`tr[data-id="${h.id}"]`);
     b.disabled = true; $('#h-msg').textContent = '';
     try {
       let s1 = tr ? timeOf(tr.querySelector('.hs')) : '', e1 = tr ? timeOf(tr.querySelector('.he')) : '';
@@ -4550,6 +4568,7 @@ async function showEnd(params) {
       <p class="error" id="a-m" role="alert"></p>
       <div class="row end" style="margin-top:12px"><button type="button" id="a-c">Cancel</button><button class="primary" type="submit">Add</button></div></form>`;
     sheet.hidden = false; $('#a-p', sheet).focus();
+    $('#a-p', sheet).onchange = (e) => { const x = notIn.find((n) => n.person_id === e.target.value); if (x && !$('#a-s', sheet).value && !$('#a-e', sheet).value) { $('#a-s', sheet).value = hhmm(x.start_at); $('#a-e', sheet).value = hhmm(x.end_at); } };
     const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
     $('#a-c', sheet).onclick = close;
     $('form', sheet).onsubmit = async (e) => {
@@ -5276,6 +5295,7 @@ async function showPerson(params) {
         if (first) await q(sb.from('people').update(row).eq('id', p.id));
         if (terms) await q(sb.rpc('set_contract_terms', terms));
         if (!first) await q(sb.from('people').update(row).eq('id', p.id));
+        if (!hrOnly && ((row.no_nights_until ?? null) !== (p.no_nights_until || null) && 'no_nights_until' in row || (row.date_of_birth ?? null) !== (p.date_of_birth || null))) await tellConflicts(p.id);
         sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render();
       }
     } catch (err) { $('#msg').textContent = plainError(err); btn.disabled = false; }
@@ -5345,6 +5365,7 @@ async function showPerson(params) {
     e.preventDefault(); const b = e.submitter; if (b) b.disabled = true; $('#pcm').textContent = '';
     try {
       await q(sb.rpc('set_night_consent', { pid: p.id, p_child_born: $('#pcb').value || null, p_single: $('#psp').checked, p_consent: $('#pnc').value || null }));
+      await tellConflicts(p.id);
       sessionStorage.setItem('flash', trText('Saved.')); render();
     } catch (err) { $('#pcm').textContent = trText(plainError(err)); if (b) b.disabled = false; }
   };
@@ -6487,6 +6508,7 @@ async function showIssues(params) {
   const mgr = !!places.find((p) => p.id === rid)?.manager;
   const open = list.filter((i) => i.status === 'open');
   const when = (t) => `${dayLabel(belgradeTime(t).slice(0, 10))} ${hhmm(belgradeTime(t))}`;
+  const whenY = (t) => `${fullDate(belgradeTime(t).slice(0, 10))} ${hhmm(belgradeTime(t))}`;
   const card = (i) => `<div class="card" style="margin-bottom:10px"><div class="row" style="gap:6px;flex-wrap:wrap">${issuePills(i)}</div>
     <p style="margin:6px 0 2px"><b data-raw>${esc(issueTitle(i))}</b></p>${i.detail ? `<p style="margin:0 0 4px;white-space:pre-wrap" data-raw>${esc(i.detail)}</p>` : ''}
     <p class="muted" style="margin:0;font-size:13px">${i.by ? `<span data-raw>${esc(i.by)}</span> · ` : ''}${when(i.created_at)}</p>${i.photo ? `<button type="button" class="link noprint" data-iphoto="${esc(i.photo)}">${trText('See the photo')}</button>` : ''}
@@ -6523,8 +6545,8 @@ async function showIssues(params) {
     $('#ir-go').onclick = async () => {
       try {
         const rows = (await q(sb.rpc('issues_register', { p_rid: rid, p_from: $('#ir-a').value, p_to: $('#ir-b').value }))) || [];
-        $('#ir-list').innerHTML = `<p><b data-raw>${esc(places.find((p) => p.id === rid)?.name || '')}</b> · ${dayLabel($('#ir-a').value)} – ${dayLabel($('#ir-b').value)} · ${rows.length}</p>` + (rows.length
-          ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('What kind?')}</th><th>${trText('What happened?')}</th><th>${trText('Reported by')}</th><th>${trText('What was done?')}</th></tr></thead><tbody>${rows.map((i) => `<tr><td>${when(i.created_at)}</td><td>${trText(ISSUE_CAT[i.category] || 'Other')}${i.injury ? ` · ${trText('Injury')}` : ''}</td><td data-raw>${esc(issueTitle(i))}${i.detail ? `. ${esc(i.detail)}` : ''}</td><td data-raw>${esc(i.by || '')}</td><td>${i.status === 'done' ? `<span data-raw>${esc(i.closed_by || '')}</span> ${when(i.closed_at)}. ${closeNoteHtml(i)}${i.closed_reading != null ? ` · ${trText('New reading')}: <span data-raw>${esc(i.closed_reading)} ${esc(i.unit || '')}</span>` : ''}${i.verified_by ? ` · ${trText('Checked by')} <span data-raw>${esc(i.verified_by)}</span>` : ''}` : trText('Still open')}</td></tr>`).join('')}</tbody></table></div>`
+        $('#ir-list').innerHTML = `<p><b data-raw>${esc(places.find((p) => p.id === rid)?.name || '')}</b> · ${fullDate($('#ir-a').value)} – ${fullDate($('#ir-b').value)} · ${rows.length}</p>` + (rows.length
+          ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('What kind?')}</th><th>${trText('What happened?')}</th><th>${trText('Reported by')}</th><th>${trText('What was done?')}</th></tr></thead><tbody>${rows.map((i) => `<tr><td>${whenY(i.created_at)}</td><td>${trText(ISSUE_CAT[i.category] || 'Other')}${i.injury ? ` · ${trText('Injury')}` : ''}</td><td data-raw>${esc(issueTitle(i))}${i.detail ? `. ${esc(i.detail)}` : ''}</td><td data-raw>${esc(i.by || '')}</td><td>${i.status === 'done' ? `<span data-raw>${esc(i.closed_by || '')}</span> ${whenY(i.closed_at)}. ${closeNoteHtml(i)}${i.closed_reading != null ? ` · ${trText('New reading')}: <span data-raw>${esc(i.closed_reading)} ${esc(i.unit || '')}</span>` : ''}${i.verified_by ? ` · ${trText('Checked by')} <span data-raw>${esc(i.verified_by)}</span>` : ''}` : trText('Still open')}</td></tr>`).join('')}</tbody></table></div>`
           : `<p class="muted">${trText('Nothing in this period.')}</p>`);
         $('#ir-print').hidden = false;
       } catch (err) { fail(err); }
@@ -10261,6 +10283,7 @@ async function showHrPayroll(params) {
     + (Number(p.hours_after) > 0 ? `; ${trText('worked after contract end: decide ({h} h, paid as worked hours)').replace('{h}', n2(p.hours_after))}` : '');
   const lateHours = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.late_hours || []);
   const salGaps = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.salaried_gaps || []);
+  const hourGaps = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.hourly_gaps || []);
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const waitItems = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
@@ -10284,6 +10307,7 @@ async function showHrPayroll(params) {
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. The GM or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
+    ${hourGaps.length ? `<div class="notice warn" id="pm-hourgaps">${trText('Paid by the hour, on the rota, but no hours and no absence. These days are not paid. The GM adds the hours, the absence or a no-show:')} ${hourGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span data-raw>${(g.days || []).map((d) => dayLabel(d)).join(', ')}</span>)`).join(', ')}</div>` : ''}
     ${salGaps.length ? `<div class="notice warn" id="pm-salgaps">${trText('On a monthly salary, with planned days but no hours and no absence. They are paid in full. Record the hours or the absence for those days; if they did not come, choose “Did not come to work (unpaid)”:')} ${salGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (${esc(trText('days: {n}').replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
@@ -10847,7 +10871,7 @@ async function ccState(params) {
   // Decision 5: last week (Monday to Sunday) by default. The period and restaurant chosen last are remembered across both hubs.
   const saved = params.get('p') ? null : localStorage.getItem('hub_p');
   const p = CC_PERIODS.some(([k]) => k === (params.get('p') || saved)) ? (params.get('p') || saved) : 'lw';
-  if (params.get('p') && params.get('p') !== 'c') localStorage.setItem('hub_p', params.get('p'));
+  if (params.get('p') && params.get('p') !== 'c' && !params.get('once')) localStorage.setItem('hub_p', params.get('p'));
   const wantR = params.get('r') || (params.has('r') ? null : groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
   const rsel = mine.some((r) => r.id === wantR) ? wantR : 'all';
   if (params.has('r')) localStorage.setItem('hub_r', params.get('r'));
@@ -12013,6 +12037,11 @@ let calmResizeT = null;
 window.addEventListener('resize', () => { clearTimeout(calmResizeT); calmResizeT = setTimeout(calmIndicator, 120); });
 document.fonts?.ready.then(() => calmIndicator()).catch(() => {});
 // Errors, refusals and "do this next" lines stay on the page until OK (round 23); only short confirmations are toasts.
+// After a protection is saved: the shifts already on the rota that it no longer allows (round 59). The GM is told by the database.
+async function tellConflicts(pid) {
+  const c = await q(sb.rpc('rota_conflicts', { pid })).catch(() => null);
+  if (c?.length) stayNote(`${trText('Saved, but these shifts on the rota are no longer allowed. The GM is told, and has to change them:')} ${c.map((x) => dayLabel(x.work_date)).join(', ')}`, 'notice');
+}
 function stayNote(lines, kind = 'ok') { sessionStorage.setItem('notice', JSON.stringify({ kind, lines: [].concat(lines) })); }
 function showNotice(kind, lines) {
   view.querySelector(':scope > .stay')?.remove();
@@ -12097,7 +12126,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 147;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 148;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

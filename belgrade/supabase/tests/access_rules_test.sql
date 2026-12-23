@@ -7689,5 +7689,37 @@ set local role authenticated;
 select pg_temp.check(pg_temp.refused_with($q$select public.close_issue('70000000-0000-0000-0000-000000000303', 'mine now')$q$, 'Only a manager'), 'but not one that was not handed over (300)');
 reset role;
 select pg_temp.check((select not is_open from app.key_info('auditfix:70000000-0000-0000-0000-000000000304')), 'the action of a voided audit is closed (300)');
+-- five boards, round 59 (301)
+set local session_replication_role = replica;
+delete from public.shifts where person_id = current_setting('t.w')::uuid; delete from public.hours where person_id = current_setting('t.w')::uuid; delete from public.clock_entries where person_id = current_setting('t.w')::uuid;
+delete from public.rota_weeks where restaurant_id = pg_temp.r();
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind)
+select pg_temp.r(), current_setting('t.w')::uuid, d, d + a, d + b, 0, 'work' from (values (pg_temp.d(-2), time '11:00', time '15:00'), (pg_temp.d(-2), time '18:00', time '23:00'), (pg_temp.d(20), time '15:00', time '23:30')) x(d, a, b);
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source) values (pg_temp.r(), current_setting('t.w')::uuid, pg_temp.d(-2), pg_temp.d(-2) + time '11:00', pg_temp.d(-2) + time '15:00', 0, 'changed');
+update public.people set no_nights_until = null, child_born = null, week_hours = null, contract_end = null where id = current_setting('t.w')::uuid;
+delete from public.notifications;
+set local session_replication_role = origin;
+select pg_temp.check((select count(*) = 1 and min(start_at::time) = '18:00' from app.missing_hours(null, array[current_setting('t.w')::uuid], pg_temp.d(-5), pg_temp.d(0))), 'the half of a split day without hours is listed (301)');
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check(exists (select 1 from public.hours_missing(array[pg_temp.r()], pg_temp.d(-5), pg_temp.d(0)) where person_id = current_setting('t.w')::uuid), 'the GM sees it (301)');
+select pg_temp.u('0d');
+select pg_temp.check(not exists (select 1 from public.hours_missing(array[pg_temp.r()], pg_temp.d(-5), pg_temp.d(0))), 'staff do not (301)');
+select pg_temp.check(not exists (select 1 from public.rota_conflicts(current_setting('t.w')::uuid)), 'nor whose shifts no longer fit (301)');
+reset role;
+select pg_temp.u('10');
+update public.people set no_nights_until = pg_temp.d(120) where id = current_setting('t.w')::uuid;
+select pg_temp.check((select count(*) = 1 from public.notifications where kind = 'rota_conflict' and body_en not like '%night%' and url like '#/rota?r=%'), 'a protection added late is told to the GM, without the reason (301)');
+update public.people set phone = '060 1' where id = current_setting('t.w')::uuid;
+select pg_temp.check((select count(*) = 1 from public.notifications where kind = 'rota_conflict'), 'other changes tell nobody (301)');
+set local session_replication_role = replica;
+insert into public.clock_entries (restaurant_id, person_id, work_date, in_distance_m, in_at) values (pg_temp.r(), pg_temp.p('0d'), pg_temp.d(-1), 5, now() - interval '7 hours');
+update public.people set end_date = pg_temp.d(-1) where id = pg_temp.p('0d');
+insert into public.tasks (id, restaurant_id, title, kind, status, created_by, owner_id) values ('70000000-0000-0000-0000-000000000311', pg_temp.r(), 'Not our work', 'manual', 'open', current_setting('t.w')::uuid, pg_temp.p('0b'));
+set local session_replication_role = origin;
+select app.stuck_tell(t) from public.tasks t where id = '70000000-0000-0000-0000-000000000311';
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'task' and person_id = current_setting('t.w')::uuid and title_en = 'A task you gave is stuck'), 'who gave a refused task is told (301)');
+select pg_temp.u('0d');
+select pg_temp.check(not app.is_member(pg_temp.r()) and jsonb_array_length(public.clock_status() -> 'restaurants') = 1, 'clock out after midnight on the last day (301)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
