@@ -7158,4 +7158,48 @@ select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set paid_
 reset role;
 select pg_temp.check(position('press Done for you' in pg_get_functiondef('public.clock(uuid,text,numeric,numeric,numeric,text)'::regprocedure)) > 0, 'the clock-in refusal says who to ask (199)');
 rollback;
+-- ---------------------------------------------------------------- owners per restaurant (200)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.o() returns uuid language sql stable as $$ select id from public.restaurants where code = 'OTHER' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+-- the other restaurant's manager becomes its owner
+delete from public.role_assignments where person_id = pg_temp.p('0f');
+insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.p('0f'), 'owner', pg_temp.o());
+insert into public.ops_issues (id, restaurant_id, kind, category, title, urgent, created_by) values
+  ('20000000-0000-0000-0000-000000000201', pg_temp.r(), 'incident', 'other', 'here', true, pg_temp.p('0c')),
+  ('20000000-0000-0000-0000-000000000202', pg_temp.o(), 'incident', 'other', 'there', true, pg_temp.p('0c'));
+set local session_replication_role = origin;
+
+set local role authenticated; select pg_temp.u('0f');
+select pg_temp.check(app.owns(pg_temp.o()) and not app.owns(pg_temp.r()) and not app.owns(null) and not app.is_owner() and not app.is_group_hr(), 'an owner of one restaurant owns only that one (200)');
+select pg_temp.check((select count(*) filter (where restaurant_id = pg_temp.r()) = 0 from public.people)
+  and not exists (select 1 from public.daily_closes where restaurant_id = pg_temp.r()) and not exists (select 1 from public.hours where restaurant_id = pg_temp.r())
+  and not exists (select 1 from public.pay_rates where restaurant_id = pg_temp.r()) and not exists (select 1 from public.requests where restaurant_id = pg_temp.r()), 'and reads nothing of the others (200)');
+select pg_temp.check((select count(*) = 1 and bool_and(x ->> 'restaurant_id' = pg_temp.o()::text) from jsonb_array_elements(public.owner_incidents()) x), 'incidents: only their restaurant (200)');
+select pg_temp.check(not exists (select 1 from public.audit_attention() x where x.restaurant_id is distinct from pg_temp.o()), 'audits: only their restaurant (200)');
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-00000000000d', 'gm', (select id from public.restaurants where code = 'OTHER'))$$), 'they give no access levels (200)');
+select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (person_id, role) values ('10000000-0000-0000-0000-00000000000f', 'owner')$$), 'nor make themselves group owner (200)');
+select pg_temp.check(pg_temp.refused($$select public.set_law_switch('week', false, 'because')$$) and pg_temp.refused($$select public.db_usage()$$) and pg_temp.refused($$select public.run_leaver_cleanup()$$), 'group settings stay with the group (200)');
+select pg_temp.check(pg_temp.refused_with($$select public.explain_z((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-01-01', 'printer')$$, 'Only an owner'), 'no decision at another restaurant (200)');
+select pg_temp.check(pg_temp.refused_with($$select public.explain_z((select id from public.restaurants where code = 'OTHER'), '1999-01-01', 'printer')$$, 'No close'), 'the same decision at their own is theirs (200)');
+
+select pg_temp.u('0a');   -- a group owner gives and takes ownership
+insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.p('0c'), 'owner', pg_temp.o());
+delete from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner';
+select pg_temp.check((select count(*) = 0 from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner') and app.owns(pg_temp.r()) and app.owns(pg_temp.o()) and app.owns(null), 'a group owner gives and takes ownership, and owns everything (200)');
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+delete from public.notifications;
+select app.issue_tell('20000000-0000-0000-0000-000000000201'), app.issue_tell('20000000-0000-0000-0000-000000000202');
+select pg_temp.check((select array_agg(ref) = array['20000000-0000-0000-0000-000000000202'] from public.notifications where person_id = pg_temp.p('0f')), 'told only about their restaurant (200)');
+select pg_temp.check((select count(*) = 2 from public.notifications where person_id = pg_temp.p('0a')), 'a group owner is told about both (200)');
+delete from public.notifications;
+select app.tell_owners('x', '1', 'a', 'b', 'a', 'b', '#/audits?r=' || pg_temp.r()), app.tell_owners('x', '2', 'a', 'b', 'a', 'b', '#/audits?r=' || pg_temp.o()), app.tell_owners('x', '3', 'a', 'b', 'a', 'b', '#/health');
+select pg_temp.check((select array_agg(ref) = array['2'] from public.notifications where person_id = pg_temp.p('0f')) and (select count(*) = 3 from public.notifications where person_id = pg_temp.p('0a')), 'messages to owners follow the restaurant (200)');
+select pg_temp.check(pg_temp.refused_with($$delete from public.role_assignments where role = 'owner' and restaurant_id is null$$, 'whole group'), 'the last group owner stays, even with other owners (200)');
+rollback;
 \echo ALL TESTS PASSED
