@@ -4907,7 +4907,7 @@ async function pinSlips(rid, people) {
       const name = people.find((p) => p.id === id).full_name;
       try { const v = newPin(); await q(sb.rpc('set_pin', { pid: id, pin: v })); slips.push([name, v]); }
       catch (err) { failed.push([name, plainError(err)]); }
-      e.submitter.textContent = `PIN ${slips.length + failed.length} of ${ids.length}…`;
+      e.submitter.textContent = `PIN ${slips.length + failed.length} / ${ids.length}…`;
     }
     if (!slips.length) { $('#ps-m', sheet).innerHTML = failed.map(([n, m]) => `<span>No PIN made for ${esc(n)}: ${esc(m)}</span>`).join('<br>'); e.submitter.disabled = false; return; }
     close();
@@ -5116,8 +5116,8 @@ async function showPerson(params) {
         <div class="row end" style="margin-top:12px"><button type="submit">${groupHr ? 'Save rate' : 'Ask for this rate'}</button></div></form>
       <p class="error" id="paymsg"></p></details>
     <details class="card fold" ${ho ? 'hidden' : ''}><summary>Advances and deductions <span class="muted">${items.filter((i) => i.status === 'pending').length ? items.filter((i) => i.status === 'pending').length + ' waiting' : items.length ? items.length + ' recorded' : 'None'}</span></summary>
-      ${items.length ? `<div class="list">${items.map((i) => `<div class="card item"><div class="t"><b>${PAY_KIND[i.kind] || esc(i.kind)} · ${rsd(i.amount)} RSD</b>
-        <span class="muted">From ${dayLabel(i.effective_date)}${i.monthly_installment ? `, ${rsd(i.monthly_installment)} RSD a month` : ''}${i.decision_ref ? `. Decision ${esc(i.decision_ref)}` : ''}${i.consent ? '. Signed consent' : ''}${i.note ? `. ${esc(i.note)}` : ''}</span></div>
+      ${items.length ? `<div class="list">${items.map((i) => `<div class="card item"><div class="t"><b>${esc(trText(PAY_KIND[i.kind] || i.kind))} · ${rsd(i.amount)} RSD</b>
+        <span class="muted">${trText('From {d}').replace('{d}', dayLabel(i.effective_date))}${i.monthly_installment ? `, ${trText('{n} RSD a month').replace('{n}', rsd(i.monthly_installment))}` : ''}${i.decision_ref ? `. ${trText('Decision')} <span data-raw>${esc(i.decision_ref)}</span>` : ''}${i.consent ? `. ${trText('Signed consent')}` : ''}${i.note ? `. <span data-raw>${esc(i.note)}</span>` : ''}</span></div>
         ${i.status === 'pending' && groupHr && i.requested_by !== me.person_id && p.id !== me.person_id ? `<button data-prej="${i.id}">Reject</button><button class="primary" data-pok="${i.id}">Approve</button>`
           : `<span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${i.status === 'pending' ? (p.id === me.person_id ? 'Someone else approves your own pay items' : 'Waiting for group HR') : i.status === 'approved' ? 'Approved' : 'Rejected'}</span>`}</div>`).join('')}</div>` : ''}
       <form id="f-item" style="margin-top:12px"><div class="two"><div><label for="ik">Type</label><select id="ik">${['advance', 'loan', 'deduction', 'bonus', 'allowance', 'severance', 'unused_leave'].map((k) => `<option value="${k}">${trText(PAY_KIND[k])}</option>`).join('')}</select></div>
@@ -5252,7 +5252,7 @@ async function showPerson(params) {
         await q(sb.from('pay_changes').insert({ restaurant_id: rid, person_id: p.id, kind: k, amount: Number($('#ia').value), effective_date: $('#idt').value,
           monthly_installment: !PLUS_KINDS.includes(k) && $('#im').value ? Number($('#im').value) : null, decision_ref: k === 'deduction' ? $('#ir').value.trim() : null,
           consent: ['advance', 'loan'].includes(k) && $('#ic').checked, allowance_type: k === 'allowance' ? $('#iat').value : null, note: $('#in').value.trim() || null, requested_by: me.person_id, status: 'pending' }));
-        sessionStorage.setItem('flash', `${PAY_KIND[k]} sent for approval. Group HR approves it.`); render();
+        sessionStorage.setItem('flash', `${trText(PAY_KIND[k])}: ${trText('sent for approval. Group HR approves it.')}`); render();
       } catch (err) { $('#imsg').textContent = plainError(err); btn.disabled = false; }
     };
     const decidePay = async (id, status, b) => {
@@ -5947,7 +5947,7 @@ async function showRequests(params) {
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="Record an absence"><h2 style="margin-top:0">Record an absence</h2>
       <label for="ab-p">Person</label><select id="ab-p" required><option value="">Choose…</option>${staff.filter((p) => !p.end_date || p.end_date >= t).map((p) => `<option value="${p.id}" data-r="${p.restaurant_id}">${esc(p.full_name)}${rname(p.restaurant_id)}</option>`).join('')}</select>
       <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option></select>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))}</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))} ${esc(trText('Annual leave: the person asks for it in the app. When it starts too soon for that, group HR or an owner records it.'))}</p>
       <div class="two" style="align-items:start"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
       <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
@@ -9440,7 +9440,7 @@ const LAW_GROUPS = [
     ['fixed', 'Fixed-term contract at most 24 months', 'Warns when a fixed-term contract runs past 24 months.', 'Law']]],
   ['Leave and absence', 'Annual leave, paid leave, sickness.', [
     ['al20', 'At least 20 days annual leave a year', 'A person\'s yearly leave cannot be set below 20 days.', 'Law'],
-    ['al15', 'Ask for annual leave 15 days ahead', 'Staff cannot ask for leave that starts sooner; a manager can still record it.', 'Law'],
+    ['al15', 'Ask for annual leave 15 days ahead', 'Staff cannot ask for leave that starts sooner; group HR or an owner can still record it.', 'Law'],
     ['alcap', 'Cannot take more leave than is left', 'A request over the balance is refused.', 'Policy'],
     ['paid5', 'Paid leave up to 5 working days a year, with a reason', 'Wedding, birth, death in the family (5), blood donation (2 each time).', 'Law'],
     ['sicknote', 'Doctor\'s note (doznaka) within 3 days', 'A sickness shows "no doctor\'s note" until it is ticked.', 'Law'],
