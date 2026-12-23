@@ -2477,6 +2477,7 @@ async function showRota(params) {
   const askTag = (pid, d) => {
     const a = asks.find((x) => x.person_id === pid && d >= x.start_date && d <= x.end_date);
     if (!a) return '';
+    if (noCome(a)) return `<span class="ask bad">${esc(trText(NO_COME))}</span>`;
     const what = (REQ_LABEL[a.kind] || 'day off').toLowerCase();
     if (a.status === 'approved' && cellOf(pid, d).some((x) => x.kind === 'work')) return `<span class="ask bad">${esc(trText('Works on an approved {x}').replace('{x}', trText(what)))}</span>`;
     return a.status === 'approved' ? `<span class="ask ok">Approved ${what}</span>`
@@ -9993,6 +9994,7 @@ async function payrollRows(restaurants, m0, lost = null) {
   const mat = ids.length && !lost ? await inChunks(ids, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
     .eq('kind', 'maternity').eq('status', 'approved').lte('start_date', m1).gte('end_date', m0).order('id')) : [];
   await addBirthDates(mat);
+  const noCame = ids.length && !lost ? await noComeOf(ids, m0, m1) : [];
   const calDays = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000) + 1;
   // No silent fallback: without this a moved person's bonus would be paid twice.
   const homes = {};
@@ -10010,6 +10012,7 @@ async function payrollRows(restaurants, m0, lost = null) {
     // Pay follows the person (one record, one employer): their items wherever they were asked for.
     // A closed month keeps the items it was sent with: anything decided after the close is not part of that file.
     const closedAt = closes.find((c) => c.restaurant_id === x.restaurant_id)?.closed_at;
+    x.no_come = noComeDates(noCame.filter((r) => !closedAt || r.created_at <= closedAt), x, m0, m1);   // later ones go in the corrections
     const all = fz ? (fz.items || []).filter((i) => i.person_id === x.person_id)
       : items.filter((i) => i.person_id === x.person_id && !(closedAt && i.decided_at && i.decided_at > closedAt));
     const mine = all.filter((i) => itemOnRow(i, homes[x.person_id], x.restaurant_id));
@@ -10038,14 +10041,14 @@ const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Payroll number (šif
   'Bonuses, RSD', 'Meal allowance, RSD', 'Transport allowance, RSD', 'Other allowances, RSD', 'Settlements, RSD', 'Severance, RSD', 'Unused leave pay, RSD', 'Unused leave days at leaving',
   'Advance repaid this month, RSD', 'Loan repaid this month, RSD', 'Fines, RSD', 'Disciplinary deductions, RSD', 'Gross pay incl. bonuses (before contributions), RSD', 'Hours worked in another restaurant',
   'Rate period', 'Sick spells without doctor\'s note', 'Period hours', 'Period night hours', 'Period contract hours a week', 'Period public holiday hours', 'Period overtime hours', 'Period hours above part-time contract',
-  'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Advance or loan still owed by a leaver, RSD', 'Warning'];
+  'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Advance or loan still owed by a leaver, RSD', 'Warning', 'Did not come to work: dates (in the unpaid days)'];
 const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.payroll_no || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || (x.employment_type === 'casual' ? 'Casual' : 'Employee'), x.week_hours ?? 40, x.start_date, x.end_date || '', x.seniority_years,
   x.hourly_rate, x.monthly_gross, x.days_worked ?? '', x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.above_contract_hours || 0, x.unconfirmed_hours,
   x.holiday_off_days || 0, x.holiday_off_hours || 0, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0,
   x.unpaidOnly, x.matWork, x.maternity_days || 0, x.child_birth_date || '', x.long_days || 0, x.long_weeks || 0,
   Math.round(x.bonus), Math.round(x.meal || 0), Math.round(x.transport || 0), Math.round(x.allowOther || 0), Math.round(x.settle), Math.round(x.severance), Math.round(x.unusedPay), x.end_date ? (x.unused_leave_days ?? '') : '',
   Math.round(x.advance || 0), Math.round(x.loan || 0), Math.round(x.fine || 0), Math.round(x.deduction || 0), Math.round(x.gross), x.hours_elsewhere || 0, x.periods?.length > 1 ? trText('whole month') : '', x.notes_missing || 0, '', '', '', '', '', '',
-  '', '', '', '', x.owed ? Math.round(x.owed) : '', x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : ''];
+  '', '', '', '', x.owed ? Math.round(x.owed) : '', x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.no_come || ''];
 // fresh board P2 (decision 3): a rate change mid-month adds one line per rate period after the person's month line,
 // with the period's rate and hours in their own columns, so a column total never counts them twice; money stays on the month line.
 const payrollCsvRows = (m0, rn, x) => {
@@ -10060,6 +10063,11 @@ const payrollCsvRows = (m0, rn, x) => {
     : k === 'Period night hours' ? pp.night_hours : k === 'Period contract hours a week' ? pp.week_hours ?? 40
     : k === 'Period public holiday hours' ? pp.holiday_hours ?? '' : k === 'Period overtime hours' ? pp.overtime_hours ?? '' : k === 'Period hours above part-time contract' ? pp.above_contract_hours ?? '' : k === 'Rate period' ? `${srDateCsv(pp.period_from)}–${srDateCsv(pp.period_to)}` : ''))];
 };
+// Days recorded as "Did not come to work" within a month, for the payroll files: unpaid, but not leave anyone granted.
+const noComeDates = (list, x, a, b) => list.filter((r) => r.person_id === x.person_id && r.restaurant_id === x.restaurant_id && r.start_date <= b && r.end_date >= a)
+  .map((r) => [r.start_date > a ? r.start_date : a, r.end_date < b ? r.end_date : b]).sort().map(([f, t]) => (f === t ? srDateCsv(f) : `${srDateCsv(f)}–${srDateCsv(t)}`)).join('; ');
+const noComeOf = (ids, a, b) => inChunks(ids, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date, created_at').in('person_id', c)
+  .eq('kind', 'unpaid_leave').eq('reason', NO_COME).eq('status', 'approved').lte('start_date', b).gte('end_date', a).order('id'));
 const srDateCsv = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}.` : '');
 
 // From payroll to the labour cost in Reports (fresh board E): the same parts the database adds up.
@@ -10316,18 +10324,20 @@ async function showHrPayroll(params) {
   }
   // Payroll numbers are read for everyone in the corrections, leavers included.
   const adjIds = [...new Set([...adj, ...late].map((x) => x.person_id))];
-  let adjNos = {}, adjMat = [], adjLost = false, lateOwed = [];
+  let adjNos = {}, adjMat = [], adjNoCome = [], adjLost = false, lateOwed = [];
   try {
     if (adjIds.length) adjNos = Object.fromEntries((await inChunks(adjIds, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'))).map((n) => [n.id, n.payroll_no || '']));
     // Maternity has its own code: calendar days in the corrected month and the birth date (round 13).
     if (adjIds.length) adjMat = await inChunks(adjIds, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
       .eq('kind', 'maternity').eq('status', 'approved').order('id'));
     await addBirthDates(adjMat);
+    if (adjIds.length) adjNoCome = await noComeOf(adjIds, addMonths(m0, -7), today());
     if (late.length) lateOwed = await inChunks([...new Set(late.map((x) => x.person_id))], (c) => sb.from('pay_changes').select('id, person_id, kind, amount, monthly_installment, effective_date').in('person_id', c)
       .in('kind', ['advance', 'loan']).eq('status', 'approved').order('id'));
   } catch (e) { console.error(e); adjLost = true; }
+  const endOf = (a) => ymd(new Date(parseYmd(a).getFullYear(), parseYmd(a).getMonth() + 1, 0));
   const matOf = (x) => {
-    const a = x.for_month, b = ymd(new Date(parseYmd(a).getFullYear(), parseYmd(a).getMonth() + 1, 0));
+    const a = x.for_month, b = endOf(a);
     const ms = adjMat.filter((r) => r.person_id === x.person_id && r.restaurant_id === x.restaurant_id && r.start_date <= b && r.end_date >= a);
     return [ms.reduce((s, r) => s + Math.round((parseYmd(r.end_date < b ? r.end_date : b) - parseYmd(r.start_date > a ? r.start_date : a)) / 86400000) + 1, 0),
       ms.map((r) => r.child_birth_date).filter(Boolean)[0] || ''];
@@ -10344,14 +10354,14 @@ async function showHrPayroll(params) {
   catch (e) { console.error(e); if ($('#pm-adjcsv')) { $('#pm-adjcsv').disabled = true; $('#pm-adj').insertAdjacentHTML('beforeend', `<div class="notice warn">${trText('Sickness dates for the corrections could not be loaded. Reload the page before you download.')}</div>`); } }
   const adjRows = () => adj.flatMap((x) => {
     const id = [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name];
-    const main = [...id, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, ...matOf(x), Number(x.cost), '', '', '', '', '', '', '', ''];
+    const main = [...id, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, ...matOf(x), Number(x.cost), '', '', '', '', '', '', '', '', noComeDates(adjNoCome, x, x.for_month, endOf(x.for_month))];
     const sick = spells.filter((z) => z.person_id === x.person_id && z.restaurant_id === x.restaurant_id && z.for_month === x.for_month)
-      .map((z) => [...id, ...Array(main.length - id.length - 8).fill(''), `${z.removed ? `${trText('Taken back')}: ` : ''}${trText(SICK_CODE[z.code] || SICK_CODE.illness)}`, z.d_from, z.d_to, Number(z.pct), '', '', '', '']);
+      .map((z) => [...id, ...Array(main.length - id.length - 9).fill(''), `${z.removed ? `${trText('Taken back')}: ` : ''}${trText(SICK_CODE[z.code] || SICK_CODE.illness)}`, z.d_from, z.d_to, Number(z.pct), '', '', '', '', '']);
     return [main, ...sick];
   }).concat(late.map((x) => [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name, ...Array(17).fill(''),
-    x.end_date || '', x.unused_leave_days ?? '', x.end_date ? lateOwed.filter((i) => i.person_id === x.person_id).reduce((a, i) => a + owedAfter(i, x.paid_until > x.end_date ? x.paid_until : x.end_date), 0) || '' : '', lastDayTxt(x, true)]));
+    x.end_date || '', x.unused_leave_days ?? '', x.end_date ? lateOwed.filter((i) => i.person_id === x.person_id).reduce((a, i) => a + owedAfter(i, x.paid_until > x.end_date ? x.paid_until : x.end_date), 0) || '' : '', lastDayTxt(x, true), '']));
   if ($('#pm-adjcsv')) $('#pm-adjcsv').onclick = () => downloadCsv(`payroll-corrections-${adjOpen ? 'PREVIEW-' : ''}${m0.slice(0, 7)}.csv`,
-    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours worked', 'Of which night hours', 'Of which public holiday hours', 'Of which overtime hours', 'Annual leave days (work days)', 'Paid leave days (work days)', 'Sick days (work days)', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days (work days)', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions), RSD', 'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Last day', 'Unused leave days at leaving', 'Advance or loan still owed by a leaver, RSD', 'Note on the last day'],
+    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours worked', 'Of which night hours', 'Of which public holiday hours', 'Of which overtime hours', 'Annual leave days (work days)', 'Paid leave days (work days)', 'Sick days (work days)', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days (work days)', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions), RSD', 'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Last day', 'Unused leave days at leaving', 'Advance or loan still owed by a leaver, RSD', 'Note on the last day', 'Did not come to work: all dates in that month (not a change)'],
     adjRows());
   view.querySelectorAll('.pm-addno').forEach((b) => { b.onclick = () => {
     const box = document.createElement('span'); box.innerHTML = `<input class="pm-no" style="max-width:120px" placeholder="${trText('Šifra')}"> <button type="button" class="pm-nook">${trText('Save')}</button>`;
@@ -12028,7 +12038,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 140;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 141;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
