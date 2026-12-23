@@ -7,7 +7,7 @@
 -- WHAT IT KEEPS: restaurants, companies, departments, positions, group settings, law switches, rule packs, holidays, form,
 --   audit and checklist templates, academy content, recognition settings and badges, rewards, task templates, the real people
 --   (owners, group HR, "Automatic check") and their roles, every sign-in (auth.users) and the person it links to: the demo PIN
---   logins keep their person, PIN and sign-in (they get a place in the new team, staff level). audit_log history is not touched.
+--   logins (and anyone with a PIN) keep their person, PIN and sign-in (they get a place in the new team, staff level). audit_log history is not touched.
 -- WHAT IT REMOVES: every test person not linked to a sign-in, and all operational data of the restaurants and of test people:
 --   rota, shifts, hours, clock-ins, End of day and sign-offs, requests and leave letters, notifications, tasks, audits and
 --   checklists, deliveries, issues, surveys, recognition (XP, points, badges, thanks), payroll closes and snapshots, pay rates
@@ -42,7 +42,8 @@ end $$;
 create temp table td_r on commit drop as
   select id, code, company_id from public.restaurants where kind = 'restaurant' and code in ('BOTTEGA-GAL', 'MIYA-GAL');
 create temp table td_test on commit drop as select id from public.people where email like '%.invalid' and not is_system;
-create temp table td_keep on commit drop as select id from td_test t where exists (select 1 from public.people p where p.id = t.id and p.user_id is not null);
+create temp table td_keep on commit drop as select id from td_test t where exists (select 1 from public.people p where p.id = t.id and p.user_id is not null)
+  or exists (select 1 from public.staff_pins s where s.person_id = t.id);  -- a PIN not used yet has no sign-in to link to
 
 -- 1. archive (once) ------------------------------------------------------------------------------------------------------------
 create schema if not exists archive_20261223;
