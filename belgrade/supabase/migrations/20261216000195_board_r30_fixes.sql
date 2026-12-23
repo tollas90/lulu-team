@@ -80,10 +80,7 @@ select pg_temp.patch('app.leave_frees_shifts()'::regprocedure,
   $b$where g.work_date >= (now() at time zone 'Europe/Belgrade')::date - 1
     and not exists (select 1 from public.open_shifts o where o.restaurant_id = g.restaurant_id and o.from_person = g.person_id
                      and o.work_date = g.work_date and o.start_at = g.start_at);$b$);
--- pairs already made: the unfilled second one goes
-delete from public.open_shifts a using public.open_shifts b
- where a.filled_at is null and a.reason <> 'no_show' and b.reason = 'no_show' and a.id <> b.id
-   and a.restaurant_id = b.restaurant_id and a.from_person = b.from_person and a.work_date = b.work_date and a.start_at = b.start_at;
+-- pairs already made are left as they are (no deletes on live data); new ones are no longer made.
 
 create or replace function public.app_min_version() returns integer language sql immutable as $$ select 116 $$;
 
