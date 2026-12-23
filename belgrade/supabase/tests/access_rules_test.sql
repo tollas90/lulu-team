@@ -6535,6 +6535,111 @@ set local role authenticated; select pg_temp.be(8);
 select pg_temp.check((select forecast_sales = (select sales_ex_vat from public.daily_closes where restaurant_id = pg_temp.k(90) and business_date = pg_temp.td() - 8)
   from public.rota_plan(pg_temp.k(90), pg_temp.td() + 6) where day = pg_temp.td() + 6), 'the closed day does not pull the forecast down (189)');
 reset role; select pg_temp.be(0);
-select pg_temp.check(public.app_min_version() = 110, 'the old app is asked to reload (189)');
+select pg_temp.check(public.app_min_version() >= 110, 'the old app is asked to reload (189)');
+rollback;
+-- =============================================================================================================================
+-- Board round 25 (190): why a parent cannot work is told only to those who see family details; birth dates; closed all day
+begin;
+select pg_temp.as_('');
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('19000000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0190-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.w() returns date language sql security definer as $$ select (date_trunc('week', now() at time zone 'Europe/Belgrade') + interval '28 days')::date $$;
+create function pg_temp.today_() returns date language sql security definer as $$ select (now() at time zone 'Europe/Belgrade')::date $$;
+create function pg_temp.td() returns date language sql security definer as $$ select app.task_today() $$;
+create function pg_temp.shift(n int, day int, a time, b time) returns text language sql as $$
+  select format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, ''work'', %L, %L)',
+    pg_temp.k(90), pg_temp.k(n), pg_temp.w() + day, (pg_temp.w() + day) + a, (pg_temp.w() + day) + b) $$;
+-- what each person is told: every warning about the parent, in one string
+create function pg_temp.told() returns text language sql as $$
+  select coalesce(string_agg(warning, ' | ' order by work_date nulls first, warning), '') from public.rota_warnings(pg_temp.k(90), pg_temp.w()) where person_id = pg_temp.k(4) $$;
+create function pg_temp.lead_told() returns text language sql as $$
+  select coalesce(string_agg(x ->> 'warning', ' | '), '') from jsonb_array_elements(public.lead_week(pg_temp.w()) -> 'warnings') x where x ->> 'person_id' = pg_temp.k(4)::text $$;
+grant execute on all functions in schema pg_temp to authenticated;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'R25A', 'R25 A');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Floor', 'FOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0190-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r25-' || n || '@test' from generate_series(1, 8) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, work_days, start_date)
+select pg_temp.k(n), ('00000000-0000-0000-0190-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, pg_temp.k(91), '{1,2,3,4,5,6,7}', pg_temp.today_() - 400
+  from (values (1, 'Q Gm'), (2, 'Q Manager'), (3, 'Q Lead'), (4, 'Q Dana'), (5, 'Q Peer'), (7, 'Q Ghr'), (8, 'Q Owner')) v(n, nm);
+update public.people set lead_department = pg_temp.k(91) where id = pg_temp.k(3);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (7, 'group_hr', null::uuid), (8, 'owner', null)) v(n, r, rid);
+insert into public.person_checks (person_id, item, done_on) select pg_temp.k(n), i, pg_temp.today_() - 30 from unnest('{1,2,3,4,5,7,8}'::int[]) n,
+  unnest(array['contract_signed', 'croso_registered']) i on conflict do nothing;
+insert into public.rota_weeks (restaurant_id, week_start) values (pg_temp.k(90), pg_temp.w());
+-- planned before the birth date was known: one night and 48 h
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, department_id)
+  select pg_temp.k(90), pg_temp.k(4), pg_temp.w() + d, 'work', (pg_temp.w() + d) + time '09:00', (pg_temp.w() + d) + time '17:00', pg_temp.k(91) from generate_series(0, 4) d
+  union all select pg_temp.k(90), pg_temp.k(4), pg_temp.w() + 5, 'work', (pg_temp.w() + 5) + time '18:00', (pg_temp.w() + 6) + time '02:00', pg_temp.k(91);
+set local session_replication_role = origin;
+
+set local role authenticated; select pg_temp.be(1);
+select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, null);
+select pg_temp.check(pg_temp.told() ~ 'Parent of a young child: night' and pg_temp.told() ~ 'Parent of a young child: 48', 'the GM is told why (190)');
+select pg_temp.be(8); select pg_temp.check(pg_temp.told() ~ 'Parent of a young child', 'an owner is told why (190)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.told() ~ 'Needs a document from HR before this shift' and pg_temp.told() !~* 'parent|child|consent', 'a shift manager sees no family wording (190)');
+select pg_temp.check(pg_temp.refused_with(format('update public.rota_weeks set status = ''published'' where restaurant_id = %L and week_start = %L', pg_temp.k(90), pg_temp.w()),
+    'cannot be published: Q Dana.*Needs a document from HR before this shift')
+  and not pg_temp.refused_with(format('update public.rota_weeks set status = ''published'' where restaurant_id = %L and week_start = %L', pg_temp.k(90), pg_temp.w()), 'arent|child|consent'),
+  'nor in the publish refusal (190)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 6, '10:00', '12:00'), 'Needs a document from HR before this shift')
+  and not pg_temp.refused_with(pg_temp.shift(4, 6, '10:00', '12:00'), 'arent|child|consent'), 'nor in the save refusal (190)');
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 6, '10:00', '12:00'), 'Parent of a young child: overtime'), 'the GM''s refusal says why (190)');
+select pg_temp.be(3);
+select pg_temp.check(pg_temp.lead_told() ~ 'Needs a document from HR before this shift' and pg_temp.lead_told() !~* 'parent|child|consent'
+  and public.lead_week(pg_temp.w())::text !~* 'young child|consent', 'a department lead sees no family wording (190)');
+select pg_temp.check(pg_temp.refused_with(format('select public.lead_save_shift(%L, pg_temp.w() + 6, ''10:00'', ''12:00'')', pg_temp.k(4)), 'Needs a document from HR before this shift')
+  and pg_temp.refused_with(format('select public.lead_save_shift(%L, pg_temp.w() + 6, ''22:00'', ''23:30'')', pg_temp.k(4)), 'Needs a document from HR before this shift')
+  and not pg_temp.refused_with(format('select public.lead_save_shift(%L, pg_temp.w() + 6, ''22:00'', ''23:30'')', pg_temp.k(4)), 'arent|child|consent'),
+  'nor when the lead saves a shift (190)');
+select pg_temp.be(4); select pg_temp.check(pg_temp.told() = '', 'staff without the rota get no warnings (190)');
+select pg_temp.check(not has_function_privilege('authenticated', 'app.sees_family(uuid)', 'execute'), 'the helper is closed (190)');
+-- what is kept with a published week is neutral, whoever publishes
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.shifts set end_at = start_at + interval '1 hour' where person_id = pg_temp.k(4) and work_date = pg_temp.w() + 5;
+set local session_replication_role = origin;
+update public.rota_weeks set status = 'published' where restaurant_id = pg_temp.k(90) and week_start = pg_temp.w();
+select pg_temp.check((select publish_warnings::text !~* 'young child|consent' from public.rota_weeks where restaurant_id = pg_temp.k(90))
+  and coalesce(current_setting('app.family_neutral', true), '') <> 'on', 'kept warnings carry no family wording (190)');
+
+-- the child's birth date on a maternity leave
+set local session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, child_birth_date)
+  values (pg_temp.k(80), pg_temp.k(90), pg_temp.k(5), 'maternity', pg_temp.today_() - 500, pg_temp.today_() - 100, 'approved', pg_temp.today_() - 480);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with('select child_birth_date from public.requests', 'permission denied')
+  and not exists (select 1 from public.request_birth_dates(array[pg_temp.k(80)])), 'a shift manager reads no birth date (190)');
+select pg_temp.check(exists (select 1 from public.requests where id = pg_temp.k(80)), 'the leave itself is still read (190)');
+select pg_temp.be(3); select pg_temp.check(not exists (select 1 from public.request_birth_dates(array[pg_temp.k(80)])), 'nor a colleague (190)');
+select pg_temp.be(1); select pg_temp.check((select child_birth_date = pg_temp.today_() - 480 from public.request_birth_dates(array[pg_temp.k(80)])), 'the GM reads it (190)');
+select pg_temp.be(7); select pg_temp.check(exists (select 1 from public.request_birth_dates(array[pg_temp.k(80)])), 'group HR reads it (190)');
+select pg_temp.be(8); select pg_temp.check(exists (select 1 from public.request_birth_dates(array[pg_temp.k(80)])), 'an owner reads it (190)');
+select pg_temp.be(5); select pg_temp.check(exists (select 1 from public.request_birth_dates(array[pg_temp.k(80)])), 'the person reads it (190)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(not has_function_privilege('anon', 'public.request_birth_dates(uuid[])', 'execute'), 'nothing for anon (190)');
+
+-- closed all day is not edited into a trading day
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, closed_by, net_sales, closed_all_day, closed_reason)
+  values (pg_temp.k(90), pg_temp.td() - 1, pg_temp.k(1), 0, true, 'Water cut');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format('update public.daily_closes set closed_all_day = false, net_sales = 80000, cash_expected = 80000, cash_counted = 80000, edit_reason = ''we did open'', edit_approver_id = %L where restaurant_id = %L',
+  pg_temp.k(2), pg_temp.k(90)), 'Undo that first'), 'a closed day is undone, not edited (190)');
+select pg_temp.be(8);
+select pg_temp.check(pg_temp.refused_with(format('update public.daily_closes set closed_all_day = false where restaurant_id = %L', pg_temp.k(90)), 'Undo that first'), 'by an owner too (190)');
+select public.undo_closed_day((select id from public.daily_closes where restaurant_id = pg_temp.k(90)), 'we did open');
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(format('insert into public.daily_closes (restaurant_id, business_date, closed_by, net_sales, cash_expected, cash_counted, float_amount) values (%L, pg_temp.td() - 1, %L, 80000, 80000, 80000, 0)',
+  pg_temp.k(90), pg_temp.k(1)), 'Z report'), 'and the new close needs the Z photo like any day (190)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(public.app_min_version() >= 111, 'the old app is asked to reload (190)');
 rollback;
 \echo ALL TESTS PASSED
