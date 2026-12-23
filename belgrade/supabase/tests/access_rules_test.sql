@@ -7114,4 +7114,48 @@ select pg_temp.check(pg_temp.real(pg_temp.q(t)), 'real data: ' || split_part(t, 
 select pg_temp.check(not pg_temp.real('insert into public.deliveries (restaurant_id, business_date, at_time, supplier, temp, recorded_by) select id, ''2027-01-01'', ''09:00'', ''Try Co'', 3, ''10000000-0000-0000-0000-00000000000a'' from public.restaurants where code = ''BOTTEGA-GAL''')
   and not pg_temp.real('insert into public.form_entries (template_id, template_version, fields, restaurant_id, stage, due_on, kind, started_by) select id, version, fields, restaurant_id, ''2027-01-02'', ''2027-01-02'', ''checklist'', ''10000000-0000-0000-0000-000000000010'' from public.form_templates where kind = ''checklist'' limit 1'), 'owners and group HR trying the app do not count (198)');
 rollback;
+-- ---------------------------------------------------------------- round 33 (198 -> 199)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+create function pg_temp.close(d date, approver text, voids numeric default 0, vapprover text default null) returns text language sql as $$
+  select format('insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, paid_outs, paid_out_reason, paid_out_approver_id, voids, void_approver_id, void_reason, closed_by, z_number, other_payments, other_payments_note, witness_id, report_file)
+    values (%L, %L, 100000, 10, 20000, 12000, 0, 8000, ''plumber'', %L, %s, %L, %L, app.me(), ''Z-33'', 80000, ''test transfer'', %L, %L)',
+    pg_temp.r(), d, pg_temp.p(approver), voids, case when vapprover is not null then pg_temp.p(vapprover) end, case when vapprover is not null then 'wrong table' end, pg_temp.p('0b'), pg_temp.r() || '/z33-' || d || '.jpg') $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+update public.people set shift_lead = true where id = pg_temp.p('0e');
+update public.restaurants set standard_float = null where id = pg_temp.r();
+delete from public.daily_closes where restaurant_id = pg_temp.r() and business_date >= app.business_day() - 3;
+delete from public.rota_weeks where restaurant_id = pg_temp.r() and week_start >= app.business_day() - 14;
+-- the owner is not on this restaurant's team
+update public.people set restaurant_id = (select id from public.restaurants where code = 'OTHER') where id = pg_temp.p('0a');
+set local session_replication_role = origin;
+
+set local role authenticated; select pg_temp.u('0c');   -- the GM closes
+select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0d'), 'manager, GM or owner'), 'a waiter cannot approve paid-outs (199)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0e'), 'manager, GM or owner'), 'a shift lead cannot approve paid-outs (199)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0f'), 'manager, GM or owner'), 'a manager of another restaurant cannot (199)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0c'), 'second person'), 'nor the person closing (199)');
+select pg_temp.check((select array_agg(x.id) @> array[pg_temp.p('0a'), pg_temp.p('0b')] and not array_agg(x.id) && array[pg_temp.p('0c'), pg_temp.p('0d'), pg_temp.p('0e'), pg_temp.p('0f')] from public.close_approvers(pg_temp.r()) x), 'the list offers managers and owners only (199)');
+select pg_temp.check(not pg_temp.refused(pg_temp.close((app.business_day() - 1), '0b')), 'a manager here approves (199)');
+select pg_temp.check(not pg_temp.refused(pg_temp.close((app.business_day() - 2), '0a', 6000, '0a')), 'an owner not on the team approves paid-outs and voids (199)');
+
+-- nobody qualifies here: the owners are still offered
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+delete from public.role_assignments where person_id = pg_temp.p('0b');
+-- an old close that names a waiter, written before the rule
+update public.daily_closes set paid_out_approver_id = pg_temp.p('0d') where restaurant_id = pg_temp.r() and business_date = (app.business_day() - 1);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check((select count(*) > 0 and bool_and(app.person_rank(x.id) >= 4) from public.close_approvers(pg_temp.r()) x), 'with no manager there the owners are offered (199)');
+update public.daily_closes set cash_tips = 500, edit_reason = 'tips counted late', edit_approver_id = pg_temp.p('0a') where restaurant_id = pg_temp.r() and business_date = (app.business_day() - 1);
+select pg_temp.check((select cash_tips = 500 from public.daily_closes where restaurant_id = pg_temp.r() and business_date = app.business_day() - 1), 'an old close stays editable for other things (199)');
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set paid_outs = 8100, edit_reason = 'receipt found', edit_approver_id = '10000000-0000-0000-0000-00000000000a' where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') and business_date = app.business_day() - 1$$, 'manager, GM or owner'), 'changing its paid-outs asks for a proper approver (199)');
+reset role;
+select pg_temp.check(position('press Done for you' in pg_get_functiondef('public.clock(uuid,text,numeric,numeric,numeric,text)'::regprocedure)) > 0, 'the clock-in refusal says who to ask (199)');
+rollback;
 \echo ALL TESTS PASSED
