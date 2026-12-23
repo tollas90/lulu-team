@@ -3780,7 +3780,8 @@ async function showEnd(params) {
   const startDay = (s, orig) => (orig && hhmm(orig) === s ? orig.slice(0, 10) : s < '06:00' ? addDays(day, 1) : day);
   const stamps = (s, en, orig) => { const sd = startDay(s, orig); return [`${sd}T${s}:00`, `${en <= s ? addDays(sd, 1) : sd}T${en}:00`]; };
   const rows = hours.slice().sort((a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id)));
-  const planned = shifts.filter((s) => s.kind === 'work');
+  const leftBy = new Set(people.filter((p) => p.end_date && p.end_date < day).map((p) => p.id));   // a shift left after the last day is not missing hours
+  const planned = shifts.filter((s) => s.kind === 'work' && !leftBy.has(s.person_id));
   const notIn = planned.filter((s) => !hours.some((h) => h.person_id === s.person_id));
   // Only shifts that have ended, and nobody with a clock-in: their real times come from the clock.
   const fillable = new Set(notIn.filter((s) => tsMs(s.end_at) <= tsMs(nowBG().replace(' ', 'T')) && !clocks.some((x) => x.person_id === s.person_id)).map((s) => s.person_id)).size;
@@ -5125,6 +5126,7 @@ async function showPerson(params) {
         <div id="iat-b" hidden><label for="iat">${trText('Which allowance')}</label><select id="iat"><option value="meal">${trText('Meal allowance')}</option><option value="transport">${trText('Transport allowance')}</option><option value="other">${trText('Other allowance')}</option></select></div>
         <div class="two"><div><label for="idt">From</label><input id="idt" type="date" value="${today()}" required></div>
         <div id="im-b"><label for="im">Paid back a month, RSD</label><input id="im" type="number" inputmode="numeric" min="1" step="1" placeholder="All at once"></div></div>
+        <label class="check" id="io-b" for="io" hidden><input type="checkbox" id="io"> <span>${trText('Pay it once: leave it out of Repeat allowances')}</span></label>
         <div id="ir-b" hidden><label for="ir">Number and date of the written decision (rešenje)</label><input id="ir" maxlength="80" placeholder="e.g. 14/2026 of 10 Dec 2026"></div>
         <label class="check" id="ic-b" for="ic"><input type="checkbox" id="ic"> <span>The person signed their consent to pay it back from pay</span></label>
         <label for="in">Note</label><input id="in" maxlength="200">
@@ -5241,7 +5243,7 @@ async function showPerson(params) {
     };
   }
   if ($('#f-item')) {
-    const kindBox = () => { const k = $('#ik').value; $('#ir-b').hidden = k !== 'deduction'; $('#ic-b').hidden = !['advance', 'loan'].includes(k); $('#im-b').hidden = PLUS_KINDS.includes(k); if ($('#iat-b')) $('#iat-b').hidden = k !== 'allowance'; };
+    const kindBox = () => { const k = $('#ik').value; $('#ir-b').hidden = k !== 'deduction'; $('#ic-b').hidden = !['advance', 'loan'].includes(k); $('#im-b').hidden = PLUS_KINDS.includes(k); if ($('#iat-b')) $('#iat-b').hidden = $('#io-b').hidden = k !== 'allowance'; };
     $('#ik').onchange = kindBox; kindBox();
     $('#f-item').onsubmit = async (e) => {
       e.preventDefault(); const btn = e.submitter || e.target.querySelector('button[type=submit]'); btn.disabled = true; $('#imsg').textContent = '';
@@ -5251,7 +5253,7 @@ async function showPerson(params) {
         if (['advance', 'loan'].includes(k) && !$('#ic').checked) throw new Error('Paying back from pay needs the person\'s signed consent');
         await q(sb.from('pay_changes').insert({ restaurant_id: rid, person_id: p.id, kind: k, amount: Number($('#ia').value), effective_date: $('#idt').value,
           monthly_installment: !PLUS_KINDS.includes(k) && $('#im').value ? Number($('#im').value) : null, decision_ref: k === 'deduction' ? $('#ir').value.trim() : null,
-          consent: ['advance', 'loan'].includes(k) && $('#ic').checked, allowance_type: k === 'allowance' ? $('#iat').value : null, note: $('#in').value.trim() || null, requested_by: me.person_id, status: 'pending' }));
+          consent: ['advance', 'loan'].includes(k) && $('#ic').checked, allowance_type: k === 'allowance' ? $('#iat').value : null, ...(k === 'allowance' && $('#io').checked ? { one_off: true } : {}), note: $('#in').value.trim() || null, requested_by: me.person_id, status: 'pending' }));
         sessionStorage.setItem('flash', `${trText(PAY_KIND[k])}: ${trText('sent for approval. Group HR approves it.')}`); render();
       } catch (err) { $('#imsg').textContent = plainError(err); btn.disabled = false; }
     };
@@ -5578,7 +5580,7 @@ function correctSheet(r, who) {
       <label class="check" for="cr-aw"><input type="checkbox" id="cr-aw" ${r.at_work ? 'checked' : ''}> <span>${trText('Injury at work (paid 100%)')}</span></label>` : ''}
     ${r.kind === 'sick' && me.hr_role ? `<label for="cr-kind">${trText('Kind of sickness (for the pay file)')}</label><select id="cr-kind">${[['illness', 'Sickness'], ['pregnancy', 'Pregnancy maintenance'], ['donation', 'Blood, tissue or organ donation'], ['care', 'Care of a family member']].map(([v, t]) => `<option value="${v}">${trText(t)}</option>`).join('')}</select>` : ''}
     <label for="cr-w">${trText('Why')}</label><input id="cr-w" required maxlength="200" placeholder="${esc(trText('e.g. back at work on Thursday'))}">
-    <p class="muted" style="font-size:13px">${trText('Shifts taken off the rota for these days do not come back by themselves: put them back on the rota if needed.')}</p>
+    <p class="muted" style="font-size:13px">${trText('Shifts nobody has covered yet go back on their rota. Check the rota for the others.')}</p>
     <p class="error" id="cr-m" role="alert"></p>
     <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">${trText('Back')}</button><button class="primary" type="submit">${trText('Save')}</button></div></form>`;
   sheet.hidden = false;
@@ -9738,19 +9740,18 @@ async function showHrLeave(params) {
 async function allowanceRepeats(ids) {
   const now = `${today().slice(0, 7)}-01`, months = [addMonths(now, -1), now], first = addMonths(now, -2);
   const [all, closes] = await Promise.all([
-    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, moved_from, note, status').in('restaurant_id', ids).eq('kind', 'allowance').gte('effective_date', first).order('id')),
+    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, moved_from, one_off, status').in('restaurant_id', ids).eq('kind', 'allowance').gte('effective_date', first).order('id')),
     q(sb.from('payroll_closes').select('restaurant_id, month').in('restaurant_id', ids).gte('month', first))]);
   if (!all.length) return [];
   const ppl = Object.fromEntries((await inChunks([...new Set(all.map((i) => i.person_id))], (c) => sb.from('people').select('id, full_name, restaurant_id, end_date').in('id', c).order('id'))).map((p) => [p.id, p]));
   return months.map((to) => {
     const from = addMonths(to, -1), inM = (i, m) => (i.moved_from || i.effective_date).slice(0, 7) === m.slice(0, 7);   // approved late and moved on: still the month it was for
-    const oneOff = (i) => !!(i.note || '').replace(/\(moved from .*$/, '').trim();
     const can = all.filter((i) => { const p = ppl[i.person_id];
       return i.status === 'approved' && inM(i, from) && p && p.restaurant_id === i.restaurant_id && !(p.end_date && p.end_date < to)
         && !closes.some((c) => c.restaurant_id === i.restaurant_id && c.month === to)
         && !all.some((x) => x.person_id === i.person_id && inM(x, to) && (x.allowance_type || 'other') === (i.allowance_type || 'other')); })
       .map((i) => ({ ...i, name: ppl[i.person_id].full_name }));
-    const rows = can.filter((i) => !oneOff(i));
+    const rows = can.filter((i) => !i.one_off);
     return { from, to, rows, left: can.length - rows.length };
   }).filter((g) => g.rows.length);
 }
@@ -9763,7 +9764,7 @@ async function showHrPay(params) {
   const st = ['all', 'pending', 'approved', 'rejected'].includes(params.get('s')) ? params.get('s') : 'all';
   const ids = pick.chosen.map((r) => r.id);
   // What waits for an answer shows whatever its date (round 41): the approver's task leads here.
-  const read = () => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, allowance_type, created_at')
+  const read = () => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, allowance_type, one_off, created_at')
     .in('restaurant_id', ids).neq('kind', 'rate_change');
   const [inPer, waits] = await Promise.all([allRows(() => read().gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date', { ascending: false })),
     allRows(() => read().eq('status', 'pending').order('effective_date', { ascending: false }))]);
@@ -9799,7 +9800,7 @@ async function showHrPay(params) {
       ${allows.length > 1 ? `<button type="button" class="primary" id="hp-allok">${esc(trText('Approve all {n} waiting allowances').replace('{n}', allows.length))}</button>` : ''}</div>` : ''}
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Date</th><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Type</th><th class="n">Amount, RSD</th><th class="n">Per month</th><th>Status</th><th>Asked by</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}&section=pay" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
-        <td>${kindName(i)}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
+        <td>${kindName(i)}${i.one_off ? ` <span class="muted">${trText('once')}</span>` : ''}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
         <td><span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || esc(i.status)}</span></td><td data-raw>${esc(nameOf(i.requested_by))}</td><td class="wrap" data-raw>${esc(i.note || '')}</td>
         <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? `<span class="muted">${trText(groupHr && i.requested_by === me.person_id ? 'Another person approves' : 'Group HR approves')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
@@ -9823,7 +9824,7 @@ async function showHrPay(params) {
   view.querySelectorAll('[data-no]').forEach((b) => { b.onclick = () => decide(b, b.dataset.no, 'rejected'); });
   view.querySelectorAll('[data-rep]').forEach((b) => { b.onclick = async () => {
     const g = repeats[Number(b.dataset.rep)];
-    if (!confirm(`${trText('Ask for these allowances again, dated {d}? A second person approves them. Check who was away.').replace('{d}', fullDate(g.to))}${g.left ? ` ${trText('Left out because they have a note, so they count as one-offs: {n}.').replace('{n}', g.left)}` : ''}\n\n${g.rows.map((i) => `${i.name}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD`).join('\n')}`)) return;
+    if (!confirm(`${trText('Ask for these allowances again, dated {d}? A second person approves them. Check who was away.').replace('{d}', fullDate(g.to))}${g.left ? ` ${trText('Left out because they are marked to be paid once: {n}.').replace('{n}', g.left)}` : ''}\n\n${g.rows.map((i) => `${i.name}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD`).join('\n')}`)) return;
     b.disabled = true; $('#hp-m').textContent = '';
     try {
       const n = await q(sb.rpc('repeat_allowances', { p_ids: g.rows.map((i) => i.id), p_month: g.to }));
@@ -11984,7 +11985,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 132;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 133;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

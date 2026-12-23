@@ -183,26 +183,28 @@ CREATE OR REPLACE FUNCTION app.payroll_warnings(rid uuid, p_month date)
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-declare m0 date := date_trunc('month', p_month)::date; m1 date := (date_trunc('month', p_month) + interval '1 month - 1 day')::date; j jsonb; pend jsonb; low jsonb; ended jsonb;
+declare m0 date := date_trunc('month', p_month)::date; m1 date := (date_trunc('month', p_month) + interval '1 month - 1 day')::date; j jsonb; pend jsonb; low jsonb; ended jsonb; base jsonb;
 begin
   j := app.rules_at(m1);
+  -- the month is worked out once and used by every list below (round 43)
+  select coalesce(jsonb_agg(jsonb_build_object('person_id', x.person_id, 'full_name', x.full_name, 'hourly_rate', x.hourly_rate, 'monthly_gross', x.monthly_gross)), '[]'::jsonb) into base from app.payroll_month_live(rid, m0) x;
   select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name, 'from', r.effective_from, 'hourly_rate', r.hourly_rate, 'monthly_gross', r.monthly_gross) order by p.full_name), '[]'::jsonb) into pend
     from public.pay_rates r join public.people p on p.id = r.person_id
-   where r.status = 'pending' and r.effective_from <= m1 and r.person_id in (select x.person_id from app.payroll_month_live(rid, m0) x);
+   where r.status = 'pending' and r.effective_from <= m1 and r.person_id in (select x.person_id from jsonb_to_recordset(base) as x(person_id uuid, full_name text, hourly_rate numeric, monthly_gross numeric));
   select coalesce(jsonb_agg(jsonb_build_object('person_id', y.person_id, 'name', y.full_name, 'rate', round(y.r, 2), 'min', (j ->> 'min_hourly_gross')::numeric) order by y.full_name), '[]'::jsonb) into low
     from (select x.person_id, x.full_name, app.hourly_of(x.hourly_rate, x.monthly_gross, app.wh_on(p.id, m1, p.week_hours), j) as r
-            from app.payroll_month_live(rid, m0) x join public.people p on p.id = x.person_id) y
+            from jsonb_to_recordset(base) as x(person_id uuid, full_name text, hourly_rate numeric, monthly_gross numeric) join public.people p on p.id = x.person_id) y
    where y.r < (j ->> 'min_hourly_gross')::numeric - 0.005;
   select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name, 'ended', p.contract_end,
       'hours_after', (select coalesce(sum(h.hours), 0) from public.hours_detail h where h.person_id = p.id and h.work_date between m0 and m1 and h.work_date > p.contract_end)) order by p.full_name), '[]'::jsonb) into ended
-    from app.payroll_month_live(rid, m0) x join public.people p on p.id = x.person_id
+    from jsonb_to_recordset(base) as x(person_id uuid, full_name text, hourly_rate numeric, monthly_gross numeric) join public.people p on p.id = x.person_id
    where app.salary_ended(p.id, m1 + 1);
   return jsonb_build_object('pending_items', (select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name, 'kind', c.kind, 'allowance_type', c.allowance_type, 'amount', c.amount) order by p.full_name, c.created_at), '[]'::jsonb)
       from public.pay_changes c join public.people p on p.id = c.person_id
      where c.restaurant_id = rid and c.status = 'pending' and c.kind <> 'rate_change' and c.effective_date <= m1),
     'pending', pend, 'below_min', low, 'contract_ended', ended, 'part_no_hours',
     (select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name) order by p.full_name), '[]'::jsonb)
-       from app.payroll_month_live(rid, m0) x join public.people p on p.id = x.person_id
+       from jsonb_to_recordset(base) as x(person_id uuid, full_name text, hourly_rate numeric, monthly_gross numeric) join public.people p on p.id = x.person_id
       where p.contract_type = 'part_time' and coalesce(app.wh_on(p.id, m1, p.week_hours), 40) >= 40));
 end $function$;
 
@@ -287,6 +289,10 @@ begin
   return new;
 end $function$;
 
+alter table public.pay_changes add column if not exists one_off boolean not null default false;
+comment on column public.pay_changes.one_off is 'An allowance paid once: Repeat allowances leaves it out';
+create index if not exists pay_changes_person_date_idx on public.pay_changes (person_id, effective_date);
+
 -- Last month's allowances again: only for people who have none of that kind in the new month yet (a declined one counts as an answer),
 -- so a second tap, a retry after a lost reply or two people at once never ask twice. Row rights decide who may ask, as on the person's page.
 create or replace function public.repeat_allowances(p_ids uuid[], p_month date) returns integer
@@ -303,8 +309,7 @@ begin
   select c.restaurant_id, c.person_id, 'allowance', coalesce(c.allowance_type, 'other'), c.amount, m0, app.me(), 'pending'
     from public.pay_changes c join public.people p on p.id = c.person_id
    where c.id = any (p_ids) and c.kind = 'allowance' and c.status = 'approved' and date_trunc('month', coalesce(c.moved_from, c.effective_date)) = m0 - interval '1 month'
-     -- one with a note is a one-off (a catch-up, an exception): it is asked for by hand
-     and trim(regexp_replace(coalesce(c.note, ''), '\(moved from .*$', '')) = ''
+     and not c.one_off  -- ticked "pay it once": asked for by hand (round 43; before, any note counted as that)
      and p.restaurant_id = c.restaurant_id and (p.end_date is null or p.end_date >= m0)
      and not exists (select 1 from public.pay_changes x where x.person_id = c.person_id and x.kind = 'allowance'
                       and coalesce(x.allowance_type, 'other') = coalesce(c.allowance_type, 'other') and date_trunc('month', coalesce(x.moved_from, x.effective_date)) = m0);
