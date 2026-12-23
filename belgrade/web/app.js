@@ -113,6 +113,7 @@ function plainError(err) {
   if (/row-level security|permission denied for/i.test(m)) return "You don't have access to this.";
   if (/people_email_unique/i.test(m)) return 'Someone already has this email. If it is this person’s old record, do not add them again: open it and use New start.';
   if (/duplicate key value/i.test(m)) return 'This already exists.';
+  if (/pay_rates_amounts_ok/i.test(m)) return 'A pay rate cannot start before 1.1.2020 or be below zero.';
   if (/violates check constraint/i.test(m)) return 'Some of what you typed is not allowed. Check the fields and try again.';
   if (/violates foreign key constraint/i.test(m)) return 'This is still used somewhere else, so it cannot be changed.';
   if (/violates not-null constraint|null value in column/i.test(m)) return 'Fill in all the required fields.';
@@ -4566,8 +4567,18 @@ function parseCsv(text) {
     out.push(cur.trim()); return out; };
   return lines.map(cells);
 }
-const CONTRACT_WORDS = { permanent: 'indefinite', indefinite: 'indefinite', neodredjeno: 'indefinite', 'fixed term': 'fixed_term', odredjeno: 'fixed_term', 'part time': 'part_time',
-  temporary: 'temporary', seasonal: 'temporary', casual: 'temporary', povremeni: 'temporary', student: 'student', 'second job': 'supplementary', dopunski: 'supplementary' };
+const CONTRACT_WORDS = { permanent: 'indefinite', indefinite: 'indefinite', neodredjeno: 'indefinite', stalno: 'indefinite', stalni: 'indefinite', 'fixed term': 'fixed_term', odredjeno: 'fixed_term',
+  'part time': 'part_time', nepuno: 'part_time', 'nepuno radno': 'part_time', skraceno: 'part_time', temporary: 'temporary', seasonal: 'temporary', casual: 'temporary', privremeni: 'temporary', privremeno: 'temporary',
+  povremeni: 'temporary', povremeno: 'temporary', sezonski: 'temporary', 'privremeni i povremeni': 'temporary', student: 'student', studentski: 'student', 'second job': 'supplementary', dopunski: 'supplementary' };
+const PAY_WORDS = { '': 'hourly', hourly: 'hourly', 'per hour': 'hourly', 'po satu': 'hourly', satnica: 'hourly', 'na sat': 'hourly', monthly: 'monthly', 'per month': 'monthly', mesecno: 'monthly',
+  mesecna: 'monthly', 'mesecna plata': 'monthly', 'mesecna zarada': 'monthly', plata: 'monthly' };
+// A word from a spreadsheet in either alphabet, any case, with or without diacritics.
+const wordKey = (t) => fold(String(t || '').toLowerCase().replace(/[а-шђјљњћџ]/g, (c) => CYR[c] ?? c));
+// "na određeno vreme", "ugovor na neodređeno", "nepuno radno vreme" are the same words as without the extras.
+const contractOf = (t) => CONTRACT_WORDS[wordKey(t).replace(/^ugovor /, '').replace(/^na /, '').replace(/ (radno vreme|vreme|rad|poslovi|ugovor)$/, '')];
+// The restaurant's own department names, or their Serbian or English form.
+const deptOf = (depts, t) => { const k = wordKey(t), cap = (x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase();
+  return depts.find((d) => [d.name, srLabel(d.name)].some((n) => wordKey(n) === k) || wordKey(srLabel(cap(String(t).trim()))) === wordKey(d.name)); };
 // Only real dates: 2027-03-01 or 1.3.2027 (day first). Slashes are refused: 3/1/2027 could be either way round.
 function readDate(v) {
   v = String(v || '').trim();
@@ -4599,7 +4610,7 @@ function decodeCsv(buf) {
 }
 function importPeople(rid, depts, existing) {
   sheet.innerHTML = `<form class="card wide" role="dialog" aria-modal="true" aria-label="Import people"><h2 style="margin-top:0">Import from a spreadsheet</h2>
-    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, hourly rate, position, date of birth, payroll number (šifra), contract end date, phone, annual leave days</b>. Only the name is needed (a date of birth is needed before the person can go on the rota); a fixed term or temporary contract also needs its end date. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
+    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, rate, position, date of birth, payroll number (šifra), contract end date, phone, annual leave days, pay type</b>. Only the name is needed (a date of birth is needed before the person can go on the rota); a fixed term or temporary contract also needs its end date. Pay type: hourly (when left empty) or monthly; the rate is then the monthly gross salary. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
     <input type="file" id="im-f" accept=".csv,text/csv,text/plain">
     <div id="im-prev"></div><p class="error" id="im-m" role="alert"></p>
     <div class="row end" style="margin-top:12px"><button type="button" id="im-c">Close</button><button class="primary" type="submit" id="im-go" disabled>Import</button></div></form>`;
@@ -4619,22 +4630,25 @@ function importPeople(rid, depts, existing) {
     const seen = new Set(), seenNo = new Set();
     let skippedNo = false;
     rows = body.slice(0, 500).map((cells) => {
-      const [name, dept, start, contract, email, rate, position, born, payrollNo, contractEnd, phone, leave] = cells;
+      const [name, dept, start, contract, email, rate, position, born, payrollNo, contractEnd, phone, leave, payType] = cells;
       const r = { full_name: (name || '').replace(/\s+/g, ' ').trim(), problems: [] };
       if (cells.some((c) => c.includes('\uFFFD'))) r.problems.push('Unreadable letters: save the file again as CSV UTF-8');
       if (!r.full_name) r.problems.push('No name');
       else if (have.has(normName(r.full_name)) || seen.has(normName(r.full_name))) r.problems.push('Already on the list');
       seen.add(normName(r.full_name));
-      const d = dept ? depts.find((x) => fold(x.name) === fold(dept)) : null;
+      const d = dept ? deptOf(depts, dept) : null;
       if (dept && !d) r.problems.push(`No department "${dept}"`);
       r.department_id = d?.id || null;
       r.start_date = readDate(start); if (r.start_date === undefined) { r.problems.push(`Date "${start}"?`); r.start_date = null; }
-      r.contract_type = contract ? CONTRACT_WORDS[fold(contract)] : 'indefinite'; if (!r.contract_type) { r.problems.push(`Contract "${contract}"?`); r.contract_type = 'indefinite'; }
+      r.contract_type = contract ? contractOf(contract) : 'indefinite'; if (!r.contract_type) { r.problems.push(`Contract "${contract}"?`); r.contract_type = 'indefinite'; }
       r.job_title = (position || '').trim().slice(0, 60) || null;
       r.date_of_birth = readDate(born); if (r.date_of_birth === undefined || r.date_of_birth > today()) { r.problems.push(`Date "${born}"?`); r.date_of_birth = null; }
       r.email = (email || '').trim() || null; if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) r.problems.push('Email?');
       r.rate = readRate(rate); if (rate && !(r.rate > 0)) { r.problems.push('Rate?'); r.rate = null; }
-      else if (r.rate != null && r.rate < 100) r.problems.push(`Rate ${r.rate} RSD an hour?`);
+      r.pay = PAY_WORDS[wordKey(payType)]; if (!r.pay) { r.problems.push(`Pay type "${payType}"?`); r.pay = 'hourly'; }
+      if (r.rate != null && r.pay === 'monthly' && r.rate < 10000) r.problems.push(`Salary ${r.rate} RSD a month?`);
+      else if (r.rate != null && r.pay === 'hourly' && r.rate < 100) r.problems.push(`Rate ${r.rate} RSD an hour?`);
+      else if (r.rate != null && r.pay === 'hourly' && r.rate > 5000) r.problems.push(`Rate ${r.rate} RSD an hour? A monthly salary needs monthly in the pay type column`);
       r.payroll_no = (payrollNo || '').trim() || null;
       if (r.payroll_no && !docsHr()) { skippedNo = true; r.payroll_no = null; }
       else if (r.payroll_no && (!/^[A-Za-z0-9][A-Za-z0-9-]{0,19}$/.test(r.payroll_no) || seenNo.has(r.payroll_no))) r.problems.push(`Payroll number "${r.payroll_no}"?`);
@@ -4651,37 +4665,56 @@ function importPeople(rid, depts, existing) {
     $('#im-prev', sheet).innerHTML = `<p><b>${rows.length - ok.length ? trText('{n} ready to import, {n} with problems (left out).').replace('{n}', ok.length).replace('{n}', rows.length - ok.length) : trText('{n} ready to import.').replace('{n}', ok.length)}</b></p>
       ${skippedNo ? `<p class="notice warn">${trText('Payroll numbers (šifra) are set by group HR: that column is left out.')}</p>` : ''}
       <div class="grid-wrap" style="max-height:320px;overflow:auto"><table class="board"><thead><tr><th>Name</th><th>Check</th><th>Department</th><th>Start</th><th>Contract</th><th>Contract ends</th><th class="n">Rate</th><th>Payroll no.</th><th>Phone</th><th class="n">Leave days</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td data-raw>${esc(r.full_name)}</td><td class="${r.problems.length ? 'warn' : ''}">${esc(r.problems.join(', ')) || 'OK'}</td><td>${esc(depts.find((x) => x.id === r.department_id)?.name || '')}</td><td>${r.start_date ? dayLabel(r.start_date) : ''}</td>
-        <td>${CONTRACT_LABEL[r.contract_type]}</td><td>${r.contract_end ? dayLabel(r.contract_end) : ''}</td><td class="n">${r.rate ? r.rate.toLocaleString('en-GB', { maximumFractionDigits: 2 }) : ''}</td><td data-raw>${esc(r.payroll_no || '')}</td><td data-raw>${esc(r.phone || '')}</td><td class="n">${r.annual_leave_days ?? ''}</td></tr>`).join('')}</tbody></table></div>`;
+      ${rows.map((r) => `<tr><td data-raw>${esc(r.full_name)}</td><td class="wrap${r.problems.length ? ' warn' : ''}" data-raw>${esc(r.problems.map((x) => trText(x)).join(', ') || trText('OK'))}</td><td>${esc(depts.find((x) => x.id === r.department_id)?.name || '')}</td><td>${r.start_date ? fullDate(r.start_date) : ''}</td>
+        <td>${CONTRACT_LABEL[r.contract_type]}</td><td>${r.contract_end ? fullDate(r.contract_end) : ''}</td><td class="n">${r.rate ? `${r.rate.toLocaleString('en-GB', { maximumFractionDigits: 2 })}${r.pay === 'monthly' ? '/mo' : '/h'}` : ''}</td><td data-raw>${esc(r.payroll_no || '')}</td><td data-raw>${esc(r.phone || '')}</td><td class="n">${r.annual_leave_days ?? ''}</td></tr>`).join('')}</tbody></table></div>`;
     $('#im-go', sheet).disabled = !ok.length;
   };
   $('form', sheet).onsubmit = async (e) => {
     e.preventDefault(); const go1 = $('#im-go', sheet); go1.disabled = true;
-    const ok = rows.filter((r) => !r.problems.length); let done = 0;
+    const ok = rows.filter((r) => !r.problems.length);
     // Rates imported by group HR or an owner are marked as one import, so the second person can approve them together.
     const importId = me.is_group_hr || isOwner() ? crypto.randomUUID() : null;
-    const noSet = []; let rated = 0;
-    try {
-      for (const r of ok) {
-        const [made] = await q(sb.from('people').insert({ restaurant_id: rid, full_name: r.full_name, department_id: r.department_id, start_date: r.start_date, email: r.email, ...(r.date_of_birth ? { date_of_birth: r.date_of_birth } : {}),
+    // A rate cannot be dated before 2020 or into a week locked for payroll: it then starts at the first day allowed.
+    const locked = ok.some((r) => r.rate) ? await q(sb.from('rota_weeks').select('week_start').eq('restaurant_id', rid).eq('status', 'locked').order('week_start', { ascending: false }).limit(1)).catch(() => []) : [];
+    const after = locked?.[0] ? addDays(locked[0].week_start, 7) : '2020-01-01';
+    const first = after > '2020-01-01' ? after : '2020-01-01';
+    // One row at a time: what one row says stops only that row. A lost connection stops the run, and "Import the rest"
+    // goes on from there; a person already saved is never sent again (round 27).
+    const notes = [], tried = []; let done = 0, rated = 0, moved = 0, stopped = null;
+    const why = (err) => trText(plainError(err));
+    for (const r of ok) {
+      let made;
+      try {
+        [made] = await q(sb.from('people').insert({ restaurant_id: rid, full_name: r.full_name, department_id: r.department_id, start_date: r.start_date, email: r.email, ...(r.date_of_birth ? { date_of_birth: r.date_of_birth } : {}),
           contract_type: r.contract_type, job_title: r.job_title, employment_type: ['temporary', 'student', 'supplementary'].includes(r.contract_type) ? 'casual' : 'employee',
           ...(r.contract_end ? { contract_end: r.contract_end } : {}), ...(r.phone ? { phone: r.phone } : {}), ...(r.annual_leave_days != null ? { annual_leave_days: r.annual_leave_days } : {}) }).select('id'));
-        await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));
-        if (r.rate) { await q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: r.start_date || today(), hourly_rate: r.rate, ...(importId ? { import_id: importId } : {}) })); rated++; }
-        // a šifra someone else already has does not stop the import: it is named afterwards
-        if (r.payroll_no) await q(sb.rpc('set_payroll_no', { pid: made.id, no: r.payroll_no })).catch((err) => { console.error(err); noSet.push(`${r.full_name}: ${trText(plainError(err))}`); });
-        done++; go1.textContent = `Importing ${done} of ${ok.length}…`;
+      } catch (err) {
+        console.error(err);
+        if (/^(You are offline|The connection is slow|Your sign-in has ended)/.test(plainError(err))) { stopped = [r, err]; break; }
+        tried.push(r); notes.push(`${r.full_name}: ${trText('Not imported.')} ${why(err)}`); continue;
       }
-      close(); stayNote([`${done} people imported. Next: Print PIN slips so they can sign in.`,
-        ...(rated ? [trText('Pay rates waiting for a second person to approve: {n} (HR, Pay items).').replace('{n}', rated)] : []), ...noSet], noSet.length ? 'error' : 'ok'); render();
-    } catch (err) {
-      // Drop the rows already saved, so pressing Import again carries on from the one that stopped.
-      const saved = ok.slice(0, done);
-      saved.forEach((r) => have.add(normName(r.full_name)));
-      rows = rows.filter((r) => !saved.includes(r));
-      $('#im-m', sheet).textContent = `${done} imported, then stopped at ${ok[done]?.full_name}: ${plainError(err)}`; go1.textContent = 'Import the rest'; go1.disabled = false;
-      if (done) $('#im-c', sheet).onclick = () => { close(); render(); };
+      tried.push(r); done++; go1.textContent = trText('Importing {n} of {n}…').replace('{n}', done).replace('{n}', ok.length);
+      await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }))
+        .catch((err) => { console.error(err); notes.push(`${r.full_name}: ${trText('Imported, but not added to the team:')} ${why(err)}`); });
+      if (r.rate) {
+        const start = r.start_date || today(), from = start > first ? start : first;
+        await q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: from, [r.pay === 'monthly' ? 'monthly_gross' : 'hourly_rate']: r.rate, ...(importId ? { import_id: importId } : {}) }))
+          .then(() => { rated++; if (from !== start) moved++; })
+          .catch((err) => { console.error(err); notes.push(`${r.full_name}: ${trText('Imported, but the pay rate was not set:')} ${why(err)}`); });
+      }
+      // a šifra someone else already has does not stop the import: it is named afterwards
+      if (r.payroll_no) await q(sb.rpc('set_payroll_no', { pid: made.id, no: r.payroll_no })).catch((err) => { console.error(err); notes.push(`${r.full_name}: ${why(err)}`); });
     }
+    const lines = [...(done ? [`${done} people imported. Next: Print PIN slips so they can sign in.`] : []),
+      ...(rated ? [trText('Pay rates waiting for a second person to approve: {n} (HR, Pay items).').replace('{n}', rated)] : []),
+      ...(moved ? [trText('Pay rates dated later than the start date ({n}): they start on the first day not locked for payroll, from {d} at the earliest.').replace('{n}', moved).replace('{d}', fullDate(first))] : []), ...notes];
+    if (!stopped) { close(); stayNote(lines, notes.length ? 'error' : 'ok'); render(); return; }
+    // Drop the rows already tried, so pressing Import again carries on from the one that stopped.
+    tried.forEach((r) => have.add(normName(r.full_name)));
+    rows = rows.filter((r) => !tried.includes(r));
+    $('#im-m', sheet).textContent = [trText('{n} imported, then stopped at {x}.').replace('{n}', done).replace('{x}', stopped[0].full_name), why(stopped[1]), ...notes].join(' · ');
+    go1.textContent = 'Import the rest'; go1.disabled = false;
+    if (done) $('#im-c', sheet).onclick = () => { close(); render(); };
   };
 }
 async function pinSlips(rid, people) {
@@ -4741,8 +4774,9 @@ const plusMonths = (s, k) => { const d = parseYmd(s); const t = new Date(d.getFu
 const isMinor = (dob) => !!dob && plusMonths(dob, 18 * 12) > today();
 
 // people is readable column by column (migration 189): the child's birth date, single parent and the consent date are not in
-// the table for anyone; group HR, the GM and owners get them from parent_details(). A new people column goes here too.
-const PEOPLE_COLS = 'id, user_id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, end_date, annual_leave_days, created_at, contract_type, contract_end, probation_end, date_of_birth, no_nights_until, job_title, photo_path, work_days, employer_id, start_override, start_override_by, start_override_at, off_rota, week_hours, shift_lead, is_system, hr_pending, agency, privacy_seen_at, docs_ok_at, payroll_no, payslip_consent_at, docs_locked, docs_pin_at, service_from, previous_id, permit_ok_until, permit_ok_reason, permit_ok_by, permit_ok_at, contacts_removed_at, privacy_wording, gender, lead_department';
+// the table for anyone (nor is no_nights_until, migration 192); group HR, the GM and owners get them from parent_details().
+// A new people column goes here too.
+const PEOPLE_COLS = 'id, user_id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, end_date, annual_leave_days, created_at, contract_type, contract_end, probation_end, date_of_birth, job_title, photo_path, work_days, employer_id, start_override, start_override_by, start_override_at, off_rota, week_hours, shift_lead, is_system, hr_pending, agency, privacy_seen_at, docs_ok_at, payroll_no, payslip_consent_at, docs_locked, docs_pin_at, service_from, previous_id, permit_ok_until, permit_ok_reason, permit_ok_by, permit_ok_at, contacts_removed_at, privacy_wording, gender, lead_department';
 
 async function showPerson(params) {
   const isNew = params.get('new') === '1';
@@ -4760,6 +4794,8 @@ async function showPerson(params) {
   const ho = isHeadOffice(rid);   // head office: name, position, contact and dates only
   // Only for those who record it. If it does not load, the form is not shown: an empty one would wipe what is recorded.
   const kid = !isNew && hr && !ho && (p.id !== me.person_id || isOwner()) ? await q(sb.rpc('parent_details', { pid: p.id })).then((r) => r?.[0]).catch(() => null) : null;
+  // health data: drawn and saved only for those who may see it (round 27); not loaded = not touched
+  const seeFam = isNew ? isOwner() || canAt(rid, 'hr_records', 2) : !!kid && 'no_nights_until' in kid;
   const yr = Number(today().slice(0, 4));
   const [depts, roles, pins, rates, checks, items, carry, left, companies, gset] = await Promise.all([
     q(sb.from('departments').select('id, name').eq('restaurant_id', rid).order('sort_order')),
@@ -4825,8 +4861,8 @@ async function showPerson(params) {
       ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract hours or working days counts from this date. Days before it keep the old terms, so closed months do not change.')}</p>` : ''}
       ${over24 ? '<div class="notice" role="status">This fixed-term contract runs past 24 months from the start date. Over 24 months it usually becomes permanent (Art. 37): check with HR or the lawyer.</div>' : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
-        <div ${ho ? 'hidden' : ''}><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${p.no_nights_until || ''}"></div></div>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">Date of birth flags under-18s on the rota. "No nights or overtime" is for pregnancy or a doctor's advice: until that day the shift cannot be saved for a night (22:00 to 06:00), more than 8 h a day or more than 40 h a week.</p>
+        ${seeFam ? `<div ${ho ? 'hidden' : ''}><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${kid?.no_nights_until || ''}"></div>` : ''}</div>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${seeFam ? `Date of birth flags under-18s on the rota. "No nights or overtime" is for pregnancy or a doctor's advice: until that day the shift cannot be saved for a night (22:00 to 06:00), more than 8 h a day or more than 40 h a week.` : 'Date of birth flags under-18s on the rota.'}</p>
       <div class="two"><div><label for="pe">Email</label><input id="pe" type="email" value="${esc(p.email || '')}"></div>
         <div><label for="pp">Phone</label><input id="pp" type="tel" value="${esc(p.phone || '')}"></div></div>
       <div class="two"><div><label for="ps">Start date</label><input ${hrOnly} id="ps" type="date" value="${p.start_date || ''}"></div>
@@ -4954,7 +4990,7 @@ async function showPerson(params) {
     const row = { full_name: $('#pn').value.trim().replace(/\s+/g, ' '), department_id: $('#pd').value || null, job_title: $('#pj').value.trim() || null, gender: $('#pg')?.value || null,
       email: $('#pe').value.trim() || null, phone: $('#pp').value.trim() || null };
     const newEnd = hrOnly ? undefined : ($('#px').value || null);
-    if (!hrOnly) Object.assign(row, { no_nights_until: $('#pnn').value || null, ...(isNew ? { end_date: newEnd } : {}) });
+    if (!hrOnly) Object.assign(row, { ...($('#pnn') ? { no_nights_until: $('#pnn').value || null } : {}), ...(isNew ? { end_date: newEnd } : {}) });
     if (!hrOnly) Object.assign(row, { contract_type: ct, employment_type: ['temporary', 'student', 'supplementary'].includes(ct) ? 'casual' : 'employee',
       ...($('#pemp')?.value && $('#pemp').value !== (p.employer_id || '') ? { employer_id: $('#pemp').value } : {}),
       contract_end: $('#pce').value || null, probation_end: $('#ppe').value || null, date_of_birth: $('#pdob').value || null, start_date: $('#ps').value || null,
@@ -5928,7 +5964,8 @@ async function showChecklists(params) {
     <form id="dl-f"><div class="two"><div><label for="dl-s">${trText('Supplier')}</label><input type="text" id="dl-s" maxlength="80" required></div>
       <div><label for="dl-t">${trText('Time')}</label><input type="time" id="dl-t" value="${nowBG().slice(11, 16)}" required></div></div>
       <div class="two"><div><label for="dl-v">${trText('Temperature')} (${esc(f.unit || '°C')})</label><input type="text" inputmode="text" autocomplete="off" id="dl-v" maxlength="7" required></div>
-      <div><label for="dl-n">${trText('Note, if out of range')}</label><input type="text" id="dl-n" maxlength="200"></div></div>
+      <div><label for="dl-n">${trText('Note, if out of range or refused')}</label><input type="text" id="dl-n" maxlength="200"></div></div>
+      <label class="check"><input type="checkbox" id="dl-r"> <span>${trText('Refused / sent back')}</span></label>
       <p class="error" id="dl-m" role="alert"></p><div class="row end"><button type="submit">${trText('Add delivery')}</button></div></form></div>`;
   const item = (f) => (delv(f) ? deliveryBox(f) : f.type === 'number'
     ? `<div class="auditem${numBad(f, ans[f.id]) ? ' a-no' : ans[f.id] !== undefined ? ' a-yes' : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(fLabel(f))}</div>
@@ -5967,15 +6004,21 @@ async function showChecklists(params) {
       catch (err) { $('#ck-em').textContent = trText(plainError(err)); e.target.disabled = false; }
     };
   }
+  // Deliveries are added by anyone on shift, also after the list is finished: bound before the "finished" return (round 27).
+  if ($('#dl-f')) {
+    // the same send again is one line; anything typed differently is a new send
+    let key = crypto.randomUUID();
+    $('#dl-f').oninput = () => { key = crypto.randomUUID(); };
+    $('#dl-f').onsubmit = async (e) => {
+      e.preventDefault(); const b = e.submitter || $('#dl-f button'); b.disabled = true; $('#dl-m').textContent = '';
+      try {
+        await q(sb.rpc('add_delivery', { p_rid: rid, p_supplier: $('#dl-s').value, p_time: $('#dl-t').value, p_temp: $('#dl-v').value, p_note: $('#dl-n').value, p_refused: $('#dl-r').checked, p_key: key }));
+        sessionStorage.setItem('flash', trText('Delivery recorded.')); render();
+      } catch (err) { $('#dl-m').textContent = trText(plainError(err)); b.disabled = false; }
+    };
+  }
+  bindDeliveryFix(dels || []);
   if (!editable) return;
-  // Deliveries are added by anyone on shift, also after the list is finished.
-  if ($('#dl-f')) $('#dl-f').onsubmit = async (e) => {
-    e.preventDefault(); const b = e.submitter || $('#dl-f button'); b.disabled = true; $('#dl-m').textContent = '';
-    try {
-      await q(sb.rpc('add_delivery', { p_rid: rid, p_supplier: $('#dl-s').value, p_time: $('#dl-t').value, p_temp: $('#dl-v').value, p_note: $('#dl-n').value }));
-      sessionStorage.setItem('flash', trText('Delivery recorded.')); render();
-    } catch (err) { $('#dl-m').textContent = trText(plainError(err)); b.disabled = false; }
-  };
   // Each tick is saved at once, one after the other; only what changed is sent.
   let saving = Promise.resolve();
   const save = (delta, finish = false) => { const run = saving.catch(() => {}).then(() => q(sb.rpc('save_checklist', { p_rid: rid, p_which: k, p_ans: delta, p_finish: finish }))); saving = run; return run; };
@@ -6002,14 +6045,47 @@ async function showChecklists(params) {
     const delta = {};
     view.querySelectorAll('.auditem:not([data-delv])').forEach((row) => { const id = row.dataset.id; const n = $('[data-num]', row); if (n) ans[id] = n.value.trim().replace(',', '.'); if (ans[id]) delta[id] = ans[id]; delta[id + '_note'] = $('[data-note]', row).value.trim(); });
     const stop = (msg, f) => { $('#ck-m').textContent = `${trText(msg)}${f ? ` ${fLabel(f)}` : ''}`; e.target.disabled = false; };
+    // a delivery typed but not added is never dropped without saying so (round 27)
+    if ($('#dl-f') && (['#dl-s', '#dl-v', '#dl-n'].some((x) => $(x).value.trim()) || $('#dl-r').checked)) { $('#dl-m').textContent = trText('Not added yet: press Add delivery, or empty these boxes.'); return stop('A delivery is typed but not added: press Add delivery, or empty its boxes.'); }
     const left = c.fields.find((f) => !f.optional && !delta[f.id]); if (left) return stop('Answer every item first.', left);
     const bare = c.fields.find((f) => itemBad(f, delta) && delta[f.id + '_note'].length < 2); if (bare) return stop('Add a short note to:', bare);
     try { await save(delta, true); sessionStorage.setItem('flash', trText('Saved. Thank you.')); render(); }
     catch (err) { $('#ck-m').textContent = trText(plainError(err)); e.target.disabled = false; }
   };
 }
-const deliveryList = (list) => (list.length ? `<ul class="delvl">${list.map((d) => `<li class="${(d.min_temp != null && Number(d.temp) < Number(d.min_temp)) || (d.max_temp != null && Number(d.temp) > Number(d.max_temp)) ? 'bad' : ''}">${esc(d.at_time)} · <span data-raw>${esc(d.supplier)}</span>: <b data-raw>${esc(srNums(String(Number(d.temp))))} °C</b>${d.note ? `, <span data-raw>${esc(d.note)}</span>` : ''}${d.by_name ? ` <span class="muted" data-raw>· ${esc(d.by_name)}</span>` : ''}</li>`).join('')}</ul>`
-  : `<p class="muted">${trText('No delivery recorded yet.')}</p>`);
+const delivVals = (d) => `${esc(d.at_time)} · <span data-raw>${esc(d.supplier)}</span>: <b data-raw>${esc(srNums(String(Number(d.temp))))} °C</b>${d.refused ? ` · <b>${trText('Refused / sent back')}</b>` : ''}${d.note ? `, <span data-raw>${esc(d.note)}</span>` : ''}`;
+// A removed line stays, struck through; a corrected one shows what it said before, by whom and why.
+const delivLine = (d) => `<li class="${(d.min_temp != null && Number(d.temp) < Number(d.min_temp)) || (d.max_temp != null && Number(d.temp) > Number(d.max_temp)) || d.refused ? 'bad' : ''}">${d.removed ? `<s>${delivVals(d)}</s> <b>${trText('Removed')}</b>` : delivVals(d)}${d.by_name ? ` <span class="muted" data-raw>· ${esc(d.by_name)}</span>` : ''}${(d.changes || []).map((c) => `<br><span class="muted">${c.removed ? trText('Removed') : `${trText('Was')}: ${delivVals(c.old)}`} · <span data-raw>${esc(c.by || '')}</span>, ${dayLabel(belgradeTime(c.at).slice(0, 10))} ${hhmm(belgradeTime(c.at))}: <span data-raw>${esc(c.reason)}</span></span>`).join('')}${d.can_fix ? ` <button type="button" class="link noprint" data-dfix="${esc(d.id)}">${trText('Correct')}</button>` : ''}</li>`;
+const deliveryList = (list) => (list.length ? `<ul class="delvl">${list.map(delivLine).join('')}</ul>` : `<p class="muted">${trText('No delivery recorded yet.')}</p>`);
+function bindDeliveryFix(list) {
+  view.querySelectorAll('[data-dfix]').forEach((btn) => { btn.onclick = () => {
+    const d = list.find((x) => x.id === btn.dataset.dfix);
+    sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Correct a delivery'))}"><h2 style="margin-top:0">${trText('Correct a delivery')}</h2>
+      <label for="df-s">${trText('Supplier')}</label><input type="text" id="df-s" maxlength="80" value="${esc(d.supplier)}">
+      <div class="two"><div><label for="df-t">${trText('Time')}</label><input type="time" id="df-t" value="${esc(d.at_time)}"></div>
+        <div><label for="df-v">${trText('Temperature')} (°C)</label><input type="text" inputmode="text" autocomplete="off" id="df-v" maxlength="7" value="${esc(String(Number(d.temp)))}"></div></div>
+      <label for="df-n">${trText('Note, if out of range or refused')}</label><input type="text" id="df-n" maxlength="200" value="${esc(d.note || '')}">
+      <label class="check"><input type="checkbox" id="df-r" ${d.refused ? 'checked' : ''}> <span>${trText('Refused / sent back')}</span></label>
+      <label for="df-w">${trText('Why is it corrected or removed?')}</label><input type="text" id="df-w" maxlength="200" required>
+      <p class="muted" style="font-size:13px">${trText('The old line stays visible to inspectors.')}</p>
+      <p class="error" id="df-m" role="alert"></p>
+      <div class="row end sheetfoot"><button type="button" id="df-c">${trText('Cancel')}</button><button type="button" id="df-x">${trText('Remove line')}</button><button class="primary" type="submit">${trText('Save')}</button></div></form>`;
+    sheet.hidden = false;
+    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+    $('#df-c', sheet).onclick = close;
+    const send = async (b, remove) => {
+      const why = $('#df-w', sheet).value.trim();
+      if (why.length < 2) { $('#df-m', sheet).textContent = trText('Say why'); return; }
+      b.disabled = true; $('#df-m', sheet).textContent = '';
+      try {
+        await q(sb.rpc('fix_delivery', { p_id: d.id, p_reason: why, p_remove: remove, p_supplier: $('#df-s', sheet).value, p_time: $('#df-t', sheet).value, p_temp: $('#df-v', sheet).value, p_note: $('#df-n', sheet).value, p_refused: $('#df-r', sheet).checked }));
+        close(); sessionStorage.setItem('flash', trText('Saved')); render();
+      } catch (err) { $('#df-m', sheet).textContent = trText(plainError(err)); b.disabled = false; }
+    };
+    $('#df-x', sheet).onclick = (e) => send(e.target, true);
+    $('form', sheet).onsubmit = (e) => { e.preventDefault(); send(e.submitter || $('button.primary', sheet), false); };
+  }; });
+}
 const canSeeHistory = (rid) => isManagerOf(rid) || !!me?.is_group_hr || isOwner();
 // Round 6: a kitchen lead reads the kitchen lists' history too.
 const canSeeChecks = (rid) => canSeeHistory(rid) || !!auditPlace(rid)?.keys?.includes('audit_kitchen');
@@ -6056,6 +6132,7 @@ async function showCheckHistory(params) {
     ${dels == null ? `<div class="notice" role="alert">${trText('The deliveries could not load.')} <button type="button" class="link" onclick="location.reload()">${trText('Try again')}</button></div>` : ''}
     ${body || `<div class="notice">${trText('Nothing recorded for this month.')}</div>`}`;
   $('#ch-print').onclick = () => window.print();
+  bindDeliveryFix(dels || []);
 }
 async function showIssues(params) {
   view.className = 'narrowpage';
@@ -6077,7 +6154,7 @@ async function showIssues(params) {
         ${i.can_verify ? `<div data-verify="${i.id}" class="row" style="margin-top:8px;gap:8px"><input type="text" maxlength="300" style="flex:1;min-width:0" aria-label="${esc(trText('What is still wrong?'))}" placeholder="${esc(trText('What is still wrong?'))}"><button type="button" data-no>${trText('Not fixed')}</button><button type="button" class="primary" data-ok>${trText('Confirm fixed')}</button></div>` : `<p class="pill pending" style="margin:6px 0 0">${trText('Waiting for a second check')}</p>`}`
       : i.details_due && i.can_details === false ? `<p class="pill pending" style="margin:6px 0 0">${trText('Waiting for the manager to add details')}</p>`
       : mgr && i.details_due ? `<form data-details="${i.id}" style="margin-top:8px"><p class="notice warn" style="margin:0 0 8px">${trText('Add incident details')}</p>${detailFields(i)}<div class="row end"><button type="submit" class="primary">${trText('Save details')}</button></div></form>`
-      : mgr || i.can_close ? `<form data-close="${i.id}" class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${i.needs_reading ? `<label style="flex-basis:100%">${trText('New reading')} <span class="muted" data-raw>${esc(rangeText(i))}</span><input type="text" inputmode="text" maxlength="9" required data-reading></label>` : ''}<input type="text" data-done required minlength="${i.category === 'food_safety' ? 10 : 2}" maxlength="500" style="flex:1;min-width:0" aria-label="${esc(trText('What was done?'))}" placeholder="${esc(trText('What was done?'))}"><button type="submit">${trText('Close')}</button></form>` : ''}</div>`;
+      : mgr || i.can_close ? `<form data-close="${i.id}" class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${i.needs_reading ? `<label style="flex-basis:100%">${trText('New reading')} <span class="muted" data-raw>${esc(rangeText(i))}</span><input type="text" inputmode="text" maxlength="9" required data-reading></label>` : ''}<input type="text" data-done required minlength="${i.category === 'food_safety' ? 10 : 2}" maxlength="500" style="flex:1;min-width:0" aria-label="${esc(trText('What was done?'))}" placeholder="${esc(trText(i.delivery ? 'What was done? E.g. refused and sent back' : 'What was done?'))}"><button type="submit">${trText('Close')}</button></form>` : ''}</div>`;
   view.innerHTML = `${head}
     ${placePick(places.map((p) => [p.id, p.name]), rid, (id) => `#/issues?r=${id}`)}
     ${rid ? `<form id="is-f" class="card"><fieldset style="border:0;padding:0;margin:0 0 8px"><label class="check"><input type="radio" name="is-k" value="maintenance" checked> <span>${trText('Something is broken')}</span></label>
@@ -9391,7 +9468,7 @@ async function showHrPay(params) {
   const rates = await q(sb.from('pay_rates').select('id, restaurant_id, person_id, effective_from, hourly_rate, monthly_gross, set_by, set_at, import_id').in('restaurant_id', ids).eq('status', 'pending').order('set_at')).catch(() => []);
   // The rates of one spreadsheet import, for whoever may approve them: one button (round 26).
   const imports = [...rates.filter((r) => r.import_id && groupHr && r.set_by !== me.person_id && r.person_id !== me.person_id)
-    .reduce((m, r) => m.set(r.import_id, [...(m.get(r.import_id) || []), r]), new Map()).values()];
+    .reduce((m, r) => m.set(`${r.import_id} ${r.set_by}`, [...(m.get(`${r.import_id} ${r.set_by}`) || []), r]), new Map()).values()];
   const rnames = rates.length ? await inChunks([...new Set(rates.flatMap((r) => [r.person_id, r.set_by]).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []) : [];
   const rname = (id) => rnames.find((x) => x.id === id)?.full_name || nameOf(id);
   view.innerHTML = `${hrHead('Payroll', '/hr/pay', pick)}
@@ -9441,10 +9518,11 @@ async function showHrPay(params) {
     b.disabled = true; $('#hp-m').textContent = '';
     try {
       const low = (await Promise.all(g.map((r) => q(sb.rpc('rate_below_min', { pid: r.person_id, p_from: r.effective_from, p_hourly: r.hourly_rate, p_gross: r.monthly_gross })).then((min) => (min == null ? null : r)).catch(() => null)))).filter(Boolean);
-      if (!confirm(`${low.length ? `${trText('Pay below the minimum hourly wage:')} ${low.map((r) => rname(r.person_id)).join(', ')}\n\n` : ''}${trText('Approve {n} pay rates?').replace('{n}', g.length)}`)) { b.disabled = false; return; }
-      // one statement: all of them or none; each approval is in the change history
-      const done = await q(sb.from('pay_rates').update({ status: 'approved' }).in('id', g.map((r) => r.id)).eq('status', 'pending').select('id'));
-      sessionStorage.setItem('flash', trText('Rates approved: {n}.').replace('{n}', done.length)); render();
+      const list = g.map((r) => `${rname(r.person_id)}: ${r.monthly_gross ? `${rsdL(r.monthly_gross)} RSD ${trText('a month')}` : `${rsdL(r.hourly_rate)} RSD ${trText('an hour')}`}`).join('\n');
+      if (!confirm(`${low.length ? `${trText('Pay below the minimum hourly wage:')} ${low.map((r) => rname(r.person_id)).join(', ')}\n\n` : ''}${trText('Approve {n} pay rates?').replace('{n}', g.length)}\n\n${list}`)) { b.disabled = false; return; }
+      // one statement. A rate changed since this list was shown has lost its import mark, so it is not approved with it.
+      const done = await q(sb.from('pay_rates').update({ status: 'approved' }).in('id', g.map((r) => r.id)).eq('import_id', g[0].import_id).eq('status', 'pending').select('id'));
+      sessionStorage.setItem('flash', `${trText('Rates approved: {n}.').replace('{n}', done.length)}${done.length < g.length ? ` ${trText('The others changed meanwhile: check them in the list.')}` : ''}`); render();
     } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
   }; });
   $('#hp-csv').onclick = () => downloadCsv(`pay-items-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Type', 'Date', 'Amount', 'Per month', 'Status', 'Decision number', 'Consent', 'Asked by', 'Approved or declined by', 'Note'],
@@ -9479,26 +9557,41 @@ function owedAfter(i, m0) {
 // The reason a sick day is paid as it is, in the words the accountant uses.
 const SICK_CODE = { illness: 'Sickness up to 30 days', work_injury: 'Injury at work', fund: 'Sickness from day 31, paid by RFZO', pregnancy: 'Pregnancy maintenance',
   donation: 'Blood, tissue or organ donation', care: 'Care of a family member (check: RFZO from day 1)', restricted: 'Kind kept by group HR' };
+// One part of the payroll for several restaurants, 5 to a call, so 30 restaurants stay well under 300 calls a minute
+// (round 27). Returns a reader: what that restaurant's single call would have given, or its error thrown.
+async function payMany(part, restaurants, m0) {
+  const ids = restaurants.map((r) => r.id), out = {};
+  await Promise.all(Array.from({ length: Math.ceil(ids.length / 5) }, (_, i) => ids.slice(i * 5, i * 5 + 5)).map(async (c) => {
+    try { Object.assign(out, await q(sb.rpc('payroll_many', { p_part: part, p_month: m0, rids: c }))); }
+    catch (err) { c.forEach((id) => { out[id] = { error: err }; }); }
+  }));
+  return (id) => { const x = out[id];
+    if (!x || x.error !== undefined) throw (typeof x?.error === 'object' ? x.error : new Error(x?.error || 'Could not load this.'));
+    return x.data; };
+}
+const orElse = (read, other) => { try { return read(); } catch (e) { console.error(e); return other; } };
 async function payrollRows(restaurants, m0) {
   const m1 = monthEnd(m0);
   // Loans and advances are read until they are paid off (no 3-year window).
-  const [items, closes, ...per] = await Promise.all([
+  const [items, closes, month, extras, periods, notes, spells] = await Promise.all([
     allRows(() => sb.from('pay_changes').select('person_id, restaurant_id, kind, amount, monthly_installment, effective_date, decided_at, allowance_type').in('restaurant_id', (me.restaurants || []).map((r) => r.id))
       .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).order('id')),
     // No silent fallback: a file without its bonuses or deductions must not go out.
     q(sb.from('payroll_closes').select('restaurant_id, closed_at').eq('month', m0)),
-    ...restaurants.map((r) => Promise.all([q(sb.rpc('payroll_month', { rid: r.id, month: m0 })), q(sb.rpc('payroll_extras', { rid: r.id, p_month: m0 })),
-      // fresh board P: one line per rate period; decision 7: sick spells without a doctor's note
-      q(sb.rpc('payroll_rate_periods', { rid: r.id, p_month: m0 })).catch(() => []), q(sb.rpc('sick_notes_missing', { rid: r.id, p_month: m0 })).catch(() => []),
-      q(sb.rpc('payroll_sick_spells', { rid: r.id, p_month: m0 }))])
-      .then(([rows, ex, pp, sn, sp]) => (rows || []).map((x) => ({ ...(ex || []).find((e) => e.person_id === x.person_id), ...x, restaurant_id: r.id,
-        spells: (sp || []).filter((z) => z.person_id === x.person_id),
-        periods: (pp || []).filter((z) => z.person_id === x.person_id), notes_missing: Number((sn || []).find((z) => z.person_id === x.person_id)?.spells) || 0 })))),
+    ...['month', 'extras', 'periods', 'notes', 'spells'].map((part) => payMany(part, restaurants, m0)),
   ]);
+  const per = restaurants.map((r) => {
+    // fresh board P: one line per rate period; decision 7: sick spells without a doctor's note
+    const [rows, ex, pp, sn, sp] = [month(r.id), extras(r.id), orElse(() => periods(r.id), []), orElse(() => notes(r.id), []), spells(r.id)];
+    return (rows || []).map((x) => ({ ...(ex || []).find((e) => e.person_id === x.person_id), ...x, restaurant_id: r.id,
+      spells: (sp || []).filter((z) => z.person_id === x.person_id),
+      periods: (pp || []).filter((z) => z.person_id === x.person_id), notes_missing: Number((sn || []).find((z) => z.person_id === x.person_id)?.spells) || 0 }));
+  });
   // A closed month goes out as it was closed: šifra, maternity days and pay items saved with it (fresh board J).
   const frozen = {};
-  await Promise.all(restaurants.filter((r) => closes.some((c) => c.restaurant_id === r.id))
-    .map((r) => q(sb.rpc('payroll_frozen', { rid: r.id, p_month: m0 })).then((f) => { if (f) frozen[r.id] = f; })));
+  const shut = restaurants.filter((r) => closes.some((c) => c.restaurant_id === r.id));
+  const kept = await payMany('frozen', shut, m0);
+  shut.forEach((r) => { const f = kept(r.id); if (f) frozen[r.id] = f; });
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
   const nos = await inChunks(ids, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'));
   // Maternity is a different code and benefit from unpaid leave: calendar days in the month and the birth date (round 12).
@@ -9577,7 +9670,8 @@ const srDateCsv = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4
 // From payroll to the labour cost in Reports (fresh board E): the same parts the database adds up.
 async function labourBridgeInto(el, restaurants, m0, payRows = []) {
   if (!el || !restaurants.length) return;
-  const per = await Promise.all(restaurants.map((r) => q(sb.rpc('labour_bridge', { rid: r.id, p_month: m0 })).then((b) => ({ r, b })).catch(() => ({ r, b: null }))));
+  const bridge = await payMany('bridge', restaurants, m0);
+  const per = restaurants.map((r) => ({ r, b: orElse(() => bridge(r.id), null) }));
   const ok = per.filter((x) => x.b);
   if (!ok.length) { el.remove(); return; }
   // Starts from the gross pay on this page (fresh board J): pay in labour cost differs by hours not confirmed yet
@@ -9633,7 +9727,8 @@ async function otherLabourInto(el, restaurants, m0, payRows = []) {
 // The server keeps what was sent when the month was closed; a later refund shows as a correction line.
 async function rewardsInto(slot, rests, m0, emp) {
   let failed = false;
-  const got = await Promise.all(rests.map((r) => q(sb.rpc('reward_payroll', { p_rid: r.id, p_month: m0 })).catch((e) => { console.error(e); failed = true; return null; })));
+  const read = await payMany('rewards', rests, m0);
+  const got = rests.map((r) => { try { return read(r.id); } catch (e) { console.error(e); failed = true; return null; } });
   const lines = got.flatMap((x) => x?.lines || []).filter((g) => g && g.person_id && (emp === 'all' || g.employer_id === emp));
   const waiting = got.reduce((n, x) => n + Number(x?.waiting || 0), 0);
   const agency = got.flatMap((x) => x?.agency || []);
@@ -9669,9 +9764,9 @@ async function showHrPayroll(params) {
   const mParam = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') + '-01' : addMonths(today(), -1);
   const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
   let adjErr = false;
-  const adjP = Promise.all(pick.chosen.map((r) => q(sb.rpc('payroll_adjustments', { rid: r.id, month: m0 })).then((a) => (a || []).map((x) => ({ ...x, restaurant_id: r.id }))).catch(() => { adjErr = true; return []; }))).then((a) => a.flat());
+  const adjP = payMany('adjustments', pick.chosen, m0).then((read) => pick.chosen.flatMap((r) => { try { return (read(r.id) || []).map((x) => ({ ...x, restaurant_id: r.id })); } catch (e) { console.error(e); adjErr = true; return []; } }));
   // Pay raises still waiting and rates under the legal minimum, listed before the month is closed and after.
-  const warnP = Promise.all(pick.chosen.map((r) => q(sb.rpc('payroll_close_warnings', { rid: r.id, p_month: m0 })).then((w) => ({ r, w })).catch((e) => { console.error(e); return { r, w: null, failed: true }; })));
+  const warnP = payMany('warnings', pick.chosen, m0).then((read) => pick.chosen.map((r) => { try { return { r, w: read(r.id) }; } catch (e) { console.error(e); return { r, w: null, failed: true }; } }));
   const [allPay, gs, closes, recharge] = await Promise.all([payrollRows(pick.chosen, m0), q(sb.from('group_settings').select('employer_contrib_pct, payroll_cutoff_day')).catch(() => []),
     q(sb.from('payroll_closes').select('restaurant_id, month, closed_at').eq('month', m0)).catch(() => []), q(sb.rpc('cover_recharge', { month: m0 })).then((x) => x || []).catch(() => [])]);
   const contrib = Number(gs?.[0]?.employer_contrib_pct ?? 15.15);
@@ -9824,8 +9919,8 @@ async function showHrPayroll(params) {
   if ($('#pm-adjcsv') && adjOpen) $('#pm-adjcsv').textContent = trText('Download a preview of the corrections (not for the provider)');
   // The sickness behind a changed day count: from, to, reason, employer %. A spell taken back is marked. No silent fallback.
   let spells = [];
-  try { spells = (await Promise.all([...new Set(adj.map((x) => x.restaurant_id))].map((id) => rpcAll('payroll_adj_spells', { rid: id, p_month: m0 }, 'person_id', 'for_month', 'd_from', 'd_to', 'removed')
-    .then((a) => a.map((z) => ({ ...z, restaurant_id: id })))))).flat(); }
+  try { const ids = [...new Set(adj.map((x) => x.restaurant_id))], read = await payMany('adj_spells', ids.map((id) => ({ id })), m0);
+    spells = ids.flatMap((id) => (read(id) || []).map((z) => ({ ...z, restaurant_id: id }))); }
   catch (e) { console.error(e); if ($('#pm-adjcsv')) { $('#pm-adjcsv').disabled = true; $('#pm-adj').insertAdjacentHTML('beforeend', `<div class="notice warn">${trText('Sickness dates for the corrections could not be loaded. Reload the page before you download.')}</div>`); } }
   const adjRows = () => adj.flatMap((x) => {
     const id = [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name];
@@ -11503,7 +11598,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 112;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 113;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

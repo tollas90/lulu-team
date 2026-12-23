@@ -6511,8 +6511,8 @@ select pg_temp.be(4); select pg_temp.check(exists (select 1 from public.parent_d
 select pg_temp.be(3); select pg_temp.check(not exists (select 1 from public.parent_details(pg_temp.k(4))), 'a colleague does not (189)');
 reset role; select pg_temp.be(0);
 select pg_temp.check(not has_function_privilege('anon', 'public.parent_details(uuid)', 'execute') and not has_function_privilege('anon', 'public.report(date,date,uuid)', 'execute'), 'nothing for anon (189)');
-select pg_temp.check((select count(*) = 3 from pg_attribute a where a.attrelid = 'public.people'::regclass and a.attnum > 0 and not a.attisdropped
-  and not has_column_privilege('authenticated', 'public.people', a.attname, 'select')), 'exactly the three columns are hidden: a new column needs its grant (189)');
+select pg_temp.check((select count(*) = 4 from pg_attribute a where a.attrelid = 'public.people'::regclass and a.attnum > 0 and not a.attisdropped
+  and not has_column_privilege('authenticated', 'public.people', a.attname, 'select')), 'exactly the four columns are hidden: a new column needs its grant (189, 192)');
 
 -- closed all day: no budget, no last-year figure, no forecast sample
 set local session_replication_role = replica;
@@ -6746,8 +6746,70 @@ select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L,
   and not exists (select 1 from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day())), 'not someone off shift (191)');
 reset role; select pg_temp.be(0);
 select pg_temp.check((select count(*) from public.ops_issues where restaurant_id = pg_temp.k(90) and category = 'food_safety' and title like 'Out of range:%8%' and detail like 'Meat Co%') = 1, 'a warm delivery opens a food report (191)');
-select pg_temp.check(not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text)', 'execute') and not has_function_privilege('anon', 'public.delivery_list(uuid,date,date)', 'execute')
+select pg_temp.check(not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text,boolean,uuid)', 'execute') and not has_function_privilege('anon', 'public.delivery_list(uuid,date,date)', 'execute')
   and not has_function_privilege('anon', 'public.report_many(date,date,uuid[])', 'execute') and not has_function_privilege('anon', 'public.z_gaps_many(uuid[],date,date)', 'execute')
   and not has_function_privilege('anon', 'public.labour_by_department(date,date,uuid[])', 'execute'), 'nothing for anon (191)');
+
+-- round 27 (192) ------------------------------------------------------------------------------------------------------------
+-- a repeat send is one line; a refused delivery is recorded with its real temperature
+reset role; select pg_temp.be(0);
+set local role authenticated; select pg_temp.be(4);
+select public.add_delivery(pg_temp.k(90), 'Dairy Co', '07:15', '3.5');
+select public.add_delivery(pg_temp.k(90), 'Ice Co', '11:30', '3', 'box torn, sent back', true, pg_temp.k(71));
+select public.add_delivery(pg_temp.k(90), 'Ice Co', '11:30', '3', 'box torn, sent back', true, pg_temp.k(71));
+select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Veg Co'', ''11:00'', ''3'', null, true)', pg_temp.k(90)), 'Add a short note'), 'a refused delivery says why (192)');
+select pg_temp.check((select count(*) from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day())) = 3
+  and (select refused from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Ice Co'), 'one line per delivery (192)');
+-- who entered it corrects it, with a reason; the old value stays
+select pg_temp.check(pg_temp.refused_with(format('select public.fix_delivery(%L, '''', true)', (select id from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dairy Co')), 'Say why'), 'a reason is needed (192)');
+select public.fix_delivery((select id from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dairy Co'),
+  'typed wrongly', false, 'Dairy Co', '07:15', '2,5');
+select public.fix_delivery((select id from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Ice Co'), 'entered twice', true);
+select pg_temp.check((select temp = 2.5 and changes -> 0 -> 'old' ->> 'temp' = '3.50' and changes -> 0 ->> 'reason' = 'typed wrongly' from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dairy Co')
+  and (select removed and not can_fix from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Ice Co'), 'corrected and removed, old value kept (192)');
+select pg_temp.be(6);
+reset role; select pg_temp.be(0);
+create temp table dl on commit drop as select id from public.deliveries where supplier = 'Meat Co';
+grant select on dl to authenticated;
+set local role authenticated; select pg_temp.be(6);
+select pg_temp.check(pg_temp.refused_with(format('select public.fix_delivery(%L, ''not mine'', true)', (select id from dl)), 'Only who entered it'), 'not by someone else (192)');
+reset role; select pg_temp.be(0);
+select pg_temp.check((select count(*) from public.audit_log where table_name = 'deliveries' and action in ('CORRECT', 'REMOVE')) = 2, 'in the change log (192)');
+-- the report a delivery raised is closed without a new reading
+select pg_temp.check((select (check_item ->> 'delivery')::boolean from public.ops_issues where restaurant_id = pg_temp.k(90) and check_item ->> 'id' = 'k05' and status = 'open'), 'marked as a delivery (192)');
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(public.close_issue((select (x ->> 'id')::uuid from jsonb_array_elements(public.issues_list() -> 'issues') x where x ->> 'restaurant_id' = pg_temp.k(90)::text and (x ->> 'delivery')::boolean limit 1),
+  'Refused and sent back to the supplier') in ('check', 'done'), 'closed with what was done (192)');
+-- the protected date: not through the table, only for who sees family details
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+update public.people set no_nights_until = pg_temp.today_() + 10 where id = pg_temp.k(4);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with('select no_nights_until from public.people', 'permission denied')
+  and not exists (select 1 from public.parent_details(pg_temp.k(4)))
+  and not exists (select 1 from public.hr_alerts() where person_id = pg_temp.k(4) and what ilike 'No night%'), 'a shift manager does not see it (192)');
+select pg_temp.be(1);
+select pg_temp.check((select no_nights_until from public.parent_details(pg_temp.k(4))) = pg_temp.today_() + 10
+  and exists (select 1 from public.hr_alerts() where person_id = pg_temp.k(4) and what ilike 'No night%'), 'the GM does (192)');
+-- a changed rate leaves its import; the GM cannot add one to it
+select pg_temp.be(7);
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, import_id)
+  select pg_temp.k(90), pg_temp.k(n), pg_temp.today_() + 1, 500, pg_temp.k(72) from unnest('{5,6}'::int[]) n;
+select pg_temp.be(1);
+update public.pay_rates set hourly_rate = 1500 where person_id = pg_temp.k(5) and effective_from = pg_temp.today_() + 1;
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, import_id) values (pg_temp.k(90), pg_temp.k(4), pg_temp.today_() + 1, 2000, pg_temp.k(72));
+select pg_temp.check((select string_agg(person_id::text, ',') from public.pay_rates where import_id = pg_temp.k(72)) = pg_temp.k(6)::text, 'only the untouched rate is in the import (192)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate) values (%L, %L, %L, 160000)', pg_temp.k(90), pg_temp.k(4), pg_temp.today_() + 2), 'over 5,000'), 'a salary is not an hourly rate (192)');
+-- payroll parts for several restaurants are the single ones
+select pg_temp.be(8);
+select pg_temp.check((select bool_and(public.payroll_many('month', '2026-12-01', array[rr.id]) -> rr.id::text -> 'data'
+    = (select coalesce(jsonb_agg(to_jsonb(t)), '[]') from public.payroll_month(rr.id, '2026-12-01') t)
+  and public.payroll_many('warnings', '2026-12-01', array[rr.id]) -> rr.id::text -> 'data' = public.payroll_close_warnings(rr.id, '2026-12-01')) from rr), 'payroll_many is the single calls (192)');
+select pg_temp.check((select count(*) from jsonb_object_keys(public.payroll_many('bridge', '2026-12-01', array(select id from rr where n <= 10)))) = (select count(*) from rr where n <= 10), 'every restaurant answered (192)');
+select pg_temp.be(5);
+select pg_temp.check(public.payroll_many('month', '2026-12-01', array[pg_temp.k(90)]) -> pg_temp.k(90)::text ? 'error', 'staff get an error, not figures (192)');
+select pg_temp.check(not has_function_privilege('anon', 'public.payroll_many(text,date,uuid[])', 'execute') and not has_function_privilege('anon', 'public.fix_delivery(uuid,text,boolean,text,text,text,text,boolean)', 'execute')
+  and not has_function_privilege('anon', 'public.parent_details(uuid)', 'execute'), 'nothing for anon (192)');
 rollback;
 \echo ALL TESTS PASSED
