@@ -7198,7 +7198,13 @@ update public.people set hr_pending = false where id = '10000000-0000-0000-0000-
 select pg_temp.check((select not hr_pending from public.people where id = '10000000-0000-0000-0000-000000002030'), 'and clears their own new starter (203)');
 select pg_temp.check(app.may_approve_close(pg_temp.p('0f'), pg_temp.o()) and not app.may_approve_close(pg_temp.p('0f'), pg_temp.r()) and app.may_approve_close(pg_temp.p('0a'), pg_temp.r()), 'an owner of one restaurant approves cash only there (203)');
 
+select pg_temp.check(pg_temp.refused($$select public.set_restaurant_company((select id from public.restaurants where code = 'OTHER'), (select company_id from public.restaurants where code = 'OTHER'))$$), 'an owner of one restaurant does not change its company (204)');
+
 select pg_temp.u('0a');   -- a group owner gives and takes ownership
+select public.add_restaurant('Company Fix', 'COFIX', null, null, null);
+select public.set_restaurant_company((select id from public.restaurants where code = 'COFIX'), (select company_id from public.restaurants where code = 'BOTTEGA-GAL'));
+select pg_temp.check((select company_id from public.restaurants where code = 'COFIX') = (select company_id from public.restaurants where code = 'BOTTEGA-GAL'), 'a group owner corrects the company of an empty restaurant (204)');
+select pg_temp.check(pg_temp.refused_with($$select public.set_restaurant_company((select id from public.restaurants where code = 'OTHER'), (select id from public.companies c where c.id is distinct from (select company_id from public.restaurants where code = 'OTHER') limit 1))$$, 'cannot change'), 'not once people work there (204)');
 insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.p('0c'), 'owner', pg_temp.o());
 delete from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner';
 select pg_temp.check((select count(*) = 0 from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner') and app.owns(pg_temp.r()) and app.owns(pg_temp.o()) and app.owns(null), 'a group owner gives and takes ownership, and owns everything (200)');
