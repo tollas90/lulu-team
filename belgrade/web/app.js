@@ -660,7 +660,7 @@ function moreGroups() {
       hasOwnShifts() && k !== 'staff' ? t('/team', 'My rota', 'cal', 'Your shifts and who works when') : null,
       me.lead_department ? t('/lead', 'My department', 'grid', 'Plan the rota of your department') : null,
       mgr ? t('/requests', 'Days off requests', 'leave', 'Approve requests and record sickness') : null,
-      mgr ? t('/borrow', 'Cover asked by other restaurants', 'swap', 'Lend someone for a shift') : null,
+      mgr ? t('/borrow', 'Cover for others', 'swap', 'Lend someone for a shift') : null,
       staffHere ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : (hr || k === 'owner' ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : null),
     ]),
     g('Learning', [
@@ -3256,7 +3256,7 @@ async function showCC(params) {
         <td class="n" data-v="${a.splh || 0}">${rsd(a.splh)}</td><td class="n ${a.missing ? 'bad' : ''}" data-v="${a.missing || 0}">${a.missing || ''}</td><td class="n ${a.cash ? 'bad' : ''}" data-v="${a.cash || 0}">${a.cash ? `${a.cashDays} ${a.cashDays === 1 ? 'day' : 'days'}, ${rsd(a.cash)}` : ''}</td></tr>`).join('')}</tbody>
       ${boardRows.length > 1 ? `<tfoot><tr class="total"><td><span>Total</span>${budNote ? ` <small class="muted" style="display:block;white-space:normal;font-weight:400" data-raw>${esc(budNote)}</small>` : ''}</td><td class="n">${rsd(t.sales)}</td><td class="n">${(() => { const dd = delta(mt.sales, mp.sales); return dd == null ? '–' : (dd > 0 ? '+' : '') + dd.toFixed(1) + '%'; })()}</td><td class="n">${bud ? rsd(bud) : '–'}</td><td class="n">${bud ? pct(100 * budSales / bud, 0) : '–'}</td><td class="n">${ly ? `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%` : '–'}</td>
         <td class="n">${rsd(t.covers)}</td><td class="n">${rsd(t.covers ? t.sales / t.covers : null)}</td>${seesPay ? `<td class="n">${pct(t.labourPct)}</td><td class="n">${LABOUR_TARGET}%</td>` : ''}<td class="n"></td><td class="n">${boardRows.reduce((x, { a }) => x + (a.missing || 0), 0) || ''}</td><td class="n"></td></tr></tfoot>` : ''}</table></div>
-    <p class="muted" style="font-size:13px">${trText('Sales without VAT, in RSD')}, ${esc(trText(st.label).toLowerCase())}. ${trText('Tap a column heading to sort.')}</p>
+    <p class="muted" style="font-size:13px">${trText('Sales without VAT, in RSD')}, ${esc(trText(st.label).replace(/^\p{Lu}/u, (c) => c.toLowerCase()))}. ${trText('Tap a column heading to sort.')}</p>
     <div id="cc-brief"></div>
     <h2>What needs a look</h2>
     <div class="list" id="insights">${insights(now, prev, t, tp, mine, pending, seesPay, mt, mp).filter((i) => !st.only || ['bad', 'warn'].includes(i.level)).map((i) =>
@@ -11281,6 +11281,7 @@ async function showCCPayroll(params, slot) {
         ${x.depts.map(([n, d]) => `<tr><td>${esc(n)}</td><td class="n">${rsd(d.a)}</td><td class="n">${rsd(d.b)}</td><td class="n">${change(d.a, d.b)}</td></tr>`).join('')}</tbody></table></div>`
         : `<div class="ok">${trText('No change in anyone\'s pay.')}</div>`}`).join('')}`;
   const nav = () => go(`#/cc/labour?open=payroll&m=${$('#pv-m').value}${$('#pv-r') ? '&r=' + $('#pv-r').value : ''}`);
+  if (!$('#pv-m')) return;   // the page changed while this part was loading
   $('#pv-m').onchange = nav; if ($('#pv-r')) $('#pv-r').onchange = nav;
 }
 
@@ -11295,7 +11296,7 @@ async function showRestaurantSettings(params, slot) {
   const place = await q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float, clock_photo').eq('id', rid)).then((r) => r[0] || null);
   if (!place) { slot.innerHTML = `<p class="muted">${trText('This restaurant is not available')}</p>`; return; }
   slot.innerHTML = `${placePick(mine.filter((r) => r.kind !== 'head_office').map((r) => [r.id, r.name]), rid, (id) => `#/settings?r=${id}`)}
-    <p class="muted">${esc(place.name)}: what the GM sets for the restaurant. Budgets and labour targets are set by the group.</p>
+    <p class="muted">What the GM sets for the restaurant. Budgets and labour targets are set by the group.</p>
     <details class="card fold"><summary>Clock-in location <span class="muted">${place.clock_anywhere ? 'Test mode: anywhere' : place.latitude != null ? `Set, ${place.clock_radius_m} m` : 'Not set'}</span></summary>
       <p class="muted">Stand inside ${esc(place.name)}, near the middle, and tap the button on your phone. Staff can then clock in within the radius.</p>
       ${place.clock_anywhere ? '<div class="notice">Test mode is on: staff can clock in from anywhere. It is switched off before the pilot.</div>' : ''}

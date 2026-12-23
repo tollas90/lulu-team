@@ -1969,6 +1969,7 @@ const SR = {
   "{n} people have hours that are not confirmed yet ({n} h). They are left out of pay until confirmed: by the manager or the GM, and a GM's own hours by an owner:": 'Broj ljudi sa nepotvrđenim satima: {n} ({n} h). Ne ulaze u obračun dok ih ne potvrdi menadžer ili GM, a sate GM-a vlasnik:',
   'ask the GM': 'pitaj GM-a',
   'Gross pay = hours × rate, or the monthly salary, plus night ({n}%), public holiday ({n}%) and overtime premiums, {n}% a year of service, leave and paid leave for the contracted hours a day at the average pay, sick pay at {n}% (employer pays the first {n} days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").': 'Bruto zarada = sati × satnica, ili mesečna plata, plus dodaci za noćni rad ({n}%), praznik ({n}%) i prekovremeni rad, {n}% za svaku godinu staža, godišnji odmor i plaćeno odsustvo za ugovorene sate po danu, po prosečnoj zaradi, bolovanje {n}% (poslodavac plaća prvih {n} dana), naknada za praznik za radnike po satu koji nisu radili, i bonusi. Otpremnine su prikazane posebno. Ovo su podaci za obračunsku službu, ne platni listić: neto zaradu i poreze računaju oni. Svakoga plaća njegov poslodavac, uključujući sate rada u drugom restoranu („Drugde“).',
+  'What the GM sets for the restaurant. Budgets and labour targets are set by the group.': 'Šta GM podešava za restoran. Budžete i ciljeve troška rada postavlja grupa.',
   '{x}: what the GM sets for the restaurant. Budgets and labour targets are set by the group.': '{x}: šta GM podešava za restoran. Budžete i ciljeve troška rada postavlja grupa.',
   'View only. To give a shift away, use "Ask someone to take my shift" in Days off, or talk to your manager.': 'Samo pregled. Da ustupiš smenu, koristi „Zamoli nekog da preuzme moju smenu“ u delu Slobodni dani, ili razgovaraj sa menadžerom.',
   // Legal limits (16 Dec)
@@ -2629,6 +2630,7 @@ const SR = {
   "Reopen the week": "Ponovo otvori nedelju",
   "Pick a shift": "Izaberi smenu",
   "New group in {x}": "Nova grupa u {x}",
+  "Cover for others": "Ispomoć drugima",
   "Cover asked by other restaurants": "Ispomoć koju traže drugi restorani",
   "1 ask waiting for your answer": "1 zahtev čeka tvoj odgovor",
   "{n} asks waiting for your answer": "Zahteva koji čekaju tvoj odgovor: {n}",
