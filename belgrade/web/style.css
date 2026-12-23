@@ -472,6 +472,7 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 @media print {
   @page evid { size: A4 landscape; margin: 8mm; }
   body.evidprint #view { page: evid; }
+  body.evidprint footer.foot { display: none; }   /* it would print on a second, portrait sheet */
   .evid h2 { break-after: avoid; font-size: 13px; margin: 8px 0 4px; }
   .evid .grid-wrap { overflow: visible !important; }
   .evid table.board { font-size: 8.5px; width: 100%; min-width: 0 !important; }
@@ -1560,3 +1561,6 @@ button b, button strong, .on b, .on strong, a.btn b { color: inherit; }
   .auditem .aseg { border: 0; background: none; }
   .auditem .aseg button.on, .seg button.on { background: none !important; color: #000 !important; border: 2px solid #000 !important; box-shadow: none !important; opacity: 1 !important; font-weight: 700; }
 }
+/* round 26: several deliveries a day in the kitchen opening list */
+.delvl { margin: 6px 0; padding-left: 18px; }
+.delvl li.bad { color: var(--bad); }
