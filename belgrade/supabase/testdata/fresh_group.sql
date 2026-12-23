@@ -22,7 +22,7 @@
 --   'belgrade-test-data-clock' during the day). It stops by itself once any real data exists.
 -- BEFORE REAL DATA: turn the roll off, then remove the test people with test_data_remove.sql:
 --     update public.group_settings set test_data_roll = false;
--- The bulk load is not written to audit_log (its audit triggers are off inside this transaction only).
+-- The load is written to audit_log like any other change (the change log is never switched off).
 -- =============================================================================================================================
 begin;
 set local statement_timeout = 0;
@@ -58,14 +58,6 @@ do $$ declare t record; has boolean; begin
   end loop;
 end $$;
 
--- the bulk load is not history: audit triggers off until commit (the table owner can; if not, they stay on)
-do $$ declare t record; begin
-  for t in select c.relname from pg_trigger g join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace
-            where n.nspname = 'public' and g.tgname = 'audit' and not g.tgisinternal loop
-    begin execute format('alter table public.%I disable trigger audit', t.relname);
-    exception when others then raise notice 'audit stays on for %: %', t.relname, sqlerrm; end;
-  end loop;
-end $$;
 select set_config('app.recog_quiet', '1', true);
 
 -- 2. remove what is not needed ---------------------------------------------------------------------------------------------------
@@ -714,13 +706,6 @@ delete from public.notifications where created_at = now();
 select app.td_requests(id, current_date) from td_r;
 update public.requests set created_at = now() - interval '2 hours' where status = 'pending' and person_id in (select id from td_p);
 
--- audit triggers back on
-do $$ declare t record; begin
-  for t in select c.relname from pg_trigger g join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace
-            where n.nspname = 'public' and g.tgname = 'audit' and g.tgenabled = 'D' loop
-    execute format('alter table public.%I enable trigger audit', t.relname);
-  end loop;
-end $$;
 commit;
 
 -- What was loaded
