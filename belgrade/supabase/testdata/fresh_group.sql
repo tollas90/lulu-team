@@ -34,7 +34,7 @@ do $$ begin
     raise exception 'Run migration 20261216000197_test_data_roll.sql first';
   end if;
   if app.td_real_data() then
-    raise exception 'A restaurant has real data (End of day, hours or shifts of someone without a .invalid email). Test data is not loaded here.';
+    raise exception 'Real data found (pay, contracts, rota, hours, clock-ins, documents, leave, End of day, deliveries or checklists of someone without a .invalid email). Test data is not loaded here.';
   end if;
   if app.td_hr() is null then raise exception 'No group HR or owner with a sign-in: needed to close payroll'; end if;
 end $$;
