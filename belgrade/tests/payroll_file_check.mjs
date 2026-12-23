@@ -17,3 +17,15 @@ assert.equal(owedAfter({ kind: 'loan', amount: 30000, monthly_installment: 10000
 assert.equal(owedAfter({ kind: 'advance', amount: 5000, effective_date: '2026-12-01' }, '2026-12-01'), 0);
 assert.equal(owedAfter({ kind: 'bonus', amount: 5000, monthly_installment: 100, effective_date: '2026-12-01' }, '2026-12-01'), 0);
 console.log('payroll file: moved people are paid once; leaver balances worked out.');
+
+// "Download this table": only a real number becomes a number; a Serbian date stays as it is shown (board r24).
+const shownNumber = new Function(`${take('shownNumber')}\nreturn shownNumber;`)();
+assert.equal(shownNumber('30.12.2026.', true), '30.12.2026.');
+assert.equal(shownNumber('30.12.', true), '30.12.');
+assert.equal(shownNumber('21.12', true), '21.12');
+assert.equal(shownNumber('1.234,5', true), 1234.5);
+assert.equal(shownNumber('2.039', true), 2039);
+assert.equal(shownNumber('−12,5 %', true), -12.5);
+assert.equal(shownNumber('1,234.5', false), 1234.5);
+assert.equal(shownNumber('30/12/2026', false), '30/12/2026');
+console.log('table download: dates stay dates.');
