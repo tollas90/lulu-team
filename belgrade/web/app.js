@@ -196,7 +196,7 @@ function outcomePage(eyebrow, title, text, [href, label] = ['#/', 'Today']) {
   view.className = '';
   view.innerHTML = `<div class="narrow outcome"><p class="eyebrow">${esc(trText(eyebrow))}</p><h1>${esc(trText(title))}</h1>
     <p class="lead">${esc(trText(text))}</p>
-    <div class="row" style="margin-top:18px"><a class="btn primary" href="${href}">${esc(trText(label === 'Today' ? 'Go to Today' : 'Back to ' + label))}</a>
+    <div class="row" style="margin-top:18px"><a class="btn primary" href="${href}">${esc(label === 'Today' ? trText('Go to Today') : `${trText('Back')}: ${trText(label)}`)}</a>
       ${href !== '#/' ? '<a class="btn" href="#/">Go to Today</a>' : ''}<button type="button" class="link" id="oc-back">Go back</button></div></div>`;
   $('#oc-back').onclick = () => history.back();
 }
@@ -473,8 +473,7 @@ async function loadMe() {
 function showNotOnList(email) {
   setChrome(false);
   view.innerHTML = `<div class="narrow"><p class="eyebrow">Team</p><h1>Not on the staff list yet</h1>
-    <p>You signed in as <b>${esc(email)}</b>, but no staff record uses this email.
-    Ask your manager to add it, then sign in again.</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
+    <p>${trText('You signed in as {x}, but no staff record uses this email. Ask your manager to add it, then sign in again.').replace('{x}', () => `<b data-raw>${esc(email)}</b>`)}</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
   $('#out').onclick = signOut;
 }
 
@@ -2679,7 +2678,7 @@ async function showRota(params) {
   if ($('#show-open')) $('#show-open').onclick = showOpen;
   if (params.get('cover') === '1' && openShifts.length) { history.replaceState(null, '', `#/rota?r=${rid}&w=${week}`); showOpen(); }
   if ($('#show-warn')) $('#show-warn').onclick = () => openSheet('Labour rule warnings', `<ul class="warnlist">${warnings.map((w) =>
-    `<li>${w.person_id && w.work_date && !readOnly ? `<button type="button" class="link wgo" data-p="${w.person_id}" data-d="${w.work_date}">` : ''}${w.full_name ? `<span data-raw>${esc(w.full_name)}</span>: ` : ''}${w.work_date && w.full_name ? `<span>${dayLabel(w.work_date)}</span>, ` : ''}<span>${esc(w.warning)}</span>${w.person_id && w.work_date && !readOnly ? ' ›</button>' : ''}${w.starter && canFinishStarter() ? ` <a href="#/person?id=${w.person_id}">${trText('Open and press Done')}</a>` : ''}</li>`).join('')}</ul>`,
+    `<li>${w.person_id && w.work_date && !readOnly ? `<button type="button" class="link wgo" data-p="${w.person_id}" data-d="${w.work_date}">` : ''}${w.full_name ? `<span data-raw>${esc(w.full_name)}</span>: ` : ''}${w.work_date && w.full_name ? `<span>${dayLabel(w.work_date)}</span>, ` : ''}<span>${esc(w.warning)}</span>${w.person_id && w.work_date && !readOnly ? ' ›</button>' : ''}${w.starter && canFinishStarter(rid) ? ` <a href="#/person?id=${w.person_id}">${trText('Open and press Done')}</a>` : ''}</li>`).join('')}</ul>`,
     () => sheet.querySelectorAll('.wgo').forEach((b) => { b.onclick = () => {
       sheet.hidden = true; sheet.innerHTML = '';
       const cell = view.querySelector(`.cell[data-p="${b.dataset.p}"][data-d="${b.dataset.d}"]`);
@@ -3438,7 +3437,7 @@ function salesChart(days) {
   const bars = days.map((d, i) => {
     const x = padL + i * bw + gap / 2, w = bw - gap, h = Math.max(0, y(0) - y(d.sales));
     const path = h ? `M${x},${y(0)} V${y(d.sales)} H${x + w} V${y(0)} Z` : '';
-    const tip = `${dayLabel(d.date)}: ${rsd(d.sales)} RSD${d.closed < d.n ? ` (${d.n - d.closed} not closed)` : ''}${d.hasCost && d.sales ? `, ${trText('labour')} ${pct(100 * d.cost / d.sales)}` : ''}`;
+    const tip = `${dayLabel(d.date)}: ${rsd(d.sales)} RSD${d.closed < d.n ? ` (${trText('{n} not closed').replace('{n}', d.n - d.closed)})` : ''}${d.hasCost && d.sales ? `, ${trText('labour')} ${pct(100 * d.cost / d.sales)}` : ''}`;
     return `<g class="bar${d.closed < d.n ? ' open' : ''}"><rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padT - padB}" class="hit"><title>${tip}</title></rect>
       ${path ? `<path d="${path}"><title>${tip}</title></path>` : `<text x="${x + w / 2}" y="${y(0) - 6}" class="ax" text-anchor="middle">–</text>`}
       ${i % every === 0 ? `<text x="${x + w / 2}" y="${H - 8}" class="ax" text-anchor="middle">${parseYmd(d.date).getDate()}</text>` : ''}</g>`;
@@ -5079,7 +5078,7 @@ async function showPerson(params) {
       <form id="f-carry" class="row"><div><label for="cy">Days carried into ${yr}</label><input id="cy" type="number" inputmode="decimal" min="0" max="40" step="0.5" value="${carry[0]?.carry_days ?? ''}" placeholder="${yr <= 2027 ? '0' : 'Worked out'}" style="max-width:140px"></div>
         <button type="submit" style="align-self:flex-end">Save</button></form><p class="error" id="cymsg" role="alert"></p></details>` : ''}
     ${hr ? `<details class="card fold"><summary>Access <span class="muted">${owned.length ? `${trText('Owner of')} <span data-raw>${owned.map((x) => esc(restName(x))).join(', ')}</span>` : ROLE_LABEL[topRole] || 'Staff'}</span></summary>
-      ${locked ? `<p>${ROLE_LABEL[topRole] || 'Staff'}: ${p.id === me.person_id ? 'someone above you changes your own access.' : 'only someone above this level can change it.'}</p>` : `<p class="muted" style="margin-top:0">One level. Each level includes everything below it.</p>
+      ${locked ? `<p><b>${ROLE_LABEL[topRole] || 'Staff'}</b>. <span>${p.id === me.person_id ? 'Someone above you changes your own access.' : 'Only someone above this level can change it.'}</span></p>` : `<p class="muted" style="margin-top:0">One level. Each level includes everything below it.</p>
       ${['staff', ...grantable].map((r) => `<label class="check"><input type="radio" name="lvl" value="${r}" ${r === topRole ? 'checked' : ''}> ${ROLE_LABEL[r]} <span class="muted">${LEVEL_NOTE[r]}</span></label>`).join('')}`}
       ${!grantable.length && !locked ? '<p class="muted" style="font-size:13px">Group HR gives access levels.</p>' : ''}
       ${topRole === 'staff' && p.id !== me.person_id ? `<label class="check" for="p-lead" style="margin-top:12px"><input type="checkbox" id="p-lead"${p.shift_lead ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Shift lead')}</b> <span class="muted">${trText('sees the whole day with their PIN, clocks people out and marks no-shows. No pay, no confirming hours.')}</span></span></label>` : ''}
@@ -5090,7 +5089,7 @@ async function showPerson(params) {
         <p class="muted" style="font-size:13px">${trText('For holiday cover, up to 3 months. While it lasts they sign in with email and a 2-step code, not their PIN: make them a temporary password under Sign-in. Their PIN works again afterwards. The owners are told.')}</p>`}` : ''}
       <h3 style="margin:18px 0 6px;font-size:14px">Also works at</h3>
       ${elsewhere.length ? `<div class="list">${elsewhere.map((r) => `<div class="card item"><div class="t"><b>${esc(restName(r.restaurant_id))}</b>
-        <span class="muted">${ROLE_LABEL[r.role] || esc(r.role)}${r.valid_from ? ` from ${dayLabel(r.valid_from)}` : ''}${r.valid_until ? ` until ${dayLabel(r.valid_until)}` : ''}</span></div>
+        <span class="muted"><span>${ROLE_LABEL[r.role] || esc(r.role)}</span>${r.valid_from ? ` <span>${trText('from {d}').replace('{d}', dayLabel(r.valid_from))}</span>` : ''}${r.valid_until ? ` <span>${trText('until {d}').replace('{d}', dayLabel(r.valid_until))}</span>` : ''}</span></div>
         ${grantable.length || isGroupOwner() || (isGmHere && r.valid_until) ? `<button type="button" data-rmrole="${r.id}">Remove</button>` : ''}</div>`).join('')}</div>` : '<p class="muted" style="margin:0">Only here.</p>'}
       ${grantable.length || isGroupOwner() || isGmHere ? `<form id="f-also" class="row" style="margin-top:10px;flex-wrap:wrap;align-items:flex-end">
         <div><label for="aw-r">Restaurant</label><select id="aw-r">${(me.restaurants || []).filter((r) => r.id !== rid && r.kind !== 'head_office').map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
@@ -5303,7 +5302,7 @@ async function showPerson(params) {
   if ($('#f-pin')) $('#f-pin').onsubmit = async (e) => {
     e.preventDefault();
     const v = $('#newpin').value.trim(), m = $('#pinmsg');
-    try { await q(sb.rpc('set_pin', { pid: p.id, pin: v })); m.className = 'ok'; m.innerHTML = `PIN saved: <b>${esc(v)}</b>. Tell ${esc(p.full_name.split(' ')[0])} now; it will not be shown again.`; $('#newpin').value = ''; }
+    try { await q(sb.rpc('set_pin', { pid: p.id, pin: v })); m.className = 'ok'; m.innerHTML = trText('PIN saved: {pin}. Tell {name} now; it will not be shown again.').replace('{pin}', () => `<b>${esc(v)}</b>`).replace('{name}', () => `<span data-raw>${esc(p.full_name.split(' ')[0])}</span>`); $('#newpin').value = ''; }
     catch (err) { m.className = 'error'; m.textContent = plainError(err); }
   };
   view.querySelectorAll('input[name=lvl]').forEach((rb) => { rb.onchange = async () => {
@@ -5949,7 +5948,7 @@ async function showRequests(params) {
       <label for="ab-p">Person</label><select id="ab-p" required><option value="">Choose…</option>${staff.filter((p) => !p.end_date || p.end_date >= t).map((p) => `<option value="${p.id}" data-r="${p.restaurant_id}">${esc(p.full_name)}${rname(p.restaurant_id)}</option>`).join('')}</select>
       <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option></select>
       <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))}</p>
-      <div class="two"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
+      <div class="two" style="align-items:start"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
       <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
       <div id="ab-db"><label class="check" for="ab-d"${me.hr_role ? '' : ' hidden'}><input type="checkbox" id="ab-d"> <span>Doctor's note (doznaka) received</span></label>
@@ -8703,7 +8702,7 @@ async function showPaths() {
       ${p.can_edit ? `<div class="row"><a class="btn" href="#/academy/path-edit?id=${p.id}">${trText('Edit')}</a><button type="button" data-start="${p.id}" data-n="${p.people}">${trText('Start for everyone now')}</button><button type="button" class="link danger" data-arch="${p.id}">${trText('Remove')}</button></div>` : ''}</div>`).join('')
       : `<div class="notice">${trText('No paths yet.')}</div>`}`;
   view.querySelectorAll('[data-start]').forEach((b) => { b.onclick = async () => {
-    if (!confirm(trText('Give the first tasks to everyone already in this position ({n} people)?').replace('{n}', b.dataset.n))) return;
+    if (!confirm(trText(trText('Give the first tasks to everyone already in this position ({n} people)?').replace('{n}', b.dataset.n)))) return;   // the second pass picks the Serbian plural
     b.disabled = true;
     try { const n = await q(sb.rpc('start_path', { p_id: b.dataset.start })); sessionStorage.setItem('flash', trText('Started for {n} people.').replace('{n}', n)); render(); } catch (err) { b.disabled = false; fail(err); }
   }; });
@@ -9649,7 +9648,7 @@ async function showHrChecks(params) {
     <div class="kpis" style="margin-top:20px">${groups.map((g) => `<div class="kpi"><span class="k">${g}</span><span class="v">${rows.filter((r) => r.group === g).length}</span></div>`).join('')}</div>
     ${rows.length ? groups.map((g) => { const rs = rows.filter((r) => r.group === g); return rs.length ? `<h2>${g} <span class="muted" style="font-weight:300">${rs.length}</span></h2>
       <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>What</th><th>Date</th><th>When</th></tr></thead><tbody>
-      ${rs.map((r) => `<tr><td><a href="#/person?id=${r.p.id}&section=${r.group === 'Contracts' ? 'contract' : 'checks'}" data-raw>${esc(r.p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.p.restaurant_id))}</td>` : ''}<td class="wrap">${r.list ? `Missing: ${r.list.map((x) => `<span>${esc(x)}</span>`).join(', ')}` : esc(r.what)}${r.what === STARTER_WAIT ? ` ${starterDone(r.p.id)}` : ''}</td>
+      ${rs.map((r) => `<tr><td><a href="#/person?id=${r.p.id}&section=${r.group === 'Contracts' ? 'contract' : 'checks'}" data-raw>${esc(r.p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.p.restaurant_id))}</td>` : ''}<td class="wrap">${r.list ? `Missing: ${r.list.map((x) => `<span>${esc(x)}</span>`).join(', ')}` : esc(r.what)}${r.what === STARTER_WAIT ? ` ${starterDone(r.p.id, r.p.restaurant_id)}` : ''}</td>
         <td>${fullDate(r.due)}</td><td class="${r.days != null && r.days < 0 ? 'bad' : r.days != null && r.days <= 14 ? 'warn' : ''}">${when(r)}</td></tr>`).join('')}</tbody></table></div>` : ''; }).join('')
     : '<div class="card"><p style="margin:0">Nothing to do in this window.</p></div>'}
     <div class="row noprint" style="margin-top:20px"><button id="hc-csv">Download this list (CSV)</button><button id="hc-print">${trText('Print the valid-until list')}</button></div>`;
@@ -10389,7 +10388,7 @@ async function showHrPayslips(params) {
 
 // ---- Companies: the employers (PIB, MB) and which restaurants belong to each. The owner opens new restaurants here.
 // Owners: rename, address, opening and last day, logo and colours of one restaurant.
-function restaurantForm(r) {
+function restaurantForm(r, cos = []) {
   if (!isGroupOwner()) return '';
   const t = { ...LAF, ...(r.theme || {}) };
   const f = (name, label, v, extra = 'type="text" maxlength="80"') => `<div><label>${trText(label)}<input name="${name}" ${extra} value="${esc(v || '')}"></label></div>`;
@@ -10399,6 +10398,7 @@ function restaurantForm(r) {
     <div class="two">${f('closing', 'Last day open (closing)', r.closed_on, 'type="date"')}<div><label>${trText('Logo (PNG or JPG)')}<input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label></div></div>
     <div class="two">${f('header', 'Header colour', t.header, 'type="color"')}${f('text', 'Header text colour', t.text, 'type="color"')}</div>
     <div class="two">${f('accent', 'Button colour', t.accent, 'type="color"')}<div><label>${trText('Header style')}<select name="tone"><option value="light"${t.tone === 'light' ? ' selected' : ''}>${trText('Light')}</option><option value="dark"${t.tone === 'dark' ? ' selected' : ''}>${trText('Dark')}</option></select></label></div></div>
+    ${cos.length ? `<label>${trText('Company')}<select name="company">${cos.map((c) => `<option value="${c.id}" data-raw${c.id === r.company_id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><p class="muted" style="font-size:13px;margin:4px 0 0">${trText('The company can change only before the first person, close or payroll.')}</p>` : ''}
     <p class="muted" style="font-size:13px">${trText('After the last day the restaurant leaves the sign-in screen. Its records stay.')}</p>
     <p class="error" role="alert"></p><div class="row end"><button type="submit">${trText('Save restaurant')}</button></div></form></details>`;
 }
@@ -10479,16 +10479,17 @@ async function showCompanySettings(params, slot, restPage = false) {
     ${groupHr ? `<details class="card fold" style="margin-top:16px"><summary>Add a company</summary><form id="co-new">
       <div class="two"><div><label for="cn-n">Company name</label><input id="cn-n" required maxlength="120"></div><div><label for="cn-p">PIB</label><input id="cn-p" inputmode="numeric" pattern="[0-9]{9}" maxlength="9"></div></div>
       <div class="row end"><button type="submit">Add</button></div></form></details>` : ''}`}
-    ${!restPage ? '' : `${isGroupOwner() ? `<p><button type="button" id="rs-open" class="primary">${trText('Open a new restaurant')}</button></p>` : ''}<div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r)}</div>`;
+    ${!restPage ? '' : `${isGroupOwner() ? `<p><button type="button" id="rs-open" class="primary">${trText('Open a new restaurant')}</button></p>` : ''}<div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r, cos)}</div>`;
       const st = steps(r); const left = st.filter((x) => !x[0]).length;
       return `<details class="card fold"${left ? ' open' : ''}><summary><b data-raw>${esc(r.name)}</b> <span class="muted">${left ? trText(left === 1 ? '1 setup step left' : '{n} setup steps left').replace('{n}', left) : 'Ready'}</span></summary>
         ${r.opening_date && r.opening_date > today() ? `<p class="muted">${trText('Opens on')} ${fullDate(r.opening_date)}</p>` : ''}
-        <ul class="plain setup">${st.map(([ok, t, who, href]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>${href && canFinishStarter() ? ` <a href="${href}">${trText('Open')}</a>` : ''}`}</li>`).join('')}</ul><div data-setup="${r.id}"></div>${restaurantForm(r)}</details>`; }).join('')}</div>
+        <ul class="plain setup">${st.map(([ok, t, who, href]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>${href && canFinishStarter(r.id) ? ` <a href="${href}">${trText('Open')}</a>` : ''}`}</li>`).join('')}</ul><div data-setup="${r.id}"></div>${restaurantForm(r, cos)}</details>`; }).join('')}</div>
     ${isGroupOwner() ? `<details class="card fold" style="margin-top:16px" id="rs-box"><summary>Open a restaurant</summary><form id="rs-new">
       <div class="two"><div><label for="rn-n">Name</label><input id="rn-n" required maxlength="80" placeholder="e.g. Miya, Galerija"></div><div><label for="rn-c">Short code</label><input id="rn-c" required maxlength="16" placeholder="e.g. MIYA-GAL" style="text-transform:uppercase"></div></div>
       <div class="two"><div><label for="rn-s">Address name (team.lafayette.rs/…)</label><input id="rn-s" maxlength="32" pattern="[a-z0-9-]+" placeholder="e.g. miya"></div><div><label for="rn-l">Location</label><input id="rn-l" maxlength="60" placeholder="e.g. Galerija, Belgrade"></div></div>
       <label for="rn-d">${trText('Opens on')}</label><input id="rn-d" type="date">
-      <label for="rn-co">Company</label><select id="rn-co"><option value="">A new company with the restaurant's name</option>${cos.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+      <label for="rn-co">Company</label><select id="rn-co" required><option value="">${trText('Choose the company that employs the team')}</option>${cos.map((c) => `<option value="${c.id}" data-raw>${esc(c.name)}</option>`).join('')}<option value="new">${trText('A new company with the restaurant\'s name')}</option></select>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${trText('Staff move freely only between restaurants of the same company. It can be changed until the first person is added.')}</p>
       <p class="muted" style="font-size:13px">The restaurant starts with Floor, Bar and Kitchen. Its setup steps then show above: a GM, the team, clock-in location, terminals and float, and a budget. Logo and colours are set on its card.</p>
       <div class="row end"><button type="submit" class="primary">Open restaurant</button></div></form></details>` : ''}`}
     <p class="error co-m" role="alert"></p>`;
@@ -10507,6 +10508,7 @@ async function showCompanySettings(params, slot, restPage = false) {
       const theme = { ...(r.theme || {}), header: v('header'), text: v('text'), accent: v('accent'), tone: v('tone') };
       if (f.elements.logo.files[0]) theme.logo = await logoData(f.elements.logo.files[0]);
       const changed = ['header', 'text', 'accent', 'tone', 'logo'].some((k) => theme[k] !== (r.theme || {})[k] && !(!(r.theme || {})[k] && theme[k] === LAF[k]));
+      if (f.elements.company && f.elements.company.value !== (r.company_id || '')) await q(sb.rpc('set_restaurant_company', { p_rid: r.id, p_company: f.elements.company.value }));
       await q(sb.rpc('set_restaurant', { p_rid: r.id, p_name: v('name'), p_slug: v('slug'), p_location: v('location'), p_opening: v('opening'), p_closing: v('closing'), p_theme: changed ? theme : null }));
       FIRST_CLOSE = null; doorList = null; await loadMe(); sessionStorage.setItem('flash', trText('Saved.')); render();
     } catch (err) { m.textContent = trText(plainError(err)); if (b) b.disabled = false; }
@@ -10519,7 +10521,7 @@ async function showCompanySettings(params, slot, restPage = false) {
   if ($('#rs-new')) $('#rs-new').onsubmit = async (e) => {
     e.preventDefault(); const b = e.submitter; if (b) b.disabled = true;
     try {
-      await q(sb.rpc('add_restaurant', { p_name: $('#rn-n').value, p_code: $('#rn-c').value, p_slug: $('#rn-s').value, p_location: $('#rn-l').value, p_company: $('#rn-co').value || null, p_opening: $('#rn-d').value || null }));
+      await q(sb.rpc('add_restaurant', { p_name: $('#rn-n').value, p_code: $('#rn-c').value, p_slug: $('#rn-s').value, p_location: $('#rn-l').value, p_company: $('#rn-co').value === 'new' ? null : $('#rn-co').value, p_opening: $('#rn-d').value || null }));
       sessionStorage.setItem('flash', trText('{x} is open in the app. Its setup steps are below.').replace('{x}', $('#rn-n').value.trim())); me = null; doorList = null; render();
     } catch (err) { $('.co-m', slot).textContent = plainError(err); if (b) b.disabled = false; }
   };
@@ -10765,7 +10767,7 @@ function weeklyDigest(rows, st, seesPay) {
   if (seesPay && a.labourPct != null) lines.push(`Labour ${pct(a.labourPct)} of sales (target ${LABOUR_TARGET}%)${b.labourPct != null ? Math.abs(a.labourPct - b.labourPct) < 0.05 ? ', the same as the week before' : `, ${a.labourPct > b.labourPct ? 'up' : 'down'} from ${pct(b.labourPct)} the week before` : ''}.`);
   const open = wk.filter((r) => !r.closed && !r.pre).length, cash = wk.filter((r) => Number(r.cash_diff) || Number(r.card_diff)).length, unc = sum(wk, 'unconfirmed_hours');
   const todo = [open && trText(open === 1 ? '1 day not closed' : '{n} days not closed').replace('{n}', open), cash && trText(cash === 1 ? '1 day with a cash or card difference' : '{n} days with a cash or card difference').replace('{n}', cash), unc > 0 && trText('{n} hours not confirmed').replace('{n}', n2(unc))].filter(Boolean);
-  lines.push(todo.length ? `To look at: ${todo.join(', ')}.` : 'Every day closed, no cash or card differences, all hours confirmed.');
+  lines.push(todo.length ? `${trText('To look at')}: ${todo.join(', ')}.` : 'Every day closed, no cash or card differences, all hours confirmed.');
   const by = [0, 1, 2, 3, 4, 5, 6].map((i) => sum(wk.filter((r) => r.closed && wdIndex(r.business_date) === i), 'net_sales'));
   const top = by.indexOf(Math.max(...by));
   if (by[top] > 0) lines.push(`Busiest day ${WEEKDAYS[top]} with ${rsd(by[top])} RSD.`);
@@ -11911,7 +11913,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 125;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 126;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
