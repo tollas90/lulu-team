@@ -1671,3 +1671,5 @@ details.more > summary, details.more summary, details.asks summary { font-size: 
 main .row > button, main .row > a.btn, main .row > .chipbtn { padding-inline: 14px; }
 .psec .card, .psec .psec-body, .card .card { border-left: 0 !important; border-right: 0 !important; }
 @media screen and (min-width: 1024px) { .tabs a span { white-space: normal; line-height: 1.25; } body.sfold .tabs a span { white-space: nowrap; } }
+.kpi, .kpis.mini .kpi { padding: 0 !important; } h1 + .fine, h1 + p { margin-top: 10px; }
+.tile .t b { font-weight: 400 !important; }
