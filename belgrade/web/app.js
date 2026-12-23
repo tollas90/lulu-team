@@ -3511,9 +3511,9 @@ async function showLead(params) {
     const off = (data.away || []).filter((a) => a.person_id === p.id);
     const today_ = off.filter((a) => a.from <= day && a.to >= day), okOff = today_.find((a) => !a.pending), asked = today_.find((a) => a.pending);
     const offTxt = (a) => trText({ leave: a.pending ? 'Leave asked' : 'On leave', 'day off': a.pending ? 'Day off asked' : 'Day off', away: a.pending ? 'Away asked' : 'Away' }[a.what] || 'Away');
-    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || (okOff && !s);
+    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || p.manager || (okOff && !s);
     const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted" data-raw>${esc(p.job_title)}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}${okOff ? ` <span class="pill declined">${offTxt(okOff)}</span>` : ''}${asked ? ` <span class="pill pending">${offTxt(asked)}</span>` : ''}${lacks[p.id] ? `<small class="ldlack" style="display:block;color:var(--warn)" data-raw>${esc(lackTxt(p.id))}</small>` : ''}${off.length ? `<small class="muted" style="display:block">${off.map((a) => `${offTxt(a)}: ${dayLabel(a.from)}${a.to !== a.from ? ` – ${dayLabel(a.to)}` : ''}`).join(' · ')}</small>` : ''}`;
-    if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by the GM')}` : ''}</span></div></div>`;
+    if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by the GM')}` : p.manager && !past && !locked ? ` · ${trText('The GM plans managers')}` : ''}</span></div></div>`;
     return `<div class="card item leadrow" data-ask="${asked ? esc(offTxt(asked)) : ''}" data-p="${p.id}" data-s="${s?.start || ''}" data-e="${s?.end || ''}" data-b="${s?.break_min ?? ''}"><div class="t">${who}</div>
       <div class="row leadtimes"><label>${trText('Start')}${timeField('', s?.start || '', 'ls')}</label><label>${trText('End')}${timeField('', s?.end || '', 'le')}</label>
       <label>${trText('Break, min')}<input type="text" inputmode="numeric" class="lb" value="${s?.break_min ?? ''}" placeholder="0"></label></div></div>`;
@@ -5024,7 +5024,7 @@ async function showPerson(params) {
   view.className = 'narrowpage';
   const backTo = roleKind() !== 'mgr' && hrRestaurants().some((r) => r.id === rid) ? `#/people?r=${esc(rid)}` : '#/staff';
   view.innerHTML = `<p class="eyebrow"><a href="${backTo}">${backTo === '#/staff' ? 'Team' : 'People'}</a></p>
-    <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}${isNew ? 'Add a person' : esc(p.full_name)}</h1>
+    <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}<span>${isNew ? 'Add a person' : esc(p.full_name)}</span></h1>
     ${!isNew && p.hr_pending ? `<div class="notice warn" id="starter-wait">${esc(trText(STARTER_WAIT))} ${starterDone(p.id, p.restaurant_id)}</div>` : ''}
     <form id="f-p" class="card">
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
@@ -7663,6 +7663,8 @@ async function showLetter(params) {
   const part = { first: 'prvi deo godišnjeg odmora', second: 'drugi deo godišnjeg odmora', whole: 'godišnji odmor u celosti' }[d.part] || 'deo godišnjeg odmora';
   const partEn = { first: 'the first part of the annual leave', second: 'the second part of the annual leave', whole: 'the whole annual leave' }[d.part] || 'part of the annual leave';
   const prev = Number(d.from_last_year || 0);
+  // Over New Year: both years are stated, with the days taken from each (board round 36).
+  const yy = d.two_years ? { a: Number(d.two_years.days), b: Number(d.two_years.next_days), ent: Number(d.two_years.next_entitlement), y: Number(d.year) + 1 } : null;
   const job = d.job_title ? `, na radnom mestu: <b>${esc(d.job_title)}</b>,` : '';
   const signer = co.signatory_name ? `${esc(co.signatory_name)}${co.signatory_title ? ', ' + esc(co.signatory_title) : ''}` : '';
   const recd = L.received_at ? new Date(L.received_at).toLocaleString('sr-Latn-RS', { timeZone: 'Europe/Belgrade', dateStyle: 'short', timeStyle: 'short' }) : '';
@@ -7700,9 +7702,9 @@ async function showLetter(params) {
     <article class="letter" data-raw>
       <p>${co.name ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}` : ''}${esc(d.restaurant || '')}<br>Broj: ${esc(L.number)}<br>Datum: ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</p>
       <p>Na osnovu ${other ? other.law : 'člana 192. a u vezi sa članovima 68. do 76.'} Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje)${relig ? ' i Zakona o državnim i drugim praznicima u Republici Srbiji' : ''}, poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
-      <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. godinu`}</h2>
-      ${other ? other.body : `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}.</p>
-      <p>2. ${zNom} će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
+      <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. ${yy ? `i ${yy.y}. ` : ''}godinu`}</h2>
+      ${other ? other.body : `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}${yy ? `, a za ${yy.y}. godinu u trajanju od <b>${yy.ent}</b> ${daysSr(yy.ent)}` : ''}.</p>
+      <p>2. ${zNom} će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}${yy ? ` (<b>${yy.a}</b> ${daysSr(yy.a)} za ${esc(d.year)}. godinu i <b>${yy.b}</b> ${daysSr(yy.b)} za ${yy.y}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>3. Za vreme korišćenja godišnjeg odmora ${zNomL} ima pravo na naknadu zarade u skladu sa Zakonom, opštim aktom i ugovorom o radu.</p>
       <h3>Obrazloženje</h3>
       <p>${zNom} ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa ${zIns}, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`}
@@ -7713,7 +7715,7 @@ async function showLetter(params) {
       <p class="muted" style="font-size:12px">Kontrolni broj: ${esc(L.fingerprint.slice(0, 16))}${L.version > 1 ? ` · izmena ${L.version}` : ''}</p>
       <section class="translation" lang="en">
         <p class="muted" style="font-size:13px"><b>English translation, for information. The Serbian text above is the legal one.</b></p>
-        <p class="muted" style="font-size:13px">${other ? other.en : `Decision on annual leave for ${esc(d.year)}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`}</p>
+        <p class="muted" style="font-size:13px">${other ? other.en : `Decision on annual leave for ${esc(d.year)}${yy ? ` and ${yy.y}` : ''}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}${yy ? ` and ${yy.ent} for ${yy.y}` : ''}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}${yy ? ` (${yy.a} for ${esc(d.year)} and ${yy.b} for ${yy.y})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`}</p>
       </section>
     </article>`;
   $('#print').onclick = () => window.print();
@@ -10479,11 +10481,11 @@ async function showCompanySettings(params, slot, restPage = false) {
     ${groupHr ? `<details class="card fold" style="margin-top:16px"><summary>Add a company</summary><form id="co-new">
       <div class="two"><div><label for="cn-n">Company name</label><input id="cn-n" required maxlength="120"></div><div><label for="cn-p">PIB</label><input id="cn-p" inputmode="numeric" pattern="[0-9]{9}" maxlength="9"></div></div>
       <div class="row end"><button type="submit">Add</button></div></form></details>` : ''}`}
-    ${!restPage ? '' : `${isGroupOwner() ? `<p><button type="button" id="rs-open" class="primary">${trText('Open a new restaurant')}</button></p>` : ''}<div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r, cos)}</div>`;
+    ${!restPage ? '' : `${isGroupOwner() ? `<p><button type="button" id="rs-open" class="primary">${trText('Open a new restaurant')}</button></p>` : ''}<div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r, heads.some((h) => h.restaurant_id === r.id) || setup?.[r.id]?.closed ? [] : cos)}</div>`;
       const st = steps(r); const left = st.filter((x) => !x[0]).length;
       return `<details class="card fold"${left ? ' open' : ''}><summary><b data-raw>${esc(r.name)}</b> <span class="muted">${left ? trText(left === 1 ? '1 setup step left' : '{n} setup steps left').replace('{n}', left) : 'Ready'}</span></summary>
         ${r.opening_date && r.opening_date > today() ? `<p class="muted">${trText('Opens on')} ${fullDate(r.opening_date)}</p>` : ''}
-        <ul class="plain setup">${st.map(([ok, t, who, href]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>${href && canFinishStarter(r.id) ? ` <a href="${href}">${trText('Open')}</a>` : ''}`}</li>`).join('')}</ul><div data-setup="${r.id}"></div>${restaurantForm(r, cos)}</details>`; }).join('')}</div>
+        <ul class="plain setup">${st.map(([ok, t, who, href]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>${href && canFinishStarter(r.id) ? ` <a href="${href}">${trText('Open')}</a>` : ''}`}</li>`).join('')}</ul><div data-setup="${r.id}"></div>${restaurantForm(r, heads.some((h) => h.restaurant_id === r.id) || setup?.[r.id]?.closed ? [] : cos)}</details>`; }).join('')}</div>
     ${isGroupOwner() ? `<details class="card fold" style="margin-top:16px" id="rs-box"><summary>Open a restaurant</summary><form id="rs-new">
       <div class="two"><div><label for="rn-n">Name</label><input id="rn-n" required maxlength="80" placeholder="e.g. Miya, Galerija"></div><div><label for="rn-c">Short code</label><input id="rn-c" required maxlength="16" placeholder="e.g. MIYA-GAL" style="text-transform:uppercase"></div></div>
       <div class="two"><div><label for="rn-s">Address name (team.lafayette.rs/…)</label><input id="rn-s" maxlength="32" pattern="[a-z0-9-]+" placeholder="e.g. miya"></div><div><label for="rn-l">Location</label><input id="rn-l" maxlength="60" placeholder="e.g. Galerija, Belgrade"></div></div>
@@ -11913,7 +11915,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 126;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 127;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

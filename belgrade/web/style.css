@@ -577,7 +577,7 @@ details.morefilters .views { margin-top: 12px; }
 .avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; background: #eee; }
 .avatar.big { width: 112px; height: 112px; }
 .avatar.empty { display: inline-flex; align-items: center; justify-content: center; font-size: 34px; letter-spacing: .06em; color: #777; }
-h1.withphoto { display: flex; align-items: center; gap: 14px; }
+h1.withphoto { display: flex; align-items: center; gap: 14px; } h1.withphoto > span { min-width: 0; overflow-wrap: anywhere; }
 .mephoto { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 420px) { .mephoto { grid-template-columns: minmax(0, 1fr); } }
 .error.fail-top { background: #fdf3f1; border: 1px solid currentColor; padding: 10px 14px; margin: 0 0 16px; }

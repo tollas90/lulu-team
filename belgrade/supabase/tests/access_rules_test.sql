@@ -1309,11 +1309,13 @@ select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000
 select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date, (select employer_id from public.people where id = '10000000-0000-0000-0000-00000000000e'))$$, 'new start'), 'also when the employer is kept but the restaurant belongs to another company');
 reset role;
 create temp table other_co as select company_id from public.restaurants where code = 'OTHER';
-update public.restaurants set company_id = (select company_id from public.restaurants where code = 'BOTTEGA-GAL') where code = 'OTHER';   -- same company for this move
+set session_replication_role = replica; update public.restaurants set company_id = (select company_id from public.restaurants where code = 'BOTTEGA-GAL') where code = 'OTHER';   -- same company for this move
+set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date, null);
 reset role;
-update public.restaurants set company_id = (select company_id from other_co) where code = 'OTHER';
+set session_replication_role = replica; update public.restaurants set company_id = (select company_id from other_co) where code = 'OTHER';
+set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 reset role; select set_config('request.jwt.claim.sub', '', false);
 select pg_temp.check((select r.code = 'OTHER' from public.people p join public.restaurants r on r.id = p.restaurant_id where p.id = '10000000-0000-0000-0000-00000000000e')
@@ -4565,7 +4567,8 @@ select pg_temp.check((select count(*) = 1 from public.notifications where kind =
 rollback;
 -- a move to a restaurant where they already have access
 begin;
-update public.restaurants set company_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where code = 'OTHER';
+set session_replication_role = replica; update public.restaurants set company_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where code = 'OTHER';
+set session_replication_role = origin;
 update public.people set employer_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where id = '10000000-0000-0000-0000-00000000000d';
 delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and restaurant_id = (select id from public.restaurants where code = 'OTHER');
 insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until)
@@ -7204,11 +7207,23 @@ select pg_temp.u('0a');   -- a group owner gives and takes ownership
 select public.add_restaurant('Company Fix', 'COFIX', null, null, null);
 select public.set_restaurant_company((select id from public.restaurants where code = 'COFIX'), (select company_id from public.restaurants where code = 'BOTTEGA-GAL'));
 select pg_temp.check((select company_id from public.restaurants where code = 'COFIX') = (select company_id from public.restaurants where code = 'BOTTEGA-GAL'), 'a group owner corrects the company of an empty restaurant (204)');
+select pg_temp.check(pg_temp.refused_with($$update public.restaurants set company_id = (select id from public.companies c where c.id is distinct from (select company_id from public.restaurants where code = 'OTHER') limit 1) where code = 'OTHER'$$, 'cannot change'), 'nor straight in the table (205)');
 select pg_temp.check(pg_temp.refused_with($$select public.set_restaurant_company((select id from public.restaurants where code = 'OTHER'), (select id from public.companies c where c.id is distinct from (select company_id from public.restaurants where code = 'OTHER') limit 1))$$, 'cannot change'), 'not once people work there (204)');
 insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.p('0c'), 'owner', pg_temp.o());
 delete from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner';
 select pg_temp.check((select count(*) = 0 from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner') and app.owns(pg_temp.r()) and app.owns(pg_temp.o()) and app.owns(null), 'a group owner gives and takes ownership, and owns everything (200)');
 reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+-- a leave over New Year states both years (205)
+set local session_replication_role = replica;
+update public.people set work_days = '{1,2,3,4,5}', start_date = '2020-01-01', probation_end = null, contract_end = null, end_date = null, annual_leave_days = 22, contract_type = 'indefinite' where id = pg_temp.p('0d');
+insert into public.requests (id, person_id, restaurant_id, kind, start_date, end_date, status, decided_at) values
+  ('50000000-0000-0000-0000-000000000205', pg_temp.p('0d'), pg_temp.r(), 'annual_leave', '2029-12-24', '2030-01-11', 'approved', now());
+insert into public.leave_balances (person_id, year, carry_days) values (pg_temp.p('0d'), 2030, 0);
+set local session_replication_role = origin;
+select pg_temp.check((select (d -> 'two_years' ->> 'days')::int + (d -> 'two_years' ->> 'next_days')::int = (d ->> 'days')::int and (d ->> 'year')::int = 2029
+    and (d -> 'two_years' ->> 'next_days')::int = (d -> 'per_year' ->> '2030')::int and (d -> 'two_years' ->> 'next_entitlement')::numeric = 22 from app.leave_letter_data_core('50000000-0000-0000-0000-000000000205') d), 'a leave over New Year states the days and right of both years (205)');
+update public.leave_balances set carry_days = 2 where person_id = pg_temp.p('0d') and year = 2030;
+select pg_temp.check((select (d -> 'two_years' ->> 'next_days')::int = (d -> 'per_year' ->> '2030')::int - 2 from app.leave_letter_data_core('50000000-0000-0000-0000-000000000205') d), 'days carried over count for the old year (205)');
 delete from public.notifications;
 select app.issue_tell('20000000-0000-0000-0000-000000000201'), app.issue_tell('20000000-0000-0000-0000-000000000202');
 select pg_temp.check((select array_agg(ref) = array['20000000-0000-0000-0000-000000000202'] from public.notifications where person_id = pg_temp.p('0f')), 'told only about their restaurant (200)');

@@ -3258,6 +3258,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "The GM plans managers": "Menadžere raspoređuje GM",
   "PIN saved: {pin}. Tell {name} now; it will not be shown again.": "PIN je sačuvan: {pin}. Saopšti ga odmah ({name}); više se neće prikazati.",
   "from {d}": "od {d}",
   "until {d}": "do {d}",
