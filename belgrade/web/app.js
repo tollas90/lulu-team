@@ -6242,6 +6242,9 @@ async function showChecklists(params) {
     : `<div class="auditem${ans[f.id] ? ' a-' + ans[f.id] : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(fLabel(f))}</div>
     <div class="seg aseg" role="radiogroup" aria-label="${esc(fLabel(f))}">${[['yes', 'Yes'], ['no', 'No']].map(([v, t]) => `<button type="button" role="radio" aria-checked="${ans[f.id] === v}" class="${ans[f.id] === v ? 'on' : ''}" data-a="${v}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
     ${note(f)}${was(f)}</div>`);
+  // Every fridge and freezer needs its own named line: a warm unit nobody read leaves no trace (board round 54).
+  const oneUnit = c.can_edit && k.startsWith('kitchen_') && c.items.some((f) => ['Fridge temperature', 'Freezer temperature'].includes(f.label));
+  const UNIT = { fridge: { label: 'Fridge: ', label_sr: 'Frižider: ', min: 0, max: 5 }, freezer: { label: 'Freezer: ', label_sr: 'Zamrzivač: ', min: -30, max: -18 } };
   // The delivery log hangs on this line: it is never removed or turned into Yes/No.
   const locked = (f) => k === 'kitchen_opening' && f.id === 'k05' && f.type === 'number';
   const editRow = (f) => `<div class="card" data-row data-iid="${esc(f.id || '')}" style="padding:10px;margin-bottom:8px"><label>${trText('English')}<input type="text" maxlength="200" data-en value="${esc(f.label || '')}"></label>
@@ -6261,22 +6264,33 @@ async function showChecklists(params) {
     <p class="subtabs">${CHECK_KINDS.filter((w) => all.some((y) => y.restaurant_id === rid && y.which === w)).map((w) => { const x = all.find((y) => y.restaurant_id === rid && y.which === w); return `<a href="#/checklists?r=${rid}&k=${w}" class="${w === k ? 'on' : ''}">${trText(CHECK_TITLE[w])}${x?.done ? ' ✓' : ''}</a>`; }).join(' · ')}</p>
     ${mgr || canSeeChecks(rid) ? `<p><a href="#/checkhistory?r=${rid}">${trText('Past days and printing')}</a></p>` : ''}
     ${c.done ? `<div class="${outOfRange(c) ? 'notice' : 'ok'}">${checkState(c)}${c.corrected_at ? `<br>${trText('Corrected by')} <span data-raw>${esc(c.corrected_by || '')}</span> ${hhmm(belgradeTime(c.corrected_at))}` : ''}</div>` : ''}
+    ${oneUnit ? `<div class="notice" id="ck-units">${trText('This list has one line for all fridges or freezers. Give each unit its own line with its name, so a warm one is never missed.')} <button type="button" class="link" id="ck-uopen">${trText('Edit items')}</button></div>` : ''}
     <section class="audsec">${c.fields.map(item).join('')}</section>
     <p class="error" id="ck-m" role="alert"></p><p class="muted" id="ck-s" aria-live="polite" style="font-size:13px"></p>
     ${c.done ? '' : `<div class="row end"><button type="button" class="primary" id="ck-fin">${trText('Finish')}</button></div>`}
     ${c.can_edit ? `<details class="card fold" id="ck-ed"><summary>${trText('Edit items')}</summary><p class="muted">${trText('A checklist already started today keeps its items.')}</p><div id="ck-rows">${c.items.map(editRow).join('')}</div>
-      <div class="row"><button type="button" id="ck-add">${trText('Add item')}</button><span class="spacer"></span><button type="button" class="primary" id="ck-save">${trText('Save items')}</button></div><p class="error" id="ck-em" role="alert"></p></details>` : ''}`;
+      <div class="row"><button type="button" id="ck-add">${trText('Add item')}</button>${k.startsWith('kitchen_') ? `<button type="button" data-unitadd="fridge">${trText('Add fridge')}</button><button type="button" data-unitadd="freezer">${trText('Add freezer')}</button>` : ''}<span class="spacer"></span><button type="button" class="primary" id="ck-save">${trText('Save items')}</button></div><p class="error" id="ck-em" role="alert"></p></details>` : ''}`;
   if (c.can_edit && !only) {
     const bindDel = () => { view.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => b.closest('[data-row]').remove(); });
       view.querySelectorAll('[data-type]').forEach((t) => { t.onchange = () => { $('.numset', t.closest('[data-row]')).hidden = t.value !== 'number'; $('.alertset', t.closest('[data-row]')).hidden = t.value === 'number'; }; }); };
     bindDel();
     $('#ck-add').onclick = () => { $('#ck-rows').insertAdjacentHTML('beforeend', editRow({})); bindDel(); };
+    if ($('#ck-uopen')) $('#ck-uopen').onclick = () => { $('#ck-ed').open = true; $('#ck-ed').scrollIntoView({ block: 'start' }); };
+    view.querySelectorAll('[data-unitadd]').forEach((b) => { b.onclick = () => {
+      const temps = [...view.querySelectorAll('[data-row]')].filter((r) => $('[data-type]', r).value === 'number' && !$('[data-type]', r).disabled);
+      const html = editRow({ ...UNIT[b.dataset.unitadd], type: 'number', unit: '°C' });
+      if (temps.length) temps[temps.length - 1].insertAdjacentHTML('afterend', html); else $('#ck-rows').insertAdjacentHTML('afterbegin', html);
+      const row = temps.length ? temps[temps.length - 1].nextElementSibling : $('#ck-rows').firstElementChild;
+      bindDel(); const i = $(srLang() ? '[data-sr]' : '[data-en]', row); i.focus(); i.setSelectionRange(i.value.length, i.value.length); row.scrollIntoView({ block: 'center' });
+    }; });
     $('#ck-save').onclick = async (e) => {
+      if ([...view.querySelectorAll('[data-row]')].some((r) => /^(Fridge|Freezer):$/.test($('[data-en]', r).value.trim()) && /^(Frižider|Zamrzivač):$/.test($('[data-sr]', r).value.trim()))) { $('#ck-em').textContent = trText('Give each fridge and freezer a name.'); return; }
       e.target.disabled = true; $('#ck-em').textContent = '';
       const num = (v) => v.trim().replace(',', '.');
       const items = [...view.querySelectorAll('[data-row]')].map((r) => ({ id: r.dataset.iid, label: $('[data-en]', r).value.trim(), label_sr: $('[data-sr]', r).value.trim(),
         type: $('[data-type]', r).value, unit: $('[data-unit]', r).value.trim(), min: num($('[data-min]', r).value), max: num($('[data-max]', r).value),
-        alert: $('[data-alert]', r).checked, optional: !!c.items.find((x) => x.id === r.dataset.iid)?.optional })).filter((x) => x.label || x.label_sr);
+        alert: $('[data-alert]', r).checked, optional: !!c.items.find((x) => x.id === r.dataset.iid)?.optional }))
+        .map((x) => ({ ...x, label: /^(Fridge|Freezer):$/.test(x.label) ? `${x.label}${x.label_sr.replace(/^[^:]*:/, '')}` : x.label, label_sr: /^(Frižider|Zamrzivač):$/.test(x.label_sr) ? `${x.label_sr}${x.label.replace(/^[^:]*:/, '')}` : x.label_sr })).filter((x) => x.label || x.label_sr);
       try { await q(sb.rpc('set_checklist_items', { p_rid: rid, p_which: k, p_items: items })); sessionStorage.setItem('flash', trText('Items saved.')); render(); }
       catch (err) { $('#ck-em').textContent = trText(plainError(err)); e.target.disabled = false; }
     };
@@ -12038,7 +12052,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 143;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 144;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
