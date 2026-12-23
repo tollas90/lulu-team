@@ -7346,6 +7346,22 @@ set local session_replication_role = origin;
 set local role authenticated; select pg_temp.u('10');
 select pg_temp.check((select count(*) = 1 and bool_and(closed and end_date = '2025-03-31') from public.payroll_late_leavers(pg_temp.r(), '2025-04-01') where person_id = pg_temp.p('0d')), 'a closed month shows what it was sent with (208)');
 select pg_temp.check(jsonb_array_length(public.payroll_many('leavers', '2025-04-01', array[pg_temp.r()]) -> pg_temp.r()::text -> 'data') = 1, 'the payroll page reads it (208)');
+reset role; set local session_replication_role = replica;
+delete from public.pay_changes where person_id in (pg_temp.p('0b'), pg_temp.p('0d')); delete from public.payroll_closes where restaurant_id = pg_temp.r() and month >= '2031-01-01';
+update public.people set end_date = null where id = pg_temp.p('0b');
+insert into public.pay_changes (id, restaurant_id, person_id, kind, allowance_type, amount, effective_date, status, requested_by, decided_by) values
+  ('60000000-0000-0000-0000-000000000208', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'meal', 8000, '2031-03-10', 'approved', pg_temp.p('0c'), pg_temp.p('10')),
+  ('60000000-0000-0000-0000-000000000209', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'transport', 4000, '2031-03-10', 'pending', pg_temp.p('0c'), null);
+update public.payroll_snapshots set rows_json = jsonb_build_array(jsonb_build_object('person_id', pg_temp.p('0d'))) where restaurant_id = pg_temp.r() and month = '2025-04-01';
+select pg_temp.check((select paid_until = '2025-04-01' from app.late_leavers_calc(pg_temp.r(), '2025-05-01') where person_id = pg_temp.p('0d')), 'the last month a late leaver was paid in is known (208)');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000000000208', '60000000-0000-0000-0000-000000000209']::uuid[], '2031-04-01') = 1, 'an approved allowance repeats, a waiting one does not (208)');
+select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000000000208']::uuid[], '2031-04-01') = 0, 'and only once, however often it is asked (208)');
+select pg_temp.check((select count(*) = 1 and bool_and(status = 'pending' and amount = 8000 and requested_by = pg_temp.p('10')) from public.pay_changes where person_id = pg_temp.p('0b') and effective_date = '2031-04-01'), 'it waits for a second person (208)');
+select pg_temp.check((select jsonb_array_length(public.payroll_close_warnings(pg_temp.r(), '2031-03-01') -> 'pending_items') = 1 and jsonb_array_length(public.payroll_close_warnings(pg_temp.r(), '2031-04-01') -> 'pending_items') = 2), 'closing a month names what still waits (208)');
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($$select public.repeat_allowances(array['60000000-0000-0000-0000-000000000208']::uuid[], '2031-05-01')$$, 'Only group HR'), 'a GM does not repeat them for everyone (208)');
 select pg_temp.u('0d');
 select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_late_leavers((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2025-04-01')$$, 'Only the GM or HR'), 'staff cannot (208)');
 rollback;

@@ -1,5 +1,6 @@
 -- Board round 40 (23 Dec). A last day recorded after that month's payroll was closed never reached the payroll provider: no last day, no unused
 -- leave days. It now goes out once, with the corrections of the next month that closes. A last day changed or taken back after it was sent does too.
+-- Also: closing a month names the pay items still waiting (decided after it, they are paid a month late), and last month's allowances repeat once only.
 -- Adds one column to the payroll snapshots; no existing row is changed or deleted.
 begin;
 
@@ -15,9 +16,9 @@ end $guard$;
 alter table public.payroll_snapshots add column if not exists leavers_json jsonb;
 
 create or replace function app.late_leavers_calc(rid uuid, p_month date)
-returns table(person_id uuid, full_name text, employer_id uuid, for_month date, end_date date, unused_leave_days numeric, sent_before date)
+returns table(person_id uuid, full_name text, employer_id uuid, for_month date, end_date date, unused_leave_days numeric, sent_before date, paid_until date)
 language sql stable security definer set search_path = public, pg_temp as $$
-  with s as (select x.month, x.extras_json, x.leavers_json from public.payroll_snapshots x
+  with s as (select x.month, x.extras_json, x.leavers_json, x.rows_json from public.payroll_snapshots x
               where x.restaurant_id = rid and x.month < date_trunc('month', p_month)::date and x.extras_json is not null),
   -- what the provider was last told about each person's last day
   told as (select distinct on (t.pid) t.pid, t.last_day from (
@@ -26,7 +27,9 @@ language sql stable security definer set search_path = public, pg_temp as $$
       select (e ->> 'person_id')::uuid, (e ->> 'end_date')::date, s.month, 0 from s, jsonb_array_elements(coalesce(s.leavers_json, '[]'::jsonb)) e) t
     order by t.pid, t.month desc, t.part desc)
   select p.id, p.full_name, p.employer_id, date_trunc('month', coalesce(p.end_date, told.last_day))::date, p.end_date,
-         case when p.end_date is not null then public.leave_left(p.id, extract(year from p.end_date)::int) end, told.last_day
+         case when p.end_date is not null then public.leave_left(p.id, extract(year from p.end_date)::int) end, told.last_day,
+         -- the last closed month this person was paid in: what they still owe on a loan is counted up to there
+         (select max(s.month) from s where s.rows_json @> jsonb_build_array(jsonb_build_object('person_id', p.id)))
     from public.people p left join told on told.pid = p.id
    where p.restaurant_id = rid and not coalesce(p.agency, false) and p.end_date is distinct from told.last_day
      and (told.last_day is not null or exists (select 1 from s where s.month = date_trunc('month', p.end_date)::date))
@@ -34,15 +37,15 @@ $$;
 revoke all on function app.late_leavers_calc(uuid, date) from public, anon, authenticated;
 
 create or replace function public.payroll_late_leavers(rid uuid, p_month date)
-returns table(person_id uuid, full_name text, employer_id uuid, for_month date, end_date date, unused_leave_days numeric, sent_before date, closed boolean)
+returns table(person_id uuid, full_name text, employer_id uuid, for_month date, end_date date, unused_leave_days numeric, sent_before date, paid_until date, closed boolean)
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare m0 date := date_trunc('month', p_month)::date;
 begin
   if not (app.can(rid, 'payroll', 1) or app.is_group_hr()) then raise exception 'Only the GM or HR can export payroll' using errcode = '42501'; end if;
   if exists (select 1 from public.payroll_closes c where c.restaurant_id = rid and c.month = m0) then
-    return query select x.person_id, x.full_name, x.employer_id, x.for_month, x.end_date, x.unused_leave_days, x.sent_before, true
+    return query select x.person_id, x.full_name, x.employer_id, x.for_month, x.end_date, x.unused_leave_days, x.sent_before, x.paid_until, true
       from public.payroll_snapshots s, jsonb_to_recordset(coalesce(s.leavers_json, '[]'::jsonb))
-        as x(person_id uuid, full_name text, employer_id uuid, for_month date, end_date date, unused_leave_days numeric, sent_before date)
+        as x(person_id uuid, full_name text, employer_id uuid, for_month date, end_date date, unused_leave_days numeric, sent_before date, paid_until date)
      where s.restaurant_id = rid and s.month = m0;
     return;
   end if;
@@ -171,5 +174,56 @@ begin
   end loop;
   return res;
 end $function$;
+
+CREATE OR REPLACE FUNCTION app.payroll_warnings(rid uuid, p_month date)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare m0 date := date_trunc('month', p_month)::date; m1 date := (date_trunc('month', p_month) + interval '1 month - 1 day')::date; j jsonb; pend jsonb; low jsonb; ended jsonb;
+begin
+  j := app.rules_at(m1);
+  select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name, 'from', r.effective_from, 'hourly_rate', r.hourly_rate, 'monthly_gross', r.monthly_gross) order by p.full_name), '[]'::jsonb) into pend
+    from public.pay_rates r join public.people p on p.id = r.person_id
+   where r.status = 'pending' and r.effective_from <= m1 and r.person_id in (select x.person_id from app.payroll_month_live(rid, m0) x);
+  select coalesce(jsonb_agg(jsonb_build_object('person_id', y.person_id, 'name', y.full_name, 'rate', round(y.r, 2), 'min', (j ->> 'min_hourly_gross')::numeric) order by y.full_name), '[]'::jsonb) into low
+    from (select x.person_id, x.full_name, app.hourly_of(x.hourly_rate, x.monthly_gross, app.wh_on(p.id, m1, p.week_hours), j) as r
+            from app.payroll_month_live(rid, m0) x join public.people p on p.id = x.person_id) y
+   where y.r < (j ->> 'min_hourly_gross')::numeric - 0.005;
+  select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name, 'ended', p.contract_end,
+      'hours_after', (select coalesce(sum(h.hours), 0) from public.hours_detail h where h.person_id = p.id and h.work_date between m0 and m1 and h.work_date > p.contract_end)) order by p.full_name), '[]'::jsonb) into ended
+    from app.payroll_month_live(rid, m0) x join public.people p on p.id = x.person_id
+   where app.salary_ended(p.id, m1 + 1);
+  return jsonb_build_object('pending_items', (select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name, 'kind', c.kind, 'allowance_type', c.allowance_type, 'amount', c.amount) order by p.full_name, c.created_at), '[]'::jsonb)
+      from public.pay_changes c join public.people p on p.id = c.person_id
+     where c.restaurant_id = rid and c.status = 'pending' and c.kind <> 'rate_change' and c.effective_date <= m1),
+    'pending', pend, 'below_min', low, 'contract_ended', ended, 'part_no_hours',
+    (select coalesce(jsonb_agg(jsonb_build_object('person_id', p.id, 'name', p.full_name) order by p.full_name), '[]'::jsonb)
+       from app.payroll_month_live(rid, m0) x join public.people p on p.id = x.person_id
+      where p.contract_type = 'part_time' and coalesce(app.wh_on(p.id, m1, p.week_hours), 40) >= 40));
+end $function$;
+
+-- Last month's allowances again: only for people who have none of that kind in the new month yet (a declined one counts as an answer),
+-- so a second tap, a retry after a lost reply or two people at once never ask twice. Row rights decide who may ask, as on the person's page.
+create or replace function public.repeat_allowances(p_ids uuid[], p_month date) returns integer
+language plpgsql set search_path = public, pg_temp as $$
+declare m0 date := date_trunc('month', p_month)::date; n integer;
+begin
+  if not app.is_group_hr() then raise exception 'Only group HR repeats allowances' using errcode = '42501'; end if;
+  if coalesce(cardinality(p_ids), 0) > 2000 then raise exception 'At most 2000 allowances at a time' using errcode = '22023'; end if;
+  perform pg_advisory_xact_lock(hashtext('repeat_allowances ' || m0));
+  insert into public.pay_changes (restaurant_id, person_id, kind, allowance_type, amount, effective_date, requested_by, status)
+  select c.restaurant_id, c.person_id, 'allowance', coalesce(c.allowance_type, 'other'), c.amount, m0, app.me(), 'pending'
+    from public.pay_changes c join public.people p on p.id = c.person_id
+   where c.id = any (p_ids) and c.kind = 'allowance' and c.status = 'approved' and date_trunc('month', c.effective_date) = m0 - interval '1 month'
+     and p.restaurant_id = c.restaurant_id and (p.end_date is null or p.end_date >= m0)
+     and not exists (select 1 from public.pay_changes x where x.person_id = c.person_id and x.kind = 'allowance'
+                      and coalesce(x.allowance_type, 'other') = coalesce(c.allowance_type, 'other') and date_trunc('month', x.effective_date) = m0);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke all on function public.repeat_allowances(uuid[], date) from public, anon;
+grant execute on function public.repeat_allowances(uuid[], date) to authenticated;
 
 commit;

@@ -2117,7 +2117,7 @@ async function ownerAttention(managed) {
   const myRateList = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id), myRates = myRateList.length;
   if (decides && myRates) add('approve', oldest(myRateList, 'set_at'), '#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'));
   const myItemList = (items || []).filter((r) => r.requested_by !== me.person_id && r.person_id !== me.person_id), myItems = myItemList.length;
-  if (decides && myItems) add('approve', oldest(myItemList, 'created_at'), '#/hr/pay', myItems === 1 ? trText('1 advance or deduction waits for approval') : trText('{n} advances or deductions wait for approval').replace('{n}', myItems), trText('Approve or reject'));
+  if (decides && myItems) add('approve', oldest(myItemList, 'created_at'), '#/hr/pay', myItems === 1 ? trText('1 pay item waits for approval') : trText('{n} pay items wait for approval').replace('{n}', myItems), trText('Approve or reject'));
   const day = Number(bd.slice(8, 10));
   const open = managed.filter((r) => r.kind !== 'head_office' && !notYet(r.id, addDays(bd.slice(0, 8) + '01', -1)) && !(pclosed || []).some((c) => c.restaurant_id === r.id));
   if (decides && pclosed && day >= 5 && open.length) add(day >= 10 ? 'pay_blocked' : 'approve', addDays(bd.slice(0, 8) + '01', 4), '#/hr/payroll', trText('Last month\'s payroll is not closed'), open.map((r) => rname(r.id)).join(', '));
@@ -9738,7 +9738,7 @@ async function showHrLeave(params) {
 async function allowanceRepeats(ids) {
   const now = `${today().slice(0, 7)}-01`, months = [addMonths(now, -1), now], first = addMonths(now, -2);
   const [all, closes] = await Promise.all([
-    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, status').in('restaurant_id', ids).eq('kind', 'allowance').neq('status', 'rejected').gte('effective_date', first).order('id')),
+    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, status').in('restaurant_id', ids).eq('kind', 'allowance').gte('effective_date', first).order('id')),
     q(sb.from('payroll_closes').select('restaurant_id, month').in('restaurant_id', ids).gte('month', first))]);
   if (!all.length) return [];
   const ppl = Object.fromEntries((await inChunks([...new Set(all.map((i) => i.person_id))], (c) => sb.from('people').select('id, full_name, restaurant_id, end_date').in('id', c).order('id'))).map((p) => [p.id, p]));
@@ -9760,8 +9760,12 @@ async function showHrPay(params) {
   const pick = hrPick(params), per = hrPeriod(params);
   const st = ['all', 'pending', 'approved', 'rejected'].includes(params.get('s')) ? params.get('s') : 'all';
   const ids = pick.chosen.map((r) => r.id);
-  const items = await allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, allowance_type, created_at')
-    .in('restaurant_id', ids).neq('kind', 'rate_change').gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date', { ascending: false }));
+  // What waits for an answer shows whatever its date (round 41): the approver's task leads here.
+  const read = () => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, allowance_type, created_at')
+    .in('restaurant_id', ids).neq('kind', 'rate_change');
+  const [inPer, waits] = await Promise.all([allRows(() => read().gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date', { ascending: false })),
+    allRows(() => read().eq('status', 'pending').order('effective_date', { ascending: false }))]);
+  const early = waits.filter((w) => !inPer.some((i) => i.id === w.id)), items = [...early, ...inPer];
   const pids = [...new Set(items.flatMap((i) => [i.person_id, i.requested_by, i.decided_by]).filter(Boolean))];
   const names = await inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c));
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || '';
@@ -9787,6 +9791,7 @@ async function showHrPay(params) {
       : '<div class="kpi"><span class="k">Pay items</span><span class="v">0</span></div>'}
       <div class="kpi"><span class="k">Waiting for approval</span><span class="v">${items.filter((i) => i.status === 'pending').length}</span></div></div>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
+    ${early.length ? `<p class="muted" style="margin:12px 0 0">${esc(trText('Waiting items are shown whatever their date.'))}</p>` : ''}
     ${repeats === null ? loadFail('Last month’s allowances could not load.') : ''}
     ${repeats?.length || allows.length > 1 ? `<div class="row" style="margin-top:12px">${(repeats || []).map((g, i) => `<button type="button" data-rep="${i}">${esc(trText('Repeat {n} allowances from {a} in {b}').replace('{n}', g.rows.length).replace('{a}', monthName(g.from)).replace('{b}', monthName(g.to)))}</button>`).join('')}
       ${allows.length > 1 ? `<button type="button" class="primary" id="hp-allok">${esc(trText('Approve all {n} waiting allowances').replace('{n}', allows.length))}</button>` : ''}</div>` : ''}
@@ -9819,9 +9824,8 @@ async function showHrPay(params) {
     if (!confirm(`${trText('Ask for these allowances again, dated {d}? A second person approves them. Check who was away.').replace('{d}', fullDate(g.to))}\n\n${g.rows.map((i) => `${i.name}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD`).join('\n')}`)) return;
     b.disabled = true; $('#hp-m').textContent = '';
     try {
-      await q(sb.from('pay_changes').insert(g.rows.map((i) => ({ restaurant_id: i.restaurant_id, person_id: i.person_id, kind: 'allowance', allowance_type: i.allowance_type || 'other', amount: i.amount, effective_date: g.to,
-        monthly_installment: null, decision_ref: null, consent: false, note: null, requested_by: me.person_id, status: 'pending' }))));
-      sessionStorage.setItem('flash', trText('{n} allowances sent for approval.').replace('{n}', g.rows.length)); render();
+      const n = await q(sb.rpc('repeat_allowances', { p_ids: g.rows.map((i) => i.id), p_month: g.to }));
+      sessionStorage.setItem('flash', trText(n ? 'Allowances sent for approval: {n}.' : 'These allowances were already asked for.').replace('{n}', n)); render();
     } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
   }; });
   if ($('#hp-allok')) $('#hp-allok').onclick = async (e) => {
@@ -9896,7 +9900,7 @@ const SICK_CODE = { illness: 'Sickness up to 30 days', work_injury: 'Injury at w
 // (round 27). The server takes up to 10. Returns a reader: what that restaurant's single call would have given, or its error thrown.
 // Round 31: the heavy parts work the month out again, so they go 2 or 3 restaurants to a call and at most 2 payroll calls run
 // at once across the page; sent all together they passed the server's 8 second limit at 5 to 10 restaurants.
-const PAY_PER = { month: 3, extras: 3, periods: 3, warnings: 2 };
+const PAY_PER = { month: 3, extras: 3, periods: 3, warnings: 2, adjustments: 2, adj_spells: 2, leavers: 5 };
 let payRunning = 0;
 const payQueue = [];
 async function payTurn(fn) {
@@ -10153,6 +10157,9 @@ async function showHrPayroll(params) {
   const endedTxt = (p) => trText('contract ended on {d}, no decision').replace('{d}', fullDate(p.ended))
     + (Number(p.hours_after) > 0 ? `; ${trText('worked after contract end: decide ({h} h, paid as worked hours)').replace('{h}', n2(p.hours_after))}` : '');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const waitItems = warns.flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
+  const someItems = (l) => `${l.slice(0, 8).map(itemTxt).join(', ')}${l.length > 8 ? ` +${l.length - 8}` : ''}`;
   const belowMin = warns.flatMap((x) => (x.w?.below_min || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const noHours = warns.flatMap((x) => (x.w?.part_no_hours || []).map((p) => ({ ...p, rid: x.r.id })));
   const rateTxt = (p) => (p.monthly_gross != null ? `${rsd(p.monthly_gross)} RSD ${trText('a month')}` : `${rsd(p.hourly_rate)} RSD ${trText('an hour')}`);
@@ -10173,6 +10180,7 @@ async function showHrPayroll(params) {
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
+    ${waitItems.length && openHere.length ? `<div class="notice warn" id="pm-waititems">${esc(trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.length))} <span data-raw>${esc(someItems(waitItems))}</span>. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${closedHere.length ? `<div class="notice"><span data-raw>${esc(trText('Payroll closed for {x} on {d}.').replace('{x}', closedHere.map((r) => r.name).join(', ')).replace('{d}', closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]))}</span> <span>${trText('Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.')}</span></div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
     ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until confirmed: by the manager or the GM, and a GM's own hours by an owner: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
@@ -10219,6 +10227,7 @@ async function showHrPayroll(params) {
   if ($('#pm-close')) $('#pm-close').onclick = async (e) => {
     const here = (x) => openHere.some((r) => r.id === x.rid);
     const notes = [pendingRaise.filter(here).length ? `${trText('Still waiting for approval, not in this pay:')} ${pendingRaise.filter(here).map((p) => `${p.name} (${rateTxt(p)})`).join(', ')}. ${trText('It can be approved later as a correction.')}` : '',
+      waitItems.filter(here).length ? `${trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.filter(here).length)} ${someItems(waitItems.filter(here))}.` : '',
       belowMin.filter(here).length ? `${trText('Pay below the minimum hourly wage:')} ${belowMin.filter(here).map((p) => `${p.name} (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}` : '',
       noHours.filter(here).length ? `${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.filter(here).map((p) => p.name).join(', ')}` : '',
       ended.filter(here).length ? `${trText('Ended fixed-term contract, no decision:')} ${ended.filter(here).map((p) => `${p.name} (${fullDate(p.ended)})`).join(', ')}` : ''].filter(Boolean).join('\n');
@@ -10250,17 +10259,18 @@ async function showHrPayroll(params) {
   labourBridgeInto($('#pm-bridge'), pick.chosen, m0, allPay).catch(intoFail($('#pm-bridge')));
   // Corrections are per employer, like the main file: each company's file carries only its own people.
   const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp), late = (await lateP).filter((x) => emp === 'all' || x.employer_id === emp);
-  if (adjErr && $('#pm-adj')) {
-    $('#pm-adj').innerHTML = `<div class="notice warn" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`;
-    if ($('#pm-csv')) $('#pm-csv').disabled = true;
-  }
   if ((adj.length || late.length) && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Corrections to closed months')}</h2>
     <p class="muted" style="margin-top:0">${esc(trText('Changes made after a month was closed for payroll. Each one is reported once, in its own file for the payroll provider, and stays with this month once it is closed.'))}</p>
     ${employers.length > 1 && emp === 'all' ? '' : `<div class="row" style="margin-bottom:10px"><button id="pm-adjcsv">${trText('Download corrections (CSV)')}</button></div>`}
     ${adj.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
     ${adj.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${late.length ? `<h3>${trText('Last days recorded after the close')}</h3><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th>${trText('Last day')}</th><th class="n">${trText('Unused leave days')}</th></tr></thead><tbody>
-    ${late.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td>${lastDayTxt(x)}</td><td class="n">${x.unused_leave_days == null ? '' : n2(x.unused_leave_days)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+    ${late.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}${pick.rsel === 'all' ? `<br><span class="muted">${esc(pick.rn(x.restaurant_id))}</span>` : ''}</td><td>${lastDayTxt(x)}</td><td class="n">${x.unused_leave_days == null ? '' : n2(x.unused_leave_days)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  // Part of it did not load: say so above what did, and offer no file (round 41).
+  if (adjErr && $('#pm-adj')) {
+    $('#pm-adj').insertAdjacentHTML('afterbegin', `<div class="notice warn" role="alert" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`);
+    [$('#pm-csv'), $('#pm-adjcsv')].filter(Boolean).forEach((b) => { b.disabled = true; b.title = trText('Reload the page before you download.'); });
+  }
   // Payroll numbers are read for everyone in the corrections, leavers included.
   const adjIds = [...new Set([...adj, ...late].map((x) => x.person_id))];
   let adjNos = {}, adjMat = [], adjLost = false, lateOwed = [];
@@ -10296,7 +10306,7 @@ async function showHrPayroll(params) {
       .map((z) => [...id, ...Array(main.length - id.length - 8).fill(''), `${z.removed ? `${trText('Taken back')}: ` : ''}${trText(SICK_CODE[z.code] || SICK_CODE.illness)}`, z.d_from, z.d_to, Number(z.pct), '', '', '', '']);
     return [main, ...sick];
   }).concat(late.map((x) => [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name, ...Array(17).fill(''),
-    x.end_date || '', x.unused_leave_days ?? '', x.end_date ? lateOwed.filter((i) => i.person_id === x.person_id).reduce((a, i) => a + owedAfter(i, m0), 0) || '' : '', lastDayTxt(x, true)]));
+    x.end_date || '', x.unused_leave_days ?? '', x.end_date ? lateOwed.filter((i) => i.person_id === x.person_id).reduce((a, i) => a + owedAfter(i, x.paid_until > x.end_date ? x.paid_until : x.end_date), 0) || '' : '', lastDayTxt(x, true)]));
   if ($('#pm-adjcsv')) $('#pm-adjcsv').onclick = () => downloadCsv(`payroll-corrections-${adjOpen ? 'PREVIEW-' : ''}${m0.slice(0, 7)}.csv`,
     ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours worked', 'Of which night hours', 'Of which public holiday hours', 'Of which overtime hours', 'Annual leave days (work days)', 'Paid leave days (work days)', 'Sick days (work days)', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days (work days)', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions), RSD', 'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Last day', 'Unused leave days at leaving', 'Advance or loan still owed by a leaver, RSD', 'Note on the last day'],
     adjRows());
@@ -11972,7 +11982,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 130;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 131;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
