@@ -7760,5 +7760,26 @@ set local session_replication_role = origin;
 select pg_temp.check(pg_temp.refused_with($q$select public.new_start('70000000-0000-0000-0000-000000000324', pg_temp.r(), pg_temp.d(0), null, false, 'temporary', null)$q$, 'needs the date it ends'), 'a seasonal new start needs its end (302)');
 select public.new_start('70000000-0000-0000-0000-000000000324', pg_temp.r(), pg_temp.d(0), null, false, 'fixed_term', pg_temp.d(90));
 select pg_temp.check((select contract_end = pg_temp.d(90) and contract_type = 'fixed_term' and employment_type = 'employee' from public.people where previous_id = '70000000-0000-0000-0000-000000000324'), 'and keeps the contract and its end (302)');
+-- 303: a manager with a new phone
+set local session_replication_role = replica;
+delete from public.role_assignments where person_id in (pg_temp.p('0b'), pg_temp.p('0c'), pg_temp.p('10'));
+insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0b'), pg_temp.r(), 'manager'), (pg_temp.p('0c'), pg_temp.r(), 'gm'), (pg_temp.p('10'), null, 'group_hr');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(not public.start_phone_reset(pg_temp.p('0b'), 'new phone'), 'a GM cannot take off a manager''s 2-step code (303)');
+select pg_temp.check(public.start_login_reset(pg_temp.p('0b')), 'but still gives a temporary password (303)');
+select pg_temp.u('0b');
+select pg_temp.check(not public.start_phone_reset(pg_temp.p('0c'), 'new phone'), 'nor a manager the GM''s (303)');
+select pg_temp.u('10');
+select pg_temp.check(not public.start_phone_reset(pg_temp.p('10'), 'new phone'), 'nobody their own (303)');
+select pg_temp.check(not public.start_phone_reset(pg_temp.p('0a'), 'new phone'), 'group HR not an owner''s (303)');
+select pg_temp.check(not public.start_phone_reset(pg_temp.p('0d'), 'new phone'), 'staff have no 2-step code (303)');
+select pg_temp.check(pg_temp.refused_with($q$select public.start_phone_reset(pg_temp.p('0c'), ' x ')$q$, 'Write the reason'), 'a reason is needed (303)');
+select pg_temp.check(public.start_phone_reset(pg_temp.p('0c'), 'Lost phone 303'), 'group HR takes off the GM''s code (303)');
+reset role;
+select pg_temp.check((select count(*) = 1 from public.audit_log where action = 'MANAGER 2-STEP RESET' and new_row ->> 'reason' = 'Lost phone 303' and row_id = pg_temp.p('0c')::text), 'it is in the change log (303)');
+select pg_temp.check((select bool_and(exists (select 1 from public.notifications n where n.person_id = o and n.body_en like '%Lost phone 303%' and n.body_sr like '%Lost phone 303%')) from app.owner_ids(pg_temp.r()) o), 'every owner is told (303)');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.p('0c') and kind = 'login_reset' and title_en like 'Your 2-step%'), 'and the person (303)');
+select set_config('request.jwt.claims', '{}', true);
 rollback;
 \echo ALL TESTS PASSED
