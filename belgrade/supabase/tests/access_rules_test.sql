@@ -7376,7 +7376,7 @@ select pg_temp.check(pg_temp.refused_with($$select public.repeat_allowances(arra
 select pg_temp.u('0d');
 select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_late_leavers((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2025-04-01')$$, 'Only the GM or HR'), 'staff cannot (208)');
 rollback;
--- ---------------------------------------------------------------- person page rights, after the last day, cover goes back (210, 211)
+-- ---------------------------------------------------------------- person page rights, after the last day, cover goes back (209, 210, 291)
 begin;
 reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
 create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
@@ -7407,15 +7407,31 @@ reset role; select pg_temp.check((select count(*) = 2 from public.shifts where p
 set local role authenticated;
 select public.correct_request('70000000-0000-0000-0000-000000000210', null, null, true, 'entered for the wrong person');
 reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3), pg_temp.d(4)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)) and not exists (select 1 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null), 'cancelled: uncovered shifts go back, a covered one stays with the cover (210)');
+select pg_temp.u('0c'); set local role authenticated;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, decided_by) values ('70000000-0000-0000-0000-000000000211', pg_temp.r(), pg_temp.p('0b'), 'sick', pg_temp.d(2), pg_temp.d(4), 'approved', pg_temp.p('0c'));
+reset role; select pg_temp.check((select count(*) = 3 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null and work_date > pg_temp.d(1)), 'recorded again: every shift opens for cover again (210)');
+set local session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values ('70000000-0000-0000-0000-000000000212', pg_temp.r(), pg_temp.p('0b'), 'annual_leave', pg_temp.d(4), pg_temp.d(5), 'approved');
+set local session_replication_role = origin; set local role authenticated;
+select public.correct_request('70000000-0000-0000-0000-000000000211', null, null, true, 'back at work, was on leave too');
+reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0))
+  and (select count(*) = 1 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null and work_date = pg_temp.d(4)), 'a day still on other leave stays to cover (210)');
+set local session_replication_role = replica; delete from public.requests where id = '70000000-0000-0000-0000-000000000212'; set local session_replication_role = origin;
+-- a plain colleague sending someone's id learns nothing: the same bare refusal on every table
+set local role authenticated; select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (%L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), 'annual_leave', pg_temp.d(1), pg_temp.d(300), 'pending'), 'row-level security'), 'no leave balance from a colleague''s request (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at) values (%L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(-1), pg_temp.d(-1) + time '10:00', pg_temp.d(-1) + time '09:00'), 'row-level security'), 'nor from hours (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(2), 'work', pg_temp.d(2) + time '10:00', pg_temp.d(2) + time '12:00'), 'row-level security'), 'nor from a shift (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, status, decision_ref) values (%L, %L, %L, 900000, current_date, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), 'deduction', pg_temp.p('0d'), 'pending', '1'), 'row-level security'), 'nor base pay from a deduction (210)');
 set local role authenticated; select pg_temp.u('10');
 select public.set_last_day(pg_temp.p('0b'), pg_temp.d(-4), 'resigned that day');
-reset role; select pg_temp.check(not exists (select 1 from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)) and (select count(*) = 3 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null and reason = 'left'), 'shifts after the last day go to cover (211)');
+reset role; select pg_temp.check(not exists (select 1 from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)) and (select count(*) = 2 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null and reason = 'left'), 'shifts after the last day go to cover (291)');
 set local role authenticated;
 select pg_temp.u('0c');
 select pg_temp.check(public.hours_from_rota(pg_temp.r(), pg_temp.d(-3)) >= 0 and not exists (select 1 from public.hours where person_id = pg_temp.p('0b')), 'no hours from the rota after the last day (210)');
 select pg_temp.check(pg_temp.refused_with(format('insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at) values (%L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(-3), pg_temp.d(-3) + time '10:00', pg_temp.d(-3) + time '12:00'), 'Change the last day first'), 'nor by hand (210)');
 select pg_temp.check(pg_temp.refused_with(format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(5), 'work', pg_temp.d(5) + time '10:00', pg_temp.d(5) + time '12:00'), 'Change the last day first'), 'nor a new shift (210)');
 select pg_temp.u('10'); select public.set_last_day(pg_temp.p('0b'), pg_temp.d(3), 'stays a little longer');
-reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)), 'a later last day gives them back up to it (211)');
+reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)), 'a later last day gives them back up to it (291)');
 rollback;
 \echo ALL TESTS PASSED

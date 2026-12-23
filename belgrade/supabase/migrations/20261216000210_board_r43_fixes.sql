@@ -1,5 +1,6 @@
--- Board round 43 (23 Dec).
--- 1 Saving a person's page was refused for everybody: the form sends "gender" (for the Serbian letters) and nobody had the right to write it.
+-- Board rounds 43 and 44 (23 Dec).
+-- 1 The checks on requests, shifts, hours and pay items ran before the row rights, so their messages told anyone who sent a colleague's id about
+--   that person's absences, leave balance, last day, permit or base pay. Who may not write the row is now refused first, with no detail.
 -- 2 After the last day: no new shift, no hours by hand or from the rota (a salaried person was not paid for them, nothing warned).
 -- 3 A sickness or leave that is cancelled or shortened puts back the shifts nobody covered yet, so no stale "Shift to cover" stays.
 -- No existing row is changed or deleted by this migration.
@@ -14,7 +15,38 @@ do $guard$ declare newer boolean := false; begin
   end if;
 end $guard$;
 
-grant insert (gender), update (gender) on public.people to authenticated;
+-- 1 -------------------------------------------------------------------------------------------------------------
+-- Not security definer on purpose: a request sent straight from the app or a browser runs as "authenticated"; the app's own functions
+-- (clock, cover, lending) check for themselves and run as the owner. The name sorts before every other check.
+create or replace function app.may_write_first() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+declare may boolean; here boolean;
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if tg_op = 'UPDATE' and new.person_id = old.person_id then return new; end if;
+  if tg_table_name = 'requests' then
+    if new.person_id = app.me() then return new; end if;
+    may := new.restaurant_id = any (app.can_ids('rota_edit', 2));
+  elsif tg_table_name = 'shifts' then may := app.rota_edit_ok(new.restaurant_id, new.department_id);
+  elsif tg_table_name = 'hours' then may := new.restaurant_id = any (app.can_ids('hours', 2));
+  else may := new.restaurant_id = any (app.can_ids('hours', 2)) or new.restaurant_id = any (app.can_ids('payroll', 1));
+  end if;
+  if may is not true then raise exception 'new row violates row-level security policy for table "%"', tg_table_name using errcode = '42501'; end if;
+  here := app.works_at(new.person_id, new.restaurant_id);
+  -- lent here before: may be planned again, as until now; a pay item follows the home restaurant on its date
+  if not coalesce(here, false) and tg_table_name = 'shifts' then
+    here := exists (select 1 from public.shifts s where s.person_id = new.person_id and s.restaurant_id = new.restaurant_id);
+  elsif not coalesce(here, false) and tg_table_name = 'pay_changes' then
+    here := app.home_on(new.person_id, new.effective_date) = new.restaurant_id;
+  end if;
+  if here is not true then raise exception 'This person does not work at this restaurant.' using errcode = '42501'; end if;
+  return new;
+end $$;
+revoke all on function app.may_write_first() from public, anon;
+create or replace trigger aa_may_write_first before insert or update of person_id on public.requests for each row execute function app.may_write_first();
+create or replace trigger aa_may_write_first before insert or update of person_id on public.shifts for each row execute function app.may_write_first();
+create or replace trigger aa_may_write_first before insert or update of person_id on public.hours for each row execute function app.may_write_first();
+create or replace trigger aa_may_write_first before insert or update of person_id on public.pay_changes for each row execute function app.may_write_first();
 
 -- 2 -------------------------------------------------------------------------------------------------------------
 create or replace function app.guard_after_last_day() returns trigger
@@ -60,20 +92,22 @@ begin
 end $$;
 
 -- 3 -------------------------------------------------------------------------------------------------------------
--- Shifts of this person that wait for cover go back to them. One that cannot go back (a rule, another leave) stays to cover.
+-- Shifts of this person that wait for cover go back to them. One that cannot go back (a rule, a locked week, another absence that day) stays to cover.
+-- The closed row forgets whose it was: a later absence on the same day opens cover again (round 44).
 create or replace function app.cover_back(pid uuid, d1 date, d2 date) returns integer
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare o public.open_shifts; n int := 0;
 begin
   perform set_config('app.quiet', 'on', true);
   for o in select * from public.open_shifts x where x.from_person = pid and x.filled_at is null and x.reason is distinct from 'no_show'
-             and x.work_date between d1 and d2 order by x.start_at for update loop
+             and x.work_date between d1 and d2 and not app.week_locked(x.restaurant_id, x.work_date)
+             and not exists (select 1 from public.requests q where q.person_id = pid and q.status = 'approved' and q.kind <> 'swap' and x.work_date between q.start_date and q.end_date) order by x.start_at for update loop
     begin
       if not exists (select 1 from public.shifts s where s.person_id = pid and s.kind = 'work' and s.start_at < o.end_at and s.end_at > o.start_at) then
         insert into public.shifts (restaurant_id, person_id, department_id, work_date, kind, start_at, end_at, break_min, job_title)
         values (o.restaurant_id, pid, o.department_id, o.work_date, 'work', o.start_at, o.end_at, o.break_min, o.job_title);
       end if;
-      update public.open_shifts set filled_by = pid, filled_at = now() where id = o.id;
+      update public.open_shifts set filled_by = pid, filled_at = now(), from_person = null where id = o.id;
       n := n + 1;
     exception when others then null;  -- stays to cover
     end;

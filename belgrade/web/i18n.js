@@ -3257,6 +3257,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "No longer works here": "Više ne radi ovde",
+  "No finished day in this period yet.": "U ovom periodu još nema završenih dana.",
   "Pay it once: leave it out of Repeat allowances": "Isplati jednom: izostavi pri ponavljanju naknada",
   "Left out because they are marked to be paid once: {n}.": "Izostavljeno jer je označeno za jednokratnu isplatu: {n}.",
   "once": "jednom",

@@ -2622,7 +2622,7 @@ async function showRota(params) {
   };
   const showOpen = () => openSheet('Shifts to cover', `<div class="list">${openShifts.map((o) => `<div class="card item"><div class="t">
       <b>${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}</b><span class="muted">${esc([deptName(o.department_id), o.job_title].filter(Boolean).join(' · '))}</span></div>
-      <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show' }[o.reason] || o.reason || ''))}</span></p>
+      <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show', left: 'No longer works here' }[o.reason] || o.reason || ''))}</span></p>
       <div class="row end"><button type="button" class="link" data-odel="${o.id}">No cover needed</button><button type="button" class="primary" data-ofind="${o.id}">Find cover</button></div></div>`).join('')}</div>`, () => {
     sheet.querySelectorAll('[data-odel]').forEach((b) => { b.onclick = async () => {
       b.disabled = true;
@@ -10693,8 +10693,11 @@ async function showExports(params) {
         it.map((i) => [pick.rn(i.restaurant_id), nm(i.person_id), PAY_KIND[i.kind] || i.kind, i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), ({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || i.status, i.decision_ref, i.consent ? 'Yes' : '', i.note]));
     },
     async daily() {
-      let rows = await reportRows(per.from, per.to, repIds);
-      if (rows.failed.length) rows = await reportRows(per.from, per.to, repIds);
+      // to yesterday, as on the screen: days still to come carry planned labour and budget but no sales (round 44)
+      const to = per.to >= today() ? addDays(today(), -1) : per.to;
+      if (to < per.from) throw new Error(trText('No finished day in this period yet.'));
+      let rows = await reportRows(per.from, to, repIds);
+      if (rows.failed.length) rows = await reportRows(per.from, to, repIds);
       // a file that looks complete and is not would be added up as if it were: none at all instead
       if (rows.failed.length) throw new Error(trText('No file made: the figures for {x} did not load. Try again in a minute.').replace('{x}', rows.failed.join(', ')));
       downloadCsv(`daily-${tag}.csv`, ['Restaurant', 'Date', 'Closed', 'Sales without VAT', 'Budget', 'Last year', 'Covers', 'Average spend', 'Hours', 'Hours not confirmed', 'Labour cost', 'Labour %', 'Labour target %', 'Cash difference', 'Card difference', 'Tips'],
@@ -11985,7 +11988,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 133;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 134;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

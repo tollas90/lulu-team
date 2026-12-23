@@ -5,10 +5,10 @@ begin;
 
 do $guard$ declare newer boolean := false; begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
-    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000211'')' into newer;
+    execute 'select exists (select 1 from supabase_migrations.schema_migrations where version > ''20261216000291'')' into newer;
   end if;
   if newer then
-    raise exception 'Migration 20261216000211 is older than one already applied: running it again would undo later fixes';
+    raise exception 'Migration 20261216000291 is older than one already applied: running it again would undo later fixes';
   end if;
 end $guard$;
 
