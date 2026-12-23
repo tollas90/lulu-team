@@ -1194,7 +1194,7 @@ body .card { padding: 18px 20px; }
 .days { gap: 8px; }
 .days.compact .day { padding: 12px 16px; }
 .day.today { box-shadow: inset 3px 0 0 var(--accent); }
-.card.item.me { box-shadow: inset 3px 0 0 var(--accent); padding-left: 14px; }
+.card.item.me { box-shadow: inset 3px 0 0 var(--accent); padding-left: 14px; } .card.item.me .t { min-width: 0; }
 a.item, a.card.item { transition: transform .18s var(--spring), box-shadow .25s var(--ease); }
 a.item:hover { border-color: transparent; box-shadow: 0 10px 28px -18px rgba(40,30,15,.35); }
 .chev { color: var(--em); transition: transform .25s var(--ease); }

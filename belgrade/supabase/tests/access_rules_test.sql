@@ -1519,6 +1519,13 @@ select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set cash_
 update public.daily_closes set cash_counted = 45000, edit_reason = 'recount', edit_approver_id = '10000000-0000-0000-0000-00000000000c' where business_date = '2029-05-01';
 select pg_temp.check((select changed_after_close and original_cash_diff = -200 and cash_diff = 0 from public.daily_closes where business_date = '2029-05-01'),
   'a changed close keeps the first cash difference and is marked');
+-- round 39: a direct request cannot wipe the marks or move the closing time, and a saved reason is reworded only with a reason and a second manager (207)
+update public.daily_closes set changed_after_close = false, original_cash_diff = null, original_cash = null, original_sales = null, closed_at = '2020-01-01' where business_date = '2029-05-01';
+select pg_temp.check((select changed_after_close and original_cash_diff = -200 and original_cash = 44800 and original_sales = 200000 and closed_at > '2021-01-01' from public.daily_closes where business_date = '2029-05-01'),
+  'the marks of a changed close and its time stay (207)');
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set other_payments_note = 'something else' where business_date = '2029-05-01'$$, 'already closed'), 'a saved explanation is not reworded quietly (207)');
+update public.daily_closes set diff_reason = 'coins counted later' where business_date = '2029-05-01';
+select pg_temp.check((select diff_reason = 'coins counted later' from public.daily_closes where business_date = '2029-05-01'), 'a reason added where there was none is free (207)');
 update public.daily_closes set notes = 'all good', note_reason = 'added' where business_date = '2029-05-01';
 select pg_temp.check((select notes from public.close_notes where business_date = '2029-05-01') = 'all good', 'notes change without a second manager');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -7300,6 +7307,17 @@ select pg_temp.check(public.start_login_reset(pg_temp.p('0b')), 'an owner of one
 reset role; insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0b'), pg_temp.o(), 'manager');
 set local role authenticated;
 select pg_temp.check(not public.start_login_reset(pg_temp.p('0b')), 'but not one who also manages another restaurant (206)');
+reset role; insert into public.role_assignments (person_id, restaurant_id, role) select pg_temp.p('10'), null, 'group_hr' where not exists (select 1 from public.role_assignments where person_id = pg_temp.p('10') and restaurant_id is null);
+set local role authenticated;
+select pg_temp.check(not public.start_login_reset(pg_temp.p('10')), 'nor someone with a group-wide role (207)');
 select pg_temp.check(pg_temp.refused($$select app.issue_rights(null)$$), 'the rights helper is not open to the app (206)');
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+delete from public.requests where person_id = pg_temp.p('0d'); delete from public.leave_balances where person_id = pg_temp.p('0d');
+insert into public.leave_balances (person_id, year, carry_days) values (pg_temp.p('0d'), 2025, 10);
+update public.people set start_date = '2020-01-01', probation_end = null, end_date = '2025-06-15' where id = pg_temp.p('0d');
+create temp table lv as select public.leave_left(pg_temp.p('0d'), 2025) as june;
+update public.people set end_date = '2025-07-01' where id = pg_temp.p('0d');
+select pg_temp.check((select june from lv) >= 10 and public.leave_left(pg_temp.p('0d'), 2025) <= (select june from lv) - 8, 'a June leaver keeps the days carried from last year, whenever payroll is closed; a July leaver does not (207)');
 rollback;
 \echo ALL TESTS PASSED

@@ -3882,7 +3882,7 @@ async function showEnd(params) {
       ${c ? `<div class="notice" id="editbox">
         <strong>${trText('This day is already closed.')}</strong> <span class="muted">${trText('Changing a figure needs a second manager and a reason. Changing a note needs a reason.')}</span>
         ${c.changed_after_close ? `<p class="muted" style="margin:6px 0 0">${trText('Changed after the close')}${c.original_sales != null ? ` · ${trText('sales before')} ${rsd(c.original_sales)} → ${rsd(c.net_sales)} RSD` : ''}${c.original_cash != null ? ` · ${trText('cash counted before')} ${rsd(c.original_cash)} → ${rsd(c.cash_counted)} RSD` : ''}${c.original_cash_diff != null ? ` · ${trText('first cash difference')} ${rsd(c.original_cash_diff)} RSD` : ''}${c.edit_reason ? ` · ${esc(c.edit_reason)}` : ''}</p>` : ''}
-        <label for="c-ewhy">${trText('Why the figures change')}</label><input id="c-ewhy" maxlength="300">
+        <label for="c-ewhy">${trText('Why the figures or reasons change')}</label><input id="c-ewhy" maxlength="300">
         <label for="c-eap">${trText('Approved by (a second manager)')}</label><select id="c-eap"><option value="">${trText('Choose…')}</option>
           ${approvers.map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join('')}</select>
       </div>` : ''}
@@ -4343,7 +4343,7 @@ async function showEnd(params) {
           if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
           if (!row.witness_id && c.witness_id) row.witness_id = c.witness_id;
           if (!row.pay_gap_reason && c.pay_gap_reason) row.pay_gap_reason = c.pay_gap_reason;
-          const free = new Set([...(c.report_file ? [] : ['report_file']), ...(c.terminal_file ? [] : ['terminal_file']), 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', 'note_reason', ...NOTES.map(([k]) => k)]);
+          const free = new Set([...(c.report_file ? [] : ['report_file']), ...(c.terminal_file ? [] : ['terminal_file']), ...['diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', 'other_payments_note'].filter((k) => !String(c[k] || '').trim()), 'note_reason', ...NOTES.map(([k]) => k)]);
           const same = (a, b) => (a == null || a === '') && (b == null || b === '') ? true
             : typeof a === 'object' || typeof b === 'object' ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
             : Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' ? Math.abs(Number(a) - Number(b)) < 0.005 : String(a) === String(b);
@@ -4352,7 +4352,7 @@ async function showEnd(params) {
             if (!$('#c-ewhy').value.trim() || !$('#c-eap').value) {
               const id = !$('#c-ewhy').value.trim() ? '#c-ewhy' : '#c-eap';
               $(id).setAttribute('aria-invalid', 'true'); $(id).focus();
-              throw new Error(trText('This day is already closed. Say why the figures change and choose the second manager who approves it.'));
+              throw new Error(trText('This day is already closed. Say why the figures or reasons change and choose the second manager who approves it.'));
             }
             row.edit_reason = $('#c-ewhy').value.trim(); row.edit_approver_id = $('#c-eap').value;
           }
@@ -11915,7 +11915,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 128;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 129;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
