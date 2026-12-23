@@ -3258,6 +3258,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Health papers are seen by the manager, the GM and group HR.": "Zdravstvena dokumenta vide menadžer, GM i HR grupe.",
   "Your other restaurants could not be searched.": "Tvoji drugi restorani nisu mogli da se pretraže.",
   "Who can confirm these hours could not load.": "Ko može da potvrdi ove sate nije moglo da se učita.",
   "The skill check could not load.": "Provera veština nije mogla da se učita.",

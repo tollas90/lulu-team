@@ -179,8 +179,8 @@ const soft = (e) => { console.error(e); return null; };
 // Round 33: a new starter the GM added can be on the rota but not clock in until group HR or an owner presses Done. Every
 // place that shows them says so, with the button for those who can.
 const STARTER_WAIT = 'New starter: cannot clock in until group HR or an owner presses Done.';
-const canFinishStarter = () => !!me?.strong && (!!me.is_group_hr || isGroupOwner());
-const starterDone = (id) => (canFinishStarter() ? `<button type="button" class="link" data-starter-done="${id}">${esc(trText('Done'))}</button>` : '');
+const canFinishStarter = (rid) => !!me?.strong && (!!me.is_group_hr || coversRole(['owner'], rid));
+const starterDone = (id, rid) => (canFinishStarter(rid) ? `<button type="button" class="link" data-starter-done="${id}">${esc(trText('Done'))}</button>` : '');
 const bindStarterDone = () => view.querySelectorAll('[data-starter-done]').forEach((b) => { b.onclick = async () => {
   b.disabled = true; try { await q(sb.from('people').update({ hr_pending: false }).eq('id', b.dataset.starterDone)); render(); } catch (e) { b.disabled = false; b.textContent = plainError(e); } }; });
 const lostSrc = (e) => { console.error(e); itemsFailed = itemsFailed || 'error'; return []; };
@@ -567,13 +567,14 @@ function renderNav(path) {
     $('#side-out').onclick = (e) => {
       const b = e.currentTarget, sp = b.querySelector('span');
       if (leaveGuard?.() && !b.dataset.sure) { b.dataset.sure = '1'; sp.textContent = trText('Not saved. Leave anyway?'); setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; sp.textContent = trText('Sign out'); } }, 5000); return; }
-      b.disabled = true; signOut();
+      b.disabled = true; leaveGuard = null; signOut();
     };
     $('#side-fold').onclick = () => { const f = !document.body.classList.contains('sfold'); localStorage.setItem('side_fold', f ? '1' : '0'); sideFold(f); calmIndicator(); };
   }
   sideFold(localStorage.getItem('side_fold') === '1');
   const wide = matchMedia('(min-width: 1024px)').matches;
   tabs.querySelectorAll('a').forEach((a) => { const on = a.getAttribute('href') === '#' + (wide && inSide ? inSide.h : here); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (wide) tabs.querySelector('a.on')?.scrollIntoView({ block: 'nearest' });   // a long menu on a low screen: the current page stays in sight
   calmIndicator();
   $('#more-btn').hidden = true;
   $('header.top .logo')?.setAttribute('href', '#' + homePath());
@@ -2112,15 +2113,16 @@ async function ownerAttention(managed) {
   if (zg.some(([, bad]) => !bad)) lostSrc('z numbers');
   for (const [id, bad] of zg) { if (bad?.length)
     add('cash', addDays(bad[0].business_date, 1), isOwner() ? `#/cc/cash?r=${id}` : `#/end?r=${id}&d=${bad[0].business_date}&at=takings`, `${rname(id)}: ${trText('Z numbers missing, repeated or skipped')}`, bad.slice(0, 5).map((x) => `${dayLabel(x.business_date)} ${x.problem === 'missing' ? trText('no Z number') : `Z ${esc(x.z_number || '')}`}`).join(' · ') + (bad.length > 5 ? ` · +${bad.length - 5}` : '')); }
-  // Decisions only an owner or group HR takes.
+  // Decisions only a group owner or group HR takes: the owner of one restaurant is not asked for them (board round 34).
+  const decides = !!me.is_group_hr || isGroupOwner();
   const myRateList = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id), myRates = myRateList.length;
-  if (myRates) add('approve', oldest(myRateList, 'set_at'), '#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'));
+  if (decides && myRates) add('approve', oldest(myRateList, 'set_at'), '#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'));
   const myItemList = (items || []).filter((r) => r.requested_by !== me.person_id && r.person_id !== me.person_id), myItems = myItemList.length;
-  if (myItems) add('approve', oldest(myItemList, 'created_at'), '#/hr/pay', myItems === 1 ? trText('1 advance or deduction waits for approval') : trText('{n} advances or deductions wait for approval').replace('{n}', myItems), trText('Approve or reject'));
+  if (decides && myItems) add('approve', oldest(myItemList, 'created_at'), '#/hr/pay', myItems === 1 ? trText('1 advance or deduction waits for approval') : trText('{n} advances or deductions wait for approval').replace('{n}', myItems), trText('Approve or reject'));
   const day = Number(bd.slice(8, 10));
   const open = managed.filter((r) => r.kind !== 'head_office' && !notYet(r.id, addDays(bd.slice(0, 8) + '01', -1)) && !(pclosed || []).some((c) => c.restaurant_id === r.id));
-  if (pclosed && day >= 5 && open.length) add(day >= 10 ? 'pay_blocked' : 'approve', addDays(bd.slice(0, 8) + '01', 4), '#/hr/payroll', trText('Last month\'s payroll is not closed'), open.map((r) => rname(r.id)).join(', '));
-  if (wage && wage.amount == null) add('approve', null, '#/settings?g=law', trText('The minimum hourly wage is not set'), trText('Payroll cannot check pay against the legal minimum'));
+  if (decides && pclosed && day >= 5 && open.length) add(day >= 10 ? 'pay_blocked' : 'approve', addDays(bd.slice(0, 8) + '01', 4), '#/hr/payroll', trText('Last month\'s payroll is not closed'), open.map((r) => rname(r.id)).join(', '));
+  if (decides && wage && wage.amount == null) add('approve', null, '#/settings?g=law', trText('The minimum hourly wage is not set'), trText('Payroll cannot check pay against the legal minimum'));
   // Audits: one line, and only when something needs an owner.
   if (audit?.length) {
     const WHY = { critical: 'critical failure in the last 7 days', overdue: 'overdue critical action', repeat: 'repeat failure', stale: 'no independent audit for 60 days' };
@@ -4632,11 +4634,11 @@ async function showPeople(params) {
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
     ${noSifra ? `<div class="notice">${trText('Only people without a payroll number (šifra) are shown.')} <a href="#/people${rq}">${trText('Show everyone')}</a></div>` : ''}
-    ${(() => { const waiting = list.filter((p) => p.hr_pending); const canDo = me.strong && (me.is_group_hr || isGroupOwner());
+    ${(() => { const waiting = list.filter((p) => p.hr_pending); const canDo = canFinishStarter;
       return waiting.length ? `<section class="card" style="margin:0 0 16px"><h2 style="margin-top:0">${trText('New starters waiting for HR')} <span class="muted" style="font-weight:300">${waiting.length}</span></h2>
         <p class="muted" style="margin-top:-8px">${trText('Added by the GM. Complete the contract, CROSO and pay, then mark them done. They cannot clock in until then.')}</p>
         <div class="list">${waiting.map((p) => `<div class="card item"><div class="t"><a href="#/person?id=${p.id}"><b data-raw>${esc(p.full_name)}</b></a><span class="muted">${esc(p.job_title || '')}${p.start_date ? ' · ' + trText('first day') + ' ' + dayLabel(p.start_date) : ''}</span></div>
-          ${canDo ? `<button class="link" data-done="${p.id}">${trText('Done')}</button>` : `<span class="pill pending">${trText('Waiting for HR')}</span>`}</div>`).join('')}</div></section>` : ''; })()}
+          ${canDo(p.restaurant_id) ? `<button class="link" data-done="${p.id}">${trText('Done')}</button>` : `<span class="pill pending">${trText('Waiting for HR')}</span>`}</div>`).join('')}</div></section>` : ''; })()}
     <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code. Only problems are flagged.</p>
     ${shown.flatMap((r) => depts.filter((d) => d.restaurant_id === r.id || !d.restaurant_id).concat([{ id: null, name: 'No department' }]).map((d) => ({ ...d, r }))).map((d) => {
       const ps = list.filter((p) => (p.department_id || null) === d.id && (!p.restaurant_id || p.restaurant_id === d.r.id));
@@ -4935,6 +4937,10 @@ const CHECKS = {
     ['hygiene_minimum', 'Hygiene minimum (higijenski minimum)', 'Kitchen and bar staff']],
   minor: [['parental_consent', 'Written consent of a parent or guardian', 'Under 18 (Art. 25)'], ['medical_fitness', 'Medical fitness finding for this work', 'Under 18, before starting (Art. 25)']],
 };
+// Health papers are read by the manager, the GM and group HR; an owner who is none of these sees that they exist, not the dates.
+const HEALTH_CHECKS = ['health_check', 'hygiene_minimum', 'medical_fitness', 'parental_consent'];
+const seesHealth = (rid) => !!me?.hr_role || coversRole(['gm', 'manager', 'area_manager'], rid) || !coversRole(['owner', 'ceo'], rid);
+const HEALTH_NOTE = 'Health papers are seen by the manager, the GM and group HR.';
 const EXPIRY_CHECKS = ['health_check', 'work_permit', 'hygiene_minimum'];
 const HR_ONLY_CHECKS = ['croso_registered', 'croso_deregistered', 'final_pay', 'unused_leave_paid', 'parental_consent', 'medical_fitness'];
 // Work permit dates stop work when they run out: only group HR records them (fresh board K).
@@ -4993,8 +4999,9 @@ async function showPerson(params) {
   // Fixed-term work is limited to 24 months in total (Art. 37).
   const over24 = lawOn('fixed', rid) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
   const leaving = !!p.end_date;
-  const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])];
-  const extraItems = CHECKS.more;
+  const showsCheck = ([k]) => !HEALTH_CHECKS.includes(k) || isNew || seesHealth(p.restaurant_id);
+  const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])].filter(showsCheck);
+  const extraItems = CHECKS.more.filter(showsCheck);
   const hrOnly = !hr && !isNew ? 'disabled' : '';
   const chk = (k) => checks.find((c) => c.item === k);
   const doneCount = listItems.filter(([k]) => chk(k)?.done_on).length;
@@ -5019,7 +5026,7 @@ async function showPerson(params) {
   const backTo = roleKind() !== 'mgr' && hrRestaurants().some((r) => r.id === rid) ? `#/people?r=${esc(rid)}` : '#/staff';
   view.innerHTML = `<p class="eyebrow"><a href="${backTo}">${backTo === '#/staff' ? 'Team' : 'People'}</a></p>
     <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}${isNew ? 'Add a person' : esc(p.full_name)}</h1>
-    ${!isNew && p.hr_pending ? `<div class="notice warn" id="starter-wait">${esc(trText(STARTER_WAIT))} ${starterDone(p.id)}</div>` : ''}
+    ${!isNew && p.hr_pending ? `<div class="notice warn" id="starter-wait">${esc(trText(STARTER_WAIT))} ${starterDone(p.id, p.restaurant_id)}</div>` : ''}
     <form id="f-p" class="card">
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
       <p class="muted" style="font-size:13px;margin:4px 0 0">Staff type this name to sign in, so write it as they will.</p>
@@ -5140,7 +5147,7 @@ async function showPerson(params) {
           return `<div class="dates2"><label><span class="muted">Done on</span><input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px"${lk}></label>
           <label><span class="muted">Expires</span><input id="ce-${k}" class="ce" type="date" value="${c?.expires_on || ''}" style="max-width:160px"${lk}></label></div>`; })()
           : `<input id="cd-${k}" class="cd" type="date" value="${c?.done_on || ''}" style="max-width:160px" aria-label="${label}: done on" ${!hr && HR_ONLY_CHECKS.includes(k) ? 'disabled title="HR or the GM ticks this"' : ''}>`}</div>`; }).join('')}</div>
-        <p class="muted" style="font-size:13px">Put the date each one was done. The health certificate expiry is set 6 months ahead unless you change it; Today warns 30 days before.</p>
+        ${isNew || seesHealth(p.restaurant_id) ? '' : `<p class="muted" style="font-size:13px">${trText(HEALTH_NOTE)}</p>`}<p class="muted" style="font-size:13px">Put the date each one was done. The health certificate expiry is set 6 months ahead unless you change it; Today warns 30 days before.</p>
         <p class="error" id="kmsg" role="alert"></p>
         <div class="row end"><button type="submit">Save list</button></div></form></details>`}`;
 
@@ -7536,19 +7543,21 @@ async function showInspect(params) {
     let rows = [];
     try { rows = (await q(sb.rpc('inspection_today', { rid }))) || []; }
     catch (err) { if (full || !(err?.code === '42501' || /Only a manager/.test(err?.message || ''))) throw err; refused = true; }
+    const hides = !seesHealth(rid);
     const st = (d, soon = 30) => (!d ? `<span class="pill">${trText('Not on file')}</span>` : d < today() ? `<span class="pill declined">${trText('Expired')} ${srDate(d)}</span>` : `<span class="${d <= addDays(today(), soon) ? 'pill pending' : ''}">${srDate(d)}</span>`);
     body = refused ? `<div class="notice" role="status">${trText('Shift leads open Labour inspection only while clocked in. Clock in first, or ask your manager.')}</div>`
       : rows.length ? `<section class="evid"><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Shift')}</th><th>${trText('Clocked')}</th><th>${trText('Contract')}</th><th>CROSO</th><th>${trText('Health certificate')}</th><th>${trText('Work permit')}</th></tr></thead><tbody>
-      ${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}${x.agency ? `<br><span class="pill">${trText('Agency')}</span>` : ''}${x.under_18 ? `<br><span class="pill ${x.parental_consent && x.medical_fitness ? '' : 'declined'}">${trText('Under 18')}${x.parental_consent && x.medical_fitness ? '' : ': ' + trText('papers missing')}</span>` : ''}${x.blocked ? `<br><span class="pill declined">${esc(trText(x.blocked))}</span>` : ''}</td>
+      ${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}${x.agency ? `<br><span class="pill">${trText('Agency')}</span>` : ''}${x.under_18 ? `<br><span class="pill ${hides || (x.parental_consent && x.medical_fitness) ? '' : 'declined'}">${trText('Under 18')}${hides || (x.parental_consent && x.medical_fitness) ? '' : ': ' + trText('papers missing')}</span>` : ''}${x.blocked ? `<br><span class="pill declined">${esc(trText(x.blocked))}</span>` : ''}</td>
         <td>${x.shift_start ? `${hm(x.shift_start)}–${hm(x.shift_end)}` : '–'}</td>
         <td>${x.clocked_in ? `${timeBG(x.clocked_in)}–${x.clocked_out ? timeBG(x.clocked_out) : trText('now')}` : '–'}</td>
         <td>${x.contract_on ? srDate(x.contract_on) : `<span class="pill declined">${trText('Not on file')}</span>`}</td>
         <td>${x.croso_on ? srDate(x.croso_on) : `<span class="pill declined">${trText('Not on file')}</span>`}</td>
-        <td>${st(x.health_until)}</td><td>${x.permit_until ? st(x.permit_until, 60) : '–'}${x.permit_ok_until && x.permit_ok_until >= today() ? `<br><small>${trText('Allowed by HR until')} ${srDate(x.permit_ok_until)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div></section>`
+        <td>${hides ? '–' : st(x.health_until)}</td><td>${x.permit_until ? st(x.permit_until, 60) : '–'}${x.permit_ok_until && x.permit_ok_until >= today() ? `<br><small>${trText('Allowed by HR until')} ${srDate(x.permit_ok_until)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div></section>`
       : `<div class="card"><p style="margin:0">${trText('Nobody is on the rota or clocked in here today.')}</p></div>`;
   } else if (tab === 'certs') {
     const rows = (await q(sb.rpc('cert_register', { rid }))) || [];
-    const cell = (done, until) => (until ? (until < today() ? `<span class="pill declined">${trText('Expired')} ${srDate(until)}</span>` : `<span class="${until <= addDays(today(), 30) ? 'pill pending' : ''}">${srDate(until)}</span>`) : done ? `${trText('Done')} ${srDate(done)}` : `<span class="pill declined">${trText('Not on file')}</span>`);
+    const hides = !seesHealth(rid);
+    const cell = (done, until) => (hides ? '–' : until ? (until < today() ? `<span class="pill declined">${trText('Expired')} ${srDate(until)}</span>` : `<span class="${until <= addDays(today(), 30) ? 'pill pending' : ''}">${srDate(until)}</span>`) : done ? `${trText('Done')} ${srDate(done)}` : `<span class="pill declined">${trText('Not on file')}</span>`);
     body = rows.length ? `<section class="evid"><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Department')}</th><th>${trText('Health certificate valid until')}</th><th>${trText('Hygiene minimum valid until')}</th></tr></thead><tbody>${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}${x.home_name ? `<br><small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(x.home_name)}</span></small>` : ''}</td><td data-raw>${esc(x.department || '')}</td><td>${cell(x.health_done, x.health_until)}</td><td>${cell(x.hygiene_done, x.hygiene_until)}</td></tr>`).join('')}</tbody></table></div></section>`
       : `<div class="card"><p style="margin:0">${trText('No staff on file.')}</p></div>`;
   } else if (tab === 'hours') {
@@ -7597,6 +7606,7 @@ async function showInspect(params) {
     ${mine.length > 1 ? placePick(mine.map((r) => [r.id, r.name]), rid, (id) => `#/inspect?r=${id}&t=${tab}`) : ''}
     ${full ? `<p class="subtabs noprint"><a href="${link('today')}" class="${tab === 'today' ? 'on' : ''}">${trText('Here today')}</a> · <a href="${link('certs')}" class="${tab === 'certs' ? 'on' : ''}">${trText('Certificates')}</a> · <a href="${link('hours', '&m=' + month)}" class="${tab === 'hours' ? 'on' : ''}">${trText('Hours record (evidencija)')}</a> · <a href="${link('rota', '&m=' + month)}" class="${tab === 'rota' ? 'on' : ''}">${trText('Rota (raspored)')}</a> · <a href="${link('leave')}" class="${tab === 'leave' ? 'on' : ''}">${trText('Leave decisions')}</a></p>` : ''}
     <div class="row noprint">${canSeeHistory(rid) ? `<a href="#/checkhistory?r=${rid}">${trText('Checklist history')}</a><a href="#/issues?r=${rid}">${trText('Incidents and repairs')}</a>` : ''}<span class="spacer"></span><button id="print">${trText('Print or save as PDF')}</button></div>
+    ${['today', 'certs'].includes(tab) && !seesHealth(rid) ? `<p class="muted">${trText(HEALTH_NOTE)}</p>` : ''}
     ${body}
     <p class="muted noprint" style="font-size:13px">${trText('Read only. Contracts and the documents themselves stay with group HR, who can send copies at once.')}</p>`;
   // every table an inspector may take away prints A4 landscape, all columns (round 26)
@@ -9609,7 +9619,7 @@ async function showHrChecks(params) {
   const add = (p, group, what, due, list = null) => rows.push({ p, group, what: list ? `Missing: ${list.join(', ')}` : what, list, due, days: due ? Math.round((parseYmd(due) - parseYmd(t)) / 864e5) : null });
   for (const p of people) {
     const current = !p.end_date || p.end_date >= t;
-    const ck = (k) => checks.find((c) => c.person_id === p.id && c.item === k);
+    const ck = (k) => checks.find((c) => c.person_id === p.id && c.item === k), sees = seesHealth(p.restaurant_id);
     if (current && p.contract_end && p.contract_end <= until) add(p, 'Contracts', p.contract_end < t ? 'Fixed-term contract has ended, still on the team' : 'Fixed-term contract ends', p.contract_end);
     if (current && p.probation_end && p.probation_end >= addDays(t, -7) && p.probation_end <= until) add(p, 'Contracts', 'Probation ends', p.probation_end);
     // Certificates and permits (HR phase 2): expired ones stay on the list until renewed.
@@ -9621,9 +9631,9 @@ async function showHrChecks(params) {
     if (current && p.hr_pending) add(p, 'Starters', STARTER_WAIT, p.start_date);
     const newish = current && (!p.start_date || p.start_date >= addDays(t, -90));
     if (current && lawOn('fixed', p.restaurant_id) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
-    if (current && isMinor(p.date_of_birth)) { const miss = CHECKS.minor.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
+    if (current && isMinor(p.date_of_birth)) { const miss = CHECKS.minor.filter(([k]) => !ck(k)?.done_on && sees).map(([, l]) => l);
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
-    if (newish) { const miss = CHECKS.start.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
+    if (newish) { const miss = CHECKS.start.filter(([k]) => !ck(k)?.done_on && (sees || !HEALTH_CHECKS.includes(k))).map(([, l]) => l);
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
     if (p.end_date && p.end_date <= until) { const miss = CHECKS.leave.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
       if (miss.length) add(p, 'Leavers', '', p.end_date, miss); }
@@ -9692,7 +9702,7 @@ async function showHrLeave(params) {
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote', r.restaurant_id) && r.doctor_note != null ? (r.doctor_note ? ' · note in' : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
-        <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isGroupOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
     <div class="row" style="margin-top:20px"><button id="hl-csv1">Download totals by person (CSV)</button><button id="hl-csv2">Download requests (CSV)</button>
       ${reqs.some((x) => x.status === 'pending' && isManagerOf(x.restaurant_id)) ? '<a class="btn" href="#/requests">Answer waiting requests</a>' : ''}</div>`;
@@ -10570,7 +10580,7 @@ async function showExports(params) {
       const mv = ps.filter((p) => (p.start_date && p.start_date >= per.from && p.start_date <= per.to) || (p.end_date && p.end_date >= per.from && p.end_date <= per.to));
       const ck = await inChunks(mv.map((p) => p.id), (c) => sb.from('person_checks').select('person_id, item, done_on').in('person_id', c));
       const done = (id, k) => ck.find((c) => c.person_id === id && c.item === k)?.done_on || '';
-      const items = CHECKS.start.concat(CHECKS.leave);
+      const items = CHECKS.start.concat(CHECKS.leave).filter(([k]) => !HEALTH_CHECKS.includes(k) || pick.chosen.every((r) => seesHealth(r.id)));
       downloadCsv(`starters-leavers-${tag}.csv`, ['Restaurant', 'Name', 'Department', 'Position', 'Started or left', 'Date', ...items.map(([, l]) => l)],
         mv.flatMap((p) => [p.start_date >= per.from && p.start_date <= per.to ? 'Started' : null, p.end_date && p.end_date >= per.from && p.end_date <= per.to ? 'Left' : null].filter(Boolean)
           .map((w) => [pick.rn(p.restaurant_id), p.full_name, dn(p.department_id), p.job_title, w, w === 'Started' ? p.start_date : p.end_date, ...items.map(([k]) => done(p.id, k))])));
@@ -11901,7 +11911,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 124;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 125;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

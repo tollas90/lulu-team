@@ -7173,6 +7173,9 @@ insert into public.role_assignments (person_id, role, restaurant_id) values (pg_
 insert into public.ops_issues (id, restaurant_id, kind, category, title, urgent, created_by) values
   ('20000000-0000-0000-0000-000000000201', pg_temp.r(), 'incident', 'other', 'here', true, pg_temp.p('0c')),
   ('20000000-0000-0000-0000-000000000202', pg_temp.o(), 'incident', 'other', 'there', true, pg_temp.p('0c'));
+insert into public.people (id, restaurant_id, full_name) values ('10000000-0000-0000-0000-000000002031', pg_temp.o(), 'Has Papers');
+insert into public.people (id, restaurant_id, full_name, hr_pending) values ('10000000-0000-0000-0000-000000002030', pg_temp.o(), 'New Starter', true);
+insert into public.person_checks (person_id, item, done_on, expires_on) values ('10000000-0000-0000-0000-000000002031', 'health_check', '2026-11-01', '2027-05-01') on conflict do nothing;
 set local session_replication_role = origin;
 
 set local role authenticated; select pg_temp.u('0f');
@@ -7187,6 +7190,13 @@ select pg_temp.check(pg_temp.refused($$insert into public.role_assignments (pers
 select pg_temp.check(pg_temp.refused($$select public.set_law_switch('week', false, 'because')$$) and pg_temp.refused($$select public.db_usage()$$) and pg_temp.refused($$select public.run_leaver_cleanup()$$), 'group settings stay with the group (200)');
 select pg_temp.check(pg_temp.refused_with($$select public.explain_z((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-01-01', 'printer')$$, 'Only an owner'), 'no decision at another restaurant (200)');
 select pg_temp.check(pg_temp.refused_with($$select public.explain_z((select id from public.restaurants where code = 'OTHER'), '1999-01-01', 'printer')$$, 'No close'), 'the same decision at their own is theirs (200)');
+
+-- board round 34 (203)
+select pg_temp.check((select count(*) = 0 from public.person_checks where person_id <> app.me() and app.health_item(item)) and not app.sees_health(pg_temp.o()), 'an owner of one restaurant reads no health papers (203)');
+select pg_temp.check((select count(*) > 0 from public.cert_register(pg_temp.o())) and not exists (select 1 from public.cert_register(pg_temp.o()) c where c.health_done is not null or c.health_until is not null or c.hygiene_done is not null or c.hygiene_until is not null), 'nor the dates in the certificate list (203)');
+update public.people set hr_pending = false where id = '10000000-0000-0000-0000-000000002030';
+select pg_temp.check((select not hr_pending from public.people where id = '10000000-0000-0000-0000-000000002030'), 'and clears their own new starter (203)');
+select pg_temp.check(app.may_approve_close(pg_temp.p('0f'), pg_temp.o()) and not app.may_approve_close(pg_temp.p('0f'), pg_temp.r()) and app.may_approve_close(pg_temp.p('0a'), pg_temp.r()), 'an owner of one restaurant approves cash only there (203)');
 
 select pg_temp.u('0a');   -- a group owner gives and takes ownership
 insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.p('0c'), 'owner', pg_temp.o());
