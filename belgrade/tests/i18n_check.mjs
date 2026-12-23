@@ -8,6 +8,12 @@ const keys = new Set([...i18n.matchAll(/^\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\
 const used = new Set([...app.matchAll(/trText\(\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1\s*\)/g)].map((m) => m[2].replace(/\\(['"])/g, '$1')));
 const missing = [...used].filter((k) => !keys.has(k));
 if (missing.length) { console.error(`Missing Serbian for ${missing.length}:\n` + missing.map((k) => '  ' + k).join('\n')); process.exit(1); }
+// Long fixed paragraphs are translated by the page walker, not trText: each must still find its Serbian
+// (round 30: a changed sentence with an old key showed the payroll rules in English).
+globalThis.localStorage ??= { getItem: () => 'sr', setItem() {} };
+const { toSr } = await import('data:text/javascript,' + encodeURIComponent(i18n));
+const english = [...app.matchAll(/<p\b[^<>`]*>([^<>`$]{80,})<\/p>/g)].map((m) => m[1]).filter((t) => !/[čćšžđ]/i.test(t) && / (the|and|are) /.test(toSr(t)));
+if (english.length) { console.error(`No Serbian for ${english.length} paragraph(s):\n` + english.map((t) => '  ' + t).join('\n')); process.exit(1); }
 // one privacy notice for the sign-in screen and the app
 for (const f of ['app.js', 'door.js']) {
   const src = readFileSync(new URL(f, here), 'utf8');

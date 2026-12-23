@@ -1322,7 +1322,7 @@ async function groupInbox() {
     sub: `${trText(ISSUE_CAT[i.category] || 'Other')}${i.urgent ? ` · ${trText('Act now')}` : ''}`, tag: trText('Still open') }));
   for (const c of Array.isArray(health) ? health : []) if (c.ok === false) items.push(inboxItem(c.check === 'jobs' || c.check === 'push' ? 'health_cron' : 'health', null, { href: '#/health', title: `${trText('System check')}: ${trText(HEALTH_NAME[c.check] || c.check)}`, sub: `<span data-raw>${esc(srLang() ? c.detail_sr : c.detail_en)}</span>` }));
   for (const x of signs) items.push(inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: `${trText('Confirm the close')}: <span data-raw>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</span>`, sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') }));
-  for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { rid: h.restaurant_id, card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h · ${trText('typed by')} <span data-raw>${esc(h.edited_by || '')}</span> · <span>${ageText(it.age)}</span></span></div>
+  for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { rid: h.restaurant_id, card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h ${h.edited_by ? `· ${trText('typed by')} <span data-raw>${esc(h.edited_by)}</span> ` : ''}· <span>${ageText(it.age)}</span></span></div>
     ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>` }));
   return items;
 }
@@ -1689,7 +1689,7 @@ async function showTaskTemplates(params) {
 }
 // Who has to confirm a row the server left alone (round 28).
 const WAIT_WHY = { rank_gm: 'needs the GM', rank_owner: 'needs an owner', gm: 'needs an owner or group HR', own: 'you typed them', self: 'your own hours' };
-const WAIT_PILL = { rank_gm: 'The GM confirms', rank_owner: 'An owner confirms' };
+const WAIT_PILL = { rank_gm: 'The GM confirms', rank_owner: 'An owner confirms', gm: 'An owner or group HR confirms', own: 'Someone else confirms what you typed' };
 const notMineOf = async (list) => new Map(((list.length ? await q(sb.rpc('hours_not_mine', { ids: list.map((h) => h.id) })).catch((e) => { console.error(e); return []; }) : []) || []).map((x) => [x.id, x]));
 const waitNames = (list) => [...new Set(list.map((w) => `${w.person} (${trText(WAIT_WHY[w.why] || WAIT_WHY.gm)})`))].join(', ');
 const waitText = (list) => [[list.filter((w) => w.saved !== false), 'Left for someone else: {x}'], [list.filter((w) => w.saved === false), 'Not saved, only someone ranked above changes confirmed hours: {x}']]
@@ -2662,8 +2662,9 @@ async function showRota(params) {
   };
   const copyMsg = ({ n, of, refused = [] }) => {
     const why = refused.length ? ' ' + trText('Not copied because of a rule:') + ' ' + refused.slice(0, 6).map((x) => `${people.find((p) => p.id === x.person_id)?.full_name || x.person || '?'} (${dayLabel(x.date)}: ${trText(x.why)})`).join('; ') + (refused.length > 6 ? ` +${refused.length - 6}` : '') + '.' : '';
-    return trText(n ? `Copied ${n} ${n === 1 ? 'shift' : 'shifts'} from last week.${of > n + refused.length ? ` ${of - n - refused.length} skipped: the cell was already filled, the person has left or is on approved leave.` : ''}`
-      : of ? 'Nothing copied: every shift from last week clashed with a filled cell, a leaver or approved leave.' : 'Nothing to copy: last week has no shifts.') + why;   // translated here: the names after it are data
+    const skipped = n && of > n + refused.length ? ' ' + trText(`${of - n - refused.length} skipped: the cell was already filled, the person has left or is on approved leave.`) : '';
+    return trText(n ? `Copied ${n} ${n === 1 ? 'shift' : 'shifts'} from last week.`
+      : of ? 'Nothing copied: every shift from last week clashed with a filled cell, a leaver or approved leave.' : 'Nothing to copy: last week has no shifts.') + skipped + why;   // translated here: the names after it are data
   };
   act('copy', copyLastWeek, copyMsg);
   // One step: start the week and fill it from last week.
@@ -3065,7 +3066,7 @@ async function showCC(params) {
     const cls = d == null || flat ? '' : (d >= 0) === (better === 'up') ? 'good' : 'bad';
     const arrow = flat ? '=' : d >= 0 ? '▲' : '▼';
     return `<div class="kpi"><span class="k">${title}</span><span class="v">${value}</span>
-      <span class="d ${cls}">${d == null ? note || '&nbsp;' : `${arrow} ${Math.abs(d).toFixed(1)}% ${trText('vs ' + vsLabel)}`}</span></div>`;
+      <span class="d ${cls}">${d == null ? note || '&nbsp;' : `${arrow} ${Math.abs(d).toFixed(1)}% ${trText('vs ' + vsLabel)}`}</span>${d != null && note ? `<span class="d">${note}</span>` : ''}</div>`;
   };
   // Budget and last year only over closed days: a day not closed yet would count as no sales.
   const closedNow = now.filter((r) => r.closed);
@@ -3082,7 +3083,7 @@ async function showCC(params) {
     ly ? kpi('Against last year', `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%`, null, 'up', `Same weekdays, ${rsd(ly)} RSD${openNote}`) : '',
     kpi('Covers', rsd(t.covers), delta(mt.covers, mp.covers)),
     kpi('Average spend, RSD', rsd(t.avg), delta(mt.avg, mp.avg)),
-    seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `Target ${LABOUR_TARGET}%${t.provisional ? ` · ${trText('provisional')}` : ''}${t.incomplete ? ` · ${trText('Incomplete days')}: ${t.incomplete}` : ''}`)
+    seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `${trText('Target {p}%').replace('{p}', LABOUR_TARGET)}${t.provisional ? ` · ${trText('provisional')}` : ''}${t.incomplete ? ` · ${trText('Incomplete days')}: ${t.incomplete}` : ''}`)
       .replace(/% vs/, ' pts vs') : kpi('Labour hours', rsd(t.hours), delta(mt.hours, mp.hours), 'down'),
     kpi('Sales per labour hour, RSD', rsd(t.splh), delta(mt.splh, mp.splh)),
   ].join('') + (m.n < m.of ? `<p class="muted kpi-note">${trText('Changes compare only days closed on both sides')}: ${closedNote(m)}.</p>` : '');
@@ -4644,7 +4645,7 @@ function decodeCsv(buf) {
 }
 function importPeople(rid, depts, existing) {
   sheet.innerHTML = `<form class="card wide" role="dialog" aria-modal="true" aria-label="Import people"><h2 style="margin-top:0">Import from a spreadsheet</h2>
-    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, rate, position, date of birth, payroll number (šifra), contract end date, phone, annual leave days, pay type, hours a week</b>. Name and start date are needed (a date of birth is needed before the person can go on the rota); a fixed term or temporary contract also needs its end date, a part-time contract its hours a week (empty: 40). Pay type: hourly (when left empty) or monthly; the rate is then the monthly gross salary. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
+    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, rate, position, date of birth, payroll number (šifra), contract end date, phone, annual leave days, pay type, hours a week</b>. Name and start date are needed (a date of birth is needed before the person can go on the rota); a fixed term or temporary contract also needs its end date, a part-time contract its hours a week, under 40. Pay type: hourly (when left empty) or monthly; the rate is then the monthly gross salary. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
     <input type="file" id="im-f" accept=".csv,text/csv,text/plain">
     <div id="im-prev"></div><p class="error" id="im-m" role="alert"></p>
     <div class="row end" style="margin-top:12px"><button type="button" id="im-c">Close</button><button class="primary" type="submit" id="im-go" disabled>Import</button></div></form>`;
@@ -9628,10 +9629,10 @@ function owedAfter(i, m0) {
 const SICK_CODE = { illness: 'Sickness up to 30 days', work_injury: 'Injury at work', fund: 'Sickness from day 31, paid by RFZO', pregnancy: 'Pregnancy maintenance',
   donation: 'Blood, tissue or organ donation', care: 'Care of a family member (check: RFZO from day 1)', restricted: 'Kind kept by group HR' };
 // One part of the payroll for several restaurants, 5 to a call, so 30 restaurants stay well under 300 calls a minute
-// (round 27). Returns a reader: what that restaurant's single call would have given, or its error thrown.
-async function payMany(part, restaurants, m0) {
+// (round 27). The server takes up to 10. Returns a reader: what that restaurant's single call would have given, or its error thrown.
+async function payMany(part, restaurants, m0, per = 5) {
   const ids = restaurants.map((r) => r.id), out = {};
-  await Promise.all(Array.from({ length: Math.ceil(ids.length / 5) }, (_, i) => ids.slice(i * 5, i * 5 + 5)).map(async (c) => {
+  await Promise.all(Array.from({ length: Math.ceil(ids.length / per) }, (_, i) => ids.slice(i * per, i * per + per)).map(async (c) => {
     try { Object.assign(out, await q(sb.rpc('payroll_many', { p_part: part, p_month: m0, rids: c }))); }
     catch (err) { c.forEach((id) => { out[id] = { error: err }; }); }
   }));
@@ -9640,7 +9641,9 @@ async function payMany(part, restaurants, m0) {
     return x.data; };
 }
 const orElse = (read, other) => { try { return read(); } catch (e) { console.error(e); return other; } };
-async function payrollRows(restaurants, m0) {
+// `lost` (round 30): for totals of pay only. Only what the money needs is read (no file columns), 10 restaurants to a
+// call, and a restaurant that fails is put in `lost` and left out instead of failing the whole list.
+async function payrollRows(restaurants, m0, lost = null) {
   const m1 = monthEnd(m0);
   // Loans and advances are read until they are paid off (no 3-year window).
   const [items, closes, month, extras, periods, notes, spells] = await Promise.all([
@@ -9648,11 +9651,15 @@ async function payrollRows(restaurants, m0) {
       .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).order('id')),
     // No silent fallback: a file without its bonuses or deductions must not go out.
     q(sb.from('payroll_closes').select('restaurant_id, closed_at').eq('month', m0)),
-    ...['month', 'extras', 'periods', 'notes', 'spells'].map((part) => payMany(part, restaurants, m0)),
+    ...['month', 'extras', 'periods', 'notes', 'spells'].map((part) => (!lost ? payMany(part, restaurants, m0)
+      : part === 'month' ? payMany(part, restaurants, m0, 10) : () => [])),
   ]);
+  const skip = (r, e) => { if (!lost) throw e; console.error(e); lost.add(r.id); };
   const per = restaurants.map((r) => {
     // fresh board P: one line per rate period; decision 7: sick spells without a doctor's note
-    const [rows, ex, pp, sn, sp] = [month(r.id), extras(r.id), orElse(() => periods(r.id), []), orElse(() => notes(r.id), []), spells(r.id)];
+    let got;
+    try { got = [month(r.id), extras(r.id), orElse(() => periods(r.id), []), orElse(() => notes(r.id), []), spells(r.id)]; } catch (e) { skip(r, e); return []; }
+    const [rows, ex, pp, sn, sp] = got;
     return (rows || []).map((x) => ({ ...(ex || []).find((e) => e.person_id === x.person_id), ...x, restaurant_id: r.id,
       spells: (sp || []).filter((z) => z.person_id === x.person_id),
       periods: (pp || []).filter((z) => z.person_id === x.person_id), notes_missing: Number((sn || []).find((z) => z.person_id === x.person_id)?.spells) || 0 }));
@@ -9660,19 +9667,19 @@ async function payrollRows(restaurants, m0) {
   // A closed month goes out as it was closed: šifra, maternity days and pay items saved with it (fresh board J).
   const frozen = {};
   const shut = restaurants.filter((r) => closes.some((c) => c.restaurant_id === r.id));
-  const kept = await payMany('frozen', shut, m0);
-  shut.forEach((r) => { const f = kept(r.id); if (f) frozen[r.id] = f; });
+  const kept = await payMany('frozen', shut, m0, lost ? 10 : 5);
+  shut.forEach((r) => { try { const f = kept(r.id); if (f) frozen[r.id] = f; } catch (e) { skip(r, e); } });
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
-  const nos = await inChunks(ids, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'));
+  const nos = lost ? [] : await inChunks(ids, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'));
   // Maternity is a different code and benefit from unpaid leave: calendar days in the month and the birth date (round 12).
-  const mat = ids.length ? await inChunks(ids, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
+  const mat = ids.length && !lost ? await inChunks(ids, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
     .eq('kind', 'maternity').eq('status', 'approved').lte('start_date', m1).gte('end_date', m0).order('id')).catch(() => []) : [];
   await addBirthDates(mat);
   const calDays = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000) + 1;
   // No silent fallback: without this a moved person's bonus would be paid twice.
   const homes = {};
   if (ids.length) (await rpcAll('payroll_homes', { p_month: m0, p_people: ids }, 'person_id')).forEach((h) => { homes[h.person_id] = h; });
-  return per.flat().map((x) => {
+  return per.flat().filter((x) => !lost?.has(x.restaurant_id)).map((x) => {
     const fz = frozen[x.restaurant_id], fp = fz && (fz.people || []).find((p) => p.id === x.person_id);
     if (fz) {
       x.payroll_no = fp?.payroll_no || null; x.maternity_days = Number(fp?.maternity_days) || 0; x.child_birth_date = fp?.child_birth_date || '';
@@ -9889,7 +9896,7 @@ async function showHrPayroll(params) {
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${closedHere.length ? `<div class="notice"><span data-raw>${esc(trText('Payroll closed for {x} on {d}.').replace('{x}', closedHere.map((r) => r.name).join(', ')).replace('{d}', closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]))}</span> <span>${trText('Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.')}</span></div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
-    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until the restaurant's manager confirms them: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
+    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until confirmed: by the manager or the GM, and a GM's own hours by an owner or group HR: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
     ${overLimit.length ? `<div class="notice warn">${trText('Over the legal limits (more than 12 h on a day or 48 h in a week):')} ${overLimit.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
     ${(() => { const ne = allPay.filter((x) => !x.employer_id); return ne.length ? `<div class="notice warn">${trText('No employer set, so they are in no payroll file:')} ${ne.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''; })()}
     ${noSifra.length ? `<div class="notice warn" id="pm-nosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} ${noSifra.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>${x.closed && docsHr() ? ` <button type="button" class="link pm-addno" data-p="${x.person_id}" data-r="${x.restaurant_id}">${trText('Add šifra to the closed month')}</button>` : ''}`).join(', ')}</div>` : ''}
@@ -10993,22 +11000,21 @@ async function showCCPayroll(params, slot) {
   const now0 = monthStart(businessDay());
   const asked = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.get('m') || '') ? params.get('m') + '-01' : null;
   const m0 = asked && asked <= now0 ? asked : addMonths(businessDay(), -1), p0 = addMonths(m0, -1), ids = rs.map((r) => r.id);
-  const failed = [];
-  const [sales, budgets, gs, depts, ...per] = await Promise.all([
+  const lost = new Set();
+  const all = (p) => p.catch((e) => { console.error(e); rs.forEach((r) => lost.add(r.id)); return []; });
+  const [sales, budgets, gs, depts, nowRows, prevRows, bridge, closes] = await Promise.all([
     reportRows(m0, monthEnd(m0) < businessDay() ? monthEnd(m0) : businessDay(), ids).catch(() => Object.assign([], { failed: rs.map((r) => r.name) })),
     q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget, labour_target_pct').eq('month', m0).in('restaurant_id', ids)).catch(() => []),
     q(sb.from('group_settings').select('labour_target_pct')).catch(() => []),
     q(sb.from('departments').select('id, name').in('restaurant_id', ids)).catch(() => []),
-    ...rs.map(async (r) => {
-      try {
-        const [now, prev, bridge, closed] = await Promise.all([payrollRows([r], m0), payrollRows([r], p0),
-          q(sb.rpc('labour_bridge', { rid: r.id, p_month: m0 })).catch(() => null),
-          q(sb.from('payroll_closes').select('month').eq('restaurant_id', r.id).eq('month', m0)).catch(() => [])]);
-        return { r, now, prev, bridge, closed: (closed || []).length > 0 };
-      } catch (e) { console.error(e); failed.push(r.name); return null; }
-    }),
+    all(payrollRows(rs, m0, lost)), all(payrollRows(rs, p0, lost)),
+    payMany('bridge', rs, m0, 10),
+    q(sb.from('payroll_closes').select('restaurant_id').eq('month', m0).in('restaurant_id', ids)).catch(() => []),
   ]);
-  const got = per.filter(Boolean);
+  const of = (rows, r) => rows.filter((x) => x.restaurant_id === r.id);
+  const failed = rs.filter((r) => lost.has(r.id)).map((r) => r.name);
+  const got = rs.filter((r) => !lost.has(r.id)).map((r) => ({ r, now: of(nowRows, r), prev: of(prevRows, r), bridge: orElse(() => bridge(r.id), null),
+    closed: (closes || []).some((c) => c.restaurant_id === r.id) }));
   const pids = [...new Set(got.flatMap((x) => x.now.concat(x.prev).map((y) => y.person_id)))];
   const people = pids.length ? await inChunks(pids, (c) => sb.from('people').select('id, full_name, department_id').in('id', c).order('id')).catch(() => []) : [];
   const person = (id) => people.find((p) => p.id === id);
@@ -11671,7 +11677,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 115;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 116;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
