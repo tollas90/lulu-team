@@ -7496,6 +7496,27 @@ set local session_replication_role = origin; select pg_temp.u('e1'); set local r
 with done as (update public.role_assignments set valid_from = pg_temp.d(-3), valid_until = pg_temp.d(-1) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff' returning 1) select pg_temp.check((select count(*) = 1 from done), 'the home GM ends the loan (212)');
 reset role;
 select pg_temp.check((select array_agg(n order by n) = array[-3, -1] from generate_series(-10, 130) n where app.works_on('70000000-0000-0000-0000-0000000002a1', pg_temp.r(), pg_temp.d(n))), 'the days already worked stay, the coming ones are gone (212)');
+set constraints all immediate;
+select pg_temp.check((select count(*) = 3 from public.open_shifts where from_person = '70000000-0000-0000-0000-0000000002a1' and reason = 'loan' and filled_at is null)
+  and not exists (select 1 from public.shifts where person_id = '70000000-0000-0000-0000-0000000002a1' and work_date >= pg_temp.d(0)), 'the borrowed shifts go to cover (292)');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.p('0c') and kind = 'borrow_answer' and title_en = 'Loan ended' and body_en like '%Shifts to cover: 3%'), 'and the borrowing GM is told (292)');
+set constraints all deferred;
+-- a loan that began long ago, or without a first day, ends too; a new one stays within 92 days
+set local session_replication_role = replica;
+update public.role_assignments set valid_from = null, valid_until = pg_temp.d(40), days = null where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
+set local session_replication_role = origin; set local role authenticated;
+with done as (update public.role_assignments set valid_from = null, valid_until = pg_temp.d(-1) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff' returning 1) select pg_temp.check((select count(*) = 1 from done), 'a loan without a first day can be ended (292)');
+select pg_temp.check(pg_temp.refused_with(format('update public.role_assignments set valid_from = %L, valid_until = %L where person_id = %L and role = %L', pg_temp.d(0), pg_temp.d(200), '70000000-0000-0000-0000-0000000002a1', 'staff'), 'row-level security'), 'but not made longer than 92 days (292)');
+update public.role_assignments set valid_from = pg_temp.d(2), valid_until = pg_temp.d(3) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
+select public.lend_more((select id from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff'), pg_temp.d(9), pg_temp.d(9));
+reset role;
+select pg_temp.check((select array_agg(n order by n) = array[2, 3, 9] from generate_series(0, 30) n where app.works_on('70000000-0000-0000-0000-0000000002a1', (select id from public.restaurants where code = 'BOTTEGA-GAL'), pg_temp.d(n))), 'days added to a running loan (292)');
+select set_config('app.t_loan', (select id::text from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff'), true);
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check(pg_temp.refused_with(format('select public.lend_more(%L, %L, %L)', current_setting('app.t_loan'), pg_temp.d(9), pg_temp.d(9)), 'Only the GM'), 'not by the borrowing GM (292)');
+select pg_temp.u('e1');
+update public.role_assignments set valid_from = pg_temp.d(-3), valid_until = pg_temp.d(-1) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
+reset role;
 set local role authenticated;
 update public.role_assignments set days = '{[2020-01-01,2030-01-01)}' where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
 reset role;

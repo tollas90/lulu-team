@@ -2622,7 +2622,7 @@ async function showRota(params) {
   };
   const showOpen = () => openSheet('Shifts to cover', `<div class="list">${openShifts.map((o) => `<div class="card item"><div class="t">
       <b>${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}</b><span class="muted">${esc([deptName(o.department_id), o.job_title].filter(Boolean).join(' · '))}</span></div>
-      <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show', left: 'No longer works here' }[o.reason] || o.reason || ''))}</span></p>
+      <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show', left: 'No longer works here', loan: 'Loan ended' }[o.reason] || o.reason || ''))}</span></p>
       <div class="row end"><button type="button" class="link" data-odel="${o.id}">No cover needed</button><button type="button" class="primary" data-ofind="${o.id}">Find cover</button></div></div>`).join('')}</div>`, () => {
     sheet.querySelectorAll('[data-odel]').forEach((b) => { b.onclick = async () => {
       b.disabled = true;
@@ -4997,7 +4997,7 @@ async function showPerson(params) {
   const loanDays = (r) => [...String(r.days || '').matchAll(/[[(]([\d-]*),([\d-]*)[\])]/g)].map(([, a, b]) => [a, b && addDays(b, -1)]);
   const loanTxt = (r) => {
     const left = loanDays(r).filter(([, b]) => !b || b >= today());
-    if (left.length > 1) return ` <span data-raw>${left.map(([a, b]) => (a === b ? dayLabel(a) : `${a ? dayLabel(a) : ''}–${b ? dayLabel(b) : ''}`)).join(', ')}</span>`;
+    if (left.length) return ` ${left.map(([a, b]) => `<span>${a ? dayLabel(a) : ''}</span>${a === b ? '' : `–<span>${b ? dayLabel(b) : ''}</span>`}`).join(', ')}`;
     return `${r.valid_from ? ` <span>${trText('from {d}').replace('{d}', dayLabel(r.valid_from))}</span>` : ''}${r.valid_until ? ` <span>${trText('until {d}').replace('{d}', dayLabel(r.valid_until))}</span>` : ''}`;
   };
   // Taking a loan away keeps the days already worked, so their hours can still be confirmed.
@@ -5011,8 +5011,9 @@ async function showPerson(params) {
   const giveRole = async (role, at, dates) => {
     const old = roles.find((r) => r.role === role && r.restaurant_id === at);
     if (!old) return q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: at, ...dates }));
+    if (role === 'staff' && old.valid_until >= today() && dates.valid_from && dates.valid_until) return q(sb.rpc('lend_more', { p_id: old.id, p_from: dates.valid_from, p_until: dates.valid_until }));
     if (!old.valid_until || old.valid_until >= today()) throw new Error(trText('They already have this there. Remove it first, then add the new dates.'));
-    const done = await q(sb.from('role_assignments').update(dates).eq('id', old.id).select('id'));
+    const done = await q(sb.from('role_assignments').update(dates.valid_until && !dates.valid_from ? { ...dates, valid_from: today() } : dates).eq('id', old.id).select('id'));
     if (!done.length) throw new Error(trText('The access was not changed.'));
     return done;
   };
@@ -9436,7 +9437,7 @@ async function showAccessSettings(params, slot) {
     <p class="muted" style="margin-top:-8px">${trText('A GM makes an acting manager or lends staff to another restaurant of the group, always with an end date. It ends by itself. Hours worked in another company\'s restaurant are recharged at month end.')}</p>
     ${loans.length ? `<div class="list">${loans.map((l) => `<a class="card item todo" href="#/person?id=${l.person_id}&section=pay"><div class="t"><b>${esc(l.full_name)}</b>
       <span class="muted">${l.role === 'manager' ? trText('Acting manager at {x}').replace('{x}', esc(l.restaurant)) : trText('From {a} to {b}').replace('{a}', esc(l.home)).replace('{b}', esc(l.restaurant))} · ${l.valid_from ? dayLabel(l.valid_from) + ' – ' : ''}${dayLabel(l.valid_until)}</span></div>
-      <span class="pill ${l.valid_until < today0 ? '' : 'approved'}">${l.valid_until < today0 ? trText('Ended') : trText('Now')}</span><span class="chev">›</span></a>`).join('')}</div>`
+      <span class="pill ${l.valid_until < today0 ? '' : 'approved'}">${l.valid_until < today0 ? trText('Ended') : l.valid_from > today0 ? trText('Agreed') : trText('Now')}</span><span class="chev">›</span></a>`).join('')}</div>`
       : `<div class="ok">${trText('Nobody is acting manager or on loan.')}</div>`}
 `;
 }
@@ -12013,7 +12014,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 136;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 137;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
