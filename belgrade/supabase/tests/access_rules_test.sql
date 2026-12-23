@@ -6642,4 +6642,112 @@ select pg_temp.check(pg_temp.refused_with(format('insert into public.daily_close
 reset role; select pg_temp.be(0);
 select pg_temp.check(public.app_min_version() >= 111, 'the old app is asked to reload (190)');
 rollback;
+-- =============================================================================================================================
+-- Board round 26 (191): protected period and overtime; several restaurants in one call; imported rates; deliveries
+begin;
+select pg_temp.as_('');
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('19100000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0191-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.w() returns date language sql security definer as $$ select (date_trunc('week', now() at time zone 'Europe/Belgrade') + interval '35 days')::date $$;
+create function pg_temp.today_() returns date language sql security definer as $$ select (now() at time zone 'Europe/Belgrade')::date $$;
+create function pg_temp.shift(n int, day int, a time, b time) returns text language sql as $$
+  select format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, ''work'', %L, %L)',
+    pg_temp.k(90), pg_temp.k(n), pg_temp.w() + day, (pg_temp.w() + day) + a, (pg_temp.w() + day) + b) $$;
+create function pg_temp.told() returns text language sql as $$
+  select coalesce(string_agg(warning, ' | ' order by work_date nulls first, warning), '') from public.rota_warnings(pg_temp.k(90), pg_temp.w()) where person_id = pg_temp.k(4) $$;
+grant execute on all functions in schema pg_temp to authenticated;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'R26A', 'R26 A');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0191-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r26-' || n || '@test' from generate_series(1, 8) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, work_days, start_date)
+select pg_temp.k(n), ('00000000-0000-0000-0191-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, pg_temp.k(91), '{1,2,3,4,5,6,7}', pg_temp.today_() - 400
+  from (values (1, 'S Gm'), (2, 'S Manager'), (4, 'S Dana'), (5, 'S Peer'), (6, 'S Off'), (7, 'S Ghr'), (8, 'S Owner')) v(n, nm);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(90)), (7, 'group_hr', null::uuid), (8, 'owner', null)) v(n, r, rid);
+insert into public.person_checks (person_id, item, done_on) select pg_temp.k(n), i, pg_temp.today_() - 30 from unnest('{1,2,4,5,6,7,8}'::int[]) n,
+  unnest(array['contract_signed', 'croso_registered']) i on conflict do nothing;
+insert into public.rota_weeks (restaurant_id, week_start) values (pg_temp.k(90), pg_temp.w());
+update public.people set no_nights_until = pg_temp.today_() + 200 where id = pg_temp.k(4);
+set local session_replication_role = origin;
+
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 0, '08:00', '20:00'), 'Protected period: no overtime'), 'no 12 h day in a protected period (191)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 0, '08:00', '20:00'), 'Needs a document from HR before this shift')
+  and not pg_temp.refused_with(pg_temp.shift(4, 0, '08:00', '20:00'), 'rotected'), 'a shift manager is not told why (191)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, department_id)
+  select pg_temp.k(90), pg_temp.k(4), pg_temp.w() + d, 'work', (pg_temp.w() + d) + time '09:00', (pg_temp.w() + d) + time '17:00', pg_temp.k(91) from generate_series(0, 4) d;
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 5, '10:00', '12:00'), 'Protected period: no overtime'), 'no 42 h week either (191)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, department_id)
+  values (pg_temp.k(90), pg_temp.k(4), pg_temp.w() + 5, 'work', (pg_temp.w() + 5) + time '08:00', (pg_temp.w() + 5) + time '20:00', pg_temp.k(91));
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(pg_temp.told() ~ 'Protected period: 12.0 h on one day' and pg_temp.told() ~ 'Protected period: 52.0 h this week; no overtime above 40 h', 'the rota warns the GM (191)');
+select pg_temp.check(pg_temp.refused_with(format('update public.rota_weeks set status = ''published'' where restaurant_id = %L', pg_temp.k(90)), 'cannot be published'), 'nor publishing (191)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.told() ~ 'Needs a document from HR before this shift' and pg_temp.told() !~* 'protected', 'the warnings are neutral for a shift manager (191)');
+-- after the protected period ends, overtime is as for anyone
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+delete from public.shifts where person_id = pg_temp.k(4);
+update public.people set no_nights_until = pg_temp.w() + 1 where id = pg_temp.k(4);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(1);
+select pg_temp.check(not pg_temp.refused_with(pg_temp.shift(4, 3, '08:00', '20:00'), 'Protected'), 'a long day after the date is not stopped (191)');
+
+-- several restaurants in one call give the same rows as one at a time, and labour by department adds up the same
+select pg_temp.be(8);
+create temp table rr on commit drop as select id, row_number() over (order by name, id) n from public.restaurants where active and kind <> 'head_office';
+select pg_temp.check((select count(*) from rr) >= 2, 'two restaurants to compare (191)');
+select pg_temp.check((select jsonb_agg(x order by x ->> 'restaurant_id', x ->> 'business_date') from jsonb_array_elements(public.report_many('2026-12-01', '2026-12-30', array(select id from rr where n <= 10))) x)
+  = (select jsonb_agg(to_jsonb(r) order by r.restaurant_id::text, r.business_date::text) from rr cross join lateral public.report('2026-12-01', '2026-12-30', rr.id) r where rr.n <= 10), 'report_many is report() (191)');
+select pg_temp.check(not exists (
+  (select * from public.labour_by_department('2026-10-01', '2027-03-31') except all select l.* from rr cross join lateral public.labour_by_department('2026-10-01', '2027-03-31', array[rr.id]) l)
+  union all (select l.* from rr cross join lateral public.labour_by_department('2026-10-01', '2027-03-31', array[rr.id]) l except all select * from public.labour_by_department('2026-10-01', '2027-03-31'))),
+  'labour by department per restaurant is the same as all at once (191)');
+select pg_temp.check(pg_temp.refused_with('select public.report_many(''2026-12-01'', ''2026-12-02'', array(select gen_random_uuid() from generate_series(1, 11)))', 'At most 10'), 'ten at a time (191)');
+select pg_temp.check(public.z_gaps_many(array[pg_temp.k(90)], '2026-01-01', '2027-01-01') = '[]'::jsonb, 'z_gaps_many runs (191)');
+select pg_temp.be(5);
+select pg_temp.check(public.report_many('2026-12-01', '2026-12-30', array(select id from rr where n <= 10)) = '[]'::jsonb, 'staff get no figures from report_many (191)');
+
+-- the rates of one import: another person approves them in one go
+select pg_temp.be(7);
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, import_id)
+  select pg_temp.k(90), pg_temp.k(n), pg_temp.today_(), 600, pg_temp.k(70) from unnest('{5,6}'::int[]) n;
+select pg_temp.check(pg_temp.refused_with(format('update public.pay_rates set status = ''approved'' where import_id = %L', pg_temp.k(70)), 'Someone else must approve'), 'not by who imported them (191)');
+select pg_temp.be(8);
+update public.pay_rates set status = 'approved' where import_id = pg_temp.k(70) and status = 'pending';
+select pg_temp.check((select count(*) from public.pay_rates where import_id = pg_temp.k(70) and status = 'approved' and approved_by = pg_temp.k(8)) = 2, 'an owner approves the import at once (191)');
+
+-- deliveries: several a day, by whoever is on shift
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+insert into public.form_templates (kind, key, title, restaurant_id, active, fields) values ('checklist', 'kopen_' || replace(pg_temp.k(90)::text, '-', ''), 'Kitchen opening', pg_temp.k(90), true,
+  '[{"id":"k05","type":"number","unit":"°C","min":-30,"max":5,"optional":true,"label":"Temperature of chilled goods received"}]');
+insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m) values (pg_temp.k(90), pg_temp.k(4), app.business_day(), now(), 5);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(4);
+select public.add_delivery(pg_temp.k(90), 'Dairy Co', '07:15', '3,5');
+select public.add_delivery(pg_temp.k(90), 'Meat Co', '10:40', '8', 'van fridge off, sent back');
+select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Fish Co'', ''11:00'', ''9'')', pg_temp.k(90)), 'Add a short note'), 'a warm delivery needs a note (191)');
+select pg_temp.check((select string_agg(supplier || ' ' || at_time || ' ' || temp::float, ', ') from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day())) = 'Dairy Co 07:15 3.5, Meat Co 10:40 8', 'both are read back (191)');
+select pg_temp.check(pg_temp.refused_with('select * from public.deliveries', 'permission denied'), 'the table is closed (191)');
+select pg_temp.be(6);
+select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Dairy Co'', ''07:15'', ''3'')', pg_temp.k(90)), 'Only someone on shift')
+  and not exists (select 1 from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day())), 'not someone off shift (191)');
+reset role; select pg_temp.be(0);
+select pg_temp.check((select count(*) from public.ops_issues where restaurant_id = pg_temp.k(90) and category = 'food_safety' and title like 'Out of range:%8%' and detail like 'Meat Co%') = 1, 'a warm delivery opens a food report (191)');
+select pg_temp.check(not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text)', 'execute') and not has_function_privilege('anon', 'public.delivery_list(uuid,date,date)', 'execute')
+  and not has_function_privilege('anon', 'public.report_many(date,date,uuid[])', 'execute') and not has_function_privilege('anon', 'public.z_gaps_many(uuid[],date,date)', 'execute')
+  and not has_function_privilege('anon', 'public.labour_by_department(date,date,uuid[])', 'execute'), 'nothing for anon (191)');
+rollback;
 \echo ALL TESTS PASSED
