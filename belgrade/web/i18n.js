@@ -3257,6 +3257,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Only group HR changes this": "Ovo menja samo HR grupe",
   "Record this only up to today": "Ovo se upisuje samo do današnjeg dana",
   "Did not come to work: dates (in the unpaid days)": "Nedolazak na posao: datumi (u neplaćenim danima)",
   "Did not come to work: all dates in that month (not a change)": "Nedolazak na posao: svi datumi u tom mesecu (nije promena)",
