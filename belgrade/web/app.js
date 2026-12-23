@@ -50,6 +50,13 @@ function timedFetch(url, opts = {}) {
 
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
+// A table wider than its box fades out at the right edge until it is scrolled to its end.
+let wideDue = 0;
+const markWide = () => { wideDue = 0; document.querySelectorAll('.grid-wrap').forEach((el) => el.classList.toggle('more-r', el.scrollWidth - el.clientWidth - el.scrollLeft > 2)); };
+const wideSoon = () => { wideDue ||= requestAnimationFrame(markWide); };
+new MutationObserver(wideSoon).observe(view, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'open', 'data-step'] });
+['scroll', 'toggle'].forEach((ev) => document.addEventListener(ev, wideSoon, true));
+window.addEventListener('resize', wideSoon);
 const sheet = $('#sheet');
 const MANAGER_ROLES = ['supervisor', 'manager', 'gm', 'area_manager', 'ceo', 'owner'];
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -2055,7 +2062,7 @@ async function managerTodo(managed, hrOnly = false) {
   ]) : null;
   const [closes, open, weeks, reqs, alerts] = await Promise.all(hrOnly ? [none, none, none, none, alertsP] : [
     q(sb.from('daily_closes').select('restaurant_id, business_date').in('restaurant_id', ids).gte('business_date', addDays(bd, -8)).lte('business_date', bd)),
-    allRows(() => sb.from('hours').select('restaurant_id, work_date, person_id, edited_by, editors').in('restaurant_id', ids).is('confirmed_by', null)
+    allRows(() => sb.from('hours').select('id, restaurant_id, work_date, person_id, edited_by, editors').in('restaurant_id', ids).is('confirmed_by', null)
       .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id).order('id')),
     q(sb.from('rota_weeks').select('restaurant_id, status').in('restaurant_id', ids).eq('week_start', nextWeek)),
     allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, swap_agreed_at, swap_person_id, created_at').in('restaurant_id', ids)
@@ -2099,7 +2106,10 @@ async function managerTodo(managed, hrOnly = false) {
     isOwner() || me.is_group_hr ? trText('Missed for more than 7 days: still not closed') : trText('More than 7 days ago: ask group HR or an owner to close it'), trText('Not closed'), `close:${x.restaurant_id}:${x.business_date}`);
   const byDay = {};
   // Rows I typed or changed wait for someone else: they are not on my list.
-  open.filter((h) => h.edited_by !== me.person_id && !(h.editors || []).includes(me.person_id)).forEach((h) => { const k = h.restaurant_id + '|' + h.work_date; byDay[k] = (byDay[k] || 0) + 1; });
+  const typed = open.filter((h) => h.edited_by !== me.person_id && !(h.editors || []).includes(me.person_id));
+  // Round 29: rows of the GM or an owner wait for them, so they are not on my list either.
+  const notMine = await notMineOf(typed);
+  typed.filter((h) => !notMine.has(h.id)).forEach((h) => { const k = h.restaurant_id + '|' + h.work_date; byDay[k] = (byDay[k] || 0) + 1; });
   // Fresh board G: a week with hours to confirm on two or more days is one line that opens the week view.
   const byWeek = {};
   Object.entries(byDay).forEach(([k, n]) => { const [id, d] = k.split('|'); const wk = id + '|' + monday(d); (byWeek[wk] ||= []).push([d, n]); });
@@ -3603,12 +3613,13 @@ async function showEnd(params) {
     const from = addDays(day, -7);
     const [cl, un] = await Promise.all([
       q(sb.from('daily_closes').select('business_date').eq('restaurant_id', rid).gte('business_date', from).lt('business_date', day)).catch(() => []),
-      q(sb.from('hours').select('work_date, edited_by').eq('restaurant_id', rid).is('confirmed_by', null).neq('person_id', me.person_id).gte('work_date', from).lt('work_date', day).limit(200)).catch(() => []),
+      q(sb.from('hours').select('id, work_date, edited_by').eq('restaurant_id', rid).is('confirmed_by', null).neq('person_id', me.person_id).gte('work_date', from).lt('work_date', day).limit(200)).catch(() => []),
     ]);
     const done = cl.map((x) => x.business_date).sort();
+    const theirs = await notMineOf(un), mineUn = un.filter((h) => !theirs.has(h.id));
     const need = [];
     await loadFirstCloses();
-    for (let d = from; d < day; d = addDays(d, 1)) if ((done.length && d > done[0] && !done.includes(d) && !notYet(rid, d)) || un.some((h) => h.work_date === d && h.edited_by !== me.person_id)) need.push(d);
+    for (let d = from; d < day; d = addDays(d, 1)) if ((done.length && d > done[0] && !done.includes(d) && !notYet(rid, d)) || mineUn.some((h) => h.work_date === d && h.edited_by !== me.person_id)) need.push(d);
     if (need.length) { day = need[0]; olderNote = trText('Opened on {d}: the oldest day that still needs closing or hours confirmed.').replace('{d}', dayLabel(day)); }
   }
   const [existing, people, hours, shifts, clocks, restRow, gs, wkRow] = await Promise.all([
@@ -3650,7 +3661,9 @@ async function showEnd(params) {
   const notIn = planned.filter((s) => !hours.some((h) => h.person_id === s.person_id));
   // Only shifts that have ended, and nobody with a clock-in: their real times come from the clock.
   const fillable = new Set(notIn.filter((s) => tsMs(s.end_at) <= tsMs(nowBG().replace(' ', 'T')) && !clocks.some((x) => x.person_id === s.person_id)).map((s) => s.person_id)).size;
-  const unconfirmed = rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id && h.edited_by !== me.person_id).length;
+  const notMine = viewOnly ? new Map() : await notMineOf(rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id));
+  // Round 29: only what this person may confirm is counted; the rest is shown with who confirms it.
+  const unconfirmed = rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id && h.edited_by !== me.person_id && !notMine.has(h.id)).length;
   const total = rows.reduce((a, h) => a + hrsOf(h), 0);
   const addable = people.filter((p) => (!p.end_date || p.end_date >= day) && !hours.some((h) => h.person_id === p.id));
   const editing = (!c || (params.get('edit') === '1' && !c.closed_all_day)) && !locked;
@@ -3826,7 +3839,6 @@ async function showEnd(params) {
     ${f.suggested_start || f.suggested_end ? `<span class="muted">(${esc(String(f.suggested_start || '').slice(0, 5))}–${esc(String(f.suggested_end || '').slice(0, 5))})</span>` : ''}
     ${viewOnly || f.person_id === me.person_id ? '' : `<button type="button" class="link" data-fixok="${f.id}">${trText('Done')}</button> <button type="button" class="link" data-fixno="${f.id}">${trText('Decline')}</button>`}</span>`;
   const fixesElsewhere = fixes.filter((f) => !rows.some((h) => h.person_id === f.person_id));
-  const notMine = viewOnly ? new Map() : await notMineOf(rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id));
   let sumRota = 0, sumClock = 0;
   const hoursRows = rows.map((h) => {
     const sft = planned.find((x) => x.person_id === h.person_id);
@@ -3884,7 +3896,7 @@ async function showEnd(params) {
       ${rows.length ? `<div class="kpis mini cmpk"><div class="kpi"><span class="k">Rota, before breaks</span><span class="v">${sumRota.toFixed(1)} h</span></div>
         <div class="kpi"><span class="k">Clocked, before breaks</span><span class="v">${clocks.length ? sumClock.toFixed(1) + ' h' : '–'}</span></div>
         <div class="kpi"><span class="k">To pay</span><span class="v" id="paytot-h">${total.toFixed(1)} h</span></div></div>` : ''}
-      <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : rows.length ? 'All confirmed.' : ''}
+      <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : notMine.size ? `<span data-raw>${esc(trText('Your part is done. Waiting for someone else: {x}').replace('{x}', waitNames([...notMine.values()])))}</span>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
       ${clockNotesHtml}
       ${fixesElsewhere.length ? `<div class="notice">${fixesElsewhere.map((f) => `<div><b data-raw>${esc(nameOf(f.person_id))}</b>${fixHtml(f)}</div>`).join('')}</div>` : ''}
@@ -4406,7 +4418,7 @@ async function showEnd(params) {
       for (const tr of view.querySelectorAll('tr[data-id]')) {
         if (tr.dataset.own) continue;
         const orig = rows.find((h) => h.id === tr.dataset.id), who = tr.querySelector('.who b').textContent;
-        if (tr.dataset.noshow) { if (!orig.confirmed_by) todo.push([who, orig.id, {}]); continue; }
+        if (tr.dataset.noshow) { if (!orig.confirmed_by && !notMine.has(orig.id)) todo.push([who, orig.id, {}]); continue; }
         const s = timeOf(tr.querySelector('.hs')), en = timeOf(tr.querySelector('.he'));
         if (!s || !en) throw new Error(`Enter a start and end for ${who}`);
         if (s === en) throw new Error(`${who}: ${trText('start and end are the same time')}`);
@@ -4415,7 +4427,7 @@ async function showEnd(params) {
         const [start_at, end_at] = stamps(s, en, orig.start_at);
         if ((tsMs(end_at) - tsMs(start_at)) / 6e4 <= brk) throw new Error(`${who}: the break is longer than the shift`);
         const changed = start_at !== orig.start_at.slice(0, 19) || end_at !== orig.end_at.slice(0, 19) || orig.break_min !== brk;
-        if (orig.confirmed_by && !changed) continue;
+        if (!changed && (orig.confirmed_by || notMine.has(orig.id))) continue;
         if (!changed && orig.edited_by === me.person_id) continue;   // typed by me: waits for someone else
         todo.push([who, orig.id, changed ? { start_at, end_at, break_min: brk } : {}]);
       }
@@ -4424,10 +4436,10 @@ async function showEnd(params) {
     // One request for the whole day, all or nothing (fresh board F: one request per person was slow on mall wifi).
     try {
       const res = todo.length ? await q(sb.rpc('confirm_hours_v2', { rows: todo.map(([, id, patch]) => ({ id, ...patch })) })) : null;
-      const wait = res?.waiting || [];
+      const wait = [...(res?.waiting || []), ...[...notMine.values()].filter((w) => !todo.some(([, id]) => id === w.id))];
       hoursSaved();
       // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner or group HR when you are the GM)
-      if (wait.length) stayNote([trText('Hours confirmed: {n}.').replace('{n}', Number(res.confirmed) || 0), waitText(wait)], 'notice');
+      if (wait.length) stayNote([trText('Hours confirmed: {n}.').replace('{n}', Number(res?.confirmed) || 0), waitText(wait)], 'notice');
       else if (rows.some((h) => h.person_id === me.person_id)) stayNote(`Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.`);
       else sessionStorage.setItem('flash', `Hours for ${dayLabel(day)} confirmed.`);
       nav(day);
@@ -5030,6 +5042,7 @@ async function showPerson(params) {
         if (row.annual_leave_days != null && row.annual_leave_days < 20) throw new Error('Annual leave is at least 20 working days a year (Art. 69)');
         if (row.probation_end && row.start_date && row.probation_end > plusMonths(row.start_date, 6)) throw new Error('Probation is at most 6 months (Art. 36)');
         if (!row.work_days.length) throw new Error('Tick at least one working day');
+        if (ct === 'part_time' && row.week_hours == null) throw new Error('A part-time contract needs its hours a week, under 40');
       }
       if (isNew) {
         const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id'));
@@ -5039,13 +5052,17 @@ async function showPerson(params) {
       } else {
         if (newEnd !== undefined && newEnd !== (p.end_date || null) && !(await confirmLastDay(p, newEnd))) { btn.disabled = false; return; }
         // Contract hours and working days are dated (fresh board J): saved from the chosen day, earlier days keep the old terms.
-        if (!hrOnly && !ho && ((row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
-            || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())) {
-          if (!$('#pwf').value) throw new Error('Give the date the change starts');
-          await q(sb.rpc('set_contract_terms', { pid: p.id, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value, p_reason: null }));
-        }
+        const terms = !hrOnly && !ho && ((row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
+          || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())
+          ? { pid: p.id, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value, p_reason: null } : null;
+        if (terms && !terms.p_from) throw new Error('Give the date the change starts');
         delete row.week_hours; delete row.work_days;
-        await q(sb.from('people').update(row).eq('id', p.id)); sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render();
+        // Leaving part time, the contract is saved first: a part-time contract cannot be left without its hours.
+        const first = p.contract_type === 'part_time' && ct !== 'part_time';
+        if (first) await q(sb.from('people').update(row).eq('id', p.id));
+        if (terms) await q(sb.rpc('set_contract_terms', terms));
+        if (!first) await q(sb.from('people').update(row).eq('id', p.id));
+        sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render();
       }
     } catch (err) { $('#msg').textContent = plainError(err); btn.disabled = false; }
   };
@@ -9852,6 +9869,7 @@ async function showHrPayroll(params) {
     + (Number(p.hours_after) > 0 ? `; ${trText('worked after contract end: decide ({h} h, paid as worked hours)').replace('{h}', n2(p.hours_after))}` : '');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const belowMin = warns.flatMap((x) => (x.w?.below_min || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const noHours = warns.flatMap((x) => (x.w?.part_no_hours || []).map((p) => ({ ...p, rid: x.r.id })));
   const rateTxt = (p) => (p.monthly_gross != null ? `${rsd(p.monthly_gross)} RSD ${trText('a month')}` : `${rsd(p.hourly_rate)} RSD ${trText('an hour')}`);
   view.innerHTML = `${hrHead('Payroll', '/hr/payroll', pick)}
     ${hrFilters('/hr/payroll', pick, null, { periods: false })}
@@ -9866,6 +9884,7 @@ async function showHrPayroll(params) {
       <button type="button" class="link" id="pm-rest">${trText('Try again for the rest')}</button></div>` : ''}
     ${warnLost.length && groupHr && m0 < monthStart(today()) ? `<div class="notice warn" id="pm-warnfail" role="alert"><span data-raw>${esc(trText('The payroll warnings for {x} could not load, so the month cannot be closed yet.').replace('{x}', warnLost.join(', ')))}</span> <button type="button" class="link" id="pm-warnretry">${trText('Try again')}</button></div>` : ''}
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
+    ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${closedHere.length ? `<div class="notice"><span data-raw>${esc(trText('Payroll closed for {x} on {d}.').replace('{x}', closedHere.map((r) => r.name).join(', ')).replace('{d}', closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]))}</span> <span>${trText('Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.')}</span></div>` : ''}
@@ -9899,7 +9918,7 @@ async function showHrPayroll(params) {
         <td class="n">${n2(sum(rows, 'hours_elsewhere'))}</td><td class="n">${n2(sum(rows, 'unconfirmed_hours'))}</td><td class="n">${sum(rows, 'leave_days')}</td><td class="n">${sum(rows, 'paid_leave_days')}</td><td class="n">${sum(rows, 'sick_days')}</td><td class="n">${sum(rows, 'unpaid_days')}</td>
         <td class="n">${rsd(sum(rows, 'bonus'))}</td><td class="n">${rsd(sum(rows, 'settle'))}</td><td class="n">${rsd(sum(rows, 'minus'))}</td><td class="n"><b>${rsd(gross)}</b></td></tr></tfoot></table></div>`
       : '<div class="card"><p style="margin:0">Nobody to pay in this month.</p></div>'}
-    <p class="muted" style="font-size:13px">Gross pay = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums, 0.4% a year of service, leave and paid leave at the average day, sick pay at 65% (employer pays the first 30 days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").</p>
+    <p class="muted" style="font-size:13px">Gross pay = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums, 0.4% a year of service, leave and paid leave for the contracted hours a day at the average pay, sick pay at 65% (employer pays the first 30 days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").</p>
     <div id="pm-adj"></div>
     <div id="pm-other"></div><div id="pm-bridge"></div><div id="pm-rewards"></div>
     <h2 style="margin-top:28px">Cover between restaurants</h2>
@@ -9915,6 +9934,7 @@ async function showHrPayroll(params) {
     const here = (x) => openHere.some((r) => r.id === x.rid);
     const notes = [pendingRaise.filter(here).length ? `${trText('Still waiting for approval, not in this pay:')} ${pendingRaise.filter(here).map((p) => `${p.name} (${rateTxt(p)})`).join(', ')}. ${trText('It can be approved later as a correction.')}` : '',
       belowMin.filter(here).length ? `${trText('Pay below the minimum hourly wage:')} ${belowMin.filter(here).map((p) => `${p.name} (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}` : '',
+      noHours.filter(here).length ? `${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.filter(here).map((p) => p.name).join(', ')}` : '',
       ended.filter(here).length ? `${trText('Ended fixed-term contract, no decision:')} ${ended.filter(here).map((p) => `${p.name} (${fullDate(p.ended)})`).join(', ')}` : ''].filter(Boolean).join('\n');
     if (!confirm(`${notes ? notes + '\n\n' : ''}${trText('Close payroll for')} ${monthName(m0)}: ${openHere.map((r) => r.name).join(', ')}? ${trText('This cannot be undone.')}`)) return;
     const b = e.target; b.disabled = true; $('#pm-msg').textContent = '';
@@ -11651,7 +11671,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 114;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 115;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
