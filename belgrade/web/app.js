@@ -1823,6 +1823,7 @@ async function ownerBrief(rests, mode = 'today') {
     ${PART.map(([k, t]) => `<a class="bline" href="${href(r, x)[k]}">${lightDot(parts[k][0])}<span><span class="muted">${trText(t)}</span> <span data-raw>${esc(srNums(parts[k][1]))}</span></span></a>`).join('')}</div>`).join('');
   const NOTE = [['note_incidents', 'Incidents'], ['note_service', 'Service and guests'], ['note_kitchen', 'Kitchen'], ['note_staff', 'Staff'], ['note_maintenance', 'Maintenance']];
   const noteHtml = (notes || []).flatMap((n) => NOTE.filter(([k]) => (n[k] || '').trim()).map(([k, t]) => `<div class="card"><p class="muted" style="margin:0 0 4px" data-raw>${esc(rests.find((r) => r.id === n.restaurant_id)?.name || '')} · ${trText(t)}</p><p style="margin:0;white-space:pre-wrap" data-raw>${esc(n[k])}</p></div>`)).join('');
+  const budN = lines.filter((l) => l.x?.closed && hasBudget(l.x)).length, tradedN = lines.filter((l) => l.x?.closed && !l.x.closed_all_day).length;
   const reds = lines.filter((l) => l.light === 'red').length, ambers = lines.filter((l) => l.light === 'amber').length, greens = lines.filter((l) => l.light === 'green').length;
   if (mode === 'today') {
     // Today (Zsolt 17 Dec, "looks like a spreadsheet"): the group's numbers big on top, then one card per restaurant
@@ -1865,7 +1866,7 @@ async function ownerBrief(rests, mode = 'today') {
   }
   return `<section aria-labelledby="h-brief" class="brief"><h2 id="h-brief">${trText('Morning brief')} <span class="muted" style="font-size:15px;font-weight:400">${dayLabel(y)}</span></h2>
     <p style="margin:0 0 10px">${lightDot('green')} ${greens} &nbsp; ${lightDot('amber')} ${ambers} &nbsp; ${lightDot('red')} ${reds}
-      &nbsp;·&nbsp; ${trText('Sales')} <b>${rsd(totS)}</b> RSD${totB ? ` (${sgn(pct(totSB, totB))} ${trText('vs budget')})` : ''}${totLw ? ` · ${sgn(pct(totSLw, totLw))} ${trText('vs last week')}` : ''}</p>
+      &nbsp;·&nbsp; ${trText('Sales')} <b>${rsd(totS)}</b> RSD${totB ? ` (${sgn(pct(totSB, totB))} ${trText('vs budget')})${budN < tradedN ? ` <span class="muted">(${budN}/${tradedN})</span>` : ''}` : ''}${totLw ? ` · ${sgn(pct(totSLw, totLw))} ${trText('vs last week')}` : ''}</p>
     ${repFailNote(rows)}<div class="briefcards">${cardsHtml}</div><div class="grid-wrap brieftable"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th>${trText('Sales')}</th><th>${trText('Against plan')}</th><th>${trText('Labour')}</th><th>${trText('Cash and controls')}</th><th>${trText('Audits')}</th><th>${trText('People')}</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
     ${noteHtml ? `<details class="todo-fold"><summary><h3 style="margin:8px 0">${trText('Last night\'s notes')}</h3></summary><div class="list">${noteHtml}</div></details>` : ''}
   </section>`;
@@ -2920,6 +2921,10 @@ function matchClosed(now, prev, from, pFrom) {
     if (r.closed && o?.closed) { a.push(r); b.push(o); } }
   return { a, b, n: a.length, of };
 }
+// Against budget: only closed days that have a budget, on both sides (round 25).
+const hasBudget = (r) => Number(r.budget_sales) > 0;
+function budgetPair(rows) { const b = rows.filter((r) => r.closed && hasBudget(r)); return { bud: sum(b, 'budget_sales'), budSales: sum(b, 'net_sales') }; }
+const budgetCount = (n, of) => (n < of ? trText('{x} of {y} restaurants have a budget').replace('{x}', n).replace('{y}', of) : '');
 const closedNote = (m) => m.n < m.of ? `${m.n} ${trText('of')} ${m.of} ${trText('closed')}` : '';
 
 function totals(rows) {
@@ -3016,13 +3021,16 @@ async function showCC(params) {
   };
   // Budget and last year only over closed days: a day not closed yet would count as no sales.
   const closedNow = now.filter((r) => r.closed);
-  const bud = sum(closedNow, 'budget_sales'), ly = sum(closedNow.filter((r) => r.ly_sales != null), 'ly_sales');
-  const lySales = sum(closedNow.filter((r) => r.ly_sales != null), 'net_sales'), budSales = sum(closedNow, 'net_sales');
+  const { bud, budSales } = budgetPair(now), ly = sum(closedNow.filter((r) => r.ly_sales != null), 'ly_sales');
+  const lySales = sum(closedNow.filter((r) => r.ly_sales != null), 'net_sales');
+  const inView = mine.filter((r) => rsel === 'all' || r.id === rsel), budIds = new Set(now.filter(hasBudget).map((r) => r.restaurant_id));
+  const budNote = bud ? [budgetCount(inView.filter((r) => budIds.has(r.id)).length, inView.length),
+    closedNow.some((r) => budIds.has(r.restaurant_id) && !hasBudget(r) && !r.closed_all_day) ? trText('Days without a budget are left out') : ''].filter(Boolean).join(' · ') : '';
   const openN = now.filter((r) => !r.pre && !r.closed && r.business_date < businessDay()).length;
   const openNote = openN ? (openN === 1 ? ' · 1 day not closed is left out' : ` · ${openN} days not closed are left out`) : '';
   const kpis = [
     kpi('Sales without VAT, RSD', rsd(t.sales), delta(mt.sales, mp.sales)),
-    bud ? kpi('Against budget', pct(100 * budSales / bud, 0), null, 'up', `Budget ${rsd(bud)} RSD${openNote}`) : '',
+    bud ? kpi('Against budget', pct(100 * budSales / bud, 0), null, 'up', `<span>Budget ${rsd(bud)} RSD${openNote}</span>${budNote ? `<br><span data-raw>${esc(budNote)}</span>` : ''}`) : '',
     ly ? kpi('Against last year', `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%`, null, 'up', `Same weekdays, ${rsd(ly)} RSD${openNote}`) : '',
     kpi('Covers', rsd(t.covers), delta(mt.covers, mp.covers)),
     kpi('Average spend, RSD', rsd(t.avg), delta(mt.avg, mp.avg)),
@@ -3048,7 +3056,7 @@ async function showCC(params) {
     const rows = allNow.filter((x) => x.restaurant_id === r.id);
     const a = totals(rows);
     const cl = rows.filter((x) => x.closed);
-    a.bud = sum(cl, 'budget_sales'); a.budSales = sum(cl, 'net_sales'); a.ly = sum(cl.filter((x) => x.ly_sales != null), 'ly_sales'); a.lySales = sum(cl.filter((x) => x.ly_sales != null), 'net_sales');
+    Object.assign(a, budgetPair(rows)); a.ly = sum(cl.filter((x) => x.ly_sales != null), 'ly_sales'); a.lySales = sum(cl.filter((x) => x.ly_sales != null), 'net_sales');
     a.target = rows.find((x) => x.labour_target != null) ? tgtOf(rows.find((x) => x.labour_target != null)) : LABOUR_TARGET;
     const mm = matchClosed(rows, allPrev.filter((x) => x.restaurant_id === r.id), from, pFrom);
     return { r, a, d: delta(totals(mm.a).sales, totals(mm.b).sales) };
@@ -3073,7 +3081,7 @@ async function showCC(params) {
         <td class="n ${a.ly && a.lySales < a.ly ? 'bad' : a.ly ? 'good' : ''}" data-v="${a.ly ? 100 * (a.lySales - a.ly) / a.ly : ''}">${a.ly ? `${a.lySales >= a.ly ? '+' : '−'}${Math.abs(100 * (a.lySales - a.ly) / a.ly).toFixed(1)}%` : '–'}</td><td class="n" data-v="${a.covers || 0}">${rsd(a.covers)}</td>
         <td class="n" data-v="${a.avg || 0}">${rsd(a.avg)}</td>${seesPay ? `<td class="n ${a.labourPct > a.target ? 'bad' : ''}" data-v="${a.labourPct ?? ''}">${pct(a.labourPct)}</td><td class="n" data-v="${a.target ?? ''}">${a.target != null ? a.target + '%' : '–'}</td>` : ''}
         <td class="n" data-v="${a.splh || 0}">${rsd(a.splh)}</td><td class="n ${a.missing ? 'bad' : ''}" data-v="${a.missing || 0}">${a.missing || ''}</td><td class="n ${a.cash ? 'bad' : ''}" data-v="${a.cash || 0}">${a.cash ? `${a.cashDays} ${a.cashDays === 1 ? 'day' : 'days'}, ${rsd(a.cash)}` : ''}</td></tr>`).join('')}</tbody>
-      ${boardRows.length > 1 ? `<tfoot><tr class="total"><td>Total</td><td class="n">${rsd(t.sales)}</td><td class="n">${(() => { const dd = delta(mt.sales, mp.sales); return dd == null ? '–' : (dd > 0 ? '+' : '') + dd.toFixed(1) + '%'; })()}</td><td class="n">${bud ? rsd(bud) : '–'}</td><td class="n">${bud ? pct(100 * budSales / bud, 0) : '–'}</td><td class="n">${ly ? `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%` : '–'}</td>
+      ${boardRows.length > 1 ? `<tfoot><tr class="total"><td><span>Total</span>${budNote ? ` <small class="muted" style="display:block;white-space:normal;font-weight:400" data-raw>${esc(budNote)}</small>` : ''}</td><td class="n">${rsd(t.sales)}</td><td class="n">${(() => { const dd = delta(mt.sales, mp.sales); return dd == null ? '–' : (dd > 0 ? '+' : '') + dd.toFixed(1) + '%'; })()}</td><td class="n">${bud ? rsd(bud) : '–'}</td><td class="n">${bud ? pct(100 * budSales / bud, 0) : '–'}</td><td class="n">${ly ? `${lySales >= ly ? '+' : '−'}${Math.abs(100 * (lySales - ly) / ly).toFixed(1)}%` : '–'}</td>
         <td class="n">${rsd(t.covers)}</td><td class="n">${rsd(t.covers ? t.sales / t.covers : null)}</td>${seesPay ? `<td class="n">${pct(t.labourPct)}</td><td class="n">${LABOUR_TARGET}%</td>` : ''}<td class="n"></td><td class="n">${boardRows.reduce((x, { a }) => x + (a.missing || 0), 0) || ''}</td><td class="n"></td></tr></tfoot>` : ''}</table></div>
     <p class="muted" style="font-size:13px">${trText('Sales without VAT, in RSD')}, ${esc(trText(st.label).toLowerCase())}. ${trText('Tap a column heading to sort.')}</p>
     <div id="cc-brief"></div>
@@ -6602,7 +6610,7 @@ async function workedOnLeaveInto(slot, p) {
     catch (err) { $('#wol-m', slot).textContent = plainError(err); b.disabled = false; }
   }; });
   const mat = rows.filter((r) => r.kind === 'maternity').map((r) => r.req);
-  if (mat.length && me.is_group_hr) q(sb.from('requests').select('id, child_birth_date').in('id', mat)).then((xs) => (xs || []).forEach((x) => { const i = $(`#bd-${x.id}`, slot); if (i && x.child_birth_date) i.value = x.child_birth_date; })).catch(() => {});
+  if (mat.length && me.is_group_hr) q(sb.rpc('request_birth_dates', { ids: mat })).then((xs) => (xs || []).forEach((x) => { const i = $(`#bd-${x.id}`, slot); if (i && x.child_birth_date) i.value = x.child_birth_date; })).catch(() => {});
   slot.querySelectorAll('[data-bd]').forEach((b) => { b.onclick = async () => {
     const v = $(`#bd-${b.dataset.bd}`, slot).value;
     if (!v) { $('#wol-m', slot).textContent = trText('Choose the birth date'); return; }
@@ -8893,6 +8901,12 @@ async function leaveLeftMany(pids, yr) {
   }
   return out;
 }
+// Maternity leaves get their child_birth_date from a function: the table column is not readable (round 25).
+async function addBirthDates(leaves) {
+  if (!leaves.length) return;
+  const born = await inChunks(leaves.map((r) => r.id), (c) => sb.rpc('request_birth_dates', { ids: c }).order('id'));
+  leaves.forEach((r) => { r.child_birth_date = born.find((b) => b.id === r.id)?.child_birth_date || null; });
+}
 // Big "in" lists split up so the address stays short.
 async function inChunks(ids, make) {
   const out = [];
@@ -9377,8 +9391,9 @@ async function payrollRows(restaurants, m0) {
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
   const nos = await inChunks(ids, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'));
   // Maternity is a different code and benefit from unpaid leave: calendar days in the month and the birth date (round 12).
-  const mat = ids.length ? await inChunks(ids, (c) => sb.from('requests').select('person_id, restaurant_id, start_date, end_date, child_birth_date').in('person_id', c)
+  const mat = ids.length ? await inChunks(ids, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
     .eq('kind', 'maternity').eq('status', 'approved').lte('start_date', m1).gte('end_date', m0).order('id')).catch(() => []) : [];
+  await addBirthDates(mat);
   const calDays = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000) + 1;
   // No silent fallback: without this a moved person's bonus would be paid twice.
   const homes = {};
@@ -9663,8 +9678,9 @@ async function showHrPayroll(params) {
   const adjIds = [...new Set(adj.map((x) => x.person_id))];
   const adjNos = adjIds.length ? Object.fromEntries((await inChunks(adjIds, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id')).catch(() => [])).map((n) => [n.id, n.payroll_no || ''])) : {};
   // Maternity has its own code: calendar days in the corrected month and the birth date (round 13).
-  const adjMat = adjIds.length ? await inChunks(adjIds, (c) => sb.from('requests').select('person_id, restaurant_id, start_date, end_date, child_birth_date').in('person_id', c)
+  const adjMat = adjIds.length ? await inChunks(adjIds, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
     .eq('kind', 'maternity').eq('status', 'approved').order('id')).catch(() => []) : [];
+  await addBirthDates(adjMat);
   const matOf = (x) => {
     const a = x.for_month, b = ymd(new Date(parseYmd(a).getFullYear(), parseYmd(a).getMonth() + 1, 0));
     const ms = adjMat.filter((r) => r.person_id === x.person_id && r.restaurant_id === x.restaurant_id && r.start_date <= b && r.end_date >= a);
@@ -10231,7 +10247,7 @@ async function showCCRank(params, slot) {
   const rows = st.chosen.map((r) => {
     const now = rep.filter((x) => x.restaurant_id === r.id), a = totals(now), b = totals(prev.filter((x) => x.restaurant_id === r.id));
     const cl = now.filter((x) => x.closed), due = now.filter((x) => x.business_date < businessDay() && sinceFirst(x)).length;
-    const bud = sum(cl, 'budget_sales'), budPct = bud ? 100 * sum(cl, 'net_sales') / bud : null, growth = (() => { const x = matchClosed(now, prev.filter((z) => z.restaurant_id === r.id), st.from, st.pFrom); return delta(totals(x.a).sales, totals(x.b).sales); })();
+    const { bud, budSales } = budgetPair(now), budPct = bud ? 100 * budSales / bud : null, growth = (() => { const x = matchClosed(now, prev.filter((z) => z.restaurant_id === r.id), st.from, st.pFrom); return delta(totals(x.a).sales, totals(x.b).sales); })();
     const tgt = now.find((x) => x.labour_target != null)?.labour_target ?? LABOUR_TARGET;
     const issues = cl.filter((x) => cashOff(x) || Number(x.signoffs_refused)).length;
     const onTime = closes.filter((c) => c.restaurant_id === r.id && sinceFirst(c) && c.closed_at && belgradeTime(c.closed_at) <= `${addDays(c.business_date, 1)} 11:00:00`).length;
@@ -10393,7 +10409,7 @@ function forecastTotal(list) {
   const c = list.filter((x) => x.cost != null), budget = add(b, 'budget'), needs = b.filter((x) => x.need != null);
   const cost = add(c, 'cost'), cMtd = add(c, 'mtd'), cFc = c.filter((x) => x.forecast != null);
   const fcBud = add(bf, 'budget'), fcSales = add(cFc, 'forecast');
-  return { mtd: add(list, 'mtd') || 0, budget, forecast: add(withFc, 'forecast'),
+  return { mtd: add(list, 'mtd') || 0, budget, withBudget: b.length, of: list.length, forecast: add(withFc, 'forecast'),
     pctBudget: fcBud ? (100 * add(bf, 'forecast')) / fcBud : null,
     need: needs.length ? add(needs, 'need') : null, gaps: add(list, 'gaps') || 0, reached: b.length > 0 && b.every((x) => x.reached),
     closedDays: add(list, 'closedDays') || 0, elapsed: add(list, 'elapsed') || 0,
@@ -10414,7 +10430,7 @@ async function loadMonthForecast(rs) {
 const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need) + (x.gaps ? ` (${trText('{n} days not closed yet').replace('{n}', x.gaps)})` : '');
 const kpiBox = (k, v, d = '') => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`;
 function forecastKpis(t, pay) {
-  return `<div class="kpis">${kpiBox(trText('Sales so far, RSD'), rsd(t.mtd), t.budget ? trText('Budget {x} RSD').replace('{x}', rsd(t.budget)) : trText('No budget'))
+  return `<div class="kpis">${kpiBox(trText('Sales so far, RSD'), rsd(t.mtd), t.budget ? [trText('Budget {x} RSD').replace('{x}', rsd(t.budget)), budgetCount(t.withBudget, t.of)].filter(Boolean).join('<br>') : trText('No budget'))
     + kpiBox(trText('Forecast to month end, RSD'), rsd(t.forecast), t.pctBudget != null ? trText('{p}% of budget').replace('{p}', Math.round(t.pctBudget)) : '')
     + kpiBox(trText('Sales needed per day to hit budget, RSD'), needTxt(t))
     + (pay ? kpiBox(trText('Forecast labour'), pct(t.labourFc), t.labourPct != null ? trText('So far {p}').replace('{p}', pct(t.labourPct)) : '') : '')}</div>`;
@@ -11356,7 +11372,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 110;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 111;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
