@@ -1607,7 +1607,8 @@ a.item:hover { box-shadow: none; } a.item:hover .t b, a.card.item:hover b { text
 .todo.bad .t b, .taskrow.bad .t b { color: var(--bad); }
 .taskwrap { border-top: 1px solid var(--line); } .taskwrap > .card.item { border-top: 0; } .taskwrap > .taskbar { border-top: 0; padding: 0 0 14px; background: none; }
 body .card:not(.item):not(.todaycard):not(.day) { background: none; border: 1px solid var(--line); }
-.sheet .card:not(.item), body .sheet .card:not(.item) { background: var(--paper); border: 0; }
+/* a pop-up sheet is always solid paper: this must outrank the line above (board round 34) */
+body .sheet .card:not(.item):not(.todaycard):not(.day) { background: var(--paper); border: 0; }
 .notice, details.asks, .ndnote, .helpcard { border: 0; }
 .rcard { border-top: 1px solid var(--line) !important; } .rcard .rname { font-size: 21px; }
 .grid-wrap, body .grid-wrap { background: none; border-top: 1px solid var(--line); }
