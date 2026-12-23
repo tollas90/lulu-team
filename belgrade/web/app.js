@@ -2922,7 +2922,7 @@ async function withHealth(list) {
   return list;
 }
 function sickNoteHtml(r) {
-  if (r.kind !== 'sick' || r.status !== 'approved' || !lawOn('sicknote')) return '';
+  if (r.kind !== 'sick' || r.status !== 'approved' || !lawOn('sicknote', r.restaurant_id)) return '';
   const can = r.person_id === me.person_id || !!me.hr_role;
   const up = (t) => (can ? `<button type="button" class="link" data-note="${r.id}">${trText(t)}</button>` : '');
   const waiting = r.note_waiting || (r.doctor_note_file && !r.doctor_note);
@@ -4967,7 +4967,7 @@ async function showPerson(params) {
   // Someone who already signs in gets a new PIN from HR only (a manager-set PIN would let them see that person's data).
   const canPin = hr || !p.user_id;
   // Fixed-term work is limited to 24 months in total (Art. 37).
-  const over24 = lawOn('fixed') && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
+  const over24 = lawOn('fixed', rid) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
   const leaving = !!p.end_date;
   const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])];
   const extraItems = CHECKS.more;
@@ -5616,9 +5616,9 @@ function starterSheet(r, depts) {
   };
 }
 
-function askReason(title, label, done) {
+function askReason(title, label, done, warn = '') {
   sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText(title))}"><h2 style="margin-top:0">${esc(title)}</h2>
-    <label for="why">${esc(label)}</label><input id="why" required maxlength="200">
+    ${warn ? `<div class="notice warn">${esc(warn)}</div>` : ''}<label for="why">${esc(label)}</label><input id="why" required maxlength="200">
     <p class="error" id="why-m" role="alert"></p>
     <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">Back</button><button class="primary" type="submit">Save</button></div></form>`;
   sheet.hidden = false;
@@ -7046,7 +7046,7 @@ function hrExtrasInto(slot, p) {
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, status, start_date, end_date').eq('person_id', p.id).eq('kind', 'sick').eq('status', 'approved').order('start_date', { ascending: false }).limit(10)).then(withHealth),
   ]).then(([pend, xh, sickList]) => {
     const box = $('#hrx-more'); if (!box) return;
-    box.innerHTML = `${sickList.length && lawOn('sicknote') ? `<div class="card"><b>${trText('Sick days and doctor\'s notes')}</b>
+    box.innerHTML = `${sickList.length && lawOn('sicknote', p.restaurant_id) ? `<div class="card"><b>${trText('Sick days and doctor\'s notes')}</b>
       ${sickList.map((r) => `<div class="row" style="gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap"><span>${dayLabel(r.start_date)}${r.end_date !== r.start_date ? ` – ${dayLabel(r.end_date)}` : ''}</span>${sickNoteHtml(r)}</div>`).join('')}
       ${me.is_group_hr || p.id === me.person_id ? '' : `<p class="muted" style="font-size:13px">${trText('Only the person or group HR can upload or open the note.')}</p>`}</div>` : ''}${pend.length ? `<div class="card"><b>${trText('Waiting for approval')}</b> <span class="muted">${pend.length}</span>
       <p class="muted" style="font-size:13px;margin:4px 0 8px">${esc(trText('If the week is locked or the month closed, approve it here with a note (e.g. the sick note number).'))}</p>
@@ -9380,7 +9380,8 @@ async function showAccessSettings(params, slot) {
 
 // ---- Settings: each Serbian labour-law rule the app checks, switched on or off by group HR (16 Dec 2026)
 // Off means the app stops blocking or warning on that rule; the records are still kept. Every change is logged.
-const lawOn = (k) => me?.law?.[k] !== false;
+// A restaurant can differ from the group's value (decision 6, 23 Dec 2026); without a restaurant it is the group's.
+const lawOn = (k, rid = me?.restaurant_id) => (me?.law_at?.[rid]?.[k] ?? me?.law?.[k]) !== false;
 const LAW_GROUPS = [
   ['Working time', 'How long people can work.', [
     ['day', 'At most 12 hours on one day', 'The rota warns above 12 hours on one day.', 'Law'],
@@ -9417,36 +9418,46 @@ const LAW_GROUPS = [
     ['keep', 'Keep leavers\' records, anonymise only after the legal period', 'Off: the owner can anonymise leavers sooner.', 'Law']]],
 ];
 async function showLawSettings(params, slot) {
-  const rows = await q(sb.from('law_switches').select('key, is_on, changed_by, changed_at, why'));
-  const by = Object.fromEntries(rows.map((r) => [r.key, r]));
-  const who = [...new Set(rows.map((r) => r.changed_by).filter(Boolean))];
+  const [group, own] = await Promise.all([q(sb.from('law_switches').select('key, is_on, changed_by, changed_at, why')),
+    q(sb.from('law_overrides').select('restaurant_id, key, is_on, changed_by, changed_at, why'))]);
+  const rests = groupHrRestaurants().filter((r) => r.kind !== 'head_office' && !r.closed);
+  const asked = params.get('lr') || sessionStorage.getItem('law_r') || '';
+  const at = rests.some((r) => r.id === asked) ? asked : me.is_group_hr ? '' : rests[0]?.id || '';   // '' = the group's value
+  const base = Object.fromEntries(group.map((r) => [r.key, r])), mine = Object.fromEntries(own.filter((r) => r.restaurant_id === at).map((r) => [r.key, r]));
+  const by = at ? { ...base, ...mine } : base, rows = Object.values(by);
+  const who = [...new Set([...group, ...own].map((r) => r.changed_by).filter(Boolean))];
   const names = who.length ? await q(sb.from('people').select('id, full_name').in('id', who)).catch(() => []) : [];
   const nm = (id) => names.find((x) => x.id === id)?.full_name || '';
-  const canSwitch = !!me?.strong && (me.is_group_hr || me.is_owner);
-  const offN = rows.filter((r) => !r.is_on).length;
+  const canSwitch = !!me?.strong && !!me.hr_role, canEdit = !!me?.strong && (me.is_group_hr || me.is_owner);
+  const offN = rows.filter((r) => !r.is_on).length, difN = Object.keys(mine).length;
+  // on the group's list: which restaurants have their own value for this rule
+  const differs = (k) => own.filter((o) => o.key === k && o.is_on !== base[k].is_on && rests.some((r) => r.id === o.restaurant_id)).map((o) => `${esc(rests.find((r) => r.id === o.restaurant_id).name)}: ${trText(o.is_on ? 'On' : 'Switched off')}`).join(' · ');
   slot.innerHTML = `
-    <h2>${trText('Serbian labour law')}</h2>
-    <p class="muted" style="margin-top:-8px">${trText('Each rule the app checks, for every restaurant. Off means the app stops blocking or warning on that rule; the records are still kept. Every change is logged with who, when and why.')}</p>
+    <h2>${trText('Labour rules')}</h2>
+    <p class="muted" style="margin-top:-8px">${trText('Each rule the app checks. The group sets the usual value; a restaurant can differ. Off means the app stops blocking or warning on that rule; the records are still kept. Every change is logged with who, when and why.')}</p>
+    <div style="max-width:360px;margin-bottom:12px"><label for="law-r">${trText('Rules for')}</label><select id="law-r">${me.is_group_hr ? `<option value="">${trText('The group (every restaurant)')}</option>` : ''}${rests.map((r) => `<option value="${r.id}"${r.id === at ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+    ${at ? `<p class="muted">${difN ? trText('Different from the group here: {n}. The rest follow the group.').replace('{n}', difN) : trText('Follows the group in everything.')}</p>` : ''}
     ${offN ? `<div class="notice" role="status">${trText('{n} of {t} rules are switched off.').replace('{n}', offN).replace('{t}', rows.length)}</div>` : `<div class="ok">${trText('All {t} rules are on.').replace('{t}', rows.length)}</div>`}
-    ${canSwitch ? '' : `<p class="muted">${trText('Only group HR or an owner can switch a rule.')}</p>`}
+    ${canSwitch ? '' : `<p class="muted">${trText('Only group HR switches a rule.')}</p>`}
     ${LAW_GROUPS.map(([g, d, list]) => `<h3 style="margin-top:24px">${trText(g)}</h3><p class="muted" style="margin:-6px 0 8px">${trText(d)}</p>
       <div class="list">${list.filter(([k]) => by[k]).map(([k, t, what, kind]) => { const r = by[k];
         return `<div class="card item"><div class="t"><b>${trText(t)}</b><span class="muted">${trText(what)} · ${trText(kind)}</span>
+          ${at && mine[k] ? `<span><span class="pill">${trText('Different from the group')}</span></span>` : !at && differs(k) ? `<span class="muted" style="font-size:13px" data-raw>${differs(k)}</span>` : ''}
           ${r.changed_at ? `<span class="muted" style="font-size:13px">${r.is_on ? trText('Switched on') : trText('Switched off')} ${fullDate(String(r.changed_at).slice(0, 10))}${nm(r.changed_by) ? ` · ${esc(nm(r.changed_by))}` : ''}${r.why ? ` · ${esc(r.why)}` : ''}</span>` : ''}</div>
-          <label class="check" style="margin:0"><input type="checkbox" role="switch" data-law="${k}"${r.is_on ? ' checked' : ''}${canSwitch ? '' : ' disabled'} aria-label="${esc(trText(t))}"> <span>${r.is_on ? trText('On') : trText('Off')}</span></label></div>`; }).join('')}</div>`).join('')}
+          <label class="check" style="margin:0"><input type="checkbox" role="switch" data-law="${k}"${r.is_on ? ' checked' : ''}${canSwitch ? '' : ' disabled'} aria-label="${esc(trText(t))}"> <span>${r.is_on ? trText('On') : trText('Switched off')}</span></label></div>`; }).join('')}</div>`).join('')}
     <p class="muted" style="margin-top:24px">${trText('Pay rates (night 26%, holiday 110%, overtime 26%, seniority 0.4% a year, sick pay 65%) are set in the rule pack, not switched here.')}</p>
     <p class="error" id="law-m" role="alert"></p>
     <h2 style="margin-top:28px">${trText('Religious holidays')}</h2>
     <p class="muted" style="margin-top:-8px">${trText('Paid days off by faith, outside the 5 personal days: one request per holiday. Muslim and Jewish dates follow the moon, so check them each year. Leave both dates empty for a day each person picks, such as the slava.')}</p>
     <div id="rhl" class="list"></div>
-    ${canSwitch ? `<details class="card fold"><summary>${trText('Add a holiday')}</summary><form id="f-rhd"><div class="two"><div><label for="rhd-y">${trText('Year')}</label><input id="rhd-y" type="number" min="2025" max="2100" required value="${Number(today().slice(0, 4)) + 1}"></div><div></div></div>
+    ${canEdit ? `<details class="card fold"><summary>${trText('Add a holiday')}</summary><form id="f-rhd"><div class="two"><div><label for="rhd-y">${trText('Year')}</label><input id="rhd-y" type="number" min="2025" max="2100" required value="${Number(today().slice(0, 4)) + 1}"></div><div></div></div>
       <div class="two"><div><label for="rhd-en">${trText('Name in English')}</label><input id="rhd-en" maxlength="80" required></div><div><label for="rhd-sr">${trText('Name in Serbian')}</label><input id="rhd-sr" maxlength="80" required></div></div>
       <div class="two"><div><label for="rhd-s">${trText('From')}</label><input id="rhd-s" type="date"></div><div><label for="rhd-e">${trText('To')}</label><input id="rhd-e" type="date"></div></div>
       <p class="error" id="rhd-m" role="alert"></p><div class="row end"><button type="submit" class="primary">${trText('Add')}</button></div></form></details>` : ''}
     <h2 style="margin-top:28px">${trText('Minimum wage')}</h2>
     <p class="muted" style="margin-top:-8px">${trText('Sick pay is never below the minimum wage (ZOR čl. 115). The government decision gives the NET hourly minimum. Ask the payroll provider for its GROSS equivalent and enter that, with the month it starts. A rate already set for a later month stays.')}</p>
     <div id="mw-now" class="muted"></div>
-    ${canSwitch ? `<form id="f-mw" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label for="mw-a">${trText('RSD gross an hour')}</label><input id="mw-a" type="number" min="1" max="5000" step="0.01" required style="max-width:140px"></div>
+    ${canEdit ? `<form id="f-mw" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label for="mw-a">${trText('RSD gross an hour')}</label><input id="mw-a" type="number" min="1" max="5000" step="0.01" required style="max-width:140px"></div>
       <div><label for="mw-m">${trText('From month')}</label><input id="mw-m" type="month" required value="${today().slice(0, 7)}"></div><button type="submit">${trText('Save')}</button></form>
       <p class="error" id="mw-msg" role="alert"></p>` : ''}
     ${me.is_owner ? `<h2 style="margin-top:28px">${trText('Leavers\' data')}</h2>
@@ -9466,7 +9477,7 @@ async function showLawSettings(params, slot) {
     const all = await loadHolidays(again), list = (all || []).filter((h) => h.year >= Number(today().slice(0, 4))), el = $('#rhl');
     if (!el) return;
     if (!all) { el.innerHTML = loadFail(); return; }
-    el.innerHTML = list.map((h) => `<div class="card item row"><div class="t"><b data-raw>${esc(srLang() ? h.name_sr : h.name_en)}</b><span class="muted">${esc(holidayDates(h))}</span></div>${canSwitch ? `<span class="spacer"></span><button type="button" class="link" data-rhx="${h.id}">${trText('Remove')}</button>` : ''}</div>`).join('') || `<div class="card">${trText('Nothing here yet.')}</div>`;
+    el.innerHTML = list.map((h) => `<div class="card item row"><div class="t"><b data-raw>${esc(srLang() ? h.name_sr : h.name_en)}</b><span class="muted">${esc(holidayDates(h))}</span></div>${canEdit ? `<span class="spacer"></span><button type="button" class="link" data-rhx="${h.id}">${trText('Remove')}</button>` : ''}</div>`).join('') || `<div class="card">${trText('Nothing here yet.')}</div>`;
     el.querySelectorAll('[data-rhx]').forEach((b) => { b.onclick = async () => {
       if (!confirm(trText('Remove this holiday?'))) return;
       b.disabled = true;
@@ -9489,12 +9500,15 @@ async function showLawSettings(params, slot) {
     try { await q(sb.rpc('set_min_wage', { amount: Number($('#mw-a').value), from_month: `${$('#mw-m').value}-01` })); render(); }
     catch (err) { $('#mw-msg').textContent = plainError(err); b.disabled = false; }
   };
+  $('#law-r').onchange = (e) => { sessionStorage.setItem('law_r', e.target.value); params.delete('lr'); showLawSettings(params, slot).then(() => $('#law-r')?.focus()).catch(fail); };
   slot.querySelectorAll('[data-law]').forEach((b) => { b.onchange = () => {
-    const k = b.dataset.law, on = b.checked;
-    const save = async (why) => { await q(sb.rpc('set_law_switch', { k, v: on, reason: why || null }));
-      if (me.law) me.law[k] = on; sessionStorage.setItem('flash', trText(on ? 'Rule switched on.' : 'Rule switched off.')); render(); };
+    const k = b.dataset.law, on = b.checked, legal = LAW_GROUPS.some(([, , l]) => l.some((x) => x[0] === k && x[3] === 'Law'));
+    const save = async (why) => { await q(sb.rpc('set_law_switch', { k, v: on, reason: why || null, p_rid: at || null }));
+      if (at) { me.law_at = me.law_at || {}; me.law_at[at] = { ...me.law_at[at], [k]: on }; } else if (me.law) me.law[k] = on;
+      sessionStorage.setItem('law_r', at); sessionStorage.setItem('flash', trText(on ? 'Rule switched on.' : 'Rule switched off.')); render(); };
     if (on) { b.disabled = true; save(null).catch((e) => { $('#law-m').textContent = plainError(e); b.checked = !on; b.disabled = false; }); }
-    else { b.checked = true; askReason(trText('Switch this rule off'), trText('Why is it switched off? (e.g. the lawyer\'s advice)'), save); }
+    else { b.checked = true; askReason(`${trText('Switch this rule off')}: ${at ? rests.find((r) => r.id === at).name : trText('every restaurant that follows the group')}`, trText('Why is it switched off? (e.g. the lawyer\'s advice)'), save,
+      legal ? trText('Serbian law asks for this rule. With it off, the app no longer warns you: a labour inspector can fine the company, and a worker can claim. The owners are told, with your reason.') : trText('The app stops checking this. The owners are told, with your reason.')); }
   }; });
 }
 
@@ -9574,12 +9588,12 @@ async function showHrChecks(params) {
     // Certificates and permits (HR phase 2): expired ones stay on the list until renewed.
     for (const [k, name, ahead] of [['health_check', 'Health certificate', 0], ['hygiene_minimum', 'Hygiene minimum', 0], ['work_permit', 'Work permit', 30]]) {
       const c = ck(k);
-      if (!current || !c?.expires_on || (k !== 'work_permit' && !lawOn('health'))) continue;
+      if (!current || !c?.expires_on || (k !== 'work_permit' && !lawOn('health', p.restaurant_id))) continue;
       if (c.expires_on <= (until === '9999-12-31' ? until : addDays(until, ahead))) add(p, 'Certificates and permits', `${name} ${c.expires_on < t ? 'has expired' : 'expires'}`, c.expires_on);
     }
     if (current && p.hr_pending) add(p, 'Starters', STARTER_WAIT, p.start_date);
     const newish = current && (!p.start_date || p.start_date >= addDays(t, -90));
-    if (current && lawOn('fixed') && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
+    if (current && lawOn('fixed', p.restaurant_id) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
     if (current && isMinor(p.date_of_birth)) { const miss = CHECKS.minor.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
     if (newish) { const miss = CHECKS.start.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
@@ -9649,7 +9663,7 @@ async function showHrLeave(params) {
     <h2>Requests in this period <span class="muted" style="font-weight:300">${list.length}</span></h2>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote') && r.doctor_note != null ? (r.doctor_note ? ' · note in' : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
+      ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote', r.restaurant_id) && r.doctor_note != null ? (r.doctor_note ? ' · note in' : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
         <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}

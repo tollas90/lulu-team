@@ -1583,7 +1583,7 @@ reset role; select set_config('request.jwt.claim.sub', '', false);
 -- ---------------------------------------------------------------- labour law switches (HR Settings tab)
 select pg_temp.check((select count(*) from public.law_switches) = 27 and (select bool_and(is_on) from public.law_switches), 'all 27 law switches start on');
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
-select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('day', false, 'test')$$, 'Group HR'), 'a manager cannot switch a law rule');
+select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('day', false, 'test')$$, 'group HR'), 'a manager cannot switch a law rule');
 select pg_temp.check(pg_temp.refused($$update public.law_switches set is_on = false$$) or (select bool_and(is_on) from public.law_switches), 'nobody edits the switches table directly');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
 select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('nofines', false, '')$$, 'why this rule'), 'switching a rule off needs a reason');
@@ -7201,5 +7201,41 @@ delete from public.notifications;
 select app.tell_owners('x', '1', 'a', 'b', 'a', 'b', '#/audits?r=' || pg_temp.r()), app.tell_owners('x', '2', 'a', 'b', 'a', 'b', '#/audits?r=' || pg_temp.o()), app.tell_owners('x', '3', 'a', 'b', 'a', 'b', '#/health');
 select pg_temp.check((select array_agg(ref) = array['2'] from public.notifications where person_id = pg_temp.p('0f')) and (select count(*) = 3 from public.notifications where person_id = pg_temp.p('0a')), 'messages to owners follow the restaurant (200)');
 select pg_temp.check(pg_temp.refused_with($$delete from public.role_assignments where role = 'owner' and restaurant_id is null$$, 'whole group'), 'the last group owner stays, even with other owners (200)');
+rollback;
+-- ---------------------------------------------------------------- labour rules per restaurant (201)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.o() returns uuid language sql stable as $$ select id from public.restaurants where code = 'OTHER' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+grant execute on all functions in schema pg_temp to public;
+select pg_temp.check((select count(*) = 0 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('app', 'public') and p.prokind = 'f' and pg_get_functiondef(p.oid) ~ 'app\.law\(''[a-z0-9]+''\)'), 'every rule check knows its restaurant (201)');
+update public.law_switches set is_on = true;
+delete from public.notifications;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('al20', false, 'test', (select id from public.restaurants where code = 'BOTTEGA-GAL'))$$, 'group HR'), 'a GM cannot switch a rule (201)');
+select pg_temp.u('0a');
+select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('al20', false, 'test')$$, 'group HR'), 'nor an owner: group HR alone does (201)');
+select pg_temp.u('10');
+select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('al20', false, ' ', (select id from public.restaurants where code = 'BOTTEGA-GAL'))$$, 'why this rule'), 'off needs a reason (201)');
+select public.set_law_switch('al20', false, 'lawyer advice', pg_temp.r()), public.set_law_switch('sick31', false, 'lawyer advice', pg_temp.r());
+select pg_temp.check(not app.law('al20', pg_temp.r()) and app.law('al20', pg_temp.o()) and app.law('al20') and app.law('al20', null), 'off here, still on elsewhere and for the group (201)');
+select pg_temp.check(not app.law_at('sick31', current_date, pg_temp.r()) and app.law_at('sick31', (date_trunc('month', current_date) - interval '1 day')::date, pg_temp.r()) and app.law_at('sick31', current_date, pg_temp.o()), 'payroll of earlier months keeps the rule (201)');
+select pg_temp.check((public.whoami() -> 'law_at' -> pg_temp.r()::text ->> 'al20')::boolean = false, 'the app is told (201)');
+update public.people set annual_leave_days = 18 where id = pg_temp.p('0d');
+select pg_temp.check((select annual_leave_days = 18 from public.people where id = pg_temp.p('0d')), 'the rule no longer stops this restaurant (201)');
+select pg_temp.check(pg_temp.refused_with($$update public.people set annual_leave_days = 18 where id = '10000000-0000-0000-0000-00000000000f'$$, '20 days'), 'and still stops the other (201)');
+reset role;
+select pg_temp.check((select count(*) = 2 from public.notifications where person_id = pg_temp.p('0a') and kind = 'law_off'), 'the owner is told, with the reason (201)');
+set local role authenticated; select pg_temp.u('10');
+select public.set_law_switch('al20', true, null, pg_temp.r());
+select pg_temp.check(app.law('al20', pg_temp.r()) and not exists (select 1 from public.law_overrides where key = 'al20'), 'back to the group value: it follows the group again (201)');
+select public.set_law_switch('al20', false, 'lawyer advice');
+select pg_temp.check(not app.law('al20', pg_temp.r()) and not app.law('al20', pg_temp.o()), 'the group value counts wherever nothing else is set (201)');
+select public.set_law_switch('al20', true, null, pg_temp.o());
+select pg_temp.check(app.law('al20', pg_temp.o()) and not app.law('al20', pg_temp.r()), 'a restaurant may be stricter than the group (201)');
+select pg_temp.u('0d');
+select pg_temp.check((select count(*) = 0 from public.law_overrides where restaurant_id = pg_temp.o()) and pg_temp.refused($$delete from public.law_overrides where true returning 1$$), 'staff see only their restaurant''s rules and change none (201)');
 rollback;
 \echo ALL TESTS PASSED
