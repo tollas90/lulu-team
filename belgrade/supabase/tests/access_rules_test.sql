@@ -7515,6 +7515,14 @@ set constraints all immediate;
 select pg_temp.check((select array_agg(o.work_date order by o.work_date) = array[pg_temp.d(5), pg_temp.d(8), pg_temp.d(120)] from public.open_shifts o where o.from_person = '70000000-0000-0000-0000-0000000002a1' and o.filled_at is null), 'days that are not lent again stay to cover (293)');
 update public.role_assignments set days = days + datemultirange(daterange(pg_temp.d(8), pg_temp.d(8), '[]')) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
 select pg_temp.check(exists (select 1 from public.shifts where person_id = '70000000-0000-0000-0000-0000000002a1' and work_date = pg_temp.d(8)) and (select count(*) = 2 from public.open_shifts where from_person = '70000000-0000-0000-0000-0000000002a1' and filled_at is null), 'lent again for a day: that shift is theirs again (293)');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.p('0c') and kind = 'borrow_answer' and title_en = 'Back on the rota'), 'and the borrowing GM is told (294)');
+-- busy at home at that time: the shift stays to cover (294)
+set local session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(120), 'work', pg_temp.d(120) + time '09:00', pg_temp.d(120) + time '12:00');
+set local session_replication_role = origin;
+update public.role_assignments set days = days + datemultirange(daterange(pg_temp.d(120), pg_temp.d(120), '[]')) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
+select pg_temp.check((select count(*) = 2 from public.open_shifts where from_person = '70000000-0000-0000-0000-0000000002a1' and filled_at is null), 'no gap is lost when they already work at home (294)');
+update public.role_assignments set days = days - datemultirange(daterange(pg_temp.d(120), pg_temp.d(120), '[]')) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
 select pg_temp.check(app.cover_back('70000000-0000-0000-0000-0000000002a1', pg_temp.d(0), pg_temp.d(300)) = 0, 'nothing comes back where they are not lent (293)');
 set constraints all deferred;
 select set_config('app.t_loan', (select id::text from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff'), true);
@@ -7554,5 +7562,13 @@ select pg_temp.check(not exists (select 1 from app.payroll_adj_calc(pg_temp.m(),
 select pg_temp.check(app.payroll_warnings(pg_temp.m(), pg_temp.d(0)) -> 'late_hours' -> 0 ->> 'full_name' = 'Pozajmljena Osoba', 'the payroll page names it (211)');
 set local session_replication_role = replica; update public.hours set confirmed_by = pg_temp.p('0c'), confirmed_at = now() where id = '70000000-0000-0000-0000-0000000002b1'; set local session_replication_role = origin;
 select pg_temp.check((select a.hours < 0 from app.payroll_adj_calc(pg_temp.m(), pg_temp.d(0)) a where a.person_id = '70000000-0000-0000-0000-0000000002a1'), 'confirmed: the correction is there (211)');
+-- did not come: unpaid, no leave decision; leave the employer entered does not say they asked (294)
+select pg_temp.u('10');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, reason) values
+  ('70000000-0000-0000-0000-0000000002e1', pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', 'unpaid_leave', pg_temp.d(50), pg_temp.d(50), 'approved', 'Did not come to work'),
+  ('70000000-0000-0000-0000-0000000002e2', pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', 'unpaid_leave', pg_temp.d(52), pg_temp.d(52), 'approved', null);
+select pg_temp.check(not exists (select 1 from public.leave_letters where request_id = '70000000-0000-0000-0000-0000000002e1')
+  and exists (select 1 from public.notifications where ref = '70000000-0000-0000-0000-0000000002e1:absent'), 'no decision for a day they did not come, but they are told (294)');
+select pg_temp.check((select data ->> 'asked_on' is null and data ->> 'kind' = 'unpaid_leave' from public.leave_letters where request_id = '70000000-0000-0000-0000-0000000002e2'), 'the decision does not claim a request (294)');
 rollback;
 \echo ALL TESTS PASSED
