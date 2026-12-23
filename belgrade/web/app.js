@@ -944,9 +944,18 @@ const noCome = (r) => r.kind === 'unpaid_leave' && r.reason === NO_COME && r.sta
 const reqLabel = (r) => (noCome(r) ? NO_COME : REQ_LABEL[r.kind] || r.kind);
 const leaveWhy = (r) => (r.kind === 'paid_leave' && r.reason && r.reason !== '-'
   ? `<span class="leavewhy">${trText('Reason')}: <span data-raw style="display:inline">${esc(srLang() ? reasonTxt(r.reason) : WHY_CARD[r.reason] || r.reason)}</span>${/^Religious holiday/.test(r.reason) ? ` · ${trText('Paid holiday by law')}` : ''}</span>` : '');
+// Requests of someone at your level or above: they wait for a person above them, so no buttons (round 57).
+const ABOVE_PILL = () => `<span class="pill pending">${trText('Someone above them decides')}</span>`;
+async function markAbove(list) {
+  const wait = list.filter((r) => !r.status || r.status === 'pending');
+  if (!wait.length || isGroupOwner()) return list;
+  const ids = (await q(sb.rpc('requests_not_mine', { ids: wait.map((r) => r.id).slice(0, 500) })).catch((e) => { console.error(e); return []; })) || [];
+  for (const r of wait) if (ids.includes(r.id)) r.above = true;
+  return list;
+}
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
   <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${leaveWhy(r)}${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
-  <div class="row">${readOnly ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
+  <div class="row">${r.above ? ABOVE_PILL() : readOnly ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
 
 // Owners and group HR who also work shifts: their own clock-in and shifts, nothing about a restaurant.
 async function showMyShift() {
@@ -1203,7 +1212,7 @@ async function managerGlance(managed) {
     // Yesterday's sales against budget and labour %: what the old Report tab showed, now on Today.
     loadFirstCloses().then(() => q(sb.rpc('report', { d_from: y, d_to: y, only_rid: multi ? null : ids[0] }))).catch(soft),
     q(sb.from('departments').select('id, name, sort_order').in('restaurant_id', ids).order('sort_order')),
-    q(sb.from('hours').select('person_id').in('restaurant_id', ids).eq('work_date', t).eq('no_show', true)).catch(soft),
+    q(sb.from('hours').select('person_id, start_at').in('restaurant_id', ids).eq('work_date', t).eq('no_show', true)).catch(soft),
     loadChecklists().catch(soft), loadIssues().catch(soft), whoP, openTodayP,
   ]);
   // What did not load is said on the card and in the task list, never counted as nothing (round 33).
@@ -1220,13 +1229,14 @@ async function managerGlance(managed) {
     const heads = new Set(sh.map((x) => x.person_id)).size;
     const byDept = depts.filter((d) => sh.some((x) => x.department_id === d.id))
       .map((d) => `${esc(d.name)} ${new Set(sh.filter((x) => x.department_id === d.id).map((x) => x.person_id)).size}`);
-    // Late: their first shift started more than 10 minutes ago and they have not clocked in.
-    const latePids = noClock ? [] : pids.filter((pid) => { const first = sh.find((x) => x.person_id === pid); return first && tsMs(first.start_at) < nowMs - 10 * 60e3 && tsMs(first.end_at) > nowMs && !ck.some((c) => c.person_id === pid) && !noShows.some((h) => h.person_id === pid) && pid !== me.person_id; });
-    const late = latePids.map((pid) => `${esc(nameOf(pid))} (${hhmm(sh.find((x) => x.person_id === pid).start_at)})`);
+    // Late: the shift that is on now started more than 10 minutes ago and nobody clocked in on it (a split day has two: round 57).
+    const lateSh = (pid) => sh.find((x) => x.person_id === pid && tsMs(x.start_at) < nowMs - 10 * 60e3 && tsMs(x.end_at) > nowMs && !clockedOn(x, ck) && !noShows.some((h) => h.person_id === pid && (!h.start_at || h.start_at === x.start_at)));
+    const latePids = noClock ? [] : pids.filter((pid) => pid !== me.person_id && lateSh(pid));
+    const late = latePids.map((pid) => `${esc(nameOf(pid))} (${hhmm(lateSh(pid).start_at)})`);
     // Fresh board G: the late people go to the top of Today, with a call and a no-show button each.
     for (const pid of latePids) {
-      lateItems.push(inboxItem('late', t, { key: `late:${r.id}:${t}:${pid}`, href: '#/', title: `${multi ? `<span data-raw>${esc(r.name)}</span>: ` : ''}<span>${trText('Not clocked in yet')}</span>: <span data-raw>${esc(nameOf(pid))}</span>`, sub: `${trText('Rota')} ${hhmm(sh.find((x) => x.person_id === pid).start_at)}` }));
-      const first = sh.find((x) => x.person_id === pid), tel = (phones.find((x) => x.id === pid)?.phone || '').replace(/[^\d+]/g, '');
+      lateItems.push(inboxItem('late', t, { key: `late:${r.id}:${t}:${pid}`, href: '#/', title: `${multi ? `<span data-raw>${esc(r.name)}</span>: ` : ''}<span>${trText('Not clocked in yet')}</span>: <span data-raw>${esc(nameOf(pid))}</span>`, sub: `${trText('Rota')} ${hhmm(lateSh(pid).start_at)}` }));
+      const first = lateSh(pid), tel = (phones.find((x) => x.id === pid)?.phone || '').replace(/[^\d+]/g, '');
       lateCards.push(`<div class="card item"><div class="t"><b data-raw>${esc(nameOf(pid))}</b><span class="muted">${multi ? `<span data-raw>${esc(r.name)}</span> · ` : ''}${trText('Rota')} ${hhmm(first.start_at)}–${hhmm(first.end_at)}</span></div>
         ${tel ? `<a class="btn" href="tel:${esc(tel)}">${trText('Call')}</a>` : ''}<button type="button" class="ns" data-nsp="${pid}" data-nsr="${r.id}">${trText('No-show')}</button></div>`);
     }
@@ -1266,6 +1276,8 @@ async function managerGlance(managed) {
   return { lateItems, opsItems: opsItems(lists, ops.issues, ids), html: blocks ? `<h2>Today at a glance</h2>${blocks}` : '', late: lateHtml + openHtml };
 }
 
+// A clock-in counts for a shift when they were in during it: still in, or out after it started.
+const clockedOn = (x, entries) => entries.some((c) => c.person_id === x.person_id && (!c.out_at || Date.parse(c.out_at) > tsMs(x.start_at)));
 // The shift lead's card on Today: who is on, who is in, who is late. Clock out and no-show in one tap each.
 async function shiftLeadCard(rid) {
   const nowMs = Date.now();
@@ -1277,7 +1289,7 @@ async function shiftLeadCard(rid) {
   const nm = (id) => day.find((p) => p.person_id === id)?.full_name || trText('A colleague');
   const inNow = clocks.filter((c) => !c.out_at && c.person_id !== me.person_id);
   const late = [...new Set(shifts.map((x) => x.person_id))].filter((pid) => pid !== me.person_id).map((pid) => shifts.find((x) => x.person_id === pid))
-    .filter((sh) => tsMs(sh.start_at) < nowMs - 10 * 60e3 && !clocks.some((c) => c.person_id === sh.person_id) && !hrs.some((h) => h.person_id === sh.person_id && h.no_show));
+    .filter((sh) => tsMs(sh.start_at) < nowMs - 10 * 60e3 && !clockedOn(sh, clocks) && !hrs.some((h) => h.person_id === sh.person_id && h.no_show));
   return `<section aria-labelledby="h-lead"><h2 id="h-lead">${trText('Shift lead')}</h2><div class="card glance">
     <div class="gl-row"><div><span class="k">${trText('On today')}</span><b>${new Set(shifts.map((x) => x.person_id)).size}</b></div>
       <div><span class="k">${trText('Clocked in now')}</span><b>${clocks.filter((c) => !c.out_at).length}</b></div></div>
@@ -1404,7 +1416,7 @@ async function groupInbox() {
   const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed);
   const all = ccRestaurants().length ? (me.restaurants || []).filter((r) => !r.closed) : rests;
   const hrToo = !isOwner() && !!me.is_group_hr;
-  const [att, signs, waitH, hr, health, iss] = await Promise.all([
+  const [att, signs, waitH, hr, health, iss, above] = await Promise.all([
     ownerAttention(all).catch((e) => { console.error(e); return [inboxItem('failed', null, { href: '#/tasks', title: trText('Some of the list could not load'), sub: trText('Try again in a minute.') })]; }),
     !hrToo && me.person_id ? q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, asked_at').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(lostSrc) : [],
     // fresh board N5: hours a GM typed or changed wait for an owner
@@ -1412,6 +1424,10 @@ async function groupInbox() {
     hrToo && hrRestaurants().length ? managerTodo(hrRestaurants(), true) : null,
     canSystem() ? q(sb.rpc('health_report')).catch(lostSrc) : [],
     isOwner() || me.is_ceo ? q(sb.rpc('owner_incidents')).then((x) => x || []).catch(lostSrc) : [],
+    // a GM's own days off wait for the people above them
+    q(sb.rpc('requests_for_me')).then(async (l) => { if (!l?.length) return [];
+      const rs = await withFaith(await q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, created_at').in('id', l.map((x) => x.id))));
+      return rs.map((r) => ({ ...r, person: l.find((x) => x.id === r.id)?.person || '' })); }).catch(lostSrc),
   ]);
   const items = hr ? att.filter((x) => !x.people).concat(hr.items) : att;
   for (const f of isOwner() ? await verifyWaiting() : []) items.push(inboxItem('approve', null, { href: `#/audits?r=${f.restaurant_id}`, title: `<span data-raw>${esc(f.restaurant)}</span>: ${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, sub: trText(AUD_SEV[f.severity] || 'Minor'), tag: trText('To check') }));
@@ -1420,6 +1436,8 @@ async function groupInbox() {
     title: `<span data-raw>${esc(i.restaurant)}</span>: ${trText(i.injury ? 'Incident with injury' : 'Incident')}`,
     sub: `${trText(ISSUE_CAT[i.category] || 'Other')}${i.urgent ? ` · ${trText('Act now')}` : ''}`, tag: trText('Still open') }));
   for (const c of Array.isArray(health) ? health : []) if (c.ok === false) items.push(inboxItem(c.check === 'jobs' || c.check === 'push' ? 'health_cron' : 'health', null, { href: '#/health', title: `${trText('System check')}: ${trText(HEALTH_NAME[c.check] || c.check)}`, sub: `<span data-raw>${esc(srLang() ? c.detail_sr : c.detail_en)}</span>` }));
+  for (const r of Array.isArray(above) ? above : []) items.push(inboxItem('request', dayOf(r.created_at), { key: `request:${r.id}`, req: true, rid: r.restaurant_id,
+    card: (it) => requestCard(r, `${rests.find((x) => x.id === r.restaurant_id)?.name || ''}: ${r.person}`, `${it.overdue ? overPill() + ' ' : ''}${it.age == null ? '' : `<span>${ageText(it.age)}</span>. `}`) }));
   for (const x of signs) items.push(inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: `${trText('Confirm the close')}: <span data-raw>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</span>`, sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') }));
   for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { rid: h.restaurant_id, card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h ${h.edited_by ? `· ${trText('typed by')} <span data-raw>${esc(h.edited_by)}</span> ` : ''}· <span>${ageText(it.age)}</span></span></div>
     ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>` }));
@@ -1522,7 +1540,7 @@ const hmToday = () => nowBG().slice(11, 16);
 // a row from the tasks table, in the same shape as the worked-out items
 function taskItem(t) {
   const d = businessDay();
-  const late = t.status !== 'done' && !t.due_now && t.due_on && (t.due_on < d || (t.due_on === d && t.due_time && t.due_time < hmToday()));
+  const late = t.status !== 'done' && !t.due_now && t.due_on && (t.due_time ? `${t.due_time.slice(0, 5) < '06:00' ? addDays(t.due_on, 1) : t.due_on} ${t.due_time.slice(0, 5)}` < nowBG().slice(0, 16) : t.due_on < d);   // before 06:00 = the coming night
   const tier = t.due_now || late ? 'act' : !t.due_on || t.due_on <= d ? 'today' : 'week';
   return { row: t, key: t.key || null, tier, overdue: !!late, age: t.due_on && t.due_on < d ? Math.round((parseYmd(d) - parseYmd(t.due_on)) / 864e5) : null };
 }
@@ -2192,7 +2210,7 @@ async function managerTodo(managed, hrOnly = false) {
       .gte('work_date', addDays(bd, -14)).lt('work_date', bd).neq('person_id', me.person_id).order('id')),
     q(sb.from('rota_weeks').select('restaurant_id, status').in('restaurant_id', ids).eq('week_start', nextWeek)),
     allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, swap_agreed_at, swap_person_id, created_at').in('restaurant_id', ids)
-      .eq('status', 'pending').neq('person_id', me.person_id).order('start_date').order('id')).then(withFaith),
+      .eq('status', 'pending').neq('person_id', me.person_id).order('start_date').order('id')).then(withFaith).then(markAbove).then((l) => l.filter((r) => !r.above)),
     alertsP,
   ]);
   const swaps = reqs.filter((r) => r.kind === 'swap');
@@ -3759,8 +3777,8 @@ async function showEnd(params) {
     q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note, clock_in, clock_out, rota_start, early_ok, hand_made, edited_by, editors').eq('restaurant_id', rid).eq('work_date', day))
       .catch(() => q(sb.from('hours').select('id, person_id, start_at, end_at, break_min, source, confirmed_by, no_show, note').eq('restaurant_id', rid).eq('work_date', day))),
     q(sb.from('shifts').select('person_id, start_at, end_at, break_min, kind').eq('restaurant_id', rid).eq('work_date', day)),
-    q(sb.from('clock_entries').select('id, person_id, in_at, out_at, in_photo, in_distance_m, in_accuracy_m, out_told, closed_by').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))
-      .catch(() => q(sb.from('clock_entries').select('id, person_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))),
+    q(sb.from('clock_entries').select('id, person_id, hours_id, in_at, out_at, in_photo, in_distance_m, in_accuracy_m, out_told, closed_by').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))
+      .catch(() => q(sb.from('clock_entries').select('id, person_id, hours_id, in_at, out_at').eq('restaurant_id', rid).eq('work_date', day).order('in_at'))),
     q(sb.from('restaurants').select('card_terminals, standard_float').eq('id', rid)),
     q(sb.from('group_settings').select('void_approval_limit, paid_out_limit, cash_tolerance')).catch(() => q(sb.from('group_settings').select('void_approval_limit, paid_out_limit'))),
     q(sb.from('rota_weeks').select('status').eq('restaurant_id', rid).eq('week_start', monday(day))),
@@ -3948,8 +3966,13 @@ async function showEnd(params) {
   // Rota against clock-in against the hours to pay, in minutes from midnight of the day.
   const localOf = (iso) => (iso ? new Date(iso).toLocaleString('sv-SE', { timeZone: 'Europe/Belgrade' }).replace(' ', 'T') : null);
   const minsOf = (lt) => (lt ? Math.round((parseYmd(lt.slice(0, 10)) - parseYmd(day)) / 864e5) * 1440 + Number(lt.slice(11, 13)) * 60 + Number(lt.slice(14, 16)) : null);
-  const clockOf = (pid) => {
-    const es = clocks.filter((x) => x.person_id === pid);
+  // A split day has two rows for one person: each row goes with its own clock-in and the nearest shift (round 57).
+  const rowsOf = (h) => rows.filter((x) => x.person_id === h.person_id);
+  const shiftOf = (h) => planned.filter((x) => x.person_id === h.person_id).sort((a, b) => Math.abs(tsMs(a.start_at) - tsMs(h.start_at)) - Math.abs(tsMs(b.start_at) - tsMs(h.start_at)))[0];
+  const clockOf = (h) => {
+    const all = clocks.filter((x) => x.person_id === h.person_id), linked = all.filter((x) => x.hours_id && x.hours_id === h.id);
+    const es = linked.length ? linked : rowsOf(h).length < 2 ? all
+      : all.filter((x) => !x.hours_id && tsMs(localOf(x.in_at)) < tsMs(h.end_at) && (!x.out_at || tsMs(localOf(x.out_at)) > tsMs(h.start_at)));
     if (!es.length) return null;
     const last = es[es.length - 1];
     const by = es.find((x) => x.out_at && x.closed_by && x.closed_by !== x.person_id && !x.out_told);
@@ -3981,8 +4004,8 @@ async function showEnd(params) {
   // What still needs you comes first, then what waits for someone else, then the confirmed rows.
   const turn = (h) => (h.confirmed_by ? 2 : h.person_id === me.person_id || notMine.has(h.id) ? 1 : 0);
   const hoursRows = [...rows].sort((a, b) => turn(a) - turn(b)).map((h) => {
-    const sft = planned.find((x) => x.person_id === h.person_id);
-    const ck = clockOf(h.person_id);
+    const sft = shiftOf(h);
+    const ck = clockOf(h);
     const rotaGross = sft ? (tsMs(sft.end_at) - tsMs(sft.start_at)) / 36e5 : null;
     const rotaH = sft ? rotaGross - (sft.break_min || 0) / 60 : null;
     const clockH = ck?.out ? (tsMs(ck.out) - tsMs(ck.in)) / 36e5 : null;
@@ -4014,7 +4037,7 @@ async function showEnd(params) {
     ${x.in_photo ? `<button class="link cphoto" type="button" data-f="${esc(x.in_photo)}" data-n="${esc(nameOf(x.person_id))}">${trText('Clock-in photo')}</button>` : ''}
     ${x.out_told ? `<span class="pill pending">${trText('Forgot to clock out: told the time afterwards')}</span>` : ''}
     ${x.in_distance_m != null && x.in_distance_m <= 1 && x.in_accuracy_m != null && x.in_accuracy_m <= 5 ? `<span class="pill pending">${trText('Location exactly on the spot: check it was really them')}</span>` : ''}</li>`).join('')}</ul></div>` : '';
-  const useAll = rows.some((h) => { const ck = clockOf(h.person_id); return ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at)); });
+  const useAll = rows.some((h) => { const ck = clockOf(h); return ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at)); });
 
   view.className = '';
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
@@ -5157,7 +5180,7 @@ async function showPerson(params) {
       ${items.length ? `<div class="list">${items.map((i) => `<div class="card item"><div class="t"><b>${esc(trText(PAY_KIND[i.kind] || i.kind))} · ${rsd(i.amount)} RSD</b>
         <span class="muted">${trText('From {d}').replace('{d}', dayLabel(i.effective_date))}${i.monthly_installment ? `, ${trText('{n} RSD a month').replace('{n}', rsd(i.monthly_installment))}` : ''}${i.decision_ref ? `. ${trText('Decision')} <span data-raw>${esc(i.decision_ref)}</span>` : ''}${i.consent ? `. ${trText('Signed consent')}` : ''}${i.note ? `. <span data-raw>${esc(i.note)}</span>` : ''}</span></div>
         ${i.status === 'pending' && groupHr && i.requested_by !== me.person_id && p.id !== me.person_id ? `<button data-prej="${i.id}">Reject</button><button class="primary" data-pok="${i.id}">Approve</button>`
-          : `<span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${i.status === 'pending' ? (p.id === me.person_id ? 'Someone else approves your own pay items' : 'Waiting for group HR') : i.status === 'approved' ? 'Approved' : 'Rejected'}</span>`}</div>`).join('')}</div>` : ''}
+          : `<span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${i.status === 'pending' ? (p.id === me.person_id ? 'Someone else approves your own pay items' : 'Waiting for group HR') : i.status === 'approved' ? 'Approved' : 'Rejected'}</span>${canStop(i, p.id) ? `<button type="button" class="link" data-stop="${i.id}">${trText('Stop')}</button>` : ''}`}</div>`).join('')}</div>` : ''}
       <form id="f-item" style="margin-top:12px"><div class="two"><div><label for="ik">Type</label><select id="ik">${['advance', 'loan', 'deduction', 'bonus', 'allowance', 'severance', 'unused_leave'].map((k) => `<option value="${k}">${trText(PAY_KIND[k])}</option>`).join('')}</select></div>
         <div><label for="ia">Amount, RSD</label><input id="ia" type="number" inputmode="numeric" min="1" step="1" required></div></div>
         <div id="iat-b" hidden><label for="iat">${trText('Which allowance')}</label><select id="iat"><option value="meal">${trText('Meal allowance')}</option><option value="transport">${trText('Transport allowance')}</option><option value="other">${trText('Other allowance')}</option></select></div>
@@ -5303,6 +5326,7 @@ async function showPerson(params) {
       } catch (err) { fail(err); b.disabled = false; }
     };
     view.querySelectorAll('[data-pok]').forEach((b) => { b.onclick = () => decidePay(b.dataset.pok, 'approved', b); });
+    bindStop();
     view.querySelectorAll('[data-prej]').forEach((b) => { b.onclick = () => decidePay(b.dataset.prej, 'rejected', b); });
   }
   if ($('#mk-login')) $('#mk-login').onclick = async (e) => {
@@ -5689,6 +5713,12 @@ function starterSheet(r, depts) {
   };
 }
 
+// An approved advance, loan or bonus typed wrong (round 57): someone other than who asked for it stops it, with a reason.
+const canStop = (i, pid) => i.status === 'approved' && i.kind !== 'rate_change' && (!!me.is_group_hr || isGroupOwner()) && pid !== me.person_id && i.requested_by !== me.person_id;
+const bindStop = () => view.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = () => askReason(trText('Stop this pay item'), trText('Reason'), async (why) => {
+  const did = await q(sb.rpc('stop_pay_item', { item: b.dataset.stop, why }));
+  sessionStorage.setItem('flash', trText(did === 'ended' ? 'Stopped. What was already taken in closed months stays.' : 'Stopped. It is out of payroll.')); render();
+}, trText('It no longer counts from the first month that is not closed. The owners and the person who asked for it are told.')); });
 function askReason(title, label, done, warn = '') {
   sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText(title))}"><h2 style="margin-top:0">${esc(title)}</h2>
     ${warn ? `<div class="notice warn">${esc(warn)}</div>` : ''}<label for="why">${esc(label)}</label><input id="why" required maxlength="200">
@@ -5957,7 +5987,7 @@ async function showRequests(params) {
   let query = sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, status, decline_reason, swap_agreed_at, swap_person_id, created_at')
     .in('restaurant_id', mine.map((r) => r.id)).neq('person_id', me.person_id);
   query = showAll ? query.order('created_at', { ascending: false }).limit(50) : query.eq('status', 'pending').order('start_date');
-  const reqs = await withFaith(await withHealth(await q(query)));
+  const reqs = await markAbove(await withFaith(await withHealth(await q(query))));
   const pids = [...new Set(reqs.map((r) => r.person_id))];
   const allIds = [...new Set(pids.concat(reqs.map((r) => r.swap_person_id).filter(Boolean)))];
   const people = allIds.length ? await inChunks(allIds, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
@@ -5976,7 +6006,7 @@ async function showRequests(params) {
       <div class="t"><b>${esc(nameOf(r.person_id))}${rname(r.restaurant_id)}</b>
         <span>${trText(reqLabel(r))}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(nameOf(r.swap_person_id))}</span>` : ''} · ${range(r)}</span>
         <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
-      ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>`
+      ${r.above ? ABOVE_PILL() : r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
         : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
@@ -9862,7 +9892,7 @@ async function showHrPay(params) {
       ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}&section=pay" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
         <td>${kindName(i)}${i.one_off ? ` <span class="muted">${trText('once')}</span>` : ''}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
         <td><span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || esc(i.status)}</span></td><td data-raw>${esc(nameOf(i.requested_by))}</td><td class="wrap" data-raw>${esc(i.note || '')}</td>
-        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? `<span class="muted">${trText(groupHr && i.requested_by === me.person_id ? 'Another person approves' : 'Group HR approves')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? `<span class="muted">${trText(groupHr && i.requested_by === me.person_id ? 'Another person approves' : 'Group HR approves')}</span>` : canStop(i, i.person_id) ? `<button type="button" class="link small" data-stop="${i.id}">${trText('Stop')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
     ${rates.length ? `<h2 style="margin-top:28px">${trText('Pay rates waiting for a second approval')}</h2>
     ${imports.map((g, i) => `<div class="row" style="margin-bottom:10px"><button type="button" class="primary" data-imp="${i}">${esc(trText('Approve all {n} from the import of {d}').replace('{n}', g.length).replace('{d}', dayLabel(g[0].set_at.slice(0, 10))))}</button></div>`).join('')}<div class="list">${rates.map((r) => `<div class="card item"><div class="t">
@@ -9872,6 +9902,7 @@ async function showHrPay(params) {
     <p class="error" id="hp-m" role="alert"></p>
     <div class="row" style="margin-top:20px"><button id="hp-csv">Download pay items (CSV)</button></div>`;
   bindHrFilters('/hr/pay', pick, per, `&s=${st}`);
+  bindStop();
   view.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => go(`#/hr/pay?r=${encodeURIComponent(pick.rsel)}&p=${per.p}${per.p === 'c' ? `&f=${per.from}&t=${per.to}` : ''}&s=${b.dataset.s}`); });
   const decide = async (b, id, status) => {
     b.disabled = true; $('#hp-m').textContent = '';
@@ -12064,7 +12095,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 145;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 146;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
