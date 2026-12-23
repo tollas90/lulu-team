@@ -7572,6 +7572,19 @@ select pg_temp.check(not exists (select 1 from public.leave_letters where reques
 select pg_temp.check((select data ->> 'asked_on' is null and data ->> 'kind' = 'unpaid_leave' from public.leave_letters where request_id = '70000000-0000-0000-0000-0000000002e2'), 'the decision does not claim a request (294)');
 select pg_temp.check(pg_temp.refused_with(format('select public.hr_record_absence(%L, %L, %L, %L, %L, %L)', '70000000-0000-0000-0000-0000000002a1', 'unpaid_leave', pg_temp.d(1), pg_temp.d(1), 'x', 'Did not come to work'), 'only up to today'), 'did not come: not for tomorrow (295)');
 select pg_temp.check(pg_temp.refused_with(format('select public.correct_request(%L, %L, %L, false, %L)', '70000000-0000-0000-0000-0000000002e1', pg_temp.d(1), pg_temp.d(2), 'moved'), 'only up to today'), 'nor corrected to a coming day (296)');
+-- the GM of that restaurant neither adds days nor takes it back; a day worked after all comes out (297)
+select pg_temp.u('e1');
+select pg_temp.check(pg_temp.refused_with(format('select public.correct_request(%L, %L, %L, false, %L)', '70000000-0000-0000-0000-0000000002e1', pg_temp.d(-51), pg_temp.d(-50), 'more'), 'Only group HR'), 'a GM adds no unpaid days (297)');
+select pg_temp.check(pg_temp.refused_with(format('select public.correct_request(%L, null, null, true, %L)', '70000000-0000-0000-0000-0000000002e1', 'no'), 'Only group HR'), 'nor takes it back (297)');
+savepoint worked;
+set local session_replication_role = replica;
+update public.requests set start_date = pg_temp.d(-4), end_date = pg_temp.d(-1) where id = '70000000-0000-0000-0000-0000000002e1';
+update public.hours set work_date = pg_temp.d(-2), start_at = pg_temp.d(-2) + time '10:00', end_at = pg_temp.d(-2) + time '16:00', no_show = false where id = '70000000-0000-0000-0000-0000000002b1';
+set local session_replication_role = origin;
+select pg_temp.check(public.take_day_out_of_leave('70000000-0000-0000-0000-0000000002e1', pg_temp.d(-2)) = 'split', 'the GM takes out a day worked after all (297)');
+select pg_temp.check((select count(*) = 2 from public.requests where person_id = '70000000-0000-0000-0000-0000000002a1' and reason = 'Did not come to work' and status = 'approved'), 'and the two rests stay (297)');
+rollback to savepoint worked;
+select pg_temp.u('10');
 select public.correct_request('70000000-0000-0000-0000-0000000002e1', null, null, true, 'wrong person');
 select pg_temp.check(exists (select 1 from public.notifications where person_id = '70000000-0000-0000-0000-0000000002a1' and kind = 'absence_corrected' and ref like '70000000-0000-0000-0000-0000000002e1%'), 'and they hear when it is taken back (295)');
 select pg_temp.u('0d'); set local role authenticated;
