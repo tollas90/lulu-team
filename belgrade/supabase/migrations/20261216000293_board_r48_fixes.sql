@@ -1,5 +1,5 @@
 -- Board round 48 (23 Dec).
--- 1 Ending a loan leaves a shift that has already begun, tells a move to another restaurant apart from a loan that ended, and lending the
+-- 1 Ending a loan leaves today and a shift that has begun, tells a move to another restaurant apart from a loan that ended, and lending the
 --   person again for the same days gives back the shifts nobody covered yet. A cancelled leave gives back a shift only where they still work.
 -- 2 The rota shows leave asked at another restaurant (moved or lent people), and "Shift to cover" can name a person who no longer works there.
 -- 3 The payroll page names people on a monthly salary with planned days but no hours and no absence: they are paid in full.
@@ -97,6 +97,10 @@ end $$;
 revoke all on function app.loan_gives_back() from public, anon, authenticated;
 create constraint trigger zz_loan_gives_back after insert or update on public.role_assignments
   deferrable initially deferred for each row execute function app.loan_gives_back();
+
+-- ending a loan with today as its last day is ending it too
+alter policy gm_lend_upd on public.role_assignments with check (app.can_lend(person_id, role, restaurant_id, valid_from, valid_until)
+  or (valid_until <= (now() at time zone 'Europe/Belgrade')::date and app.can_lend(person_id, role, restaurant_id, valid_until, valid_until)));
 
 -- 2 -------------------------------------------------------------------------------------------------------------
 -- approved absences asked at another restaurant, for people who work here that week: the kind only for this restaurant's own people

@@ -5004,11 +5004,11 @@ async function showPerson(params) {
     if (left.length) return ` ${left.map(([a, b]) => `<span>${a ? dayLabel(a) : ''}</span>${a === b ? '' : `–<span>${b ? dayLabel(b) : ''}</span>`}`).join(', ')}`;
     return `${r.valid_from ? ` <span>${trText('from {d}').replace('{d}', dayLabel(r.valid_from))}</span>` : ''}${r.valid_until ? ` <span>${trText('until {d}').replace('{d}', dayLabel(r.valid_until))}</span>` : ''}`;
   };
-  // Taking a loan away keeps the days already worked, so their hours can still be confirmed.
+  // Taking a loan away keeps the days already worked and today, so their hours can still be confirmed.
   const endLoan = async (r) => {
-    const past = (r.days ? loanDays(r) : [[r.valid_from, r.valid_until]]).filter(([a]) => !a || a < today()).slice(-1)[0];
+    const past = (r.days ? loanDays(r) : [[r.valid_from, r.valid_until]]).filter(([a]) => !a || a <= today()).slice(-1)[0];
     if (!past || r.role !== 'staff' || r.restaurant_id === rid) return q(sb.from('role_assignments').delete().eq('id', r.id).select('id'));
-    const last = past[1] && past[1] < today() ? past[1] : addDays(today(), -1);
+    const last = past[1] && past[1] < today() ? past[1] : today();
     return q(sb.from('role_assignments').update({ valid_from: past[0] || null, valid_until: last }).eq('id', r.id).select('id'));
   };
   // One row per person, level and restaurant: a finished loan or acting time is used again for the new dates (round 45).
@@ -5440,11 +5440,11 @@ async function showPerson(params) {
   };
   view.querySelectorAll('[data-rmrole]').forEach((b) => { b.onclick = async () => {
     const r = roles.find((x) => x.id === b.dataset.rmrole), lent = r.role === 'staff' && r.restaurant_id !== rid;
-    if (lent && !confirm(trText('Take {x} off {r}? Shifts there that have not begun go to "Shift to cover", and the managers there are told.').replace('{x}', p.full_name).replace('{r}', restName(r.restaurant_id)))) return;
+    if (lent && !confirm(trText('Take {x} off {r}? Shifts there after today go to "Shift to cover", and the managers there are told.').replace('{x}', p.full_name).replace('{r}', restName(r.restaurant_id)))) return;
     b.disabled = true;
     try { const gone = await endLoan(r);
       if (!gone.length) throw new Error('Only someone above that level can remove it.');
-      if (lent) sessionStorage.setItem('flash', trText('{x} no longer works at {r}.').replace('{x}', p.full_name).replace('{r}', restName(r.restaurant_id)));
+      if (lent) sessionStorage.setItem('flash', trText('{x} no longer works at {r} after today.').replace('{x}', p.full_name).replace('{r}', restName(r.restaurant_id)));
       render(); }
     catch (err) { $('#rmsg').textContent = plainError(err); b.disabled = false; }
   }; });

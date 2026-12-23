@@ -7505,7 +7505,7 @@ set constraints all deferred;
 set local session_replication_role = replica;
 update public.role_assignments set valid_from = null, valid_until = pg_temp.d(40), days = null where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
 set local session_replication_role = origin; set local role authenticated;
-with done as (update public.role_assignments set valid_from = null, valid_until = pg_temp.d(-1) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff' returning 1) select pg_temp.check((select count(*) = 1 from done), 'a loan without a first day can be ended (292)');
+with done as (update public.role_assignments set valid_from = null, valid_until = pg_temp.d(0) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff' returning 1) select pg_temp.check((select count(*) = 1 from done), 'a loan without a first day can be ended (292)');
 select pg_temp.check(pg_temp.refused_with(format('update public.role_assignments set valid_from = %L, valid_until = %L where person_id = %L and role = %L', pg_temp.d(0), pg_temp.d(200), '70000000-0000-0000-0000-0000000002a1', 'staff'), 'row-level security'), 'but not made longer than 92 days (292)');
 update public.role_assignments set valid_from = pg_temp.d(2), valid_until = pg_temp.d(3) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
 select public.lend_more((select id from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff'), pg_temp.d(9), pg_temp.d(9));
