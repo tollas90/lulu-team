@@ -6911,7 +6911,7 @@ insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end
   values ('30000000-0000-0000-0000-000000000001', pg_temp.r(), '10000000-0000-0000-0000-00000000000c', pg_temp.wk() + 1, pg_temp.wk() + 1 + time '10:00', pg_temp.wk() + 1 + time '18:00', 30, 'clock');
 set local session_replication_role = origin;
 select pg_temp.check(app.key_holder(pg_temp.key()) is not null and app.key_holder(pg_temp.key()) <> '10000000-0000-0000-0000-00000000000c'
-  and app.person_rank(app.key_holder(pg_temp.key())) > app.role_rank('gm'), 'the GM''s own hours go to group HR or an owner (195)');
+  and app.person_rank(app.key_holder(pg_temp.key())) > app.role_rank('gm'), 'the GM''s own hours go above the GM (195)');
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
 select pg_temp.check(exists (select 1 from public.hours_waiting_me(300) where id = '30000000-0000-0000-0000-000000000001'), 'the owner has the GM''s row (195)');
@@ -6950,5 +6950,49 @@ insert into public.requests (restaurant_id, person_id, kind, start_date, end_dat
 select pg_temp.check(pg_temp.open() = 1 and (select reason from public.open_shifts where from_person = '10000000-0000-0000-0000-00000000000d' and work_date = app.task_today()) = 'sick'
   and not exists (select 1 from public.shifts where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = app.task_today() and kind = 'work'),
   'no-show then sick leaves one shift to cover (195)');
+rollback;
+-- ---------------------------------------------------------------- round 31 (195 -> 196)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.wk() returns date language sql stable as $$ select date_trunc('week', app.task_today() - 8)::date $$;
+create function pg_temp.key() returns text language sql stable as $$ select 'hours:' || pg_temp.r() || ':' || pg_temp.wk() $$;
+set local session_replication_role = replica;
+delete from public.hours where restaurant_id = pg_temp.r();
+delete from public.tasks where source_key like 'hours:%';
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+  values ('31000000-0000-0000-0000-000000000001', pg_temp.r(), '10000000-0000-0000-0000-00000000000c', pg_temp.wk() + 1, pg_temp.wk() + 1 + time '10:00', pg_temp.wk() + 1 + time '18:00', 30, 'clock');
+set local session_replication_role = origin;
+create temp table k31 on commit drop as select pg_temp.key() as k;
+grant select on k31 to authenticated;
+select pg_temp.check(app.key_holder(pg_temp.key()) = '10000000-0000-0000-0000-00000000000a', 'the GM''s own hours are the owner''s task, not group HR''s (196)');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+select pg_temp.check(not exists (select 1 from public.hours_waiting_me(300) where id = '31000000-0000-0000-0000-000000000001'), 'group HR is not asked to confirm (196)');
+select pg_temp.check(not coalesce((public.my_task_owners(array[(select k from k31)]) -> (select k from k31) ->> 'mine')::boolean, false), 'and has no Confirm hours task (196)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select pg_temp.check((public.my_task_owners(array[(select k from k31)]) -> (select k from k31) ->> 'mine')::boolean
+  and exists (select 1 from public.hours_waiting_me(300) where id = '31000000-0000-0000-0000-000000000001'), 'the owner has the task and the row (196)');
+select pg_temp.check((public.confirm_hours_v2('[{"id": "31000000-0000-0000-0000-000000000001"}]') ->> 'confirmed')::int = 1, 'and can confirm it (196)');
+rollback;
+-- a no-show, then three sick days: undo is refused and the sick days stay 3
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.sick() returns numeric language sql as $$
+  select (x ->> 'sick_days')::numeric from jsonb_array_elements(public.payroll_many('month', '2033-03-01', array[pg_temp.r()]) -> pg_temp.r()::text -> 'data') x
+   where x ->> 'person_id' = '10000000-0000-0000-0000-00000000000d' $$;
+set local session_replication_role = replica;
+delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000d' and work_date between '2033-03-01' and '2033-03-31';
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, no_show, note)
+  values ('31000000-0000-0000-0000-000000000002', pg_temp.r(), '10000000-0000-0000-0000-00000000000d', '2033-03-08', '2033-03-08 10:00', '2033-03-08 18:00', 30, 'changed', true, 'did not come');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  values (pg_temp.r(), '10000000-0000-0000-0000-00000000000d', 'sick', '2033-03-08', '2033-03-10', 'approved');
+set local session_replication_role = origin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+select pg_temp.check(pg_temp.refused_with($$update public.hours set no_show = false, note = null where id = '31000000-0000-0000-0000-000000000002'$$, 'the no-show stays'), 'Undo no-show is refused on a sick day (196)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+select pg_temp.check(pg_temp.sick() = 3, 'sick days stay 3 (196)');
 rollback;
 \echo ALL TESTS PASSED
