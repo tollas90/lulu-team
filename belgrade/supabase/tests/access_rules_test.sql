@@ -7434,4 +7434,62 @@ select pg_temp.check(pg_temp.refused_with(format('insert into public.shifts (res
 select pg_temp.u('10'); select public.set_last_day(pg_temp.p('0b'), pg_temp.d(3), 'stays a little longer');
 reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)), 'a later last day gives them back up to it (291)');
 rollback;
+-- ---------------------------------------------------------------- lending again, hours of a past loan, refused first, corrections that wait (211)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.m() returns uuid language sql stable as $$ select id from public.restaurants where kind = 'restaurant' and id <> pg_temp.r() order by code limit 1 $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+create function pg_temp.d(n int) returns date language sql stable as $$ select (now() at time zone 'Europe/Belgrade')::date + n $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+delete from public.rota_weeks where restaurant_id = pg_temp.r() and status = 'locked'; delete from public.payroll_closes where restaurant_id in (pg_temp.r(), pg_temp.m()); delete from public.payroll_snapshots;
+insert into public.people (id, restaurant_id, full_name, job_title, start_date) values ('70000000-0000-0000-0000-0000000002a1', pg_temp.m(), 'Pozajmljena Osoba', 'Waiter', pg_temp.d(-400));
+insert into public.person_homes (person_id, restaurant_id, valid_from) values ('70000000-0000-0000-0000-0000000002a1', pg_temp.m(), pg_temp.d(-400));
+-- lent for one day three days ago, worked it; the hours were never confirmed
+insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until) values ('70000000-0000-0000-0000-0000000002a1', 'staff', pg_temp.r(), pg_temp.d(-3), pg_temp.d(-3));
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.r(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(-3), 'work', pg_temp.d(-3) + time '10:00', pg_temp.d(-3) + time '16:00');
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source) values ('70000000-0000-0000-0000-0000000002b1', pg_temp.r(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(-3), pg_temp.d(-3) + time '10:00', pg_temp.d(-3) + time '16:00', 0, 'rota');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+with done as (update public.hours set confirmed_by = pg_temp.p('0c'), confirmed_at = now() where id = '70000000-0000-0000-0000-0000000002b1' returning 1) select pg_temp.check((select count(*) = 1 from done), 'the GM confirms a lent person''s hours after the loan day (211)');
+reset role;
+-- the loan is used again for a later day: that day can be planned today, and the old day stays theirs
+update public.role_assignments set valid_from = pg_temp.d(5), valid_until = pg_temp.d(6) where person_id = '70000000-0000-0000-0000-0000000002a1' and restaurant_id = pg_temp.r();
+set local session_replication_role = replica; delete from public.shifts where person_id = '70000000-0000-0000-0000-0000000002a1' and work_date > pg_temp.d(-1); set local session_replication_role = origin;
+set local role authenticated;
+with done as (insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.r(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(5), 'work', pg_temp.d(5) + time '10:00', pg_temp.d(5) + time '15:00') returning 1) select pg_temp.check((select count(*) = 1 from done), 'a person lent from a later day is planned on it (211)');
+with done as (update public.hours set break_min = 15 where id = '70000000-0000-0000-0000-0000000002b1' returning 1) select pg_temp.check((select count(*) = 1 from done), 'hours of the earlier loan can still be corrected (211)');
+select pg_temp.check(exists (select 1 from public.rota_guests(pg_temp.r(), pg_temp.d(-3) - (extract(isodow from pg_temp.d(-3))::int - 1)) g where g.id = '70000000-0000-0000-0000-0000000002a1'), 'and the old week still shows them (211)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at) values (%L, %L, %L, %L, %L)', pg_temp.r(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(-2), pg_temp.d(-2) + time '10:00', pg_temp.d(-2) + time '12:00'), 'does not work at this restaurant'), 'a day without a loan or a shift stays closed (211)');
+-- asked and lent a second time
+reset role;
+update public.role_assignments set valid_from = pg_temp.d(-3), valid_until = pg_temp.d(-3) where person_id = '70000000-0000-0000-0000-0000000002a1' and restaurant_id = pg_temp.r();
+set local session_replication_role = replica;
+insert into public.open_shifts (id, restaurant_id, work_date, start_at, end_at, break_min, reason) values ('70000000-0000-0000-0000-0000000002c1', pg_temp.r(), pg_temp.d(8), pg_temp.d(8) + time '10:00', pg_temp.d(8) + time '15:00', 0, 'sick');
+insert into public.borrow_asks (id, open_shift_id, person_id, from_restaurant, to_restaurant, asked_by) values ('70000000-0000-0000-0000-0000000002d1', '70000000-0000-0000-0000-0000000002c1', '70000000-0000-0000-0000-0000000002a1', pg_temp.m(), pg_temp.r(), pg_temp.p('0c'));
+set local session_replication_role = origin;
+select pg_temp.u((select right(p.user_id::text, 2) from public.people p join public.role_assignments ra on ra.person_id = p.id where ra.role = 'owner' and ra.restaurant_id is null and p.user_id is not null limit 1));
+set local role authenticated;
+select pg_temp.check(public.answer_borrow('70000000-0000-0000-0000-0000000002d1', true) = 'yes', 'a person lent before is lent again (211)');
+reset role;
+select pg_temp.check((select array_agg(valid_from) = array[pg_temp.d(8)] and max(valid_until) = pg_temp.d(8) from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and restaurant_id = pg_temp.r()), 'on the one loan row (211)');
+-- refused first: no names, no facts
+set local role authenticated; select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.rota_weeks (restaurant_id, week_start, status) values (%L, %L, %L)', x.r, pg_temp.d(0) - (extract(isodow from pg_temp.d(0))::int - 1), 'published'), 'row-level security'), 'publishing tells nothing to who may not (211)') from (values (pg_temp.r()), (pg_temp.m())) x(r);
+select pg_temp.check(pg_temp.refused_with(format('insert into public.daily_closes (restaurant_id, business_date, closed_by, void_approver_id) values (%L, %L, %L, %L)', pg_temp.m(), pg_temp.d(-1), pg_temp.p('0d'), '70000000-0000-0000-0000-0000000002a1'), 'row-level security'), 'nor a close (211)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.restaurant_budgets (restaurant_id, month, sales_budget) values (%L, %L, 1)', pg_temp.m(), date_trunc('month', pg_temp.d(0))::date), 'row-level security'), 'nor a budget (211)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.pay_rates (restaurant_id, person_id, hourly_rate, effective_from) values (%L, %L, 1, %L)', pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(0)), 'row-level security'), 'nor a pay rate (211)');
+-- a corrected day of a closed month waits for its confirmation
+reset role;
+set local session_replication_role = replica;
+update public.hours set work_date = x.d, start_at = x.d + time '10:00', end_at = x.d + time '16:00', confirmed_by = null, restaurant_id = pg_temp.m() from (select (date_trunc('month', pg_temp.d(0)) - interval '40 days')::date as d) x where id = '70000000-0000-0000-0000-0000000002b1';
+insert into public.payroll_snapshots (restaurant_id, month, rows_json) select pg_temp.m(), date_trunc('month', h.work_date)::date, jsonb_build_array(jsonb_build_object('person_id', h.person_id, 'full_name', 'Pozajmljena Osoba', 'hours', 8, 'cost', 7000)) from public.hours h where h.id = '70000000-0000-0000-0000-0000000002b1';
+set local session_replication_role = origin;
+select pg_temp.check(not exists (select 1 from app.payroll_adj_calc(pg_temp.m(), pg_temp.d(0)) a where a.person_id = '70000000-0000-0000-0000-0000000002a1'), 'no minus correction while the day waits (211)');
+select pg_temp.check(app.payroll_warnings(pg_temp.m(), pg_temp.d(0)) -> 'late_hours' -> 0 ->> 'full_name' = 'Pozajmljena Osoba', 'the payroll page names it (211)');
+set local session_replication_role = replica; update public.hours set confirmed_by = pg_temp.p('0c'), confirmed_at = now() where id = '70000000-0000-0000-0000-0000000002b1'; set local session_replication_role = origin;
+select pg_temp.check((select a.hours < 0 from app.payroll_adj_calc(pg_temp.m(), pg_temp.d(0)) a where a.person_id = '70000000-0000-0000-0000-0000000002a1'), 'confirmed: the correction is there (211)');
+rollback;
 \echo ALL TESTS PASSED
