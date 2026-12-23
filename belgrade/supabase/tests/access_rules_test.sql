@@ -7590,5 +7590,34 @@ select pg_temp.check(exists (select 1 from public.notifications where person_id 
 select pg_temp.u('0d'); set local role authenticated;
 select pg_temp.check(pg_temp.refused_with(format('insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason) values (%L, %L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0d'), 'unpaid_leave', pg_temp.d(0), pg_temp.d(0), 'pending', 'Did not come to work'), 'group HR'), 'nor written by the person (296)');
 reset role;
+-- five boards, round 56 (298)
+select set_config('t.r', pg_temp.r()::text, true);
+select pg_temp.u('0d');
+select public.report_issue(pg_temp.r(), 'maintenance', 'Cut hand 298', null, false, 'accident');
+select pg_temp.check((select kind = 'incident' and injury and urgent from public.ops_issues where title = 'Cut hand 298'), 'an accident is never a repair (298)');
+set local session_replication_role = replica;
+insert into public.rota_weeks (restaurant_id, week_start, status) values (pg_temp.r(), pg_temp.d(40) - (extract(isodow from pg_temp.d(40))::int - 1), 'published') on conflict (restaurant_id, week_start) do update set status = 'published';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind) values (pg_temp.r(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(40), pg_temp.d(40) + time '12:00', pg_temp.d(40) + time '20:00', 30, 'work');
+insert into auth.users (id) values ('70000000-0000-0000-0000-0000000002ff') on conflict do nothing;
+update public.people set user_id = '70000000-0000-0000-0000-0000000002ff' where id = '70000000-0000-0000-0000-0000000002a1';
+set local session_replication_role = origin;
+select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-0000000002ff', true); set local role authenticated;
+select pg_temp.check(exists (select 1 from public.shifts where work_date = pg_temp.d(40)) and exists (select 1 from public.my_shift_places() where id = current_setting('t.r')::uuid), 'a lent person sees the shift before the loan day (298)');
+reset role;
+set local session_replication_role = replica;
+update public.rota_weeks set status = 'draft' where restaurant_id = pg_temp.r() and week_start = pg_temp.d(40) - (extract(isodow from pg_temp.d(40))::int - 1);
+set local session_replication_role = origin; set local role authenticated;
+select pg_temp.check(not exists (select 1 from public.shifts where work_date = pg_temp.d(40)) and not exists (select 1 from public.my_shift_places() where id = current_setting('t.r')::uuid), 'but not while that week is a draft (298)');
+reset role;
+set local session_replication_role = replica;
+update public.people set end_date = pg_temp.d(-1), no_nights_until = pg_temp.d(90), annual_leave_days = 25 where id = '70000000-0000-0000-0000-0000000002a1';
+set local session_replication_role = origin;
+insert into public.notifications (person_id, kind, ref, title_en, body_en, title_sr, body_sr, url) values
+  ('70000000-0000-0000-0000-0000000002a1', 't298', 'a', 'a', 'a', 'a', 'a', '#/requests'), ('70000000-0000-0000-0000-0000000002a1', 't298', 'b', 'b', 'b', 'b', 'b', '#/me');
+select pg_temp.check((select array_agg(ref) = array['b'] from public.notifications where kind = 't298'), 'who left gets only their own papers (298)');
+select pg_temp.u('10');
+select public.rehire_person('70000000-0000-0000-0000-0000000002a1', pg_temp.r(), pg_temp.d(0));
+select pg_temp.check((select no_nights_until = pg_temp.d(90) and annual_leave_days = 25 from public.people where previous_id = '70000000-0000-0000-0000-0000000002a1'), 'a new start keeps the protection and the leave days (298)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED

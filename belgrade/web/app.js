@@ -1057,11 +1057,16 @@ async function myShifts(swap = false) {
     q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(t.slice(0, 4)) })).catch(() => null),
   ]);
   const published = new Set(weeks.filter((w) => w.status !== 'draft').map((w) => w.restaurant_id + w.week_start));
+  // a loan that has not started: the restaurant is not mine yet, but the shift is (only published ones come through)
+  const names = new Map((me.restaurants || []).map((r) => [r.id, r.name]));
+  const away = shifts.filter((s) => !names.has(s.restaurant_id));
+  if (away.length) for (const x of (await q(sb.rpc('my_shift_places')).catch((e) => { console.error(e); return []; })) || []) names.set(x.id, x.name);
+  for (const s of shifts) if (!myRids.includes(s.restaurant_id)) published.add(s.restaurant_id + monday(s.work_date));
   const where = new Map(shifts.map((s) => [s.work_date, s.restaurant_id]));
   const notesFor = (d) => (!dayNotes || dept === undefined) ? loadFail('The notes for the day could not load.') : dayNotes.filter((n) => n.day === d && n.restaurant_id === (where.get(d) || here || me.restaurant_id) && (!n.department_id || n.department_id === dept))
     .map((n) => `<div class="daynote"><b>${esc(n.title)}</b>${n.detail ? ` <span class="muted">${esc(n.detail)}</span>` : ''}</div>`).join('');
   const on = (d) => shifts.filter((s) => s.work_date === d);
-  const at = (x) => x.restaurant_id && x.restaurant_id !== me.restaurant_id ? ` <small class="pos" data-raw>· ${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</small>` : '';
+  const at = (x) => x.restaurant_id && x.restaurant_id !== me.restaurant_id ? ` <small class="pos" data-raw>· ${esc(names.get(x.restaurant_id) || '')}</small>` : '';
   const txt = (x) => shiftText(x) + at(x);
   const isPub = (d) => published.has((where.get(d) || me.restaurant_id) + monday(d)) || (!where.has(d) && [...published].some((k) => k.endsWith(monday(d))));
   const todayText = !isPub(t) ? '<span class="muted">Not published yet</span>'
@@ -3898,7 +3903,7 @@ async function showEnd(params) {
       <div id="diffbox" class="notice" hidden>
         <strong id="difftxt"></strong>
         <div id="c-why-wrap"><label for="c-why">Reason for the cash difference</label><input id="c-why" value="${esc(c?.diff_reason || '')}"></div>
-        <label for="c-wit">Witness (counted with you)</label><select id="c-wit"><option value="">Choose…</option>
+        <label for="c-wit">Witness (counted with you)</label><p class="muted" style="font-size:13px;margin:0 0 4px">${trText('Someone who clocked in that day, or a manager.')}</p><select id="c-wit"><option value="">Choose…</option>
           ${people.filter((p) => p.id !== me.person_id && p.id !== c?.closed_by && (!p.end_date || p.end_date >= day)).map((p) => `<option value="${p.id}" ${p.id === c?.witness_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>
       </div>
       ${(() => {
@@ -4376,7 +4381,7 @@ async function showEnd(params) {
         } catch (dbErr) {
           const m = String(dbErr.message || '');
           if (/duplicate key/.test(m)) throw new Error('Another manager has just closed this day. Refresh the page to see their figures.');
-          if (/witness/.test(m) && !/above/i.test(m)) throw new Error('The witness must be someone other than the manager who closed the day.');
+          if (/check constraint/.test(m) && /witness/.test(m)) throw new Error('The witness must be someone other than the manager who closed the day.');
           if (/is locked/.test(m)) throw new Error(`${trText('This week is locked.')} ${trText(LOCK_RULE)}`);
           throw dbErr;
         }
@@ -6512,6 +6517,10 @@ async function showIssues(params) {
     $('#is-inj').hidden = !inc; $('#is-c').value = inc ? 'other' : 'equipment';
     view.querySelector(`input[name="is-u"][value="${inc ? 'now' : 'week'}"]`).checked = true;
   }; });
+  // an accident is never a repair (round 56)
+  if ($('#is-c')) $('#is-c').onchange = () => { if ($('#is-c').value !== 'accident') return;
+    view.querySelector('input[name="is-k"][value="incident"]').checked = true; view.querySelector('input[name="is-u"][value="now"]').checked = true;
+    $('#is-inj').hidden = false; $('#is-i').checked = true; };
   if ($('#is-p')) $('#is-p').onchange = () => { photoPath = null; };
   if ($('#is-f')) $('#is-f').onsubmit = async (e) => {
     e.preventDefault(); const b = $('#is-f button[type=submit]'); b.disabled = true; $('#is-m').textContent = '';
@@ -10775,7 +10784,10 @@ async function showExports(params) {
           c.float_amount, c.paid_outs, c.paid_out_reason, c.tips_paid_cash, c.cash_counted, c.cash_diff, c.card_diff, c.pay_gap, c.pay_gap_reason, c.cash_tips, c.card_tips, c.voids, c.comps, c.discounts, c.refunds]));
     },
     async dept() {
-      const rows = (await deptRows(per.from, per.to)).filter((x) => repIds.includes(x.restaurant_id));
+      // to yesterday, like the daily file: planned hours still to come are not a cost yet (round 56)
+      const to = per.to >= today() ? addDays(today(), -1) : per.to;
+      if (to < per.from) throw new Error(trText('No finished day in this period yet.'));
+      const rows = (await deptRows(per.from, to)).filter((x) => repIds.includes(x.restaurant_id));
       downloadCsv(`labour-by-department-${tag}.csv`, ['Restaurant', 'Department', 'Area', 'People', 'Hours confirmed', 'Hours not confirmed', 'Labour cost incl. contributions'],
         rows.map((x) => [x.restaurant, x.department || 'No department', x.section, x.people, Number(x.hours), Number(x.unconfirmed_hours), x.labour_cost == null ? '' : Number(x.labour_cost)]));
     },
@@ -12052,7 +12064,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 144;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 145;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
