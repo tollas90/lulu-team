@@ -1300,7 +1300,8 @@ async function myItems(skip = []) {
     return [];
   })))).flat();
 }
-// Owners and group HR: what needs them across the restaurants, closes to confirm and hours waiting for them.
+// Owners and group HR: what needs them across the restaurants, closes to confirm and hours waiting for them
+// (the server lists hours only for those who may confirm them: owners and the CEO, not group HR).
 async function groupInbox() {
   const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed);
   const all = ccRestaurants().length ? (me.restaurants || []).filter((r) => !r.closed) : rests;
@@ -1308,7 +1309,7 @@ async function groupInbox() {
   const [att, signs, waitH, hr, health, iss] = await Promise.all([
     ownerAttention(all).catch((e) => { console.error(e); return [inboxItem('failed', null, { href: '#/tasks', title: trText('Some of the list could not load'), sub: trText('Try again in a minute.') })]; }),
     !hrToo && me.person_id ? q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, asked_at').eq('person_id', me.person_id).is('answer', null).order('asked_at')).then((r) => r || []).catch(() => []) : [],
-    // fresh board N5: hours a GM typed or changed wait for an owner or group HR
+    // fresh board N5: hours a GM typed or changed wait for an owner
     isOwner() || me.is_group_hr ? q(sb.rpc('hours_waiting_me', { lim: 30 })).then((r) => r || []).catch(() => []) : [],
     hrToo && hrRestaurants().length ? managerTodo(hrRestaurants(), true) : null,
     canSystem() ? q(sb.rpc('health_report')).catch(() => []) : [],
@@ -1688,8 +1689,8 @@ async function showTaskTemplates(params) {
   }; });
 }
 // Who has to confirm a row the server left alone (round 28).
-const WAIT_WHY = { rank_gm: 'needs the GM', rank_owner: 'needs an owner', gm: 'needs an owner or group HR', own: 'you typed them', self: 'your own hours' };
-const WAIT_PILL = { rank_gm: 'The GM confirms', rank_owner: 'An owner confirms', gm: 'An owner or group HR confirms', own: 'Someone else confirms what you typed' };
+const WAIT_WHY = { rank_gm: 'needs the GM', rank_owner: 'needs an owner', gm: 'needs an owner', own: 'you typed them', self: 'your own hours' };
+const WAIT_PILL = { rank_gm: 'The GM confirms', rank_owner: 'An owner confirms', gm: 'An owner confirms', own: 'Someone else confirms what you typed' };
 const notMineOf = async (list) => new Map(((list.length ? await q(sb.rpc('hours_not_mine', { ids: list.map((h) => h.id) })).catch((e) => { console.error(e); return []; }) : []) || []).map((x) => [x.id, x]));
 const waitNames = (list) => [...new Set(list.map((w) => `${w.person} (${trText(WAIT_WHY[w.why] || WAIT_WHY.gm)})`))].join(', ');
 const waitText = (list) => [[list.filter((w) => w.saved !== false), 'Left for someone else: {x}'], [list.filter((w) => w.saved === false), 'Not saved, only someone ranked above changes confirmed hours: {x}']]
@@ -3865,7 +3866,7 @@ async function showEnd(params) {
       <td data-l="Unpaid break" class="n"><input type="text" inputmode="numeric" class="hb" value="${h.break_min}" aria-label="${who} unpaid break in minutes" ${dis}></td>
       <td data-l="To pay" class="n hrs-v ${hrsOf(h) > 12 ? 'warn' : ''}"><b>${hrsOf(h).toFixed(2)}</b>${hrsOf(h) > 12 ? `<br><small>${trText('Over 12 h: the legal limit for one day')}</small>` : ''}</td>
       <td data-l="vs rota" class="n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
-      <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : notMine.has(h.id) ? `<span class="pill">${trText(WAIT_PILL[notMine.get(h.id).why] || 'To check')}</span>` : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
+      <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? `<span class="pill">${trText(me.roles.some((r) => r.role === 'gm' && r.restaurant_id === rid) ? 'An owner confirms' : 'Another manager confirms')}</span>` : notMine.has(h.id) ? `<span class="pill">${trText(WAIT_PILL[notMine.get(h.id).why] || 'To check')}</span>` : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
         <button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button></td></tr>`;
   }).join('');
   const stillIn = clocks.filter((x) => !x.out_at);
@@ -4439,9 +4440,9 @@ async function showEnd(params) {
       const res = todo.length ? await q(sb.rpc('confirm_hours_v2', { rows: todo.map(([, id, patch]) => ({ id, ...patch })) })) : null;
       const wait = [...(res?.waiting || []), ...[...notMine.values()].filter((w) => !todo.some(([, id]) => id === w.id))];
       hoursSaved();
-      // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner or group HR when you are the GM)
+      // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner when you are the GM)
       if (wait.length) stayNote([trText('Hours confirmed: {n}.').replace('{n}', Number(res?.confirmed) || 0), waitText(wait)], 'notice');
-      else if (rows.some((h) => h.person_id === me.person_id)) stayNote(`Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.`);
+      else if (rows.some((h) => h.person_id === me.person_id)) stayNote(`Hours for ${dayLabel(day)} confirmed. Your own hours wait for ${me.roles.some((r) => r.role === 'gm' && r.restaurant_id === rid) ? 'an owner' : 'another manager'}.`);
       else sessionStorage.setItem('flash', `Hours for ${dayLabel(day)} confirmed.`);
       nav(day);
     } catch (err) { $('#h-msg').textContent = plainError(err); e.target.disabled = false; }
@@ -7131,7 +7132,7 @@ async function showHandHours(params) {
   const list = only ? rows.filter((x) => x.restaurant_id === only) : rows;
   view.className = '';
   view.innerHTML = `<p class="eyebrow"><a href="#/g/today">${trText('Today')}</a></p><h1>${trText('Hours typed by hand')}</h1>
-    <p class="muted">${trText('Hours that did not come from the clock: typed, filled from the rota, told after a forgotten clock-out, or moved outside the clocked times. Nobody confirms what they typed themselves; what a GM typed is confirmed by an owner or group HR.')}</p>
+    <p class="muted">${trText('Hours that did not come from the clock: typed, filled from the rota, told after a forgotten clock-out, or moved outside the clocked times. Nobody confirms what they typed themselves; what a GM typed is confirmed by an owner.')}</p>
     <div class="row weeknav" style="margin:12px 0"><button id="hh-prev" aria-label="${esc(trText('Week before'))}">‹</button><b style="min-width:200px;text-align:center">${trText('Week of')} ${dayLabel(from)}</b>
       <button id="hh-next" aria-label="${esc(trText('Next week'))}" ${addDays(from, 7) > businessDay() ? 'disabled' : ''}>›</button></div>
     ${list.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th>${trText('Day')}</th><th>${trText('Name')}</th><th>${trText('Times')}</th><th class="n">${trText('Hours')}</th>
@@ -9628,12 +9629,23 @@ function owedAfter(i, m0) {
 // The reason a sick day is paid as it is, in the words the accountant uses.
 const SICK_CODE = { illness: 'Sickness up to 30 days', work_injury: 'Injury at work', fund: 'Sickness from day 31, paid by RFZO', pregnancy: 'Pregnancy maintenance',
   donation: 'Blood, tissue or organ donation', care: 'Care of a family member (check: RFZO from day 1)', restricted: 'Kind kept by group HR' };
-// One part of the payroll for several restaurants, 5 to a call, so 30 restaurants stay well under 300 calls a minute
+// One part of the payroll for several restaurants, a few to a call, so 30 restaurants stay well under 300 calls a minute
 // (round 27). The server takes up to 10. Returns a reader: what that restaurant's single call would have given, or its error thrown.
-async function payMany(part, restaurants, m0, per = 5) {
+// Round 31: the heavy parts work the month out again, so they go 2 or 3 restaurants to a call and at most 2 payroll calls run
+// at once across the page; sent all together they passed the server's 8 second limit at 5 to 10 restaurants.
+const PAY_PER = { month: 3, extras: 3, periods: 3, warnings: 2 };
+let payRunning = 0;
+const payQueue = [];
+async function payTurn(fn) {
+  while (payRunning >= 2) await new Promise((r) => payQueue.push(r));
+  payRunning += 1;
+  try { return await fn(); } finally { payRunning -= 1; payQueue.shift()?.(); }
+}
+async function payMany(part, restaurants, m0) {
+  const per = PAY_PER[part] || 5;
   const ids = restaurants.map((r) => r.id), out = {};
   await Promise.all(Array.from({ length: Math.ceil(ids.length / per) }, (_, i) => ids.slice(i * per, i * per + per)).map(async (c) => {
-    try { Object.assign(out, await q(sb.rpc('payroll_many', { p_part: part, p_month: m0, rids: c }))); }
+    try { Object.assign(out, await payTurn(() => q(sb.rpc('payroll_many', { p_part: part, p_month: m0, rids: c })))); }
     catch (err) { c.forEach((id) => { out[id] = { error: err }; }); }
   }));
   return (id) => { const x = out[id];
@@ -9641,8 +9653,8 @@ async function payMany(part, restaurants, m0, per = 5) {
     return x.data; };
 }
 const orElse = (read, other) => { try { return read(); } catch (e) { console.error(e); return other; } };
-// `lost` (round 30): for totals of pay only. Only what the money needs is read (no file columns), 10 restaurants to a
-// call, and a restaurant that fails is put in `lost` and left out instead of failing the whole list.
+// `lost` (round 30): for totals of pay only. Only what the money needs is read (no file columns),
+// and a restaurant that fails is put in `lost` and left out instead of failing the whole list.
 async function payrollRows(restaurants, m0, lost = null) {
   const m1 = monthEnd(m0);
   // Loans and advances are read until they are paid off (no 3-year window).
@@ -9651,8 +9663,7 @@ async function payrollRows(restaurants, m0, lost = null) {
       .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).order('id')),
     // No silent fallback: a file without its bonuses or deductions must not go out.
     q(sb.from('payroll_closes').select('restaurant_id, closed_at').eq('month', m0)),
-    ...['month', 'extras', 'periods', 'notes', 'spells'].map((part) => (!lost ? payMany(part, restaurants, m0)
-      : part === 'month' ? payMany(part, restaurants, m0, 10) : () => [])),
+    ...['month', 'extras', 'periods', 'notes', 'spells'].map((part) => (!lost || part === 'month' ? payMany(part, restaurants, m0) : () => [])),
   ]);
   const skip = (r, e) => { if (!lost) throw e; console.error(e); lost.add(r.id); };
   const per = restaurants.map((r) => {
@@ -9667,7 +9678,7 @@ async function payrollRows(restaurants, m0, lost = null) {
   // A closed month goes out as it was closed: šifra, maternity days and pay items saved with it (fresh board J).
   const frozen = {};
   const shut = restaurants.filter((r) => closes.some((c) => c.restaurant_id === r.id));
-  const kept = await payMany('frozen', shut, m0, lost ? 10 : 5);
+  const kept = await payMany('frozen', shut, m0);
   shut.forEach((r) => { try { const f = kept(r.id); if (f) frozen[r.id] = f; } catch (e) { skip(r, e); } });
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
   const nos = lost ? [] : await inChunks(ids, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'));
@@ -9896,7 +9907,7 @@ async function showHrPayroll(params) {
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${closedHere.length ? `<div class="notice"><span data-raw>${esc(trText('Payroll closed for {x} on {d}.').replace('{x}', closedHere.map((r) => r.name).join(', ')).replace('{d}', closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]))}</span> <span>${trText('Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.')}</span></div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
-    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until confirmed: by the manager or the GM, and a GM's own hours by an owner or group HR: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
+    ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until confirmed: by the manager or the GM, and a GM's own hours by an owner: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
     ${overLimit.length ? `<div class="notice warn">${trText('Over the legal limits (more than 12 h on a day or 48 h in a week):')} ${overLimit.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
     ${(() => { const ne = allPay.filter((x) => !x.employer_id); return ne.length ? `<div class="notice warn">${trText('No employer set, so they are in no payroll file:')} ${ne.map((x) => `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''; })()}
     ${noSifra.length ? `<div class="notice warn" id="pm-nosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} ${noSifra.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>${x.closed && docsHr() ? ` <button type="button" class="link pm-addno" data-p="${x.person_id}" data-r="${x.restaurant_id}">${trText('Add šifra to the closed month')}</button>` : ''}`).join(', ')}</div>` : ''}
@@ -11008,7 +11019,7 @@ async function showCCPayroll(params, slot) {
     q(sb.from('group_settings').select('labour_target_pct')).catch(() => []),
     q(sb.from('departments').select('id, name').in('restaurant_id', ids)).catch(() => []),
     all(payrollRows(rs, m0, lost)), all(payrollRows(rs, p0, lost)),
-    payMany('bridge', rs, m0, 10),
+    payMany('bridge', rs, m0),
     q(sb.from('payroll_closes').select('restaurant_id').eq('month', m0).in('restaurant_id', ids)).catch(() => []),
   ]);
   const of = (rows, r) => rows.filter((x) => x.restaurant_id === r.id);
@@ -11677,7 +11688,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 116;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 117;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
