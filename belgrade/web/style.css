@@ -1683,3 +1683,10 @@ main .row > button, main .row > a.btn, main .row > .chipbtn { padding-inline: 14
   .tabs:not([hidden]) { bottom: 146px; padding-bottom: 0; }
   .tabs > a.tab-more, .tabs > .foldbtn { position: sticky; background: var(--paper) !important; z-index: 1; } .tabs > a.tab-more { bottom: 38px; } .tabs > .foldbtn { bottom: 0; height: 38px; }
 }
+/* v122: the managers' work folds with the same + as every other list; audits: one line per restaurant */
+.gmwork > summary { list-style: none; display: flex; align-items: center; }
+.gmwork > summary::-webkit-details-marker { display: none; }
+.gmwork > summary::after { content: "+"; margin-left: auto; font-weight: 300; font-size: 22px; padding-left: 12px; }
+.gmwork[open] > summary::after { content: "\2212"; }
+.audto { display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 4px 0 14px; }
+.audto p { margin: 0; }
