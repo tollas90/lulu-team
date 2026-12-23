@@ -11,8 +11,8 @@
 -- WHAT IT REMOVES: every test person not linked to a sign-in, and all operational data of the restaurants and of test people:
 --   rota, shifts, hours, clock-ins, End of day and sign-offs, requests and leave letters, notifications, tasks, audits and
 --   checklists, deliveries, issues, surveys, recognition (XP, points, badges, thanks), payroll closes and snapshots, pay rates
---   and pay changes, checks, budgets and forecasts. A copy of every table it empties or changes is kept first in schema
---   archive_20261223 (made once: a second run keeps the first copy).
+--   and pay changes, checks, budgets and forecasts. Nothing is archived:
+--   what it removes is gone.
 -- WHAT IT LOADS: about 45 people per restaurant with every HR paper in order, and from 1 November: rotas published on time,
 --   clock-ins matching the rota, hours confirmed by the right person, every day closed and signed off, checklists, deliveries,
 --   audits with high scores, training, recognition, a closed staff survey, leave with Rešenje letters, a sick spell, a swap,
@@ -45,19 +45,7 @@ create temp table td_test on commit drop as select id from public.people where e
 create temp table td_keep on commit drop as select id from td_test t where exists (select 1 from public.people p where p.id = t.id and p.user_id is not null)
   or exists (select 1 from public.staff_pins s where s.person_id = t.id);  -- a PIN not used yet has no sign-in to link to
 
--- 1. archive (once) ------------------------------------------------------------------------------------------------------------
-create schema if not exists archive_20261223;
-revoke all on schema archive_20261223 from public, anon, authenticated;
-do $$ declare t record; has boolean; begin
-  for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
-            where n.nspname = 'public' and c.relkind = 'r' and c.relname <> 'audit_log' loop
-    if to_regclass('archive_20261223.' || quote_ident(t.relname)) is null then
-      execute format('select exists (select 1 from public.%I)', t.relname) into has;
-      continue when not has;
-      execute format('create table archive_20261223.%I as select * from public.%I', t.relname, t.relname);
-    end if;
-  end loop;
-end $$;
+-- 1. no archive: the old test data is not kept (owner, 23 Dec 2026)
 
 select set_config('app.recog_quiet', '1', true);
 
@@ -132,7 +120,7 @@ end $$;
 select pg_temp.purge('public.people', 'id', (select array_agg(id) from td_test where id not in (select id from td_keep)));
 
 -- head office people (owners, group HR) who were once listed at a restaurant but never worked, clocked in or were paid there:
--- their home is head office from the start, so no restaurant's payroll counts them (the old rows are in the archive)
+-- their home is head office from the start, so no restaurant's payroll counts them
 create temp table td_ho on commit drop as
   select p.id, p.restaurant_id as ho from public.people p join public.restaurants r on r.id = p.restaurant_id
    where r.kind = 'head_office' and p.id not in (select id from td_test)
