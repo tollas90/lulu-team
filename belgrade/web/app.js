@@ -4993,6 +4993,15 @@ async function showPerson(params) {
   const checksFrom = gset[0]?.starter_checks_from || '2026-12-01';
   const missingStart = !isNew && !ho && p.start_date && p.start_date >= checksFrom && !p.start_override
     ? [['contract_signed', 'Contract not signed'], ['croso_registered', 'CROSO registration not done']].filter(([k]) => !checks.some((c) => c.item === k && c.done_on)).map(([, t]) => t) : [];
+  // One row per person, level and restaurant: a finished loan or acting time is used again for the new dates (round 45).
+  const giveRole = async (role, at, dates) => {
+    const old = roles.find((r) => r.role === role && r.restaurant_id === at);
+    if (!old) return q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: at, ...dates }));
+    if (!old.valid_until || old.valid_until >= today()) throw new Error(trText('They already have this there. Remove it first, then add the new dates.'));
+    const done = await q(sb.from('role_assignments').update(dates).eq('id', old.id).select('id'));
+    if (!done.length) throw new Error(trText('The access was not changed.'));
+    return done;
+  };
   const elsewhere = roles.filter((r) => r.restaurant_id && r.restaurant_id !== rid);
   // Someone who already signs in gets a new PIN from HR only (a manager-set PIN would let them see that person's data).
   const canPin = hr || !p.user_id;
@@ -5332,7 +5341,7 @@ async function showPerson(params) {
       // Give the new level first, so a refusal never leaves the person with less than before; then take away the old one here.
       const at = ['group_hr', 'ceo', 'owner'].includes(role) ? null : rid;
       if (role !== 'staff' && !above.some((r) => r.role === role && r.restaurant_id === at)) {
-        await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: at, ...(why ? { reason: why } : {}) }));
+        await giveRole(role, at, { valid_from: null, valid_until: null, ...(why ? { reason: why } : {}) });
         given = true;
       }
       for (const r of above.filter((x) => !(x.role === role && x.restaurant_id === at) && (x.restaurant_id === rid || x.restaurant_id === null))) {
@@ -5379,7 +5388,7 @@ async function showPerson(params) {
     e.preventDefault(); $('#rmsg').textContent = '';
     try {
       if (!p.email) throw new Error('Add an email first: managers sign in with email.');
-      await q(sb.from('role_assignments').insert({ person_id: p.id, role: 'manager', restaurant_id: rid, valid_from: today(), valid_until: $('#act-u').value }));
+      await giveRole('manager', rid, { valid_from: today(), valid_until: $('#act-u').value });
       sessionStorage.setItem('flash', trText('{x} is acting manager until {d}.').replace('{x}', p.full_name.split(' ')[0]).replace('{d}', dayLabel($('#act-u').value))); render();
     } catch (err) { $('#rmsg').textContent = plainError(err); }
   };
@@ -5389,7 +5398,7 @@ async function showPerson(params) {
       const role = $('#aw-l').value;
       if (role !== 'staff' && !p.email) throw new Error('Add an email first: supervisors and managers sign in with email.');
       if ($('#aw-u').value && $('#aw-u').value < $('#aw-f').value) throw new Error('The last day is before the first day.');
-      await q(sb.from('role_assignments').insert({ person_id: p.id, role, restaurant_id: $('#aw-r').value, valid_from: $('#aw-f').value || null, valid_until: $('#aw-u').value || null }));
+      await giveRole(role, $('#aw-r').value, { valid_from: $('#aw-f').value || null, valid_until: $('#aw-u').value || null });
       sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} can now work at ${restName($('#aw-r').value)}.`); render();
     } catch (err) { $('#rmsg').textContent = plainError(err); }
   };
@@ -10159,6 +10168,7 @@ async function showHrPayroll(params) {
   const ended = warns.flatMap((x) => (x.w?.contract_ended || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const endedTxt = (p) => trText('contract ended on {d}, no decision').replace('{d}', fullDate(p.ended))
     + (Number(p.hours_after) > 0 ? `; ${trText('worked after contract end: decide ({h} h, paid as worked hours)').replace('{h}', n2(p.hours_after))}` : '');
+  const lateHours = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.late_hours || []);
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const waitItems = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
@@ -10181,6 +10191,7 @@ async function showHrPayroll(params) {
     ${warnLost.length && groupHr && m0 < monthStart(today()) ? `<div class="notice warn" id="pm-warnfail" role="alert"><span data-raw>${esc(trText('The payroll warnings for {x} could not load, so the month cannot be closed yet.').replace('{x}', warnLost.join(', ')))}</span> <button type="button" class="link" id="pm-warnretry">${trText('Try again')}</button></div>` : ''}
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
+    ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${waitItems.length && openHere.length ? `<div class="notice warn" id="pm-waititems">${esc(trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.length))} <span data-raw>${esc(someItems(waitItems))}</span>. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
@@ -11988,7 +11999,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 134;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 135;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

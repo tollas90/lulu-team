@@ -1728,3 +1728,6 @@ body .card.todaycard { --hero-fg: var(--ink); --hero-k: var(--muted); --cta: var
 @media print {
   .evid .board th, .evid .board td, .evid .board td .pill { font-size: 8.5px; }
 }
+/* round 45: numbered steps keep room for the number, and a critical step or a missed critical question keeps its red frame */
+body .sopsteps li.card { padding-left: 54px; }
+body .card.crit:not(.item):not(.todaycard):not(.day), body .card.ckq.bad:not(.item):not(.todaycard):not(.day), body .ckq.bad { border: 2px solid var(--bad); }
