@@ -1729,7 +1729,8 @@ async function showTaskTemplates(params) {
     <div class="list">${list.map((x) => `<div class="card item"><div class="t"><b data-raw>${esc((srLang() && x.title_sr) || x.title)}</b><span class="muted">${when(x)}${x.due_time ? ` · ${x.due_time.slice(0, 5)}` : ''} · ${who(x)}</span></div>
       <button type="button" data-tpl="${x.id}">${trText('Edit')}</button> <button type="button" class="danger" data-tplend="${x.id}">${trText('Stop')}</button></div>`).join('') || `<div class="notice">${trText('Nothing repeats yet.')}</div>`}</div>
     <p style="margin-top:16px"><button type="button" class="primary" id="tpl-new">${trText('Add a recurring task')}</button></p>`;
-  setupInto($('#tpl-setup'), rid);
+  // The set-up check is for the GM, group HR and owners; an assistant manager only works with the list.
+  if (isOwner() || me.is_group_hr || (me.roles || []).some((x) => x.role === 'gm' && x.restaurant_id === rid)) setupInto($('#tpl-setup'), rid);
   const edit = (x = {}) => {
     const opt = (map, v, empty) => `${empty ? `<option value="">${trText(empty)}</option>` : ''}${Object.entries(map).map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${trText(l)}</option>`).join('')}`;
     const form = openSheet(x.id ? 'Change recurring task' : 'Add a recurring task', `
@@ -3954,7 +3955,9 @@ async function showEnd(params) {
     ${viewOnly || f.person_id === me.person_id ? '' : `<button type="button" class="link" data-fixok="${f.id}">${trText('Done')}</button> <button type="button" class="link" data-fixno="${f.id}">${trText('Decline')}</button>`}</span>`;
   const fixesElsewhere = fixes.filter((f) => !rows.some((h) => h.person_id === f.person_id));
   let sumRota = 0, sumClock = 0;
-  const hoursRows = rows.map((h) => {
+  // What still needs you comes first, then what waits for someone else, then the confirmed rows.
+  const turn = (h) => (h.confirmed_by ? 2 : h.person_id === me.person_id || notMine.has(h.id) ? 1 : 0);
+  const hoursRows = [...rows].sort((a, b) => turn(a) - turn(b)).map((h) => {
     const sft = planned.find((x) => x.person_id === h.person_id);
     const ck = clockOf(h.person_id);
     const rotaGross = sft ? (tsMs(sft.end_at) - tsMs(sft.start_at)) / 36e5 : null;
@@ -11889,7 +11892,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 122;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 123;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
