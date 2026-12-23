@@ -5947,7 +5947,7 @@ async function showRequests(params) {
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="Record an absence"><h2 style="margin-top:0">Record an absence</h2>
       <label for="ab-p">Person</label><select id="ab-p" required><option value="">Choose…</option>${staff.filter((p) => !p.end_date || p.end_date >= t).map((p) => `<option value="${p.id}" data-r="${p.restaurant_id}">${esc(p.full_name)}${rname(p.restaurant_id)}</option>`).join('')}</select>
       <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option></select>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))} ${esc(trText('Annual leave: the person asks for it in the app. When it starts too soon for that, group HR or an owner records it.'))}</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))} ${esc(trText('Annual leave: the person asks for it in the app. When it starts too soon for that, group HR or an owner of the whole group records it.'))}</p>
       <div class="two" style="align-items:start"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
       <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
@@ -9440,7 +9440,7 @@ const LAW_GROUPS = [
     ['fixed', 'Fixed-term contract at most 24 months', 'Warns when a fixed-term contract runs past 24 months.', 'Law']]],
   ['Leave and absence', 'Annual leave, paid leave, sickness.', [
     ['al20', 'At least 20 days annual leave a year', 'A person\'s yearly leave cannot be set below 20 days.', 'Law'],
-    ['al15', 'Ask for annual leave 15 days ahead', 'Staff cannot ask for leave that starts sooner; group HR or an owner can still record it.', 'Law'],
+    ['al15', 'Ask for annual leave 15 days ahead', 'Staff cannot ask for leave that starts sooner; group HR or an owner of the whole group can still record it.', 'Law'],
     ['alcap', 'Cannot take more leave than is left', 'A request over the balance is refused.', 'Policy'],
     ['paid5', 'Paid leave up to 5 working days a year, with a reason', 'Wedding, birth, death in the family (5), blood donation (2 each time).', 'Law'],
     ['sicknote', 'Doctor\'s note (doznaka) within 3 days', 'A sickness shows "no doctor\'s note" until it is ticked.', 'Law'],
@@ -11915,7 +11915,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 127;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 128;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

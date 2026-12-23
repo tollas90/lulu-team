@@ -7269,4 +7269,37 @@ select pg_temp.check(app.law('al20', pg_temp.o()) and not app.law('al20', pg_tem
 select pg_temp.u('0d');
 select pg_temp.check((select count(*) = 0 from public.law_overrides where restaurant_id = pg_temp.o()) and pg_temp.refused($$delete from public.law_overrides where true returning 1$$), 'staff see only their restaurant''s rules and change none (201)');
 rollback;
+-- ---------------------------------------------------------------- incidents faster, login reset (206)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.o() returns uuid language sql stable as $$ select id from public.restaurants where code = 'OTHER' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+insert into public.ops_issues (restaurant_id, kind, title, injury, status, created_by, category, check_item)
+  select r, k, 'Same rights', h and k = 'incident', st, b, c, ci
+    from unnest(array[pg_temp.r(), pg_temp.o()]) r, unnest(array['incident', 'maintenance']) k, unnest(array[true, false]) h, unnest(array['open', 'done']) st,
+         unnest(array[pg_temp.p('0d'), null]) b, unnest(array['food_safety', 'other']) c, unnest(array[null, '{"type":"number","kitchen":true}'::jsonb]) ci;
+set local session_replication_role = origin;
+do $$ declare n text; bad int; begin
+  foreach n in array array['0a', '0b', '0c', '0d', '0e', '0f', '10'] loop
+    perform pg_temp.u(n);
+    select count(*) into bad from public.ops_issues i, lateral (select app.issue_rights(i.restaurant_id) as r) t
+     where app.issue_seen(i, t.r) is distinct from (app.sees_issue(i.restaurant_id, i.status, i.injury, i.created_by, i.kind) or app.sees_incident_flag(i.restaurant_id, i.kind, i.injury))
+        or app.issue_reads(i, t.r) is distinct from app.reads_incident(i.restaurant_id, i.created_by)
+        or app.issue_reading(i, t.r) is distinct from app.sees_kitchen_reading(i.restaurant_id, i.status, i.injury, i.check_item);
+    perform pg_temp.check(bad = 0, 'the faster incident rules say the same as the old ones, person ' || n || ' (206)');
+  end loop; end $$;
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+delete from public.role_assignments where person_id = pg_temp.p('0c');
+insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0c'), pg_temp.r(), 'owner');
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(public.start_login_reset(pg_temp.p('0b')), 'an owner of one restaurant resets a manager there (206)');
+reset role; insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0b'), pg_temp.o(), 'manager');
+set local role authenticated;
+select pg_temp.check(not public.start_login_reset(pg_temp.p('0b')), 'but not one who also manages another restaurant (206)');
+select pg_temp.check(pg_temp.refused($$select app.issue_rights(null)$$), 'the rights helper is not open to the app (206)');
+rollback;
 \echo ALL TESTS PASSED
