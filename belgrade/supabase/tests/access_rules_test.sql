@@ -7320,4 +7320,33 @@ create temp table lv as select public.leave_left(pg_temp.p('0d'), 2025) as june;
 update public.people set end_date = '2025-07-01' where id = pg_temp.p('0d');
 select pg_temp.check((select june from lv) >= 10 and public.leave_left(pg_temp.p('0d'), 2025) <= (select june from lv) - 8, 'a June leaver keeps the days carried from last year, whenever payroll is closed; a July leaver does not (207)');
 rollback;
+-- ---------------------------------------------------------------- last days recorded after the close (208)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+create function pg_temp.late(m date) returns setof record language sql as $$ select end_date, sent_before, unused_leave_days from app.late_leavers_calc(pg_temp.r(), m) where person_id = pg_temp.p('0d') $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+delete from public.payroll_snapshots where restaurant_id = pg_temp.r(); delete from public.payroll_closes where restaurant_id = pg_temp.r();
+insert into public.payroll_snapshots (restaurant_id, month, rows_json, extras_json) values (pg_temp.r(), '2025-03-01', '[]', '[]');
+update public.people set start_date = '2020-01-01', probation_end = null, end_date = '2025-03-31' where id = pg_temp.p('0d');
+select pg_temp.check((select e = '2025-03-31' and b is null and n is not null from pg_temp.late('2025-04-01') as x(e date, b date, n numeric)), 'a last day in a closed month goes out with the next one (208)');
+select pg_temp.check((select count(*) = 0 from pg_temp.late('2025-03-01') as x(e date, b date, n numeric)), 'not with its own closed month (208)');
+insert into public.payroll_closes (restaurant_id, month, closed_by) values (pg_temp.r(), '2025-04-01', pg_temp.p('10'));
+insert into public.payroll_snapshots (restaurant_id, month, rows_json, extras_json, leavers_json)
+  select pg_temp.r(), '2025-04-01', '[]', '[]', jsonb_agg(to_jsonb(l)) from app.late_leavers_calc(pg_temp.r(), '2025-04-01') l where l.person_id = pg_temp.p('0d');
+select pg_temp.check((select count(*) = 0 from pg_temp.late('2025-05-01') as x(e date, b date, n numeric)), 'and only once (208)');
+update public.people set end_date = '2025-03-15' where id = pg_temp.p('0d');
+select pg_temp.check((select e = '2025-03-15' and b = '2025-03-31' from pg_temp.late('2025-05-01') as x(e date, b date, n numeric)), 'a last day changed after it was sent goes out again, with the old one (208)');
+update public.people set end_date = null where id = pg_temp.p('0d');
+select pg_temp.check((select e is null and b = '2025-03-31' from pg_temp.late('2025-05-01') as x(e date, b date, n numeric)), 'a last day taken back does too (208)');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check((select count(*) = 1 and bool_and(closed and end_date = '2025-03-31') from public.payroll_late_leavers(pg_temp.r(), '2025-04-01') where person_id = pg_temp.p('0d')), 'a closed month shows what it was sent with (208)');
+select pg_temp.check(jsonb_array_length(public.payroll_many('leavers', '2025-04-01', array[pg_temp.r()]) -> pg_temp.r()::text -> 'data') = 1, 'the payroll page reads it (208)');
+select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_late_leavers((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2025-04-01')$$, 'Only the GM or HR'), 'staff cannot (208)');
+rollback;
 \echo ALL TESTS PASSED

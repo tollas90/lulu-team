@@ -9734,13 +9734,33 @@ async function showHrLeave(params) {
   await fill();
 }
 
+// Last month's approved allowances that this month (or the month before, while its payroll is open) does not have yet.
+async function allowanceRepeats(ids) {
+  const now = `${today().slice(0, 7)}-01`, months = [addMonths(now, -1), now], first = addMonths(now, -2);
+  const [all, closes] = await Promise.all([
+    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, status').in('restaurant_id', ids).eq('kind', 'allowance').neq('status', 'rejected').gte('effective_date', first).order('id')),
+    q(sb.from('payroll_closes').select('restaurant_id, month').in('restaurant_id', ids).gte('month', first))]);
+  if (!all.length) return [];
+  const ppl = Object.fromEntries((await inChunks([...new Set(all.map((i) => i.person_id))], (c) => sb.from('people').select('id, full_name, restaurant_id, end_date').in('id', c).order('id'))).map((p) => [p.id, p]));
+  return months.map((to) => {
+    const from = addMonths(to, -1), inM = (i, m) => i.effective_date.slice(0, 7) === m.slice(0, 7);
+    const rows = all.filter((i) => { const p = ppl[i.person_id];
+      return i.status === 'approved' && inM(i, from) && p && p.restaurant_id === i.restaurant_id && !(p.end_date && p.end_date < to)
+        && !closes.some((c) => c.restaurant_id === i.restaurant_id && c.month === to)
+        && !all.some((x) => x.person_id === i.person_id && inM(x, to) && (x.allowance_type || 'other') === (i.allowance_type || 'other')); })
+      .map((i) => ({ ...i, name: ppl[i.person_id].full_name }));
+    return { from, to, rows };
+  }).filter((g) => g.rows.length);
+}
+
 // ---- Pay items: advances, loans, deductions and bonuses by date
+const ALLOW_KIND = { meal: 'Meal allowance', transport: 'Transport allowance', other: 'Other allowance' };
 async function showHrPay(params) {
   if (!hrGuard()) return;
   const pick = hrPick(params), per = hrPeriod(params);
   const st = ['all', 'pending', 'approved', 'rejected'].includes(params.get('s')) ? params.get('s') : 'all';
   const ids = pick.chosen.map((r) => r.id);
-  const items = await allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, created_at')
+  const items = await allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, allowance_type, created_at')
     .in('restaurant_id', ids).neq('kind', 'rate_change').gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date', { ascending: false }));
   const pids = [...new Set(items.flatMap((i) => [i.person_id, i.requested_by, i.decided_by]).filter(Boolean))];
   const names = await inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c));
@@ -9749,6 +9769,10 @@ async function showHrPay(params) {
   const kinds = [...new Set(items.map((i) => i.kind))];
   const groupHr = !!me.is_group_hr || isGroupOwner();
   const canDecide = (i) => i.status === 'pending' && groupHr && i.person_id !== me.person_id && i.requested_by !== me.person_id;
+  const kindName = (i) => (i.kind === 'allowance' && ALLOW_KIND[i.allowance_type] ? trText(ALLOW_KIND[i.allowance_type]) : PAY_KIND[i.kind] || esc(i.kind));
+  const allows = items.filter((i) => i.kind === 'allowance' && canDecide(i));
+  // Meal, transport and other allowances of last month, again for this one (round 40). Left out: who left or moved, who has that kind already, closed months.
+  const repeats = groupHr ? await allowanceRepeats(ids).catch((e) => { console.error(e); return null; }) : [];
   // Pay rates asked for by a GM wait here for group HR (decision 3).
   const rates = await q(sb.from('pay_rates').select('id, restaurant_id, person_id, effective_from, hourly_rate, monthly_gross, set_by, set_at, import_id').in('restaurant_id', ids).eq('status', 'pending').order('set_at'));
   // The rates of one spreadsheet import, for whoever may approve them: one button (round 26).
@@ -9763,11 +9787,14 @@ async function showHrPay(params) {
       : '<div class="kpi"><span class="k">Pay items</span><span class="v">0</span></div>'}
       <div class="kpi"><span class="k">Waiting for approval</span><span class="v">${items.filter((i) => i.status === 'pending').length}</span></div></div>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
+    ${repeats === null ? loadFail('Last month’s allowances could not load.') : ''}
+    ${repeats?.length || allows.length > 1 ? `<div class="row" style="margin-top:12px">${(repeats || []).map((g, i) => `<button type="button" data-rep="${i}">${esc(trText('Repeat {n} allowances from {a} in {b}').replace('{n}', g.rows.length).replace('{a}', monthName(g.from)).replace('{b}', monthName(g.to)))}</button>`).join('')}
+      ${allows.length > 1 ? `<button type="button" class="primary" id="hp-allok">${esc(trText('Approve all {n} waiting allowances').replace('{n}', allows.length))}</button>` : ''}</div>` : ''}
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Date</th><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Type</th><th class="n">Amount, RSD</th><th class="n">Per month</th><th>Status</th><th>Asked by</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}&section=pay" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
-        <td>${PAY_KIND[i.kind] || esc(i.kind)}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
+        <td>${kindName(i)}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
         <td><span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || esc(i.status)}</span></td><td data-raw>${esc(nameOf(i.requested_by))}</td><td class="wrap" data-raw>${esc(i.note || '')}</td>
-        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? '<span class="muted">Group HR approves</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? `<span class="muted">${trText(groupHr && i.requested_by === me.person_id ? 'Another person approves' : 'Group HR approves')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
     ${rates.length ? `<h2 style="margin-top:28px">${trText('Pay rates waiting for a second approval')}</h2>
     ${imports.map((g, i) => `<div class="row" style="margin-bottom:10px"><button type="button" class="primary" data-imp="${i}">${esc(trText('Approve all {n} from the import of {d}').replace('{n}', g.length).replace('{d}', dayLabel(g[0].set_at.slice(0, 10))))}</button></div>`).join('')}<div class="list">${rates.map((r) => `<div class="card item"><div class="t">
@@ -9787,6 +9814,25 @@ async function showHrPay(params) {
   };
   view.querySelectorAll('[data-ok]').forEach((b) => { b.onclick = () => decide(b, b.dataset.ok, 'approved'); });
   view.querySelectorAll('[data-no]').forEach((b) => { b.onclick = () => decide(b, b.dataset.no, 'rejected'); });
+  view.querySelectorAll('[data-rep]').forEach((b) => { b.onclick = async () => {
+    const g = repeats[Number(b.dataset.rep)];
+    if (!confirm(`${trText('Ask for these allowances again, dated {d}? A second person approves them. Check who was away.').replace('{d}', fullDate(g.to))}\n\n${g.rows.map((i) => `${i.name}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD`).join('\n')}`)) return;
+    b.disabled = true; $('#hp-m').textContent = '';
+    try {
+      await q(sb.from('pay_changes').insert(g.rows.map((i) => ({ restaurant_id: i.restaurant_id, person_id: i.person_id, kind: 'allowance', allowance_type: i.allowance_type || 'other', amount: i.amount, effective_date: g.to,
+        monthly_installment: null, decision_ref: null, consent: false, note: null, requested_by: me.person_id, status: 'pending' }))));
+      sessionStorage.setItem('flash', trText('{n} allowances sent for approval.').replace('{n}', g.rows.length)); render();
+    } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
+  }; });
+  if ($('#hp-allok')) $('#hp-allok').onclick = async (e) => {
+    if (!confirm(`${trText('Approve {n} allowances?').replace('{n}', allows.length)}\n\n${allows.map((i) => `${nameOf(i.person_id)}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD, ${monthName(i.effective_date)}`).join('\n')}`)) return;
+    e.target.disabled = true; $('#hp-m').textContent = '';
+    let n = 0;
+    try {
+      for (let i = 0; i < allows.length; i += 100) n += (await q(sb.from('pay_changes').update({ status: 'approved', decided_by: me.person_id }).in('id', allows.slice(i, i + 100).map((x) => x.id)).eq('status', 'pending').select('id'))).length;
+      sessionStorage.setItem('flash', trText('Allowances approved: {n}.').replace('{n}', n)); render();
+    } catch (err) { $('#hp-m').textContent = `${n ? `${trText('Allowances approved: {n}.').replace('{n}', n)} ` : ''}${plainError(err)}`; e.target.disabled = false; }
+  };
   const decideRate = async (b, id, status) => {
     b.disabled = true; $('#hp-m').textContent = '';
     try {
@@ -9811,10 +9857,14 @@ async function showHrPay(params) {
     } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
   }; });
   $('#hp-csv').onclick = () => downloadCsv(`pay-items-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Type', 'Date', 'Amount', 'Per month', 'Status', 'Decision number', 'Consent', 'Asked by', 'Approved or declined by', 'Note'],
-    list.map((i) => [pick.rn(i.restaurant_id), nameOf(i.person_id), PAY_KIND[i.kind] || i.kind, i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), ({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || i.status,
+    list.map((i) => [pick.rn(i.restaurant_id), nameOf(i.person_id), kindName(i), i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), ({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || i.status,
       i.decision_ref, i.consent ? 'Yes' : '', nameOf(i.requested_by), nameOf(i.decided_by), i.note]));
 }
 
+// A last day the provider did not have in the closed month's file, or one that changed after it was sent.
+const lastDayTxt = (x, plain) => {
+  if (plain) return trText(!x.end_date ? 'Taken back: the person stays' : x.sent_before ? 'Changed after it was sent' : 'Recorded after that month was closed');
+  return !x.end_date ? `${trText('Taken back: the person stays')} (${fullDate(x.sent_before)})` : x.sent_before ? `${fullDate(x.end_date)} (${trText('sent before')}: ${fullDate(x.sent_before)})` : fullDate(x.end_date); };
 // How much of a pay item falls in a month: bonuses once, the rest spread by the monthly amount from its first month.
 // Money added to pay, paid once in the month it is dated (fresh board D: severance, unused leave and allowances apart).
 const PLUS_KINDS = ['bonus', 'settlement', 'severance', 'unused_leave', 'allowance'];
@@ -10067,6 +10117,8 @@ async function showHrPayroll(params) {
   const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
   let adjErr = false;
   const adjP = payMany('adjustments', pick.chosen, m0).then((read) => pick.chosen.flatMap((r) => { try { return (read(r.id) || []).map((x) => ({ ...x, restaurant_id: r.id })); } catch (e) { console.error(e); adjErr = true; return []; } }));
+  // Last days recorded after their month was closed (round 40): the same file, once.
+  const lateP = payMany('leavers', pick.chosen, m0).then((read) => pick.chosen.flatMap((r) => { try { return (read(r.id) || []).map((x) => ({ ...x, restaurant_id: r.id })); } catch (e) { console.error(e); adjErr = true; return []; } }));
   // Pay raises still waiting and rates under the legal minimum, listed before the month is closed and after.
   const warnP = payMany('warnings', pick.chosen, m0).then((read) => pick.chosen.map((r) => { try { return { r, w: read(r.id) }; } catch (e) { console.error(e); return { r, w: null, failed: true }; } }));
   const [allPay, gs, closes, recharge] = await Promise.all([payrollRows(pick.chosen, m0), q(sb.from('group_settings').select('employer_contrib_pct, payroll_cutoff_day')),
@@ -10197,25 +10249,29 @@ async function showHrPayroll(params) {
   rewardsInto($('#pm-rewards'), pick.chosen, m0, emp).catch(intoFail($('#pm-rewards')));
   labourBridgeInto($('#pm-bridge'), pick.chosen, m0, allPay).catch(intoFail($('#pm-bridge')));
   // Corrections are per employer, like the main file: each company's file carries only its own people.
-  const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp);
+  const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp), late = (await lateP).filter((x) => emp === 'all' || x.employer_id === emp);
   if (adjErr && $('#pm-adj')) {
     $('#pm-adj').innerHTML = `<div class="notice warn" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`;
     if ($('#pm-csv')) $('#pm-csv').disabled = true;
   }
-  if (adj.length && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Corrections to closed months')}</h2>
+  if ((adj.length || late.length) && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Corrections to closed months')}</h2>
     <p class="muted" style="margin-top:0">${esc(trText('Changes made after a month was closed for payroll. Each one is reported once, in its own file for the payroll provider, and stays with this month once it is closed.'))}</p>
     ${employers.length > 1 && emp === 'all' ? '' : `<div class="row" style="margin-bottom:10px"><button id="pm-adjcsv">${trText('Download corrections (CSV)')}</button></div>`}
-    <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
-    ${adj.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>`;
+    ${adj.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
+    ${adj.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${late.length ? `<h3>${trText('Last days recorded after the close')}</h3><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th>${trText('Last day')}</th><th class="n">${trText('Unused leave days')}</th></tr></thead><tbody>
+    ${late.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td>${lastDayTxt(x)}</td><td class="n">${x.unused_leave_days == null ? '' : n2(x.unused_leave_days)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
   // Payroll numbers are read for everyone in the corrections, leavers included.
-  const adjIds = [...new Set(adj.map((x) => x.person_id))];
-  let adjNos = {}, adjMat = [], adjLost = false;
+  const adjIds = [...new Set([...adj, ...late].map((x) => x.person_id))];
+  let adjNos = {}, adjMat = [], adjLost = false, lateOwed = [];
   try {
     if (adjIds.length) adjNos = Object.fromEntries((await inChunks(adjIds, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'))).map((n) => [n.id, n.payroll_no || '']));
     // Maternity has its own code: calendar days in the corrected month and the birth date (round 13).
     if (adjIds.length) adjMat = await inChunks(adjIds, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
       .eq('kind', 'maternity').eq('status', 'approved').order('id'));
     await addBirthDates(adjMat);
+    if (late.length) lateOwed = await inChunks([...new Set(late.map((x) => x.person_id))], (c) => sb.from('pay_changes').select('id, person_id, kind, amount, monthly_installment, effective_date').in('person_id', c)
+      .in('kind', ['advance', 'loan']).eq('status', 'approved').order('id'));
   } catch (e) { console.error(e); adjLost = true; }
   const matOf = (x) => {
     const a = x.for_month, b = ymd(new Date(parseYmd(a).getFullYear(), parseYmd(a).getMonth() + 1, 0));
@@ -10224,7 +10280,7 @@ async function showHrPayroll(params) {
       ms.map((r) => r.child_birth_date).filter(Boolean)[0] || ''];
   };
   // Corrections stay a preview until this month is closed: after the close they are fixed and reported once (fresh board D).
-  const adjOpen = adj.some((x) => !x.closed), adjNoSifra = adj.filter((x) => !adjNos[x.person_id]);
+  const adjOpen = [...adj, ...late].some((x) => !x.closed), adjNoSifra = [...adj, ...late].filter((x) => !adjNos[x.person_id]);
   if ($('#pm-adjcsv') && !adjOpen && adjNoSifra.length) { $('#pm-adjcsv').disabled = true; $('#pm-adjcsv').title = trText('Add the missing payroll numbers first.'); }
   if ($('#pm-adjcsv') && adjOpen) $('#pm-adjcsv').textContent = trText('Download a preview of the corrections (not for the provider)');
   if (adjLost && $('#pm-adj')) { if ($('#pm-adjcsv')) $('#pm-adjcsv').disabled = true; $('#pm-adj').insertAdjacentHTML('beforeend', loadFail('Part of the corrections could not load, so their file cannot be downloaded.')); }
@@ -10235,13 +10291,14 @@ async function showHrPayroll(params) {
   catch (e) { console.error(e); if ($('#pm-adjcsv')) { $('#pm-adjcsv').disabled = true; $('#pm-adj').insertAdjacentHTML('beforeend', `<div class="notice warn">${trText('Sickness dates for the corrections could not be loaded. Reload the page before you download.')}</div>`); } }
   const adjRows = () => adj.flatMap((x) => {
     const id = [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name];
-    const main = [...id, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, ...matOf(x), Number(x.cost), '', '', '', ''];
+    const main = [...id, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, ...matOf(x), Number(x.cost), '', '', '', '', '', '', '', ''];
     const sick = spells.filter((z) => z.person_id === x.person_id && z.restaurant_id === x.restaurant_id && z.for_month === x.for_month)
-      .map((z) => [...id, ...Array(main.length - id.length - 4).fill(''), `${z.removed ? `${trText('Taken back')}: ` : ''}${trText(SICK_CODE[z.code] || SICK_CODE.illness)}`, z.d_from, z.d_to, Number(z.pct)]);
+      .map((z) => [...id, ...Array(main.length - id.length - 8).fill(''), `${z.removed ? `${trText('Taken back')}: ` : ''}${trText(SICK_CODE[z.code] || SICK_CODE.illness)}`, z.d_from, z.d_to, Number(z.pct), '', '', '', '']);
     return [main, ...sick];
-  });
+  }).concat(late.map((x) => [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name, ...Array(17).fill(''),
+    x.end_date || '', x.unused_leave_days ?? '', x.end_date ? lateOwed.filter((i) => i.person_id === x.person_id).reduce((a, i) => a + owedAfter(i, m0), 0) || '' : '', lastDayTxt(x, true)]));
   if ($('#pm-adjcsv')) $('#pm-adjcsv').onclick = () => downloadCsv(`payroll-corrections-${adjOpen ? 'PREVIEW-' : ''}${m0.slice(0, 7)}.csv`,
-    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours worked', 'Of which night hours', 'Of which public holiday hours', 'Of which overtime hours', 'Annual leave days (work days)', 'Paid leave days (work days)', 'Sick days (work days)', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days (work days)', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions), RSD', 'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %'],
+    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours worked', 'Of which night hours', 'Of which public holiday hours', 'Of which overtime hours', 'Annual leave days (work days)', 'Paid leave days (work days)', 'Sick days (work days)', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days (work days)', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions), RSD', 'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Last day', 'Unused leave days at leaving', 'Advance or loan still owed by a leaver, RSD', 'Note on the last day'],
     adjRows());
   view.querySelectorAll('.pm-addno').forEach((b) => { b.onclick = () => {
     const box = document.createElement('span'); box.innerHTML = `<input class="pm-no" style="max-width:120px" placeholder="${trText('Šifra')}"> <button type="button" class="pm-nook">${trText('Save')}</button>`;
@@ -11915,7 +11972,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 129;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 130;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
