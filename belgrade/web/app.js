@@ -940,7 +940,9 @@ const lateLeave = (r) => { if (r.kind !== 'annual_leave' || (r.status && r.statu
 // Why paid leave is asked, said where it is decided (round 13): the law gives it, so it is not declined blind.
 const WHY_CARD = { 'Your wedding': 'Wedding', 'Birth of your child': 'Birth of their child' };
 const NO_COME = 'Did not come to work'; // group HR's reason for an unpaid day nobody asked for: no leave decision is made
-const leaveWhy = (r) => ((r.kind === 'paid_leave' || r.reason === NO_COME) && r.reason && r.reason !== '-'
+const noCome = (r) => r.kind === 'unpaid_leave' && r.reason === NO_COME && r.status === 'approved';
+const reqLabel = (r) => (noCome(r) ? NO_COME : REQ_LABEL[r.kind] || r.kind);
+const leaveWhy = (r) => (r.kind === 'paid_leave' && r.reason && r.reason !== '-'
   ? `<span class="leavewhy">${trText('Reason')}: <span data-raw style="display:inline">${esc(srLang() ? reasonTxt(r.reason) : WHY_CARD[r.reason] || r.reason)}</span>${/^Religious holiday/.test(r.reason) ? ` · ${trText('Paid holiday by law')}` : ''}</span>` : '');
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
   <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${leaveWhy(r)}${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
@@ -5851,10 +5853,10 @@ async function showLeave(params) {
     </form>
     <h2>My requests</h2>
     <div class="list">${mine.length ? mine.map((r) => `<div class="card item">
-      <div class="t"><b>${trText(REQ_LABEL[r.kind])}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(mateName(r.swap_person_id))}</span>` : ''} · ${range(r)}</b>
-        <span class="muted">${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? 'Your colleague agreed. Waiting for the manager. ' : 'Waiting for your colleague to agree. ') : ''}${r.reason ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
-      ${LETTER_KINDS.includes(r.kind) && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${unsigned.has(r.id) ? trText('Decision: confirm you received it') : 'Decision'}</a>` : ''}
-      <span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>
+      <div class="t"><b>${trText(reqLabel(r))}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(mateName(r.swap_person_id))}</span>` : ''} · ${range(r)}</b>
+        <span class="muted">${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? 'Your colleague agreed. Waiting for the manager. ' : 'Waiting for your colleague to agree. ') : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+      ${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${unsigned.has(r.id) ? trText('Decision: confirm you received it') : 'Decision'}</a>` : ''}
+      ${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}
       ${sickNoteHtml(r)}${r.status === 'pending' ? `<button class="link" data-cancel="${r.id}">Cancel</button>` : ''}</div>`).join('')
       : '<p class="muted">No requests yet.</p>'}</div>`;
 
@@ -5966,11 +5968,11 @@ async function showRequests(params) {
     <p class="lead" style="margin-top:8px">${showAll ? 'The last 50 requests.' : 'Days off waiting for you. You decide them in Tasks.'}</p>
     <div class="list">${reqs.length ? reqs.map((r) => `<div class="card item">
       <div class="t"><b>${esc(nameOf(r.person_id))}${rname(r.restaurant_id)}</b>
-        <span>${trText(REQ_LABEL[r.kind])}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(nameOf(r.swap_person_id))}</span>` : ''} · ${range(r)}</span>
-        <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+        <span>${trText(reqLabel(r))}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(nameOf(r.swap_person_id))}</span>` : ''} · ${range(r)}</span>
+        <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
-        : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}</div>`).join('')
+        : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
 
   $('#toggle').onclick = () => go(showAll ? '#/requests' : '#/requests?all=1');
@@ -7139,7 +7141,8 @@ function hrExtrasInto(slot, p) {
     }; });
   }).catch(intoFail($('#hrx-more')));
   loadHolidays().then((l) => { const d = $('#hx-rl'); if (d && !l) d.insertAdjacentHTML('afterend', loadFail('Religious holidays could not load.')); if (d) d.innerHTML = [...new Set((l || []).map((h) => (srLang() ? `Verski praznik: ${h.name_sr}` : `Religious holiday: ${h.name_en}`)))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
-  $('#hx-k').onchange = (e) => { $('#hx-rb').hidden = e.target.value !== 'paid_leave'; $('#hx-bb').hidden = e.target.value !== 'maternity'; };
+  $('#hx-k').onchange = (e) => { $('#hx-rb').hidden = e.target.value !== 'paid_leave'; $('#hx-bb').hidden = e.target.value !== 'maternity';
+    for (const x of ['#hx-s', '#hx-e']) $(x).max = e.target.value === 'absent' ? today() : ''; };
   $('#hx-s').onchange = () => { if (!$('#hx-e').value || $('#hx-e').value < $('#hx-s').value) $('#hx-e').value = $('#hx-s').value; };
   $('#f-hrx').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#hx-m').textContent = '';
@@ -9706,7 +9709,7 @@ async function showHrLeave(params) {
   const [people, reqs, holOf] = await Promise.all([
     allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, annual_leave_days, work_days').in('restaurant_id', ids)
       .or(`end_date.is.null,end_date.gte.${per.from}`).order('full_name')),
-    allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, note, created_at').in('restaurant_id', ids)
+    allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, note, reason, created_at').in('restaurant_id', ids)
       .neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date')).then(withHealth),
     holidaysFor(pick.chosen, per.from, per.to),
   ]);
@@ -9736,7 +9739,7 @@ async function showHrLeave(params) {
     <h2>Requests in this period <span class="muted" style="font-weight:300">${list.length}</span></h2>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${REQ_LABEL[r.kind] || esc(r.kind)}${r.kind === 'sick' && lawOn('sicknote', r.restaurant_id) && r.doctor_note != null ? (r.doctor_note ? ' · note in' : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
+      ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${trText(reqLabel(r))}${r.kind === 'sick' && lawOn('sicknote', r.restaurant_id) && r.doctor_note != null ? (r.doctor_note ? ' · note in' : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
         <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isGroupOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
@@ -9749,7 +9752,7 @@ async function showHrLeave(params) {
   $('#hl-csv1').onclick = () => downloadCsv(`leave-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Position', 'Annual leave days', 'Paid leave days', 'Sick days', 'Unpaid days', 'Maternity days', 'Days off', 'Requests waiting', `Leave left ${yr}`],
     shown.map((p) => { const t = tally[p.id] || {}; return [pick.rn(p.restaurant_id), p.full_name, p.job_title, ...KINDS.map((k) => t[k] || 0), pending[p.id] || 0, left[p.id] ?? '']; }));
   $('#hl-csv2').onclick = () => downloadCsv(`leave-requests-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Type', 'From', 'To', 'Status', 'Doctor\'s note', 'Note', 'Asked on'],
-    list.map((r) => [pick.rn(r.restaurant_id), nameOf(r.person_id), REQ_LABEL[r.kind] || r.kind, r.start_date, r.end_date, r.status, r.kind === 'sick' && r.doctor_note != null ? (r.doctor_note ? 'Yes' : 'No') : '', r.note, (r.created_at || '').slice(0, 10)]));
+    list.map((r) => [pick.rn(r.restaurant_id), nameOf(r.person_id), reqLabel(r), r.start_date, r.end_date, r.status, r.kind === 'sick' && r.doctor_note != null ? (r.doctor_note ? 'Yes' : 'No') : '', r.note, (r.created_at || '').slice(0, 10)]));
   // Leave left fills in after the page shows: one question for up to 500 people at a time.
   const fill = async () => {
     let failed = false;
@@ -10710,11 +10713,11 @@ async function showExports(params) {
           x.confirmed_by ? 'Yes' : 'No', x.no_show ? 'Yes' : '', x.source, x.note]));
     },
     async leave() {
-      const rs = await withHealth(await allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, note, decline_reason, created_at, decided_at').in('restaurant_id', ids).neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date')));
+      const rs = await withHealth(await allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, note, reason, decline_reason, created_at, decided_at').in('restaurant_id', ids).neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date')));
       const ps = await inChunks([...new Set(rs.map((x) => x.person_id))], (c) => sb.from('people').select('id, full_name').in('id', c));
       const nm = (id) => ps.find((p) => p.id === id)?.full_name || '';
       downloadCsv(`leave-requests-${tag}.csv`, ['Restaurant', 'Name', 'Type', 'From', 'To', 'Status', 'Doctor\'s note', 'Note', 'Reason declined', 'Asked on', 'Answered on'],
-        rs.map((r) => [pick.rn(r.restaurant_id), nm(r.person_id), REQ_LABEL[r.kind] || r.kind, r.start_date, r.end_date, r.status, r.kind === 'sick' && r.doctor_note != null ? (r.doctor_note ? 'Yes' : 'No') : '', r.note, r.decline_reason, (r.created_at || '').slice(0, 10), (r.decided_at || '').slice(0, 10)]));
+        rs.map((r) => [pick.rn(r.restaurant_id), nm(r.person_id), reqLabel(r), r.start_date, r.end_date, r.status, r.kind === 'sick' && r.doctor_note != null ? (r.doctor_note ? 'Yes' : 'No') : '', r.note, r.decline_reason, (r.created_at || '').slice(0, 10), (r.decided_at || '').slice(0, 10)]));
     },
     async letters() {
       const ls = await allRows(() => sb.from('leave_letters').select('restaurant_id, number, version, issued_at, data, received_at, received_how, voided_at, void_reason').in('restaurant_id', ids).gte('issued_at', per.from).lte('issued_at', per.to + 'T23:59:59').order('issued_at').order('number'));
@@ -12025,7 +12028,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 139;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 140;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
