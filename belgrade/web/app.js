@@ -887,7 +887,7 @@ async function showToday() {
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   itemsFailed = null;
-  const [mine, todo, st, glance, news, borrowAsks, own, recog] = await Promise.all([
+  const [mine, todo, st, glance, news, borrowAsks, own, recog, kit] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : hrOnly ? managerTodo(hrRestaurants(), true) : null,
     hasShifts ? q(sb.rpc('clock_status')).catch((e) => { console.error(e); return 'failed'; }) : null,
@@ -897,7 +897,9 @@ async function showToday() {
     managed.length ? q(sb.rpc('borrow_inbox')).then((x) => x || []).catch(() => []) : [],
     myItems(managed.length ? ['signoff', 'checklist'] : []),
     recogToday(),
+    me.kitchen && me.person_id ? myChecklists() : [],
   ]);
+  const delivery = kit.filter((c) => c.which === 'kitchen_opening').map((c) => `<a class="card item linkcard" href="#/checklists?r=${c.restaurant_id}&k=kitchen_opening&d=1"><div class="t"><b>${trText('Deliveries')}</b><span class="muted">${trText('Record a delivery as it arrives')}${kit.filter((x) => x.which === 'kitchen_opening').length > 1 ? ` · <span data-raw>${esc(c.restaurant)}</span>` : ''}</span></div><span class="chev">›</span></a>`).join('');
   const found = todo ? todo.items.concat(borrowItems(borrowAsks).map((x) => ({ ...x, ctx: true })), glance.opsItems || [], own) : own;
   const todoHtml = topTasks((await taskView(found.concat(await leadItems(!!todo, own)), { filter: managed.length > 0 || hrOnly, computes: managed })).mine);
   // Notifications: offered once on Today (with the iPhone steps), not buried on the Me page.
@@ -924,6 +926,7 @@ async function showToday() {
     const onDuty = leadRid && st && st !== 'failed' && st.open;
     view.innerHTML = `${hello}
       ${todayCard}
+      ${delivery}
       ${audMine.html}
       ${todoHtml}
       ${recogCard(recog)}
@@ -941,6 +944,7 @@ async function showToday() {
         ${isOwner() || me.is_ceo ? '' : `<a class="btn" href="#/requests?absent=sick">${trText('Record sickness')}</a>`}</div>
       ${glance.late}
       ${todoHtml}
+      ${delivery}
       ${recogCard(recog)}
       ${newsHtml}
       ${glance.html}
@@ -1676,6 +1680,13 @@ async function showTaskTemplates(params) {
     try { await q(sb.rpc('end_task_template', { p_id: b.dataset.tplend })); render(); } catch (err) { b.disabled = false; fail(err); }
   }; });
 }
+// Who has to confirm a row the server left alone (round 28).
+const WAIT_WHY = { rank_gm: 'needs the GM', rank_owner: 'needs an owner', gm: 'needs an owner or group HR', own: 'you typed them', self: 'your own hours' };
+const WAIT_PILL = { rank_gm: 'The GM confirms', rank_owner: 'An owner confirms' };
+const notMineOf = async (list) => new Map(((list.length ? await q(sb.rpc('hours_not_mine', { ids: list.map((h) => h.id) })).catch((e) => { console.error(e); return []; }) : []) || []).map((x) => [x.id, x]));
+const waitNames = (list) => [...new Set(list.map((w) => `${w.person} (${trText(WAIT_WHY[w.why] || WAIT_WHY.gm)})`))].join(', ');
+const waitText = (list) => [[list.filter((w) => w.saved !== false), 'Left for someone else: {x}'], [list.filter((w) => w.saved === false), 'Not saved, only someone ranked above changes confirmed hours: {x}']]
+  .filter(([l]) => l.length).map(([l, t]) => trText(t).replace('{x}', waitNames(l))).join(' · ');
 function bindWaiting() {
   view.querySelectorAll('.wh-c').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
@@ -3528,7 +3539,8 @@ async function showWeekHours(params) {
   const odd = (h) => h.person_id === me.person_id ? trText('your own hours') : h.no_show ? trText('no-show') : net(h) > 12 ? trText('over 12 h')
     : h.lead_stretched ? trText('the department lead made this shift longer')
     : (h.hand_made || !h.clock_in || !h.clock_out) ? trText('not from the clock') : shortClock(h) ? trText('very short') : rotaOff(h);
-  const clean = rows.filter((h) => !h.confirmed_by && !odd(h));
+  const notMine = await notMineOf(rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id));
+  const clean = rows.filter((h) => !h.confirmed_by && !notMine.has(h.id) && !odd(h));
   const waiting = rows.filter((h) => !h.confirmed_by && !h.no_show);
   const locked = wk?.status === 'locked';
   const canLock = wk && !locked && days[6] < businessDay() && !waiting.length;
@@ -3543,6 +3555,7 @@ async function showWeekHours(params) {
       ${clean.length && !locked ? `<button class="primary" id="wh-ok">${trText('Confirm {n} clean rows').replace('{n}', clean.length)}</button>` : ''}
       ${canLock ? `<button id="wh-lock">${trText('Lock the week')}</button>` : ''}
       <span class="muted">${waiting.length ? trText('{n} rows still to confirm').replace('{n}', waiting.length) : rows.length ? trText('All hours confirmed') : trText('No hours this week')}</span></div>
+    ${notMine.size && !locked ? `<p class="muted" data-raw>${esc(waitText([...notMine.values()]))}</p>` : ''}
     <p class="error" id="wh-m" role="alert"></p>
     ${rows.length ? `<div class="grid-wrap"><table class="board weekhours"><thead><tr><th>${trText('Name')}</th>${days.map((d) => `<th><a style="color:inherit" href="#/end?r=${rid}&d=${d}&at=hours">${dayLabel(d)}</a></th>`).join('')}<th class="n">${trText('Total')}</th></tr></thead><tbody>
       ${ppl.sort((a, b) => a.full_name.localeCompare(b.full_name)).map((p) => { const mineRows = rows.filter((h) => h.person_id === p.id);
@@ -3556,9 +3569,14 @@ async function showWeekHours(params) {
   if ($('#wh-ok')) $('#wh-ok').onclick = async (e) => {
     e.target.disabled = true; $('#wh-m').textContent = '';
     try {
-      let n = 0;
-      for (let i = 0; i < clean.length; i += 300) n += Number((await q(sb.rpc('confirm_hours_v2', { rows: clean.slice(i, i + 300).map((h) => ({ id: h.id })) })))?.confirmed || 0);
-      sessionStorage.setItem('flash', trText('{n} rows confirmed.').replace('{n}', n)); render();
+      let n = 0; const left = [];
+      for (let i = 0; i < clean.length; i += 300) {
+        const res = await q(sb.rpc('confirm_hours_v2', { rows: clean.slice(i, i + 300).map((h) => ({ id: h.id })) }));
+        n += Number(res?.confirmed || 0); left.push(...(res?.waiting || []));
+      }
+      if (left.length) stayNote([trText('{n} rows confirmed.').replace('{n}', n), waitText(left)], 'notice');
+      else sessionStorage.setItem('flash', trText('{n} rows confirmed.').replace('{n}', n));
+      render();
     } catch (err) { $('#wh-m').textContent = plainError(err); e.target.disabled = false; }
   };
   if ($('#wh-lock')) $('#wh-lock').onclick = async (e) => {
@@ -3808,6 +3826,7 @@ async function showEnd(params) {
     ${f.suggested_start || f.suggested_end ? `<span class="muted">(${esc(String(f.suggested_start || '').slice(0, 5))}–${esc(String(f.suggested_end || '').slice(0, 5))})</span>` : ''}
     ${viewOnly || f.person_id === me.person_id ? '' : `<button type="button" class="link" data-fixok="${f.id}">${trText('Done')}</button> <button type="button" class="link" data-fixno="${f.id}">${trText('Decline')}</button>`}</span>`;
   const fixesElsewhere = fixes.filter((f) => !rows.some((h) => h.person_id === f.person_id));
+  const notMine = viewOnly ? new Map() : await notMineOf(rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id));
   let sumRota = 0, sumClock = 0;
   const hoursRows = rows.map((h) => {
     const sft = planned.find((x) => x.person_id === h.person_id);
@@ -3833,7 +3852,7 @@ async function showEnd(params) {
       <td data-l="Unpaid break" class="n"><input type="text" inputmode="numeric" class="hb" value="${h.break_min}" aria-label="${who} unpaid break in minutes" ${dis}></td>
       <td data-l="To pay" class="n hrs-v ${hrsOf(h) > 12 ? 'warn' : ''}"><b>${hrsOf(h).toFixed(2)}</b>${hrsOf(h) > 12 ? `<br><small>${trText('Over 12 h: the legal limit for one day')}</small>` : ''}</td>
       <td data-l="vs rota" class="n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
-      <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
+      <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? '<span class="pill">Another manager confirms</span>' : notMine.has(h.id) ? `<span class="pill">${trText(WAIT_PILL[notMine.get(h.id).why] || 'To check')}</span>` : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
         <button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button></td></tr>`;
   }).join('');
   const stillIn = clocks.filter((x) => !x.out_at);
@@ -4310,7 +4329,10 @@ async function showEnd(params) {
       }
       if (changed) {
         const [start_at, end_at] = stamps(s1, e1, h?.start_at);
-        if (h) await q(sb.rpc('confirm_hours_v2', { rows: [{ id: h.id, start_at, end_at, break_min: brk }] }));
+        if (h) {
+          const res = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: h.id, start_at, end_at, break_min: brk }] }));
+          if ((res?.waiting || []).some((w) => w.saved === false)) throw new Error(waitText(res.waiting));
+        }
         else await q(sb.from('hours').insert({ restaurant_id: rid, person_id: f.person_id, work_date: day, start_at, end_at, break_min: 0, source: 'changed' }));
         if (tr) hourInputs(tr).forEach((el) => { el.defaultValue = el.value; });
         stashHours();
@@ -4405,7 +4427,7 @@ async function showEnd(params) {
       const wait = res?.waiting || [];
       hoursSaved();
       // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner or group HR when you are the GM)
-      if (wait.length) stayNote(trText('Hours saved. Waiting for someone else to confirm what was typed: {x}').replace('{x}', wait.map((w) => w.person).join(', ')), 'notice');
+      if (wait.length) stayNote([trText('Hours confirmed: {n}.').replace('{n}', Number(res.confirmed) || 0), waitText(wait)], 'notice');
       else if (rows.some((h) => h.person_id === me.person_id)) stayNote(`Hours for ${dayLabel(day)} confirmed. Your own hours wait for another manager.`);
       else sessionStorage.setItem('flash', `Hours for ${dayLabel(day)} confirmed.`);
       nav(day);
@@ -4569,7 +4591,7 @@ function parseCsv(text) {
 }
 const CONTRACT_WORDS = { permanent: 'indefinite', indefinite: 'indefinite', neodredjeno: 'indefinite', stalno: 'indefinite', stalni: 'indefinite', 'fixed term': 'fixed_term', odredjeno: 'fixed_term',
   'part time': 'part_time', nepuno: 'part_time', 'nepuno radno': 'part_time', skraceno: 'part_time', temporary: 'temporary', seasonal: 'temporary', casual: 'temporary', privremeni: 'temporary', privremeno: 'temporary',
-  povremeni: 'temporary', povremeno: 'temporary', sezonski: 'temporary', 'privremeni i povremeni': 'temporary', student: 'student', studentski: 'student', 'second job': 'supplementary', dopunski: 'supplementary' };
+  povremeni: 'temporary', povremeno: 'temporary', 'full time': 'indefinite', puno: 'indefinite', 'puno radno': 'indefinite', sezonski: 'temporary', 'privremeni i povremeni': 'temporary', student: 'student', studentski: 'student', 'second job': 'supplementary', dopunski: 'supplementary' };
 const PAY_WORDS = { '': 'hourly', hourly: 'hourly', 'per hour': 'hourly', 'po satu': 'hourly', satnica: 'hourly', 'na sat': 'hourly', monthly: 'monthly', 'per month': 'monthly', mesecno: 'monthly',
   mesecna: 'monthly', 'mesecna plata': 'monthly', 'mesecna zarada': 'monthly', plata: 'monthly' };
 // A word from a spreadsheet in either alphabet, any case, with or without diacritics.
@@ -4610,7 +4632,7 @@ function decodeCsv(buf) {
 }
 function importPeople(rid, depts, existing) {
   sheet.innerHTML = `<form class="card wide" role="dialog" aria-modal="true" aria-label="Import people"><h2 style="margin-top:0">Import from a spreadsheet</h2>
-    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, rate, position, date of birth, payroll number (šifra), contract end date, phone, annual leave days, pay type</b>. Only the name is needed (a date of birth is needed before the person can go on the rota); a fixed term or temporary contract also needs its end date. Pay type: hourly (when left empty) or monthly; the rate is then the monthly gross salary. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
+    <p class="muted" style="margin-top:0">Save the sheet as CSV with these columns, in this order, with a heading row: <b>name, department, start date, contract, email, rate, position, date of birth, payroll number (šifra), contract end date, phone, annual leave days, pay type, hours a week</b>. Name and start date are needed (a date of birth is needed before the person can go on the rota); a fixed term or temporary contract also needs its end date, a part-time contract its hours a week (empty: 40). Pay type: hourly (when left empty) or monthly; the rate is then the monthly gross salary. Dates as 1.3.2027 or 2027-03-01. Contract: permanent, fixed term, part time, temporary, student or second job.</p>
     <input type="file" id="im-f" accept=".csv,text/csv,text/plain">
     <div id="im-prev"></div><p class="error" id="im-m" role="alert"></p>
     <div class="row end" style="margin-top:12px"><button type="button" id="im-c">Close</button><button class="primary" type="submit" id="im-go" disabled>Import</button></div></form>`;
@@ -4630,7 +4652,7 @@ function importPeople(rid, depts, existing) {
     const seen = new Set(), seenNo = new Set();
     let skippedNo = false;
     rows = body.slice(0, 500).map((cells) => {
-      const [name, dept, start, contract, email, rate, position, born, payrollNo, contractEnd, phone, leave, payType] = cells;
+      const [name, dept, start, contract, email, rate, position, born, payrollNo, contractEnd, phone, leave, payType, weekH] = cells;
       const r = { full_name: (name || '').replace(/\s+/g, ' ').trim(), problems: [] };
       if (cells.some((c) => c.includes('\uFFFD'))) r.problems.push('Unreadable letters: save the file again as CSV UTF-8');
       if (!r.full_name) r.problems.push('No name');
@@ -4640,7 +4662,12 @@ function importPeople(rid, depts, existing) {
       if (dept && !d) r.problems.push(`No department "${dept}"`);
       r.department_id = d?.id || null;
       r.start_date = readDate(start); if (r.start_date === undefined) { r.problems.push(`Date "${start}"?`); r.start_date = null; }
+      else if (!r.start_date) r.problems.push('Start date is needed');
       r.contract_type = contract ? contractOf(contract) : 'indefinite'; if (!r.contract_type) { r.problems.push(`Contract "${contract}"?`); r.contract_type = 'indefinite'; }
+      const wh = (weekH || '').trim().replace(',', '.');
+      r.week_hours = wh ? Number(wh) : 40;
+      if (!(r.week_hours >= 1 && r.week_hours <= 40)) { r.problems.push(`Hours a week "${weekH}"? 1 to 40`); r.week_hours = 40; }
+      else if (r.contract_type === 'part_time' && r.week_hours >= 40) r.problems.push('A part-time contract needs its hours a week, under 40');
       r.job_title = (position || '').trim().slice(0, 60) || null;
       r.date_of_birth = readDate(born); if (r.date_of_birth === undefined || r.date_of_birth > today()) { r.problems.push(`Date "${born}"?`); r.date_of_birth = null; }
       r.email = (email || '').trim() || null; if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) r.problems.push('Email?');
@@ -4664,9 +4691,9 @@ function importPeople(rid, depts, existing) {
     const ok = rows.filter((r) => !r.problems.length);
     $('#im-prev', sheet).innerHTML = `<p><b>${rows.length - ok.length ? trText('{n} ready to import, {n} with problems (left out).').replace('{n}', ok.length).replace('{n}', rows.length - ok.length) : trText('{n} ready to import.').replace('{n}', ok.length)}</b></p>
       ${skippedNo ? `<p class="notice warn">${trText('Payroll numbers (šifra) are set by group HR: that column is left out.')}</p>` : ''}
-      <div class="grid-wrap" style="max-height:320px;overflow:auto"><table class="board"><thead><tr><th>Name</th><th>Check</th><th>Department</th><th>Start</th><th>Contract</th><th>Contract ends</th><th class="n">Rate</th><th>Payroll no.</th><th>Phone</th><th class="n">Leave days</th></tr></thead><tbody>
+      <div class="grid-wrap" style="max-height:320px;overflow:auto"><table class="board"><thead><tr><th>Name</th><th>Check</th><th>Department</th><th>Start</th><th>Contract</th><th>Contract ends</th><th class="n">${trText('Hours a week')}</th><th class="n">Rate</th><th>Payroll no.</th><th>Phone</th><th class="n">Leave days</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td data-raw>${esc(r.full_name)}</td><td class="wrap${r.problems.length ? ' warn' : ''}" data-raw>${esc(r.problems.map((x) => trText(x)).join(', ') || trText('OK'))}</td><td>${esc(depts.find((x) => x.id === r.department_id)?.name || '')}</td><td>${r.start_date ? fullDate(r.start_date) : ''}</td>
-        <td>${CONTRACT_LABEL[r.contract_type]}</td><td>${r.contract_end ? fullDate(r.contract_end) : ''}</td><td class="n">${r.rate ? `${r.rate.toLocaleString('en-GB', { maximumFractionDigits: 2 })}${r.pay === 'monthly' ? '/mo' : '/h'}` : ''}</td><td data-raw>${esc(r.payroll_no || '')}</td><td data-raw>${esc(r.phone || '')}</td><td class="n">${r.annual_leave_days ?? ''}</td></tr>`).join('')}</tbody></table></div>`;
+        <td>${CONTRACT_LABEL[r.contract_type]}</td><td>${r.contract_end ? fullDate(r.contract_end) : ''}</td><td class="n">${r.week_hours}</td><td class="n">${r.rate ? `${r.rate.toLocaleString('en-GB', { maximumFractionDigits: 2 })}${r.pay === 'monthly' ? '/mo' : '/h'}` : ''}</td><td data-raw>${esc(r.payroll_no || '')}</td><td data-raw>${esc(r.phone || '')}</td><td class="n">${r.annual_leave_days ?? ''}</td></tr>`).join('')}</tbody></table></div>`;
     $('#im-go', sheet).disabled = !ok.length;
   };
   $('form', sheet).onsubmit = async (e) => {
@@ -4687,7 +4714,7 @@ function importPeople(rid, depts, existing) {
       try {
         [made] = await q(sb.from('people').insert({ restaurant_id: rid, full_name: r.full_name, department_id: r.department_id, start_date: r.start_date, email: r.email, ...(r.date_of_birth ? { date_of_birth: r.date_of_birth } : {}),
           contract_type: r.contract_type, job_title: r.job_title, employment_type: ['temporary', 'student', 'supplementary'].includes(r.contract_type) ? 'casual' : 'employee',
-          ...(r.contract_end ? { contract_end: r.contract_end } : {}), ...(r.phone ? { phone: r.phone } : {}), ...(r.annual_leave_days != null ? { annual_leave_days: r.annual_leave_days } : {}) }).select('id'));
+          ...(r.contract_end ? { contract_end: r.contract_end } : {}), ...(r.phone ? { phone: r.phone } : {}), ...(r.annual_leave_days != null ? { annual_leave_days: r.annual_leave_days } : {}), ...(r.week_hours < 40 ? { week_hours: r.week_hours } : {}) }).select('id'));
       } catch (err) {
         console.error(err);
         if (/^(You are offline|The connection is slow|Your sign-in has ended)/.test(plainError(err))) { stopped = [r, err]; break; }
@@ -4697,7 +4724,7 @@ function importPeople(rid, depts, existing) {
       await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }))
         .catch((err) => { console.error(err); notes.push(`${r.full_name}: ${trText('Imported, but not added to the team:')} ${why(err)}`); });
       if (r.rate) {
-        const start = r.start_date || today(), from = start > first ? start : first;
+        const start = r.start_date, from = start > first ? start : first;
         await q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: from, [r.pay === 'monthly' ? 'monthly_gross' : 'hourly_rate']: r.rate, ...(importId ? { import_id: importId } : {}) }))
           .then(() => { rated++; if (from !== start) moved++; })
           .catch((err) => { console.error(err); notes.push(`${r.full_name}: ${trText('Imported, but the pay rate was not set:')} ${why(err)}`); });
@@ -5947,7 +5974,9 @@ async function showChecklists(params) {
   const want = oneRestaurant(places.map(([id, name]) => ({ id, name })), params.get('r'), 'Checklists');
   if (want === null) return;
   const rid = [want, currentRestaurant()?.id].find((x) => places.some(([id]) => id === x)) || places[0][0];
-  const k = CHECK_KINDS.includes(params.get('k')) ? params.get('k') : checklistNow() || (Number(nowBG().slice(11, 13)) < 15 ? 'opening' : 'closing');
+  // kitchen staff get the kitchen list (round 28)
+  const part = checklistNow() || (Number(nowBG().slice(11, 13)) < 15 ? 'opening' : 'closing');
+  const k = CHECK_KINDS.includes(params.get('k')) ? params.get('k') : me.kitchen && all.some((x) => x.restaurant_id === rid && x.which === `kitchen_${part}`) ? `kitchen_${part}` : part;
   const c = all.find((x) => x.restaurant_id === rid && x.which === k);
   if (!c) return gonePage('This checklist is not available', 'It is not set up for this restaurant.', ['#/', 'Today']);
   const mgr = isManagerOf(rid), editable = !c.done || mgr, ans = { ...c.answers };
@@ -5957,13 +5986,18 @@ async function showChecklists(params) {
   // Chilled deliveries: one line each with supplier and time, as many as come in (round 26).
   const delv = (f) => f.id === 'k05' && f.type === 'number';
   const dels = c.fields.some(delv) ? await q(sb.rpc('delivery_list', { p_rid: rid, p_from: businessDay(), p_to: businessDay() })).then((r) => r || []).catch((e) => { console.error(e); return null; }) : [];
-  const deliveryBox = (f) => `<div class="auditem" data-delv><div class="lbl" data-raw>${esc(fLabel(f))}</div>
-    <p class="muted" style="margin:0 0 6px;font-size:13px">${f.min != null || f.max != null ? `${trText('Allowed')}: ${esc(rangeText(f))} · ` : ''}${trText('One line for each delivery.')}</p>
+  // chilled, frozen or dry: each with its own limits, the same as the database (round 28)
+  const delRange = (f, kind) => (kind === 'frozen' ? trText('-15 °C or colder') : kind === 'dry' ? trText('no temperature')
+    : rangeText({ min: Math.max(Number(f.min) || 0, 0), max: f.max ?? 5, unit: f.unit || '°C' }));
+  const deliveryBox = (f) => `<div class="auditem" data-delv><div class="lbl">${trText('Deliveries')}</div>
+    <p class="muted" style="margin:0 0 6px;font-size:13px">${trText('One line for each delivery.')}</p>
     ${dels == null ? `<p class="error" role="alert">${trText('Could not load this.')}</p>` : deliveryList(dels)}
     ${c.answers[f.id] != null ? `<p class="muted">${trText('Single reading')}: ${answerText(f, c.answers[f.id])}${c.answers[f.id + '_note'] ? `, <span data-raw>${esc(c.answers[f.id + '_note'])}</span>` : ''}</p>` : ''}
     <form id="dl-f"><div class="two"><div><label for="dl-s">${trText('Supplier')}</label><input type="text" id="dl-s" maxlength="80" required></div>
       <div><label for="dl-t">${trText('Time')}</label><input type="time" id="dl-t" value="${nowBG().slice(11, 16)}" required></div></div>
-      <div class="two"><div><label for="dl-v">${trText('Temperature')} (${esc(f.unit || '°C')})</label><input type="text" inputmode="text" autocomplete="off" id="dl-v" maxlength="7" required></div>
+      <label for="dl-k">${trText('Goods')}</label><select id="dl-k">${Object.entries(DELIV_KIND).map(([v, t]) => `<option value="${v}" data-range="${esc(delRange(f, v))}">${trText(t)}</option>`).join('')}</select>
+      <p class="muted" id="dl-range" style="margin:4px 0 0;font-size:13px">${trText('Allowed')}: ${esc(delRange(f, 'chilled'))}</p>
+      <div class="two"><div id="dl-vbox"><label for="dl-v">${trText('Temperature')} (${esc(f.unit || '°C')})</label><input type="text" inputmode="text" autocomplete="off" id="dl-v" maxlength="7" required></div>
       <div><label for="dl-n">${trText('Note, if out of range or refused')}</label><input type="text" id="dl-n" maxlength="200"></div></div>
       <label class="check"><input type="checkbox" id="dl-r"> <span>${trText('Refused / sent back')}</span></label>
       <p class="error" id="dl-m" role="alert"></p><div class="row end"><button type="submit">${trText('Add delivery')}</button></div></form></div>`;
@@ -5979,7 +6013,13 @@ async function showChecklists(params) {
     <label class="check alertset" ${f.type === 'number' ? 'hidden' : ''}><input type="checkbox" data-alert ${f.alert ? 'checked' : ''}> <span>${trText('“No” is a problem: tell the managers')}</span></label>
     <div class="row numset" ${f.type === 'number' ? '' : 'hidden'} style="gap:8px"><label>${trText('Unit')}<input type="text" maxlength="10" size="5" data-unit value="${esc(f.unit || '')}"></label><label>${trText('Lowest')}<input type="text" inputmode="text" size="5" data-min value="${esc(f.min ?? '')}"></label><label>${trText('Highest')}<input type="text" inputmode="text" size="5" data-max value="${esc(f.max ?? '')}"></label></div>
     <button type="button" class="link" data-del>${trText('Remove')}</button></div>`;
-  view.innerHTML = `${head}
+  // "Delivery" on Today opens only the deliveries, at any hour (round 28)
+  const only = params.get('d') === '1' && c.fields.some(delv);
+  if (only) view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Deliveries')}</h1>
+    ${placePick(places, rid, (id) => `#/checklists?r=${id}&k=kitchen_opening&d=1`)}
+    <section class="audsec">${deliveryBox(c.fields.find(delv))}</section>
+    <p><a href="#/checklists?r=${rid}&k=kitchen_opening">${trText('Kitchen opening checklist')}</a></p>`;
+  else view.innerHTML = `${head}
     ${placePick(places, rid, (id) => `#/checklists?r=${id}&k=${k}`)}
     <p class="subtabs">${CHECK_KINDS.filter((w) => all.some((y) => y.restaurant_id === rid && y.which === w)).map((w) => { const x = all.find((y) => y.restaurant_id === rid && y.which === w); return `<a href="#/checklists?r=${rid}&k=${w}" class="${w === k ? 'on' : ''}">${trText(CHECK_TITLE[w])}${x?.done ? ' ✓' : ''}</a>`; }).join(' · ')}</p>
     ${mgr || canSeeChecks(rid) ? `<p><a href="#/checkhistory?r=${rid}">${trText('Past days and printing')}</a></p>` : ''}
@@ -5989,7 +6029,7 @@ async function showChecklists(params) {
     ${c.done ? '' : `<div class="row end"><button type="button" class="primary" id="ck-fin">${trText('Finish')}</button></div>`}
     ${c.can_edit ? `<details class="card fold" id="ck-ed"><summary>${trText('Edit items')}</summary><p class="muted">${trText('A checklist already started today keeps its items.')}</p><div id="ck-rows">${c.items.map(editRow).join('')}</div>
       <div class="row"><button type="button" id="ck-add">${trText('Add item')}</button><span class="spacer"></span><button type="button" class="primary" id="ck-save">${trText('Save items')}</button></div><p class="error" id="ck-em" role="alert"></p></details>` : ''}`;
-  if (c.can_edit) {
+  if (c.can_edit && !only) {
     const bindDel = () => { view.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => b.closest('[data-row]').remove(); });
       view.querySelectorAll('[data-type]').forEach((t) => { t.onchange = () => { $('.numset', t.closest('[data-row]')).hidden = t.value !== 'number'; $('.alertset', t.closest('[data-row]')).hidden = t.value === 'number'; }; }); };
     bindDel();
@@ -6007,18 +6047,29 @@ async function showChecklists(params) {
   // Deliveries are added by anyone on shift, also after the list is finished: bound before the "finished" return (round 27).
   if ($('#dl-f')) {
     // the same send again is one line; anything typed differently is a new send
-    let key = crypto.randomUUID();
-    $('#dl-f').oninput = () => { key = crypto.randomUUID(); };
+    let key = crypto.randomUUID(), timeTyped = false;
+    // the time is the moment Add is tapped, unless the person set it (round 28)
+    const stamp = () => { if (!timeTyped) $('#dl-t').value = nowBG().slice(11, 16); };
+    $('#dl-f').oninput = (e) => {
+      key = crypto.randomUUID();
+      if (e.target.id === 'dl-t') timeTyped = true; else stamp();
+      if (e.target.id === 'dl-k') {
+        const dry = e.target.value === 'dry';
+        $('#dl-vbox').hidden = dry; $('#dl-v').required = !dry; if (dry) $('#dl-v').value = '';
+        $('#dl-range').textContent = `${trText('Allowed')}: ${e.target.selectedOptions[0].dataset.range}`;
+      }
+    };
     $('#dl-f').onsubmit = async (e) => {
       e.preventDefault(); const b = e.submitter || $('#dl-f button'); b.disabled = true; $('#dl-m').textContent = '';
+      stamp();
       try {
-        await q(sb.rpc('add_delivery', { p_rid: rid, p_supplier: $('#dl-s').value, p_time: $('#dl-t').value, p_temp: $('#dl-v').value, p_note: $('#dl-n').value, p_refused: $('#dl-r').checked, p_key: key }));
+        await q(sb.rpc('add_delivery', { p_rid: rid, p_supplier: $('#dl-s').value, p_time: $('#dl-t').value, p_temp: $('#dl-v').value, p_note: $('#dl-n').value, p_refused: $('#dl-r').checked, p_key: key, p_kind: $('#dl-k').value }));
         sessionStorage.setItem('flash', trText('Delivery recorded.')); render();
       } catch (err) { $('#dl-m').textContent = trText(plainError(err)); b.disabled = false; }
     };
   }
   bindDeliveryFix(dels || []);
-  if (!editable) return;
+  if (!editable || only) return;
   // Each tick is saved at once, one after the other; only what changed is sent.
   let saving = Promise.resolve();
   const save = (delta, finish = false) => { const run = saving.catch(() => {}).then(() => q(sb.rpc('save_checklist', { p_rid: rid, p_which: k, p_ans: delta, p_finish: finish }))); saving = run; return run; };
@@ -6053,7 +6104,8 @@ async function showChecklists(params) {
     catch (err) { $('#ck-m').textContent = trText(plainError(err)); e.target.disabled = false; }
   };
 }
-const delivVals = (d) => `${esc(d.at_time)} · <span data-raw>${esc(d.supplier)}</span>: <b data-raw>${esc(srNums(String(Number(d.temp))))} °C</b>${d.refused ? ` · <b>${trText('Refused / sent back')}</b>` : ''}${d.note ? `, <span data-raw>${esc(d.note)}</span>` : ''}`;
+const DELIV_KIND = { chilled: 'Chilled', frozen: 'Frozen', dry: 'Dry goods' };
+const delivVals = (d) => `${esc(d.at_time)} · <span data-raw>${esc(d.supplier)}</span>: ${d.kind && d.kind !== 'chilled' ? `${trText(DELIV_KIND[d.kind])} ` : ''}${d.temp == null ? '' : `<b data-raw>${esc(srNums(String(Number(d.temp))))} °C</b>`}${d.refused ? ` · <b>${trText('Refused / sent back')}</b>` : ''}${d.note ? `, <span data-raw>${esc(d.note)}</span>` : ''}`;
 // A removed line stays, struck through; a corrected one shows what it said before, by whom and why.
 const delivLine = (d) => `<li class="${(d.min_temp != null && Number(d.temp) < Number(d.min_temp)) || (d.max_temp != null && Number(d.temp) > Number(d.max_temp)) || d.refused ? 'bad' : ''}">${d.removed ? `<s>${delivVals(d)}</s> <b>${trText('Removed')}</b>` : delivVals(d)}${d.by_name ? ` <span class="muted" data-raw>· ${esc(d.by_name)}</span>` : ''}${(d.changes || []).map((c) => `<br><span class="muted">${c.removed ? trText('Removed') : `${trText('Was')}: ${delivVals(c.old)}`} · <span data-raw>${esc(c.by || '')}</span>, ${dayLabel(belgradeTime(c.at).slice(0, 10))} ${hhmm(belgradeTime(c.at))}: <span data-raw>${esc(c.reason)}</span></span>`).join('')}${d.can_fix ? ` <button type="button" class="link noprint" data-dfix="${esc(d.id)}">${trText('Correct')}</button>` : ''}</li>`;
 const deliveryList = (list) => (list.length ? `<ul class="delvl">${list.map(delivLine).join('')}</ul>` : `<p class="muted">${trText('No delivery recorded yet.')}</p>`);
@@ -6063,7 +6115,8 @@ function bindDeliveryFix(list) {
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Correct a delivery'))}"><h2 style="margin-top:0">${trText('Correct a delivery')}</h2>
       <label for="df-s">${trText('Supplier')}</label><input type="text" id="df-s" maxlength="80" value="${esc(d.supplier)}">
       <div class="two"><div><label for="df-t">${trText('Time')}</label><input type="time" id="df-t" value="${esc(d.at_time)}"></div>
-        <div><label for="df-v">${trText('Temperature')} (°C)</label><input type="text" inputmode="text" autocomplete="off" id="df-v" maxlength="7" value="${esc(String(Number(d.temp)))}"></div></div>
+        <div><label for="df-v">${trText('Temperature')} (°C)</label><input type="text" inputmode="text" autocomplete="off" id="df-v" maxlength="7" value="${d.temp == null ? '' : esc(String(Number(d.temp)))}"></div></div>
+      <label for="df-k">${trText('Goods')}</label><select id="df-k">${Object.entries(DELIV_KIND).map(([v, t]) => `<option value="${v}" ${v === (d.kind || 'chilled') ? 'selected' : ''}>${trText(t)}</option>`).join('')}</select>
       <label for="df-n">${trText('Note, if out of range or refused')}</label><input type="text" id="df-n" maxlength="200" value="${esc(d.note || '')}">
       <label class="check"><input type="checkbox" id="df-r" ${d.refused ? 'checked' : ''}> <span>${trText('Refused / sent back')}</span></label>
       <label for="df-w">${trText('Why is it corrected or removed?')}</label><input type="text" id="df-w" maxlength="200" required>
@@ -6078,7 +6131,7 @@ function bindDeliveryFix(list) {
       if (why.length < 2) { $('#df-m', sheet).textContent = trText('Say why'); return; }
       b.disabled = true; $('#df-m', sheet).textContent = '';
       try {
-        await q(sb.rpc('fix_delivery', { p_id: d.id, p_reason: why, p_remove: remove, p_supplier: $('#df-s', sheet).value, p_time: $('#df-t', sheet).value, p_temp: $('#df-v', sheet).value, p_note: $('#df-n', sheet).value, p_refused: $('#df-r', sheet).checked }));
+        await q(sb.rpc('fix_delivery', { p_id: d.id, p_reason: why, p_remove: remove, p_supplier: $('#df-s', sheet).value, p_time: $('#df-t', sheet).value, p_temp: $('#df-v', sheet).value, p_note: $('#df-n', sheet).value, p_refused: $('#df-r', sheet).checked, p_kind: $('#df-k', sheet).value }));
         close(); sessionStorage.setItem('flash', trText('Saved')); render();
       } catch (err) { $('#df-m', sheet).textContent = trText(plainError(err)); b.disabled = false; }
     };
@@ -9644,7 +9697,7 @@ const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Payroll number (šif
   'Advance repaid this month, RSD', 'Loan repaid this month, RSD', 'Fines, RSD', 'Disciplinary deductions, RSD', 'Gross pay incl. bonuses (before contributions), RSD', 'Hours worked in another restaurant',
   'Rate period', 'Sick spells without doctor\'s note', 'Period hours', 'Period night hours', 'Period contract hours a week', 'Period public holiday hours', 'Period overtime hours', 'Period hours above part-time contract',
   'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Advance or loan still owed by a leaver, RSD', 'Warning'];
-const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.payroll_no || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || (x.employment_type === 'casual' ? 'Casual' : 'Employee'), x.week_hours ?? '', x.start_date, x.end_date || '', x.seniority_years,
+const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.payroll_no || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || (x.employment_type === 'casual' ? 'Casual' : 'Employee'), x.week_hours ?? 40, x.start_date, x.end_date || '', x.seniority_years,
   x.hourly_rate, x.monthly_gross, x.days_worked ?? '', x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.above_contract_hours || 0, x.unconfirmed_hours,
   x.holiday_off_days || 0, x.holiday_off_hours || 0, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0,
   x.unpaidOnly, x.matWork, x.maternity_days || 0, x.child_birth_date || '', x.long_days || 0, x.long_weeks || 0,
@@ -9662,7 +9715,7 @@ const payrollCsvRows = (m0, rn, x) => {
   if (!(x.periods?.length > 1)) return [main, ...sick];
   return [main, ...sick, ...x.periods.map((pp) => H.map((k, i) => i < at('Contract type') ? main[i]
     : k === 'Hourly rate, RSD' ? pp.hourly_rate ?? '' : k === 'Monthly gross, RSD' ? pp.monthly_gross ?? '' : k === 'Period hours' ? pp.hours
-    : k === 'Period night hours' ? pp.night_hours : k === 'Period contract hours a week' ? pp.week_hours ?? ''
+    : k === 'Period night hours' ? pp.night_hours : k === 'Period contract hours a week' ? pp.week_hours ?? 40
     : k === 'Period public holiday hours' ? pp.holiday_hours ?? '' : k === 'Period overtime hours' ? pp.overtime_hours ?? '' : k === 'Period hours above part-time contract' ? pp.above_contract_hours ?? '' : k === 'Rate period' ? `${srDateCsv(pp.period_from)}–${srDateCsv(pp.period_to)}` : ''))];
 };
 const srDateCsv = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}.` : '');
@@ -11598,7 +11651,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 113;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 114;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

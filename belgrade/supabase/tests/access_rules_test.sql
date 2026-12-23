@@ -6746,7 +6746,7 @@ select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L,
   and not exists (select 1 from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day())), 'not someone off shift (191)');
 reset role; select pg_temp.be(0);
 select pg_temp.check((select count(*) from public.ops_issues where restaurant_id = pg_temp.k(90) and category = 'food_safety' and title like 'Out of range:%8%' and detail like 'Meat Co%') = 1, 'a warm delivery opens a food report (191)');
-select pg_temp.check(not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text,boolean,uuid)', 'execute') and not has_function_privilege('anon', 'public.delivery_list(uuid,date,date)', 'execute')
+select pg_temp.check(not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text,boolean,uuid,text)', 'execute') and not has_function_privilege('anon', 'public.delivery_list(uuid,date,date)', 'execute')
   and not has_function_privilege('anon', 'public.report_many(date,date,uuid[])', 'execute') and not has_function_privilege('anon', 'public.z_gaps_many(uuid[],date,date)', 'execute')
   and not has_function_privilege('anon', 'public.labour_by_department(date,date,uuid[])', 'execute'), 'nothing for anon (191)');
 
@@ -6809,7 +6809,41 @@ select pg_temp.check((select bool_and(public.payroll_many('month', '2026-12-01',
 select pg_temp.check((select count(*) from jsonb_object_keys(public.payroll_many('bridge', '2026-12-01', array(select id from rr where n <= 10)))) = (select count(*) from rr where n <= 10), 'every restaurant answered (192)');
 select pg_temp.be(5);
 select pg_temp.check(public.payroll_many('month', '2026-12-01', array[pg_temp.k(90)]) -> pg_temp.k(90)::text ? 'error', 'staff get an error, not figures (192)');
-select pg_temp.check(not has_function_privilege('anon', 'public.payroll_many(text,date,uuid[])', 'execute') and not has_function_privilege('anon', 'public.fix_delivery(uuid,text,boolean,text,text,text,text,boolean)', 'execute')
+select pg_temp.check(not has_function_privilege('anon', 'public.payroll_many(text,date,uuid[])', 'execute') and not has_function_privilege('anon', 'public.fix_delivery(uuid,text,boolean,text,text,text,text,boolean,text)', 'execute')
   and not has_function_privilege('anon', 'public.parent_details(uuid)', 'execute'), 'nothing for anon (192)');
+-- round 28 (193) ------------------------------------------------------------------------------------------------------------
+-- hours of a peer or a higher rank are left for someone else; the rest of the batch is confirmed
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+delete from public.hours where person_id in (pg_temp.k(1), pg_temp.k(2), pg_temp.k(4)) and work_date = app.business_day() - 1;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+  select pg_temp.k(80 + n), pg_temp.k(90), pg_temp.k(n), app.business_day() - 1, (app.business_day() - 1) + time '09:00', (app.business_day() - 1) + time '17:00', 30, 'rota'
+    from unnest('{1,2,4}'::int[]) n;
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(2);
+create temp table r28 on commit drop as select public.confirm_hours_v2(jsonb_build_array(jsonb_build_object('id', pg_temp.k(81)), jsonb_build_object('id', pg_temp.k(82)), jsonb_build_object('id', pg_temp.k(84)))) as r;
+select pg_temp.check((select (r ->> 'confirmed')::int = 1 and jsonb_array_length(r -> 'waiting') = 2
+    and (select string_agg(x ->> 'why', ',' order by x ->> 'why') from jsonb_array_elements(r -> 'waiting') x) = 'rank_owner,self' from r28), 'the rest is confirmed (193)');
+select pg_temp.check((select confirmed_by from public.hours where id = pg_temp.k(84)) = pg_temp.k(2)
+  and (select confirmed_by from public.hours where id = pg_temp.k(81)) is null, 'only the allowed row (193)');
+select pg_temp.check(jsonb_array_length(public.hours_not_mine(array[pg_temp.k(81), pg_temp.k(84)])) = 1, 'the screen is told whose rows (193)');
+select pg_temp.be(1);
+select pg_temp.check((public.confirm_hours_v2(jsonb_build_array(jsonb_build_object('id', pg_temp.k(82)))) ->> 'confirmed')::int = 1, 'the GM confirms the manager (193)');
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format('update public.hours set confirmed_by = %L where id = %L', pg_temp.k(2), pg_temp.k(81)), 'ranked above'), 'the rank rule stays (193)');
+-- frozen, dry and refused deliveries
+select pg_temp.be(4);
+select public.add_delivery(pg_temp.k(90), 'Frozen Fish', '12:00', '-18', null, false, null, 'frozen');
+select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Frozen Fish'', ''12:05'', ''-4'', null, false, null, ''frozen'')', pg_temp.k(90)), 'Add a short note'), 'fish at -4 is not frozen (193)');
+select public.add_delivery(pg_temp.k(90), 'Frozen Fish', '12:05', '-4', 'half thawed', false, null, 'frozen');
+select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Cold Co'', ''12:00'', ''-2'')', pg_temp.k(90)), 'Add a short note'), 'chilled is 0 to 5 (193)');
+select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Cold Co'', ''12:00'', null)', pg_temp.k(90)), 'Type a number'), 'chilled needs a temperature (193)');
+select public.add_delivery(pg_temp.k(90), 'Dry Co', '12:10', '', 'two bags torn', true, null, 'dry');
+select pg_temp.check((select temp is null and refused and max_temp is null from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dry Co')
+  and (select count(*) = 2 and max(max_temp) = -15 from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where kind = 'frozen'), 'frozen and dry recorded (193)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.k(1) and kind = 'delivery_refused' and body_en like '%Dry Co%'), 'the GM is told of a refusal (193)');
+select pg_temp.check(not has_function_privilege('anon', 'public.hours_not_mine(uuid[])', 'execute') and not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text,boolean,uuid,text)', 'execute')
+  and not has_function_privilege('anon', 'public.fix_delivery(uuid,text,boolean,text,text,text,text,boolean,text)', 'execute') and not has_function_privilege('anon', 'public.delivery_list(uuid,date,date)', 'execute'), 'nothing for anon (193)');
 rollback;
 \echo ALL TESTS PASSED
