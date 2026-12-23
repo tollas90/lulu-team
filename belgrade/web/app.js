@@ -939,7 +939,8 @@ const lateLeave = (r) => { if (r.kind !== 'annual_leave' || (r.status && r.statu
   return n < 15 ? `<span class="pill pending">${trText('Starts in {n} days: the law wants the decision 15 days before. Approve only if the person asked for these dates.').replace('{n}', Math.max(n, 0))}</span>` : ''; };
 // Why paid leave is asked, said where it is decided (round 13): the law gives it, so it is not declined blind.
 const WHY_CARD = { 'Your wedding': 'Wedding', 'Birth of your child': 'Birth of their child' };
-const leaveWhy = (r) => (r.kind === 'paid_leave' && r.reason && r.reason !== '-'
+const NO_COME = 'Did not come to work'; // group HR's reason for an unpaid day nobody asked for: no leave decision is made
+const leaveWhy = (r) => ((r.kind === 'paid_leave' || r.reason === NO_COME) && r.reason && r.reason !== '-'
   ? `<span class="leavewhy">${trText('Reason')}: <span data-raw style="display:inline">${esc(srLang() ? reasonTxt(r.reason) : WHY_CARD[r.reason] || r.reason)}</span>${/^Religious holiday/.test(r.reason) ? ` · ${trText('Paid holiday by law')}` : ''}</span>` : '');
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
   <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${leaveWhy(r)}${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
@@ -6056,7 +6057,7 @@ function askPinSign(title, text, done) {
 const srLang = () => (localStorage.getItem('lang') || 'sr') === 'sr';
 const noteTxt = (n) => (SERVER_NOTE.test(n || '') ? trText(n) : n || '');
 // The stored paid-leave reason (a form option) in the screen language; anything typed stays as it is.
-const REASON_SR = { 'Your wedding': 'Venčanje', 'Birth of your child': 'Rođenje deteta', 'Death in the family': 'Smrt u porodici', 'Moving house': 'Selidba', 'Blood donation': 'Davanje krvi', Other: 'Drugo' };
+const REASON_SR = { 'Your wedding': 'Venčanje', 'Birth of your child': 'Rođenje deteta', 'Death in the family': 'Smrt u porodici', 'Moving house': 'Selidba', 'Blood donation': 'Davanje krvi', [NO_COME]: 'Nedolazak na posao', Other: 'Drugo' };
 const reasonTxt = (r) => (srLang() && REASON_SR[r]) || r;
 // The name of a religious holiday shows a faith, so it is kept apart: the database gives it to the person, to whoever
 // decides the request and to group HR. Everyone else sees "Religious holiday".
@@ -7082,7 +7083,7 @@ function hrExtrasInto(slot, p) {
   const rs = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
   slot.innerHTML = `<details class="card fold"><summary>${trText('Record an absence (also late)')}</summary>
     <p class="muted" style="font-size:13px">${esc(trText('For a sick note or leave that arrives after the week is locked or the month is closed. It goes into the next payroll file as a correction (up to 6 months back).'))}</p>
-    <form id="f-hrx"><div class="two"><div><label for="hx-k">${trText('Type')}</label><select id="hx-k"><option value="sick">${trText('Sick')}</option><option value="annual_leave">${trText('Annual leave')}</option><option value="paid_leave">${trText('Paid leave')}</option><option value="unpaid_leave">${trText('Unpaid leave')}</option><option value="maternity">${trText('Maternity leave')}</option></select></div><div></div></div>
+    <form id="f-hrx"><div class="two"><div><label for="hx-k">${trText('Type')}</label><select id="hx-k"><option value="sick">${trText('Sick')}</option><option value="annual_leave">${trText('Annual leave')}</option><option value="paid_leave">${trText('Paid leave')}</option><option value="unpaid_leave">${trText('Unpaid leave')}</option><option value="absent">${trText('Did not come to work (unpaid)')}</option><option value="maternity">${trText('Maternity leave')}</option></select></div><div></div></div>
       <div class="two"><div><label for="hx-s">${trText('From')}</label><input id="hx-s" type="date" required></div><div><label for="hx-e">${trText('To')}</label><input id="hx-e" type="date" required></div></div>
       <label for="hx-n">${trText('Note (e.g. sick note number, or why it is late)')}</label><input id="hx-n" maxlength="200" required>
       <div id="hx-rb" hidden><label for="hx-r">${trText('Reason')}</label><input id="hx-r" maxlength="120" list="hx-rl"><datalist id="hx-rl"></datalist></div>
@@ -7143,8 +7144,8 @@ function hrExtrasInto(slot, p) {
   $('#f-hrx').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#hx-m').textContent = '';
     try {
-      await q(sb.rpc('hr_record_absence', { pid: p.id, p_kind: $('#hx-k').value, d_from: $('#hx-s').value, d_to: $('#hx-e').value,
-        note_text: $('#hx-n').value.trim(), reason_text: $('#hx-r').value.trim() || null,
+      await q(sb.rpc('hr_record_absence', { pid: p.id, p_kind: $('#hx-k').value === 'absent' ? 'unpaid_leave' : $('#hx-k').value, d_from: $('#hx-s').value, d_to: $('#hx-e').value,
+        note_text: $('#hx-n').value.trim(), reason_text: $('#hx-k').value === 'absent' ? NO_COME : $('#hx-r').value.trim() || null,
         p_birth: $('#hx-k').value === 'maternity' ? ($('#hx-b').value || null) : null }));
       $('#hx-m').className = 'ok'; $('#hx-m').textContent = trText('Recorded. If that month is already closed for payroll, it goes into the next file as a correction.'); ev.target.reset();
     } catch (err) { $('#hx-m').className = 'error'; $('#hx-m').textContent = plainError(err); }
@@ -7724,7 +7725,7 @@ async function showLetter(params) {
     body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : calDaysSr(Number(d.days))}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>2. ${paid ? `Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.` : `Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).`}</p>
       <h3>Obrazloženje</h3>
-      <p>${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio u skladu sa ${relig ? 'Zakonom o državnim i drugim praznicima u Republici Srbiji i članom 114. Zakona o radu' : `članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca`}. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
+      <p>${d.asked_on === null ? `Poslodavac je evidentirao ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why} i odobrio ga` : `${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio`} u skladu sa ${relig ? 'Zakonom o državnim i drugim praznicima u Republici Srbiji i članom 114. Zakona o radu' : `članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca`}. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
     en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} ${Number(d.days) === 1 ? 'day' : 'days'}, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)} 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText(kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</h1>
@@ -10216,7 +10217,7 @@ async function showHrPayroll(params) {
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. The GM or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
-    ${salGaps.length ? `<div class="notice warn" id="pm-salgaps">${trText('On a monthly salary, with planned days but no hours and no absence. They are paid in full: record the hours, or unpaid leave for those days:')} ${salGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (${esc(trText('days: {n}').replace('{n}', g.days))})`).join(', ')}</div>` : ''}
+    ${salGaps.length ? `<div class="notice warn" id="pm-salgaps">${trText('On a monthly salary, with planned days but no hours and no absence. They are paid in full. Record the hours or the absence for those days; if they did not come, choose “Did not come to work (unpaid)”:')} ${salGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (${esc(trText('days: {n}').replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${waitItems.length && openHere.length ? `<div class="notice warn" id="pm-waititems">${esc(trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.length))} <span data-raw>${esc(someItems(waitItems))}</span>. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
@@ -12024,7 +12025,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 138;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 139;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
