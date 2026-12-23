@@ -3796,6 +3796,8 @@ async function showEnd(params) {
   const signs = c ? await q(sb.from('close_signoffs').select('role, person_id, answer, note').eq('close_id', c.id).order('asked_at')).then((r) => r || []) : [];
   const cashTol = Number(gs[0]?.cash_tolerance ?? 300);
   const terms = restRow[0]?.card_terminals || [];
+  // VAT that was worked out at 20% is worked out again when the sales are corrected (round 58)
+  const autoVat = c?.vat_20 != null && !Number(c.vat_10) && Math.abs(Number(c.vat_20) - Number(c.net_sales) * 20 / 120) <= 1;
   const stdFloat = restRow[0]?.standard_float != null ? Number(restRow[0].standard_float) : null;
   const voidLimit = Number(gs[0]?.void_approval_limit ?? 5000);
   const paidLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -3890,8 +3892,8 @@ async function showEnd(params) {
         ${c?.report_file ? `<span class="muted" style="font-size:13px">${trText('A photo is saved. Choose one only to replace it.')}</span>` : ''}</div>
       <div><label for="c-z">${trText('Z report number')}</label><input id="c-z" autocomplete="off" inputmode="numeric" value="${esc(c?.z_number || '')}"></div>
       <div class="two">${num('c-sales', 'Sales incl. VAT, RSD', c?.net_sales, 'required')}${num('c-covers', 'Covers', c?.covers, 'required')}</div>
-      <details class="fold"${Number(c?.vat_10) || (c?.vat_20 != null && Math.abs(Number(c.vat_20) - Number(c.net_sales) * 20 / 120) > 1) ? ' open' : ''}><summary>${trText('VAT')} <span class="muted">${trText('optional: VAT is worked out at 20% if left empty')}</span></summary>
-        <div class="two">${num('c-v20', 'VAT 20%', c?.vat_20 ?? '')}${num('c-v10', 'VAT 10%', c?.vat_10 ?? '')}</div></details>
+      <details class="fold"${c?.vat_20 != null && !autoVat ? ' open' : ''}><summary>${trText('VAT')} <span class="muted">${trText('optional: VAT is worked out at 20% if left empty')}</span></summary>
+        <div class="two">${num('c-v20', 'VAT 20%', autoVat ? '' : c?.vat_20 ?? '')}${num('c-v10', 'VAT 10%', autoVat ? '' : c?.vat_10 ?? '')}</div></details>
       <h3>Payments (POS report)</h3>
       <div class="two">${num('c-exp', 'Cash', c?.cash_expected, 'required')}${num('c-card', 'Cards', c?.card_payments ?? '', 'required')}</div>
       ${terms.length ? `<div class="two">${terms.map((t, i) => num(`t-${i}`, `${esc(t)}, batch total`, (Array.isArray(c?.terminals) ? c.terminals.find((x) => x.name === t)?.amount : null) ?? '')).join('')}</div>`
@@ -12095,7 +12097,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 146;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 147;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
