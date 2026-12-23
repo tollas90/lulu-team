@@ -6897,4 +6897,58 @@ select pg_temp.check(pg_temp.pay(1, '2032-06-07', '2032-06-13') = 20000, 'closed
 update public.payroll_closes set old_absence = default where restaurant_id = pg_temp.r() and month = '2032-06-01';
 select pg_temp.check(pg_temp.pay(1, '2032-06-07', '2032-06-13') = 10000, 'a month closed from now on is priced by the contract (194)');
 rollback;
+-- ---------------------------------------------------------------- round 30 (194 -> 195)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.wk() returns date language sql stable as $$ select date_trunc('week', app.task_today() - 8)::date $$;
+create function pg_temp.key() returns text language sql stable as $$ select 'hours:' || pg_temp.r() || ':' || pg_temp.wk() $$;
+set local session_replication_role = replica;
+delete from public.hours where restaurant_id = pg_temp.r();
+delete from public.tasks where source_key like 'hours:%';
+-- the GM's own clock row that needs a check, and nothing else
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source)
+  values ('30000000-0000-0000-0000-000000000001', pg_temp.r(), '10000000-0000-0000-0000-00000000000c', pg_temp.wk() + 1, pg_temp.wk() + 1 + time '10:00', pg_temp.wk() + 1 + time '18:00', 30, 'clock');
+set local session_replication_role = origin;
+select pg_temp.check(app.key_holder(pg_temp.key()) is not null and app.key_holder(pg_temp.key()) <> '10000000-0000-0000-0000-00000000000c'
+  and app.person_rank(app.key_holder(pg_temp.key())) > app.role_rank('gm'), 'the GM''s own hours go to group HR or an owner (195)');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+select pg_temp.check(exists (select 1 from public.hours_waiting_me(300) where id = '30000000-0000-0000-0000-000000000001'), 'the owner has the GM''s row (195)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+select pg_temp.check(public.hours_not_mine(array['30000000-0000-0000-0000-000000000001'::uuid]) -> 0 ->> 'why' = 'self', 'not on the GM''s list (195)');
+-- a waiter's hours the GM typed: not on a manager's list, and the save says the same
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, hand_made, edited_by, editors)
+  values ('30000000-0000-0000-0000-000000000002', pg_temp.r(), '10000000-0000-0000-0000-00000000000d', pg_temp.wk() + 2, pg_temp.wk() + 2 + time '10:00', pg_temp.wk() + 2 + time '18:00', 30, 'changed', true,
+          '10000000-0000-0000-0000-00000000000c', array['10000000-0000-0000-0000-00000000000c'::uuid]);
+set local session_replication_role = origin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+select pg_temp.check(public.hours_not_mine(array['30000000-0000-0000-0000-000000000002'::uuid]) -> 0 ->> 'why' = 'gm', 'GM-typed hours are not a manager''s (195)');
+select pg_temp.check((select (x ->> 'confirmed')::int = 0 and x -> 'waiting' -> 0 ->> 'why' = 'gm'
+  from public.confirm_hours_v2('[{"id": "30000000-0000-0000-0000-000000000002"}]') x), 'and the save leaves them (195)');
+rollback;
+-- no-show, then sick: one shift to cover
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.open() returns bigint language sql stable as
+  $$ select count(*) from public.open_shifts where from_person = '10000000-0000-0000-0000-00000000000d' and work_date = app.task_today() $$;
+set local session_replication_role = replica;
+delete from public.open_shifts where from_person = '10000000-0000-0000-0000-00000000000d';
+delete from public.shifts where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = app.task_today();
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000d' and app.task_today() between start_date and end_date;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
+  values (pg_temp.r(), '10000000-0000-0000-0000-00000000000d', app.task_today(), app.task_today() + time '10:30', app.task_today() + time '18:30', 'work');
+insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, from_person, reason)
+  values (pg_temp.r(), app.task_today(), app.task_today() + time '10:30', app.task_today() + time '18:30', '10000000-0000-0000-0000-00000000000d', 'no_show');
+set local session_replication_role = origin;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  values (pg_temp.r(), '10000000-0000-0000-0000-00000000000d', 'sick', app.task_today(), app.task_today(), 'approved');
+select pg_temp.check(pg_temp.open() = 1 and (select reason from public.open_shifts where from_person = '10000000-0000-0000-0000-00000000000d' and work_date = app.task_today()) = 'sick'
+  and not exists (select 1 from public.shifts where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = app.task_today() and kind = 'work'),
+  'no-show then sick leaves one shift to cover (195)');
+rollback;
 \echo ALL TESTS PASSED
