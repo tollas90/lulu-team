@@ -3222,6 +3222,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "The delivery temperature line stays: the delivery log needs it. You can change its wording and limits": "Red za temperaturu isporuke ostaje: potreban je za evidenciju isporuka. Možeš da promeniš tekst i granice",
+  "Deliveries need this line, so it stays. Its wording and limits can change.": "Ovaj red je potreban za isporuke, pa ostaje. Tekst i granice mogu da se menjaju.",
   "Hours for {d} confirmed. Your own hours wait for an owner.": "Sati za {d} su potvrđeni. Tvoje sate potvrđuje vlasnik.",
   "Your own hours wait for an owner.": "Tvoje sate potvrđuje vlasnik.",
   "{x} is covered by sickness or time off, so the no-show stays. Remove the sickness or time off first": "{x}: ima bolovanje ili odsustvo, pa nedolazak ostaje. Prvo ukloni bolovanje ili odsustvo",

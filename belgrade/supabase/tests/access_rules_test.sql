@@ -4202,7 +4202,7 @@ set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false); select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select pg_temp.check((select x ->> 'no_pin' = '1' and x ->> 'no_dob' = '1' from (select public.restaurant_setup() -> current_setting('t.r8') as x) q), 'staff without a PIN or a date of birth are listed (R8)');
 select pg_temp.check(not exists (select 1 from public.audit_attention() where restaurant_id = current_setting('t.r8')::uuid)
-  and not (public.today_checklists()::text like '%' || current_setting('t.r8') || '%'), 'no audit attention or checklists before opening (R8)');
+  and not exists (select 1 from jsonb_array_elements(public.today_checklists()) c where c ->> 'restaurant_id' = current_setting('t.r8') and c ->> 'which' not like 'kitchen%'), 'no audit attention or front-of-house checklists before opening (R8, 198)');
 select pg_temp.check((select count(*) = 1 from public.report(current_date - 3, current_date - 1, current_setting('t.r8')::uuid)), 'a day closed before opening is in Reporting (R8)');
 reset role; delete from public.role_assignments where person_id = '10000000-0000-0000-0000-0000000008bb'; update public.people set end_date = current_date - 3 where id = '10000000-0000-0000-0000-0000000008bb'; set role authenticated;
 select public.set_restaurant(current_setting('t.r8')::uuid, 'Eighth Place', 'eighth', null, null, current_date - 1, null);
@@ -6994,5 +6994,124 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b
 select pg_temp.check(pg_temp.refused_with($$update public.hours set no_show = false, note = null where id = '31000000-0000-0000-0000-000000000002'$$, 'the no-show stays'), 'Undo no-show is refused on a sick day (196)');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
 select pg_temp.check(pg_temp.sick() = 3, 'sick days stay 3 (196)');
+rollback;
+-- ---------------------------------------------------------------- round 32 (197 -> 198)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.roles(who text) returns text language sql security definer as $$
+  select coalesce(string_agg(ra.role::text, ',' order by ra.role::text), '') from public.role_assignments ra join public.people p on p.id = ra.person_id where p.full_name = who $$;
+grant execute on all functions in schema pg_temp to public;
+
+-- H1: the GM adds a person and imports two: the database gives the staff role, once, and the app adds none
+set local role authenticated; select pg_temp.u('0c');
+insert into public.people (full_name, restaurant_id) values ('R32 Hire', pg_temp.r()) returning id;
+insert into public.people (full_name, restaurant_id) values ('R32 Import A', pg_temp.r()), ('R32 Import B', pg_temp.r()) returning id;
+select pg_temp.check((select bool_and(hr_pending) from public.people where full_name in ('R32 Hire', 'R32 Import A', 'R32 Import B')), 'and is waiting for HR, which is how the app knows (198)');
+select pg_temp.check(pg_temp.roles('R32 Hire') = 'staff' and pg_temp.roles('R32 Import B') = 'staff', 'a GM''s new starter has the team role once (198)');
+select pg_temp.check(pg_temp.refused(format('insert into public.role_assignments (person_id, role, restaurant_id) select id, ''manager'', %L from public.people where full_name = ''R32 Hire''', pg_temp.r())), 'the GM still cannot give a higher role (198)');
+select pg_temp.u('10');
+insert into public.people (full_name, restaurant_id) values ('R32 By HR', pg_temp.r()) returning id;
+insert into public.role_assignments (person_id, role, restaurant_id) select id, 'staff', restaurant_id from public.people where full_name = 'R32 By HR';
+select pg_temp.check(pg_temp.roles('R32 By HR') = 'staff', 'group HR adds the role itself, as before (198)');
+select pg_temp.check(not (select hr_pending from public.people where full_name = 'R32 By HR'), 'group HR''s starter is not waiting (198)');
+
+-- H2: the delivery line stays; wording and limits change
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+select app.ensure_checklists(pg_temp.r());
+set local session_replication_role = replica;
+delete from public.form_entries where restaurant_id = pg_temp.r() and kind = 'checklist';
+delete from public.deliveries where restaurant_id = pg_temp.r();
+delete from public.shifts where restaurant_id = pg_temp.r() and work_date = app.business_day();
+delete from public.clock_entries where restaurant_id = pg_temp.r() and (work_date = app.business_day() or out_at is null);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_checklist_items(%L, ''kitchen_opening'', ''[{"id":"k01","type":"number","label":"Fridge"}]'')', pg_temp.r()), 'delivery temperature line stays'), 'k05 cannot be removed (198)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_checklist_items(%L, ''kitchen_opening'', ''[{"id":"k05","type":"yesno","label":"Chilled"}]'')', pg_temp.r()), 'delivery temperature line stays'), 'nor made Yes or No (198)');
+select public.set_checklist_items(pg_temp.r(), 'kitchen_opening', '[{"id":"k01","type":"number","label":"Fridge temperature","min":"0","max":"5"},{"id":"k05","type":"number","label":"Chilled goods in","unit":"°C","min":"0","max":"4"}]');
+select pg_temp.check((select o ->> 'label' = 'Chilled goods in' and o ->> 'max' = '4' and (o ->> 'optional')::boolean
+   from jsonb_array_elements(public.today_checklists()) c, jsonb_array_elements(c -> 'items') o
+  where c ->> 'restaurant_id' = pg_temp.r()::text and c ->> 'which' = 'kitchen_opening' and o ->> 'id' = 'k05'), 'wording and limits change, the line stays optional (198)');
+
+-- M3: before the opening date
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+update public.restaurants set opening_date = app.business_day() + 10 where id = pg_temp.r();
+update public.form_templates set since = app.business_day() - 40 where restaurant_id = pg_temp.r() and kind = 'checklist';
+set local session_replication_role = origin;
+create function pg_temp.lists() returns text language sql as $$ select coalesce(string_agg((c ->> 'which') || ':' || (c ->> 'before_opening'), ',' order by c ->> 'which'), '')
+  from jsonb_array_elements(public.today_checklists()) c where c ->> 'restaurant_id' = pg_temp.r()::text $$;
+grant execute on function pg_temp.lists() to public;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.lists() = 'kitchen_closing:true,kitchen_opening:true', 'the manager has the kitchen lists before opening (198)');
+select pg_temp.u('0d');
+select pg_temp.check(pg_temp.lists() = '', 'not someone without a shift (198)');
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m) values (pg_temp.r(), '10000000-0000-0000-0000-00000000000d', app.business_day(), now(), 5);
+insert into public.deliveries (restaurant_id, business_date, at_time, supplier, temp, recorded_by) values (pg_temp.r(), app.business_day() - 3, '09:00', 'Early Co', 3, '10000000-0000-0000-0000-00000000000c');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0d');
+select pg_temp.check(pg_temp.lists() = 'kitchen_closing:true,kitchen_opening:true', 'someone clocked in has them too (198)');
+select public.add_delivery(pg_temp.r(), 'Soft Co', '08:00', '3');
+select public.save_checklist(pg_temp.r(), 'kitchen_opening', '{"k01":"3"}');
+select pg_temp.u('0c');
+select pg_temp.check((select string_agg(d ->> 'day', ',' order by d ->> 'day') from jsonb_array_elements(public.checklist_history(pg_temp.r(), app.business_day()) -> 'days') d)
+  = concat_ws(',', case when date_trunc('month', app.business_day() - 3) = date_trunc('month', app.business_day()) then (app.business_day() - 3)::text end, app.business_day()::text), 'history shows only the days with entries (198)');
+select pg_temp.check((select bool_and((l ->> 'since')::date = app.business_day() + 10) from jsonb_array_elements(public.checklist_history(pg_temp.r(), app.business_day()) -> 'lists') l), 'nothing is Missed before the opening date (198)');
+
+-- M4: the head chef (a manager in the kitchen) hears of a refused delivery
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.told(pid text) returns bigint language sql security definer as $$ select count(*) from public.notifications where kind = 'delivery_refused' and person_id = pid::uuid and body_en like '%Bad Fish%' $$;
+grant execute on function pg_temp.told(text) to public;
+set local role authenticated; select pg_temp.u('0d');
+select public.add_delivery(pg_temp.r(), 'Bad Fish One', '09:10', '2', 'torn', true);
+select pg_temp.check(pg_temp.told('10000000-0000-0000-0000-00000000000b') = 0 and pg_temp.told('10000000-0000-0000-0000-00000000000c') = 1, 'a manager outside the kitchen is not told (198)');
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+update public.people set department_id = d.id, lead_department = d.id from public.departments d where d.restaurant_id = pg_temp.r() and d.name = 'Kitchen' and people.id = '10000000-0000-0000-0000-00000000000b';
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0d');
+select public.add_delivery(pg_temp.r(), 'Bad Fish Two', '09:20', '2', 'torn', true);
+select pg_temp.check(pg_temp.told('10000000-0000-0000-0000-00000000000b') = 1, 'the head chef is told once (198)');
+rollback;
+
+-- M6: what counts as real data
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+update public.people set email = id || '@t.invalid' where not is_system;
+delete from public.daily_closes;
+insert into public.people (id, restaurant_id, full_name, email) select '32000000-0000-0000-0000-000000000001', id, 'Real Person', 'real@example.com' from public.restaurants where code = 'BOTTEGA-GAL';
+update public.people set email = 'owner@example.com' where id = '10000000-0000-0000-0000-00000000000a';
+delete from public.pay_rates where person_id = '10000000-0000-0000-0000-00000000000a';
+delete from public.hours where person_id = '10000000-0000-0000-0000-00000000000a';
+delete from public.shifts where person_id = '10000000-0000-0000-0000-00000000000a';
+delete from public.pay_changes where person_id = '10000000-0000-0000-0000-00000000000a';
+delete from public.contract_terms where person_id = '10000000-0000-0000-0000-00000000000a';
+delete from public.clock_entries where person_id = '10000000-0000-0000-0000-00000000000a';
+delete from public.hr_documents where person_id = '10000000-0000-0000-0000-00000000000a';
+delete from public.requests where person_id = '10000000-0000-0000-0000-00000000000a';
+select pg_temp.check(not app.td_real_data(), 'a real owner and a person with no records are not real data (198)');
+create function pg_temp.real(stmt text) returns boolean language plpgsql as $$
+declare x boolean;
+begin
+  begin execute stmt; x := app.td_real_data(); raise exception 'undo'; exception when others then if sqlerrm <> 'undo' then raise; end if; end;
+  return x;
+end $$;
+create function pg_temp.q(t text) returns text language sql as $$
+  select replace(replace(t, '$P', '''32000000-0000-0000-0000-000000000001'''), '$R', '(select id from public.restaurants where code = ''BOTTEGA-GAL'')') $$;
+select pg_temp.check(pg_temp.real(pg_temp.q(t)), 'real data: ' || split_part(t, ' ', 3) || ' (198)') from unnest(array[
+  'insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate) values ($R, $P, ''2027-01-01'', 600)',
+  'insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by) values ($R, $P, ''bonus'', 1, ''2027-01-01'', $P)',
+  'insert into public.contract_terms (person_id, valid_until, week_hours, work_days) values ($P, ''2027-01-01'', 40, ''{1,2,3,4,5}'')',
+  'insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m) values ($R, $P, ''2027-01-01'', now(), 1)',
+  'insert into public.hr_documents (person_id, kind, title, file_path, mime) values ($P, ''contract'', ''c'', ''x/y'', ''application/pdf'')',
+  'insert into public.requests (restaurant_id, person_id, kind, start_date, end_date) values ($R, $P, ''annual_leave'', ''2027-01-01'', ''2027-01-02'')',
+  'insert into public.deliveries (restaurant_id, business_date, at_time, supplier, temp, recorded_by) values ($R, ''2027-01-01'', ''09:00'', ''Real Co'', 3, $P)',
+  'insert into public.form_entries (template_id, template_version, fields, restaurant_id, stage, due_on, kind, started_by) select id, version, fields, restaurant_id, ''2027-01-01'', ''2027-01-01'', ''checklist'', $P from public.form_templates where kind = ''checklist'' limit 1']) t;
+select pg_temp.check(not pg_temp.real('insert into public.deliveries (restaurant_id, business_date, at_time, supplier, temp, recorded_by) select id, ''2027-01-01'', ''09:00'', ''Try Co'', 3, ''10000000-0000-0000-0000-00000000000a'' from public.restaurants where code = ''BOTTEGA-GAL''')
+  and not pg_temp.real('insert into public.form_entries (template_id, template_version, fields, restaurant_id, stage, due_on, kind, started_by) select id, version, fields, restaurant_id, ''2027-01-02'', ''2027-01-02'', ''checklist'', ''10000000-0000-0000-0000-000000000010'' from public.form_templates where kind = ''checklist'' limit 1'), 'owners and group HR trying the app do not count (198)');
 rollback;
 \echo ALL TESTS PASSED

@@ -1152,7 +1152,7 @@ async function managerGlance(managed) {
     const handLines = hand ? HANDOVER.filter(([k]) => (hand[k] || '').trim()).map(([k, label]) => `<div class="daynote"><b>${label}</b> <span class="muted">${esc(hand[k])}</span></div>`) : [];
     const dayNotes = notes.filter((n) => n.restaurant_id === r.id).map((n) => `<div class="daynote"><b>${esc(n.title)}</b>${n.detail ? ` <span class="muted">${esc(n.detail)}</span>` : ''}</div>`);
     const yr = (yrep || []).find((x) => x.restaurant_id === r.id && x.closed);
-    const ck2 = lists.filter((x) => x.restaurant_id === r.id), nOpen = ops.issues.filter((x) => x.restaurant_id === r.id && x.status === 'open').length;
+    const ck2 = lists.filter((x) => x.restaurant_id === r.id && (!x.before_opening || x.done)), nOpen = ops.issues.filter((x) => x.restaurant_id === r.id && x.status === 'open').length;
     if (multi && !heads && !late.length && !handLines.length && !nOpen) return '';
     return `<div class="card glance">${multi ? `<p class="label" style="margin-top:0">${esc(r.name)}</p>` : ''}
       <div class="gl-row">
@@ -1277,10 +1277,10 @@ const TASK_SOURCES = {
   extra: async () => ((await q(sb.from('extra_hours').select('id, week_start, hours').eq('person_id', me.person_id).is('agreed_at', null).is('declined_at', null).gte('week_start', addDays(today(), -6)).order('week_start'))) || [])
     .map((x) => inboxItem('signoff', null, { ctx: true, href: `#/extra?id=${x.id}`, title: trText('Extra hours?'), sub: `${trText('Week of')} ${dayLabel(x.week_start)} · ${x.hours} h`, tag: trText('To answer') })),
   checklist: async () => {
-    const list = await myChecklists(), now = checklistNow();
-    return list.filter((c) => checkPart(c.which) === now && !c.done).map((c) => inboxItem('checklist', null, { key: checkKey(c), href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
+    const list = await loadChecklists(), now = checklistNow();
+    return list.filter((c) => checkPart(c.which) === now && !c.done && !c.before_opening).map((c) => inboxItem('checklist', null, { key: checkKey(c), href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
   },
-  survey: async () => (await mySurveys()).map((x) => inboxItem('other', null, { ctx: true, card: () => surveyCards([x]) })),
+  survey: async () => (await loadSurveys()).map((x) => inboxItem('other', null, { ctx: true, card: () => surveyCards([x]) })),
   letter: async () => ((await q(sb.from('leave_letters').select('request_id').eq('person_id', me.person_id).is('received_at', null).is('voided_at', null))) || [])
     .map((x) => inboxItem('signoff', null, { href: `#/letter?id=${x.request_id}`, title: trText('Leave decision'), sub: trText('Confirm you received it'), tag: trText('To confirm') })),
   fix: async () => ((await q(sb.from('hour_fix_requests').select('id, work_date, status, answer, created_at').eq('person_id', me.person_id).order('created_at', { ascending: false }).limit(10))) || [])
@@ -4728,14 +4728,15 @@ function importPeople(rid, depts, existing) {
       try {
         [made] = await q(sb.from('people').insert({ restaurant_id: rid, full_name: r.full_name, department_id: r.department_id, start_date: r.start_date, email: r.email, ...(r.date_of_birth ? { date_of_birth: r.date_of_birth } : {}),
           contract_type: r.contract_type, job_title: r.job_title, employment_type: ['temporary', 'student', 'supplementary'].includes(r.contract_type) ? 'casual' : 'employee',
-          ...(r.contract_end ? { contract_end: r.contract_end } : {}), ...(r.phone ? { phone: r.phone } : {}), ...(r.annual_leave_days != null ? { annual_leave_days: r.annual_leave_days } : {}), ...(r.week_hours < 40 ? { week_hours: r.week_hours } : {}) }).select('id'));
+          ...(r.contract_end ? { contract_end: r.contract_end } : {}), ...(r.phone ? { phone: r.phone } : {}), ...(r.annual_leave_days != null ? { annual_leave_days: r.annual_leave_days } : {}), ...(r.week_hours < 40 ? { week_hours: r.week_hours } : {}) }).select('id, hr_pending'));
       } catch (err) {
         console.error(err);
         if (/^(You are offline|The connection is slow|Your sign-in has ended)/.test(plainError(err))) { stopped = [r, err]; break; }
         tried.push(r); notes.push(`${r.full_name}: ${trText('Not imported.')} ${why(err)}`); continue;
       }
       tried.push(r); done++; go1.textContent = trText('Importing {n} of {n}…').replace('{n}', done).replace('{n}', ok.length);
-      await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }))
+      // A starter waiting for HR (added by anyone but group HR or an owner) already has the team role from the database.
+      if (!made.hr_pending) await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }))
         .catch((err) => { console.error(err); notes.push(`${r.full_name}: ${trText('Imported, but not added to the team:')} ${why(err)}`); });
       if (r.rate) {
         const start = r.start_date, from = start > first ? start : first;
@@ -5047,8 +5048,8 @@ async function showPerson(params) {
         if (ct === 'part_time' && row.week_hours == null) throw new Error('A part-time contract needs its hours a week, under 40');
       }
       if (isNew) {
-        const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id'));
-        if (hr) await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));
+        const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id, hr_pending'));
+        if (hr && !made.hr_pending) await q(sb.from('role_assignments').insert({ person_id: made.id, role: 'staff', restaurant_id: rid }));   // waiting for HR: the database did
         stayNote(`${row.full_name.split(' ')[0]} is added. ${hr ? 'Now set a PIN and a pay rate below.' : 'Ask HR to set a pay rate.'}`);
         go(`#/person?id=${made.id}`);
       } else {
@@ -5890,7 +5891,7 @@ async function showForm(params) {
   view.className = 'narrowpage';
   const id = params.get('id') || '';
   const back = hrRestaurants().length ? ['#/hr/forms', 'Manager feedback'] : ['#/', 'Today'];
-  const [e] = await q(sb.from('form_entries').select('*, form_templates(key, title, title_sr), people!form_entries_person_id_fkey(full_name, job_title), filler:people!form_entries_filled_by_fkey(full_name)').eq('id', id)).catch(() => []);
+  const [e] = await q(sb.from('form_entries').select('*, form_templates(key, title, title_sr), people!form_entries_person_id_fkey(full_name, job_title), filler:people!form_entries_filled_by_fkey(full_name)').eq('id', id)).catch(noSuchId);
   if (!e) return gonePage('This form is not available', 'It may be done already, or it is for another restaurant.', back);
   if (e.kind === 'audit') return showAuditForm(e);
   if (e.kind === 'checklist') return go(`#/checklists?r=${e.restaurant_id}`);
@@ -5950,8 +5951,12 @@ const rangeText = (f) => `${f.min ?? ''}${f.min != null && f.max != null ? ' …
 const answerText = (f, v) => (v === undefined || v === '' ? '–' : f.type === 'number' ? `${esc(v)} ${esc(f.unit || '')}` : trText(v === 'yes' ? 'Yes' : 'No'));
 // Which checklist Today asks for: opening until 12:00, closing from 18:00 (and after midnight), Belgrade time.
 const checklistNow = () => { const h = Number(nowBG().slice(11, 13)); return h >= 18 || h < 6 ? 'closing' : h < 12 ? 'opening' : null; };
-const myChecklists = () => q(sb.rpc('today_checklists')).then((x) => (Array.isArray(x) ? x : [])).catch(() => []);
-const myIssues = () => q(sb.rpc('issues_list')).then((x) => ({ places: x?.places || [], issues: x?.issues || [], hidden: x?.injuries_hidden || {} })).catch(() => ({ places: [], issues: [], hidden: {} }));
+// A page that exists for the answer lets a failed request reach the error screen; a side card just leaves it out.
+const loadChecklists = () => q(sb.rpc('today_checklists')).then((x) => (Array.isArray(x) ? x : []));
+const myChecklists = () => loadChecklists().catch(() => []);
+const loadIssues = () => q(sb.rpc('issues_list')).then((x) => ({ places: x?.places || [], issues: x?.issues || [], hidden: x?.injuries_hidden || {} }));
+const noSuchId = (e) => { if (e?.code === '22P02') return []; throw e; };
+const myIssues = () => loadIssues().catch(() => ({ places: [], issues: [], hidden: {} }));
 const isProblem = (f, ans) => (f.type === 'number' ? numBad(f, ans[f.id]) : !!f.alert && ans[f.id] === 'no');
 const outOfRange = (c) => (c.fields || []).filter((f) => isProblem(f, c.answers || {})).length;
 const outText = (n) => trText(`${n} ${n === 1 ? 'problem' : 'problems'}`);
@@ -5971,7 +5976,7 @@ function opsItems(lists, issues, ids) {
   const bd = businessDay(), h = Number(nowBG().slice(11, 13)), many = ids.length > 1, out = [];
   const at = (name) => (many ? `<span data-raw>${esc(name)}</span>: ` : '');
   for (const c of lists) {
-    if (c.done || !ids.includes(c.restaurant_id)) continue;
+    if (c.done || c.before_opening || !ids.includes(c.restaurant_id)) continue;
     if (checkPart(c.which) === 'closing' ? !(h >= 18 || h < 6) : h < 6) continue;
     out.push(inboxItem('checklist', bd, { key: checkKey(c), href: checkHref(c), title: `${at(c.restaurant)}${trText(CHECK_TITLE[c.which])}`, sub: trText('Not done yet'), tag: trText('To do') }));
   }
@@ -5986,7 +5991,7 @@ function opsItems(lists, issues, ids) {
 }
 async function showChecklists(params) {
   view.className = 'narrowpage';
-  const all = await myChecklists();
+  const all = await loadChecklists();
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Checklists')}</h1>`;
   if (!all.length) { view.innerHTML = `${head}<div class="notice">${trText('Checklists are for people on shift today and for managers.')}</div>`; return; }
   const places = [...new Map(all.map((c) => [c.restaurant_id, c.restaurant]))];
@@ -5995,9 +6000,11 @@ async function showChecklists(params) {
   const rid = [want, currentRestaurant()?.id].find((x) => places.some(([id]) => id === x)) || places[0][0];
   // kitchen staff get the kitchen list (round 28)
   const part = checklistNow() || (Number(nowBG().slice(11, 13)) < 15 ? 'opening' : 'closing');
-  const k = CHECK_KINDS.includes(params.get('k')) ? params.get('k') : me.kitchen && all.some((x) => x.restaurant_id === rid && x.which === `kitchen_${part}`) ? `kitchen_${part}` : part;
-  const c = all.find((x) => x.restaurant_id === rid && x.which === k);
+  let k = CHECK_KINDS.includes(params.get('k')) ? params.get('k') : me.kitchen && all.some((x) => x.restaurant_id === rid && x.which === `kitchen_${part}`) ? `kitchen_${part}` : part;
+  // before the opening date only the kitchen lists are there: a page opened without naming one shows the first
+  const c = all.find((x) => x.restaurant_id === rid && x.which === k) || (params.get('k') ? null : all.find((x) => x.restaurant_id === rid));
   if (!c) return gonePage('This checklist is not available', 'It is not set up for this restaurant.', ['#/', 'Today']);
+  k = c.which;
   const mgr = isManagerOf(rid), editable = !c.done || mgr, ans = { ...c.answers };
   const was = (f) => (c.corrected_at && c.original && (c.original[f.id] !== c.answers[f.id] || (c.original[f.id + '_note'] || '') !== (c.answers[f.id + '_note'] || ''))
     ? `<p class="muted waswas">${trText('Was')}: ${answerText(f, c.original[f.id])}${c.original[f.id + '_note'] ? `, <span data-raw>${esc(c.original[f.id + '_note'])}</span>` : ''}</p>` : '');
@@ -6026,12 +6033,14 @@ async function showChecklists(params) {
     : `<div class="auditem${ans[f.id] ? ' a-' + ans[f.id] : ''}" data-id="${esc(f.id)}"><div class="lbl" data-raw>${esc(fLabel(f))}</div>
     <div class="seg aseg" role="radiogroup" aria-label="${esc(fLabel(f))}">${[['yes', 'Yes'], ['no', 'No']].map(([v, t]) => `<button type="button" role="radio" aria-checked="${ans[f.id] === v}" class="${ans[f.id] === v ? 'on' : ''}" data-a="${v}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
     ${note(f)}${was(f)}</div>`);
+  // The delivery log hangs on this line: it is never removed or turned into Yes/No.
+  const locked = (f) => k === 'kitchen_opening' && f.id === 'k05' && f.type === 'number';
   const editRow = (f) => `<div class="card" data-row data-iid="${esc(f.id || '')}" style="padding:10px;margin-bottom:8px"><label>${trText('English')}<input type="text" maxlength="200" data-en value="${esc(f.label || '')}"></label>
     <label>${trText('Serbian')}<input type="text" maxlength="200" data-sr value="${esc(f.label_sr || '')}"></label>
-    <label>${trText('Answer')}<select data-type><option value="yesno">${trText('Yes or No')}</option><option value="number" ${f.type === 'number' ? 'selected' : ''}>${trText('A number with limits')}</option></select></label>
+    <label>${trText('Answer')}<select data-type ${locked(f) ? 'disabled' : ''}><option value="yesno">${trText('Yes or No')}</option><option value="number" ${f.type === 'number' ? 'selected' : ''}>${trText('A number with limits')}</option></select></label>
     <label class="check alertset" ${f.type === 'number' ? 'hidden' : ''}><input type="checkbox" data-alert ${f.alert ? 'checked' : ''}> <span>${trText('“No” is a problem: tell the managers')}</span></label>
     <div class="row numset" ${f.type === 'number' ? '' : 'hidden'} style="gap:8px"><label>${trText('Unit')}<input type="text" maxlength="10" size="5" data-unit value="${esc(f.unit || '')}"></label><label>${trText('Lowest')}<input type="text" inputmode="text" size="5" data-min value="${esc(f.min ?? '')}"></label><label>${trText('Highest')}<input type="text" inputmode="text" size="5" data-max value="${esc(f.max ?? '')}"></label></div>
-    <button type="button" class="link" data-del>${trText('Remove')}</button></div>`;
+    ${locked(f) ? `<p class="muted" style="margin:6px 0 0;font-size:13px">${trText('Deliveries need this line, so it stays. Its wording and limits can change.')}</p>` : `<button type="button" class="link" data-del>${trText('Remove')}</button>`}</div>`;
   // "Delivery" on Today opens only the deliveries, at any hour (round 28)
   const only = params.get('d') === '1' && c.fields.some(delv);
   if (only) view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Deliveries')}</h1>
@@ -6208,7 +6217,7 @@ async function showCheckHistory(params) {
 }
 async function showIssues(params) {
   view.className = 'narrowpage';
-  const { places, issues, hidden } = await myIssues();
+  const { places, issues, hidden } = await loadIssues();
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Incidents and repairs')}</h1>`;
   if (!places.length && !issues.length && !Object.keys(hidden).length) { view.innerHTML = `${head}<div class="notice">${trText('There is no restaurant for you to report about.')}</div>`; return; }
   const want = places.length ? oneRestaurant(places, params.get('r'), 'Incidents and repairs') : undefined;
@@ -7101,7 +7110,7 @@ async function myPayslipConsentInto(slot) {
 const SIGN_ROLE = { witness: 'Witness to the cash count', void: 'Approved voids and comps', paid_out: 'Approved paid-outs', edit: 'Approved a change to the figures' };
 async function showSignoff(params) {
   view.className = 'narrowpage';
-  const x = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, detail, answer, answered_at, note, person_id').eq('id', params.get('id') || '00000000-0000-0000-0000-000000000000')).then((r) => r?.[0]).catch(() => null);
+  const x = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, detail, answer, answered_at, note, person_id').eq('id', params.get('id') || '00000000-0000-0000-0000-000000000000')).catch(noSuchId).then((r) => r?.[0]);
   if (!x || x.person_id !== me.person_id) { view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Confirm the close')}</h1><div class="card"><p style="margin:0">${trText('This confirmation is not for you, or it no longer exists.')}</p></div>`; return; }
   const place = (me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '';
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Confirm the close')}</h1>
@@ -7127,8 +7136,7 @@ async function showHandHours(params) {
   if (!managedRestaurants().length && !hrRestaurants().length && !isOwner()) return noAccess();
   const from = /^\d{4}-\d\d-\d\d$/.test(params.get('from') || '') ? monday(params.get('from')) : addDays(monday(businessDay()), -7);
   const to = addDays(from, 6), only = params.get('r');
-  const rows = await allRows(() => sb.rpc('hand_hours', { p_from: from, p_to: to })).catch((e) => { console.error(e); return null; });
-  if (rows == null) return noAccess();
+  const rows = await allRows(() => sb.rpc('hand_hours', { p_from: from, p_to: to }));
   const list = only ? rows.filter((x) => x.restaurant_id === only) : rows;
   view.className = '';
   view.innerHTML = `<p class="eyebrow"><a href="#/g/today">${trText('Today')}</a></p><h1>${trText('Hours typed by hand')}</h1>
@@ -7148,7 +7156,7 @@ async function showHandHours(params) {
 async function showBorrow() {
   if (!managedRestaurants().length) return noAccess();
   view.className = 'narrowpage';
-  const asks = (await q(sb.rpc('borrow_inbox')).catch(() => [])) || [];
+  const asks = (await q(sb.rpc('borrow_inbox'))) || [];
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Cover asked by other restaurants')}</h1>
     ${asks.length ? `<div class="list">${asks.map((a) => `<div class="card item" data-b="${a.id}"><div class="t">
       <b><span data-raw>${esc(a.full_name)}</span> → <span data-raw>${esc(a.to_restaurant)}</span></b>
@@ -7171,7 +7179,7 @@ async function showBorrow() {
 // A part-timer is asked to work more than the contract in one week: they agree with their PIN (paid +26%) or say no.
 async function showExtra(params) {
   view.className = 'narrowpage';
-  const x = await q(sb.from('extra_hours').select('*').eq('id', params.get('id') || '00000000-0000-0000-0000-000000000000')).then((r) => r?.[0]).catch(() => null);
+  const x = await q(sb.from('extra_hours').select('*').eq('id', params.get('id') || '00000000-0000-0000-0000-000000000000')).catch(noSuchId).then((r) => r?.[0]);
   if (!x || x.person_id !== me.person_id) { view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Extra hours?')}</h1><div class="card"><p style="margin:0">${trText('This request is not for you, or it no longer exists.')}</p></div>`; return; }
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Extra hours?')}</h1>
     <div class="card"><p style="margin:0 0 6px"><b>${x.hours} h</b> ${trText('more than your contract')} · ${trText('Week of')} ${fullDate(x.week_start)}</p>
@@ -7195,15 +7203,16 @@ const qText = (x) => esc(uiLang() === 'sr' ? (x.sr || x.en) : x.en);
 const canSurvey = () => !!me?.strong && (isOwner() || !!me.is_ceo || !!me.is_group_hr);
 const svMinutes = (n) => Math.max(1, Math.ceil((n || 5) / 4));
 const surveyCards = (list) => list.map((s) => `<a class="card item todo" href="#/survey?id=${s.id}"><div class="t"><b>${trText('Anonymous survey')}</b><span class="muted" data-raw>${esc(s.title)} · ${trText('Open until')} ${fullDate(s.closes_on)}</span></div><span class="pill">${svMinutes(s.n_questions)} ${trText('min')}</span><span class="chev">›</span></a>`).join('');
-const mySurveys = () => (me?.person_id && !me.head_office ? q(sb.rpc('my_surveys')).then((r) => r || []).catch(() => []) : Promise.resolve([]));
+const loadSurveys = () => (me?.person_id && !me.head_office ? q(sb.rpc('my_surveys')).then((r) => r || []) : Promise.resolve([]));
+const mySurveys = () => loadSurveys().catch(() => []);
 async function showSurvey(params) {
   view.className = 'narrowpage';
   const sid = params.get('id') || '';
-  const list = await mySurveys();
+  const list = await loadSurveys();
   const s = list.find((x) => x.id === sid);
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Anonymous survey')}</h1>`;
   if (!s) { view.innerHTML = `${head}<div class="card"><p style="margin:0">${trText('Nothing to answer: you already answered, the survey has closed, or it was not sent to you.')}</p></div>`; return; }
-  const qs = (await q(sb.rpc('survey_form', { sid })).catch(() => null)) || [];
+  const qs = (await q(sb.rpc('survey_form', { sid }))) || [];
   const ans = {};
   const scale = (x) => {
     const nps = x.type === 'nps', vals = nps ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3, 4, 5];
@@ -7445,7 +7454,7 @@ async function showDocDates(params) {
   const want = oneRestaurant(mine, params.get('r'), 'Documents: valid until');
   if (want === null) return;
   const rid = mine.some((r) => r.id === want) ? want : (mine.find((r) => r.id === currentRestaurant()?.id) || mine[0]).id;
-  const rows = await q(sb.rpc('doc_valid_until', { rid })).catch(() => []);
+  const rows = (await q(sb.rpc('doc_valid_until', { rid }))) || [];
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Documents: valid until')}</h1>
     <p class="muted" data-raw>${esc(mine.find((r) => r.id === rid)?.name || '')} · ${fullDate(today())}</p>
     ${mine.length > 1 ? placePick(mine.map((r) => [r.id, r.name]), rid, (id) => `#/doc-dates?r=${id}`) : ''}
@@ -7464,7 +7473,7 @@ async function showLetter(params) {
   view.className = 'narrowpage';
   const back = hrRestaurants().length ? ['#/hr/leave', 'Leave and absence'] : ['#/leave', 'Days off'];
   const id = params.get('id') || '';
-  const rows = await q(sb.from('leave_letters').select('*').eq('request_id', id).order('version', { ascending: false })).catch(() => []);
+  const rows = await q(sb.from('leave_letters').select('*').eq('request_id', id).order('version', { ascending: false })).catch(noSuchId);
   const L = rows.find((x) => !x.voided_at) || rows[0];
   if (!L) return gonePage('This leave decision is not available', 'Only approved annual, paid and unpaid leave have a decision letter. It may have been cancelled.', back);
   const d = L.data || {}, co = d.company || {};
@@ -11688,7 +11697,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 117;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 118;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
