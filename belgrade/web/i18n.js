@@ -34,6 +34,7 @@ const SR = {
   'To cover': 'Za pokrivanje',
   'Hours this week': 'Sati ove nedelje',
   'The manager confirms the hours.': 'Sate potvrđuje menadžer.',
+  'Not saved. Leave anyway?': 'Nije sačuvano. Izaći?',
   'Tap again to clock out': 'Dodirni ponovo za odjavu',
   'New for you': 'Novo za tebe',
   'Mark all as read': 'Označi sve kao pročitano',

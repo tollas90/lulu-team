@@ -485,6 +485,7 @@ const ICON = {
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   doc: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
   grid: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>',
+  out: '<svg viewBox="0 0 24 24"><path d="M13.500 4H5v16h8.500M10 12h10.500M17 8.500l3.500 3.500-3.500 3.500"/></svg>',
   gift: '<svg viewBox="0 0 24 24"><path d="M4 9h16v3.500H4zM5.500 12.500v8h13v-8M12 9v11.500"/><path d="M12 9C9.500 9 7.500 8 7.500 6.200S10.500 4 12 9c1.500-5 4.500-4.600 4.500-2.800S14.500 9 12 9z"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M12 6.500C10 5 7 4.500 3.500 4.500v14c3.500 0 6.500.5 8.500 2 2-1.500 5-2 8.500-2v-14c-3.500 0-6.500.5-8.500 2zM12 6.500v14"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="M12 3.800l2.500 5.300 5.800.7-4.300 4 1.100 5.700-5.100-2.800-5.100 2.800 1.100-5.700-4.300-4 5.800-.7z"/></svg>',
@@ -561,7 +562,13 @@ function renderNav(path) {
   if (tabs.dataset.key !== key) {
     tabs.dataset.key = key;
     tabs.innerHTML = '<span class="tabind" aria-hidden="true"></span>' + items.map(([h, t, ic, cls]) => `<a href="#${h}"${cls ? ` class="${cls}"` : ''}>${ICON[ic]}${cls === 'tab-more' ? '<span class="dt">All pages</span><span class="mt">Menu</span>' : `<span>${t}</span>`}</a>`).join('')
-      + `<button type="button" class="foldbtn" id="side-fold">${ICON.fold}<span>Fold the menu</span></button>`;
+      + `<button type="button" class="foldbtn" id="side-fold">${ICON.fold}<span>Fold the menu</span></button><button type="button" class="foldbtn outbtn" id="side-out" title="${esc(trText('Sign out'))}">${ICON.out}<span>${trText('Sign out')}</span></button>`;
+    // With something typed and not saved, the first tap warns and the second one leaves.
+    $('#side-out').onclick = (e) => {
+      const b = e.currentTarget, sp = b.querySelector('span');
+      if (leaveGuard?.() && !b.dataset.sure) { b.dataset.sure = '1'; sp.textContent = trText('Not saved. Leave anyway?'); setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; sp.textContent = trText('Sign out'); } }, 5000); return; }
+      b.disabled = true; signOut();
+    };
     $('#side-fold').onclick = () => { const f = !document.body.classList.contains('sfold'); localStorage.setItem('side_fold', f ? '1' : '0'); sideFold(f); calmIndicator(); };
   }
   sideFold(localStorage.getItem('side_fold') === '1');
