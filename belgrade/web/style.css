@@ -1731,3 +1731,13 @@ body .card.todaycard { --hero-fg: var(--ink); --hero-k: var(--muted); --cta: var
 /* round 45: numbered steps keep room for the number, and a critical step or a missed critical question keeps its red frame */
 body .sopsteps li.card { padding-left: 54px; }
 body .card.crit:not(.item):not(.todaycard):not(.day), body .card.ckq.bad:not(.item):not(.todaycard):not(.day), body .ckq.bad { border: 2px solid var(--bad); }
+/* round 60: wide tables print with every column; Reports print on landscape A4 */
+@media print {
+  @page rep { size: A4 landscape; margin: 10mm; }
+  body.repprint #view { page: rep; }
+  .grid-wrap { overflow: visible !important; max-height: none !important; }
+  .grid-wrap table.board { width: 100%; min-width: 0 !important; font-size: 10px; }
+  .grid-wrap table.board th, .grid-wrap table.board td { white-space: normal !important; padding: 3px 4px !important; position: static !important; min-width: 0 !important; }
+  .grid-wrap table.board tr { break-inside: avoid; }
+  #view h2, #view h3 { break-after: avoid; }
+}

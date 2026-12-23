@@ -7721,5 +7721,44 @@ select pg_temp.check(exists (select 1 from public.notifications where kind = 'ta
 select pg_temp.u('0d');
 select pg_temp.check(not app.is_member(pg_temp.r()) and jsonb_array_length(public.clock_status() -> 'restaurants') = 1, 'clock out after midnight on the last day (301)');
 reset role;
+-- five boards, round 60 (302)
+set local session_replication_role = replica;
+update public.people set end_date = null where id = pg_temp.p('0d');
+insert into public.ops_issues (id, restaurant_id, kind, title, injury, status, created_by, category) values ('70000000-0000-0000-0000-000000000321', pg_temp.r(), 'incident', 'Cut hand', true, 'open', pg_temp.p('0d'), 'accident');
+set local session_replication_role = origin;
+select pg_temp.u('0c');
+select pg_temp.check(app.gm_or_manager(pg_temp.r()) and app.is_gm(pg_temp.r()) and jsonb_path_exists(to_jsonb((select array_agg(to_jsonb(x)) from public.issues_list() x)), '$.** ? (@ == "70000000-0000-0000-0000-000000000321")'), 'a GM at work reads the injury report (302)');
+set local session_replication_role = replica;
+update public.people set end_date = pg_temp.d(-1) where id = pg_temp.p('0c');
+set local session_replication_role = origin;
+select pg_temp.check(not app.gm_or_manager(pg_temp.r()) and not app.is_gm(pg_temp.r()), 'a GM who has left is no GM (302)');
+select pg_temp.check(not coalesce(jsonb_path_exists(to_jsonb((select array_agg(to_jsonb(x)) from public.issues_list() x)), '$.** ? (@ == "70000000-0000-0000-0000-000000000321")'), false), 'and no longer reads the injury report (302)');
+set local role authenticated;
+select pg_temp.check((select count(*) = 0 from public.close_notes), 'nor the close notes (302)');
+reset role;
+set local session_replication_role = replica;
+update public.people set end_date = null where id = pg_temp.p('0c');
+insert into public.departments (id, restaurant_id, name, section) select x::uuid, pg_temp.r(), n, (select section from public.departments limit 1) from (values ('70000000-0000-0000-0000-000000000322', 'Test A'), ('70000000-0000-0000-0000-000000000323', 'Test B')) v(x, n);
+update public.people set department_id = '70000000-0000-0000-0000-000000000322', lead_department = '70000000-0000-0000-0000-000000000322' where id = current_setting('t.w')::uuid;
+set local session_replication_role = origin;
+select pg_temp.u('10');
+update public.people set department_id = '70000000-0000-0000-0000-000000000323' where id = current_setting('t.w')::uuid;
+select pg_temp.check((select lead_department is null from public.people where id = current_setting('t.w')::uuid), 'a lead who moves no longer leads the old department (302)');
+update public.people set lead_department = '70000000-0000-0000-0000-000000000323' where id = current_setting('t.w')::uuid;
+select pg_temp.check((select lead_department is not null from public.people where id = current_setting('t.w')::uuid), 'and can be ticked for the new one (302)');
+set local session_replication_role = replica;
+delete from public.pay_rates where person_id = current_setting('t.w')::uuid;
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, status, set_by) values (pg_temp.r(), current_setting('t.w')::uuid, pg_temp.d(40), 1300, 'rejected', pg_temp.p('0c'));
+set local session_replication_role = origin;
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate) values (pg_temp.r(), current_setting('t.w')::uuid, pg_temp.d(40), 1200)
+  on conflict (person_id, effective_from) do update set hourly_rate = excluded.hourly_rate;
+select pg_temp.check((select status = 'pending' and hourly_rate = 1200 and set_by = app.me() from public.pay_rates where person_id = current_setting('t.w')::uuid), 'a turned-down rate can be asked again for the same day (302)');
+select pg_temp.check(pg_temp.refused_with(format($q$update public.pay_rates set status = 'approved' where person_id = %L$q$, current_setting('t.w')), 'Someone else must approve'), 'and still needs a second person (302)');
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, job_title, start_date, end_date, contract_type, employment_type) values ('70000000-0000-0000-0000-000000000324', pg_temp.r(), 'Sezonska Osoba', 'Waiter', pg_temp.d(-200), pg_temp.d(-1), 'temporary', 'casual');
+set local session_replication_role = origin;
+select pg_temp.check(pg_temp.refused_with($q$select public.new_start('70000000-0000-0000-0000-000000000324', pg_temp.r(), pg_temp.d(0), null, false, 'temporary', null)$q$, 'needs the date it ends'), 'a seasonal new start needs its end (302)');
+select public.new_start('70000000-0000-0000-0000-000000000324', pg_temp.r(), pg_temp.d(0), null, false, 'fixed_term', pg_temp.d(90));
+select pg_temp.check((select contract_end = pg_temp.d(90) and contract_type = 'fixed_term' and employment_type = 'employee' from public.people where previous_id = '70000000-0000-0000-0000-000000000324'), 'and keeps the contract and its end (302)');
 rollback;
 \echo ALL TESTS PASSED

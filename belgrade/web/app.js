@@ -5296,6 +5296,7 @@ async function showPerson(params) {
         if (terms) await q(sb.rpc('set_contract_terms', terms));
         if (!first) await q(sb.from('people').update(row).eq('id', p.id));
         if (!hrOnly && ((row.no_nights_until ?? null) !== (p.no_nights_until || null) && 'no_nights_until' in row || (row.date_of_birth ?? null) !== (p.date_of_birth || null))) await tellConflicts(p.id);
+        if (p.lead_department && !hrOnly && row.department_id !== p.department_id) stayNote(trText('Saved. They no longer lead their old department. If they lead the new one, tick it under Access.'), 'notice');
         sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render();
       }
     } catch (err) { $('#msg').textContent = plainError(err); btn.disabled = false; }
@@ -7174,6 +7175,8 @@ function hrExtrasInto(slot, p) {
       <p class="muted" style="font-size:13px">${esc(trText('For a rehire, a move to another company, or agency to employee. A new record starts; their sign-in moves to it and the old record keeps the history. Set pay and the starter list on the new record.'))}</p>
       <form id="f-rh"><div class="two"><div><label for="rh-r">${trText('Restaurant')}</label><select id="rh-r">${rs.map((r) => `<option value="${r.id}" ${r.id === p.restaurant_id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
         <div><label for="rh-s">${trText('First day')}</label><input id="rh-s" type="date" min="${addDays(p.end_date, 1)}" required></div></div>
+        <div class="two"><div><label for="rh-c">${trText('Contract')}</label><select id="rh-c">${Object.entries(CONTRACT_LABEL).filter(([k]) => k !== 'part_time' || p.contract_type === 'part_time').map(([k, l]) => `<option value="${k}" ${k === (p.contract_type || 'indefinite') ? 'selected' : ''}>${trText(l)}</option>`).join('')}</select></div>
+        <div id="rh-ceb"><label for="rh-ce">${trText('Contract ends')}</label><input id="rh-ce" type="date"></div></div>
         <label for="rh-e">${trText('Employer')}</label><select id="rh-e"></select>
         <p class="muted" style="font-size:13px;margin-top:2px">${esc(trText('A different employer needs a new privacy notice and new consent for payslips in the app; the person is asked again.'))}</p>
         <label class="check" for="rh-a"><input type="checkbox" id="rh-a"> <span>${trText('Agency staff')}</span></label>
@@ -7245,10 +7248,12 @@ function hrExtrasInto(slot, p) {
     };
     el.onchange = check; $('#rh-r').addEventListener('change', check); check();
   }).catch((e) => { console.error(e); if ($('#rh-m')) $('#rh-m').textContent = trText('Could not load this.'); });
+  if ($('#rh-c')) { const ends = () => { $('#rh-ceb').hidden = $('#rh-c').value === 'indefinite'; $('#rh-ce').required = ['fixed_term', 'temporary'].includes($('#rh-c').value); }; $('#rh-c').onchange = ends; ends(); }
   if ($('#f-rh')) $('#f-rh').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#rh-m').textContent = '';
     try {
-      const nid = await q(sb.rpc('rehire_person', { old_id: p.id, new_rid: $('#rh-r').value, new_start: $('#rh-s').value, new_agency: $('#rh-a').checked, new_employer: $('#rh-e').value || null }));
+      const nid = await q(sb.rpc('new_start', { old_id: p.id, new_rid: $('#rh-r').value, new_start: $('#rh-s').value, new_agency: $('#rh-a').checked, new_employer: $('#rh-e').value || null,
+        p_contract: $('#rh-c').value, p_contract_end: $('#rh-c').value === 'indefinite' ? null : $('#rh-ce').value || null }));
       go(`#/person?id=${nid}`);
     } catch (err) { $('#rh-m').textContent = plainError(err); b.disabled = false; }
   };
@@ -9754,7 +9759,7 @@ async function showHrChecks(params) {
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
     if (p.end_date && p.end_date <= until) { const miss = CHECKS.leave.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
       if (miss.length) add(p, 'Leavers', '', p.end_date, miss); }
-    if (current) { const gaps = [!p.start_date && 'Start date', !p.contract_type && 'Contract', !hasRate.has(p.id) && 'Pay rate', !p.date_of_birth && 'Date of birth', !p.job_title && 'Position'].filter(Boolean);
+    if (current) { const gaps = [!p.start_date && 'Start date', !p.contract_type && 'Contract', ['fixed_term', 'temporary'].includes(p.contract_type) && !p.contract_end && 'Contract end date', !hasRate.has(p.id) && 'Pay rate', !p.date_of_birth && 'Date of birth', !p.job_title && 'Position'].filter(Boolean);
       if (gaps.length) add(p, 'Missing details', '', null, gaps); }
   }
   const groups = ['Contracts', 'Certificates and permits', 'Starters', 'Leavers', 'Missing details'];
@@ -11111,9 +11116,10 @@ async function showCCLabour(params) {
 
 // ---- Package W: month-end forecast. Pure (tests read it between the markers).
 // rows: report rows of ONE restaurant from about 8 weeks before the month up to today. budget: the month's sales budget.
+// set: sales typed by hand for a day (round 60); it wins over the average.
 // A day's estimate = average of the last 4 closed days of the same weekday; with fewer than 3, budget / days in the month.
 /* forecast:start */
-function monthForecast(rows, budget, bd, since = () => true) {
+function monthForecast(rows, budget, bd, since = () => true, set = {}) {
   const m = bd.slice(0, 7), y = Number(bd.slice(0, 4)), mo = Number(bd.slice(5, 7));
   const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate(), bud = Number(budget) > 0 ? Number(budget) : null;
   const wd = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
@@ -11129,11 +11135,11 @@ function monthForecast(rows, budget, bd, since = () => true) {
     const d = `${m}-${String(i).padStart(2, '0')}`;
     if (d < bd || closed.has(d)) elapsed++;
     if (closed.has(d)) continue;
-    const s = samples[wd(d)];
-    if (s.length >= 3 && s.every((v) => v === 0)) continue;   // a weekday the restaurant does not trade
+    const s = samples[wd(d)], hand = set[d] != null ? Number(set[d]) : null;
+    if (hand == null && s.length >= 3 && s.every((v) => v === 0)) continue;   // a weekday the restaurant does not trade
     if (d >= bd) remaining++;
     const avg = s.length ? s.reduce((a, v) => a + v, 0) / s.length : null;
-    const est = s.length >= 3 ? avg : bud != null ? bud / dim : avg;
+    const est = hand != null ? hand : s.length >= 3 ? avg : bud != null ? bud / dim : avg;
     if (est == null) unknown = true; else rest += est;
     if (d < bd) { gaps++; gapEst += est || 0; }
   }
@@ -11166,12 +11172,14 @@ function forecastTotal(list) {
 /* forecast:end */
 async function loadMonthForecast(rs, figures = null) {
   const bd = businessDay(), m0 = monthStart(bd);
-  const [rows, budgets] = await Promise.all([
+  const [rows, budgets, sets] = await Promise.all([
     figures ? figures.then((x) => cutRows(x, addDays(m0, -56), bd)) : reportRows(addDays(m0, -56), bd, rs.map((r) => r.id)),
     q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget').eq('month', m0).in('restaurant_id', rs.map((r) => r.id))),
+    q(sb.from('forecast_overrides').select('restaurant_id, day, sales').in('restaurant_id', rs.map((r) => r.id)).gte('day', m0).lt('day', addMonths(m0, 1))),
   ]);
+  const setOf = (id) => Object.fromEntries((sets || []).filter((x) => x.restaurant_id === id && x.sales != null).map((x) => [x.day, x.sales]));
   const list = rs.filter((r) => !(rows.failed || []).includes(r.name)).map((r) => ({ r,
-    ...monthForecast(rows.filter((x) => x.restaurant_id === r.id), (budgets || []).find((b) => b.restaurant_id === r.id)?.sales_budget, bd, sinceFirst) }));
+    ...monthForecast(rows.filter((x) => x.restaurant_id === r.id), (budgets || []).find((b) => b.restaurant_id === r.id)?.sales_budget, bd, sinceFirst, setOf(r.id)) }));
   return { list, total: forecastTotal(list), rows, m0 };
 }
 const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need) + (x.gaps ? ` (${trText('{n} days not closed yet').replace('{n}', x.gaps)})` : '');
@@ -11190,7 +11198,7 @@ function forecastSection(mf) {
     ${forecastKpis(t, pay)}${closedDaysNote(t)}
     <div class="grid-wrap sticky1"><table class="board"><thead><tr><th>Restaurant</th><th class="n">${trText('Sales so far, RSD')}</th><th class="n">${trText('Budget, RSD')}</th><th class="n">${trText('Forecast, RSD')}</th><th class="n">${trText('% of budget')}</th><th class="n">${trText('Needed per day, RSD')}</th><th class="n">${trText('Days closed')}</th>${pay ? `<th class="n">${trText('Labour so far')}</th><th class="n">${trText('Forecast labour')}</th>` : ''}</tr></thead><tbody>
     ${list.map((x) => `<tr><td>${esc(x.r.name)}</td><td class="n">${rsd(x.mtd)}</td><td class="n">${rsd(x.budget)}</td><td class="n">${rsd(x.forecast)}</td><td class="n ${x.pctBudget != null && x.pctBudget < 100 ? 'bad' : ''}">${pct(x.pctBudget, 0)}</td><td class="n">${needTxt(x)}</td><td class="n">${x.closedDays} / ${x.elapsed}</td>${pay ? `<td class="n">${pct(x.labourPct)}</td><td class="n">${pct(x.labourFc)}</td>` : ''}</tr>`).join('')}</tbody></table></div>
-    <p class="muted" style="font-size:13px">${trText('Each day still to come is the average of the last 4 closed days of the same weekday, or the budget per day when there are fewer than 3. Labour is forecast at the daily cost so far.')}</p>`;
+    <p class="muted" style="font-size:13px">${trText('Each day still to come is the figure set by hand on the rota, else the average of the last 4 closed days of the same weekday, or the budget per day when there are fewer than 3. Labour is forecast at the daily cost so far.')}</p>`;
 }
 
 // ---- Forecast: how close the rota forecast was, and next week corrected for the usual miss
@@ -11745,6 +11753,7 @@ async function renderOnce() {
     if (params.get('r')) syncPick(params.get('r'));
     inGroup = groupKind() || (GROUP_PATHS.test(path) && isGroupUser());
     document.body.classList.toggle('grp', inGroup);
+    document.body.classList.toggle('repprint', path.startsWith('/cc'));
     const cur = currentRestaurant();
     applyTheme(inGroup ? LAF : cur?.theme, inGroup ? 'Lafayette Group' : cur?.name);
     renderNav(path);
@@ -12126,7 +12135,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 148;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 149;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
