@@ -7619,5 +7619,33 @@ select pg_temp.u('10');
 select public.rehire_person('70000000-0000-0000-0000-0000000002a1', pg_temp.r(), pg_temp.d(0));
 select pg_temp.check((select no_nights_until = pg_temp.d(90) and annual_leave_days = 25 from public.people where previous_id = '70000000-0000-0000-0000-0000000002a1'), 'a new start keeps the protection and the leave days (298)');
 reset role;
+-- five boards, round 57 (299)
+select set_config('t.w', (select id::text from public.people where previous_id = '70000000-0000-0000-0000-0000000002a1'), true);
+set local session_replication_role = replica;
+delete from public.clock_entries where person_id = current_setting('t.w')::uuid;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind)
+select pg_temp.r(), current_setting('t.w')::uuid, pg_temp.d(-1), pg_temp.d(-1) + a, pg_temp.d(-1) + b, 0, 'work' from (values (time '11:00', time '15:00'), (time '18:00', time '23:00')) x(a, b);
+insert into public.clock_entries (restaurant_id, person_id, work_date, in_distance_m, in_at, out_at)
+values (pg_temp.r(), current_setting('t.w')::uuid, pg_temp.d(-1), 5, (pg_temp.d(-1) + time '10:58') at time zone 'Europe/Belgrade', (pg_temp.d(-1) + time '15:02') at time zone 'Europe/Belgrade');
+insert into public.role_assignments (person_id, role, restaurant_id) select current_setting('t.w')::uuid, 'staff', pg_temp.r() where not exists (select 1 from public.role_assignments where person_id = current_setting('t.w')::uuid);
+set local session_replication_role = origin;
+select pg_temp.u('0c');
+select set_config('t.h', public.mark_no_show(current_setting('t.w')::uuid, pg_temp.r(), pg_temp.d(-1), 'did not come back')::text, true);
+select pg_temp.check((select no_show and start_at::time = '18:00' from public.hours where id = current_setting('t.h')::uuid), 'the missed half of a split day is a no-show (299)');
+select pg_temp.check(app.person_rank(pg_temp.p('0c')) >= app.role_rank('gm'), 'test person is a GM (299)');
+set local session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values ('70000000-0000-0000-0000-0000000002f1', pg_temp.r(), pg_temp.p('0c'), 'annual_leave', pg_temp.d(60), pg_temp.d(61), 'pending');
+insert into public.pay_changes (id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, status, requested_by, decided_by, consent)
+values ('70000000-0000-0000-0000-0000000002f2', pg_temp.r(), current_setting('t.w')::uuid, 'loan', 120000, 9000, pg_temp.d(0), 'approved', pg_temp.p('0c'), null, true);
+set local session_replication_role = origin;
+select pg_temp.check((select dept = 'group' from app.key_info('request:70000000-0000-0000-0000-0000000002f1')) and app.person_rank(app.key_holder('request:70000000-0000-0000-0000-0000000002f1')) > app.role_rank('gm'), 'a GM''s request goes above the GM (299)');
+select pg_temp.u('10'); set local role authenticated;
+select pg_temp.check(exists (select 1 from public.requests_for_me() where id = '70000000-0000-0000-0000-0000000002f1'), 'and is shown there (299)');
+select pg_temp.check(public.stop_pay_item('70000000-0000-0000-0000-0000000002f2', 'typed wrong') = 'removed', 'a wrong loan can be stopped (299)');
+select pg_temp.check((select status = 'rejected' and note like '%typed wrong%' from public.pay_changes where id = '70000000-0000-0000-0000-0000000002f2'), 'and is out of payroll (299)');
+select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with($q$select public.stop_pay_item('70000000-0000-0000-0000-0000000002f2', 'mine')$q$, 'Only group HR'), 'staff cannot (299)');
+select pg_temp.check(not exists (select 1 from public.requests_for_me()), 'nor see a GM''s request (299)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
