@@ -651,7 +651,7 @@ function moreGroups() {
       mgr || hrView ? t('/rota', 'Rota', 'grid', mgr ? 'Plan the week, notes for the team, days off' : "Look at any restaurant's rota (view only)") : null,
       mgr && k !== 'mgr' ? t('/staff', 'Team', 'people', 'Help with PINs and clock times') : null,
       hasOwnShifts() && k !== 'staff' ? t('/team', 'My rota', 'cal', 'Your shifts and who works when') : null,
-      me.lead_department ? t('/lead', 'My department', 'grid', 'Plan the rota and confirm clocked hours') : null,
+      me.lead_department ? t('/lead', 'My department', 'grid', 'Plan the rota of your department') : null,
       mgr ? t('/requests', 'Days off requests', 'leave', 'Approve requests and record sickness') : null,
       mgr ? t('/borrow', 'Cover asked by other restaurants', 'swap', 'Lend someone for a shift') : null,
       staffHere ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : (hr || k === 'owner' ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : null),
@@ -3496,7 +3496,6 @@ async function showLead(params) {
   const nm = (id) => data.people.find((p) => p.id === id)?.name || '';
   const lacks = data.missing || {}, gaps = data.gaps || [];
   const lackTxt = (pid) => trText('Lacks: {x}').replace('{x}', lacks[pid]);
-  const can = data.hours.filter((h) => h.can);
   const net = (h) => { const m = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)); let d = m(h.end) - m(h.start); if (d <= 0) d += 1440; return Math.max(0, d - (h.break_min || 0)) / 60; };
   const rowOf = (p) => {
     const ss = data.shifts.filter((s) => s.person_id === p.id && s.day === day), s = ss[0];
@@ -3526,12 +3525,10 @@ async function showLead(params) {
       <div id="ld-fails"></div>
       <p class="error" id="ld-m" role="alert"></p>
       ${!past && !locked && data.people.length ? `<div class="row end"><button type="button" class="primary" id="ld-save">${trText('Save the day')}</button></div>` : ''}</section>
-    <section aria-labelledby="h-ld-h"><h2 id="h-ld-h">${trText('Hours to confirm')}</h2>
+    <section aria-labelledby="h-ld-h"><h2 id="h-ld-h">${trText('Hours this week')}</h2>
       ${data.hours.length ? `<div class="list">${data.hours.map((h) => `<div class="card item"><div class="t"><b data-raw>${esc(h.name)}</b><span class="muted">${dayLabel(h.day)} · ${h.start}–${h.end} · ${n2(net(h))} h</span></div>
-        <span class="pill ${h.confirmed ? 'approved' : h.can ? 'pending' : ''}">${trText(h.confirmed ? 'Confirmed' : h.can ? 'To check' : h.clocked ? 'The manager confirms' : 'Not clocked: the manager confirms')}</span></div>`).join('')}</div>` : `<div class="card">${trText('No hours this week')}</div>`}
-      <p class="muted" style="font-size:13px">${trText('You confirm only hours that came from the clock, for your own department. Typed hours and your own wait for the manager.')} ${trText('So do rows more than 30 minutes longer than the rota.')}</p>
-      <p class="error" id="ld-hm" role="alert"></p>
-      ${can.length ? `<div class="row end"><button type="button" class="primary" id="ld-ok">${trText('Confirm {n} clocked rows').replace('{n}', can.length)}</button></div>` : ''}</section>
+        <span class="pill ${h.confirmed ? 'approved' : ''}">${trText(h.confirmed ? 'Confirmed' : 'Not confirmed yet')}</span></div>`).join('')}</div>` : `<div class="card">${trText('No hours this week')}</div>`}
+      <p class="muted" style="font-size:13px">${trText('The manager confirms the hours.')}</p></section>
     ${certs0 ? '' : loadFail('Certificates could not load.')}
     ${certs.length ? `<section aria-labelledby="h-ld-c"><h2 id="h-ld-c">${trText('Certificates')}</h2><div class="list">${certs.map((c) => { const one = (t, until) => `${trText(t)}: ${until ? `<span class="${until < today() ? 'bad' : ''}">${srDate(until)}${until < today() ? ` (${trText('Expired')})` : ''}</span>` : `<span class="bad">${trText('Missing')}</span>`}`;
       return `<div class="card item"><div class="t"><b data-raw>${esc(c.full_name)}</b>${c.home_name ? `<small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(c.home_name)}</span></small>` : ''}<span class="muted">${one('Health certificate', c.health_until)} · ${one('Hygiene minimum', c.hygiene_until)}</span></div></div>`; }).join('')}</div></section>` : ''}
@@ -3610,12 +3607,6 @@ async function showLead(params) {
       if (saved) { if (![...leadFails.keys()].some((k) => k.startsWith(week) && leadDrafts.has(k))) sessionStorage.setItem('flash', trText('Saved.')); render(); }
       else { btn.disabled = false; showDrafts(); showFails(); }
     } catch (err) { $('#ld-m').textContent = plainError(err); btn.disabled = false; showDrafts(); }
-  };
-  if ($('#ld-ok')) $('#ld-ok').onclick = async (e) => {
-    e.target.disabled = true; $('#ld-hm').textContent = '';
-    try { const n = await q(sb.rpc('lead_confirm_hours', { ids: can.map((h) => h.id) }));
-      sessionStorage.setItem('flash', trText('{n} rows confirmed.').replace('{n}', Number(n) || 0)); render(); }
-    catch (err) { $('#ld-hm').textContent = plainError(err); e.target.disabled = false; }
   };
 }
 
@@ -5078,7 +5069,7 @@ async function showPerson(params) {
       ${['staff', ...grantable].map((r) => `<label class="check"><input type="radio" name="lvl" value="${r}" ${r === topRole ? 'checked' : ''}> ${ROLE_LABEL[r]} <span class="muted">${LEVEL_NOTE[r]}</span></label>`).join('')}`}
       ${!grantable.length && !locked ? '<p class="muted" style="font-size:13px">Group HR gives access levels.</p>' : ''}
       ${topRole === 'staff' && p.id !== me.person_id ? `<label class="check" for="p-lead" style="margin-top:12px"><input type="checkbox" id="p-lead"${p.shift_lead ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Shift lead')}</b> <span class="muted">${trText('sees the whole day with their PIN, clocks people out and marks no-shows. No pay, no confirming hours.')}</span></span></label>` : ''}
-      ${topRole === 'staff' && p.id !== me.person_id && p.department_id ? `<label class="check" for="p-dlead" style="margin-top:12px"><input type="checkbox" id="p-dlead"${p.lead_department === p.department_id ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Leads their department')}</b> <span class="muted">${trText('plans the rota and confirms clocked hours of their own department only. No pay, cash or sales.')}</span></span></label>` : ''}
+      ${topRole === 'staff' && p.id !== me.person_id && p.department_id ? `<label class="check" for="p-dlead" style="margin-top:12px"><input type="checkbox" id="p-dlead"${p.lead_department === p.department_id ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Leads their department')}</b> <span class="muted">${trText('plans the rota of their own department only. No pay, cash or sales.')}</span></span></label>` : ''}
       ${isGmHere && p.id !== me.person_id && (topRole === 'staff' || acting) ? `<h3 style="margin:18px 0 6px;font-size:14px">${trText('Acting manager')}</h3>
         ${acting ? `<div class="card item"><div class="t"><b>${trText('Acting manager until {d}').replace('{d}', dayLabel(acting.valid_until))}</b></div><button type="button" data-rmrole="${acting.id}">${trText('End now')}</button></div>`
         : `<form id="f-act" class="row" style="flex-wrap:wrap;align-items:flex-end"><div><label for="act-u">${trText('Manager here until')}</label><input id="act-u" type="date" min="${today()}" max="${addDays(today(), 92)}" required></div><button type="submit">${trText('Make acting manager')}</button></form>

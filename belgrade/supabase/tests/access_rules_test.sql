@@ -3824,7 +3824,7 @@ update public.people set lead_department = department_id where id = '10000000-00
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(public.lead_week(current_date) ? 'people' and public.whoami() ->> 'lead_department' is not null, 'the lead sees their department (R5)');
 select pg_temp.check(pg_temp.refused($$select public.lead_save_shift('10000000-0000-0000-0000-00000000000c', current_date + 40, '10:00', '18:00')$$), 'not the GM''s shifts (R5)');
-select pg_temp.check(public.lead_confirm_hours(array['70000000-0000-0000-0000-000000000009'::uuid]) = 0, 'nothing to confirm is nothing (R5)');
+select pg_temp.check(pg_temp.refused($$select public.lead_confirm_hours(array['70000000-0000-0000-0000-000000000009'::uuid])$$), 'a department lead no longer confirms hours (202)');
 select pg_temp.check(pg_temp.refused($$select * from public.daily_closes limit 1$$) or not exists (select 1 from public.daily_closes), 'the lead reads no cash (R5)');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 update public.people set lead_department = null where id = '10000000-0000-0000-0000-00000000000d';
