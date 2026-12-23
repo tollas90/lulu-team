@@ -512,7 +512,6 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .dates2 label { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 12px; }
 .pos { display: block; font-size: 11px; color: var(--muted, #6b6b6b); letter-spacing: .02em; font-weight: 400; }
 .shift small.pos { display: inline; font-size: 10px; }
-.card.item.me { border-color: var(--black); border-width: 2px; }
 .dbar { display: inline-block; width: 60px; height: 6px; background: #ececec; vertical-align: middle; margin-right: 6px; }
 .dbar i { display: block; height: 100%; background: var(--black); }
 @media (max-width: 640px) { .dbar { width: 36px; } }
@@ -577,7 +576,7 @@ details.morefilters .views { margin-top: 12px; }
 .avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; background: #eee; }
 .avatar.big { width: 112px; height: 112px; }
 .avatar.empty { display: inline-flex; align-items: center; justify-content: center; font-size: 34px; letter-spacing: .06em; color: #777; }
-h1.withphoto { display: flex; align-items: center; gap: 14px; }
+h1.withphoto { display: flex; align-items: center; gap: 14px; } h1.withphoto > span { min-width: 0; overflow-wrap: anywhere; }
 .mephoto { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 420px) { .mephoto { grid-template-columns: minmax(0, 1fr); } }
 .error.fail-top { background: #fdf3f1; border: 1px solid currentColor; padding: 10px 14px; margin: 0 0 16px; }
@@ -1195,7 +1194,7 @@ body .card { padding: 18px 20px; }
 .days { gap: 8px; }
 .days.compact .day { padding: 12px 16px; }
 .day.today { box-shadow: inset 3px 0 0 var(--accent); }
-.card.item.me { box-shadow: inset 0 0 0 2px var(--accent); }
+.card.item.me { box-shadow: inset 3px 0 0 var(--accent); padding-left: 14px; } .card.item.me .t { min-width: 0; }
 a.item, a.card.item { transition: transform .18s var(--spring), box-shadow .25s var(--ease); }
 a.item:hover { border-color: transparent; box-shadow: 0 10px 28px -18px rgba(40,30,15,.35); }
 .chev { color: var(--em); transition: transform .25s var(--ease); }
@@ -1724,3 +1723,8 @@ body .card.todaycard { --hero-fg: var(--ink); --hero-k: var(--muted); --cta: var
 @media screen and (min-width: 1024px) { .rcacts .btn { flex: 0 0 auto; min-width: 180px; } }
 @media screen and (min-width: 1024px) and (max-height: 800px) { .tabs a, .tabs a.side, .tabs a:not(.side) + a.side { padding-block: 2.5px !important; } .tabs > a.tab-more { padding-top: 7px !important; } }
 .sopills:empty { display: none !important; }
+
+/* the printed inspection record keeps its small table: the quiet look above is for the screen (round 41) */
+@media print {
+  .evid .board th, .evid .board td, .evid .board td .pill { font-size: 8.5px; }
+}

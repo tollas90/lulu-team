@@ -2117,7 +2117,7 @@ async function ownerAttention(managed) {
   const myRateList = (rates || []).filter((r) => r.set_by !== me.person_id && r.person_id !== me.person_id), myRates = myRateList.length;
   if (decides && myRates) add('approve', oldest(myRateList, 'set_at'), '#/hr/pay', myRates === 1 ? trText('1 pay rate waits for your approval') : trText('{n} pay rates wait for your approval').replace('{n}', myRates), trText('Approve or turn down'));
   const myItemList = (items || []).filter((r) => r.requested_by !== me.person_id && r.person_id !== me.person_id), myItems = myItemList.length;
-  if (decides && myItems) add('approve', oldest(myItemList, 'created_at'), '#/hr/pay', myItems === 1 ? trText('1 advance or deduction waits for approval') : trText('{n} advances or deductions wait for approval').replace('{n}', myItems), trText('Approve or reject'));
+  if (decides && myItems) add('approve', oldest(myItemList, 'created_at'), '#/hr/pay', myItems === 1 ? trText('1 pay item waits for approval') : trText('{n} pay items wait for approval').replace('{n}', myItems), trText('Approve or reject'));
   const day = Number(bd.slice(8, 10));
   const open = managed.filter((r) => r.kind !== 'head_office' && !notYet(r.id, addDays(bd.slice(0, 8) + '01', -1)) && !(pclosed || []).some((c) => c.restaurant_id === r.id));
   if (decides && pclosed && day >= 5 && open.length) add(day >= 10 ? 'pay_blocked' : 'approve', addDays(bd.slice(0, 8) + '01', 4), '#/hr/payroll', trText('Last month\'s payroll is not closed'), open.map((r) => rname(r.id)).join(', '));
@@ -2622,7 +2622,7 @@ async function showRota(params) {
   };
   const showOpen = () => openSheet('Shifts to cover', `<div class="list">${openShifts.map((o) => `<div class="card item"><div class="t">
       <b>${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}</b><span class="muted">${esc([deptName(o.department_id), o.job_title].filter(Boolean).join(' · '))}</span></div>
-      <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show' }[o.reason] || o.reason || ''))}</span></p>
+      <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show', left: 'No longer works here' }[o.reason] || o.reason || ''))}</span></p>
       <div class="row end"><button type="button" class="link" data-odel="${o.id}">No cover needed</button><button type="button" class="primary" data-ofind="${o.id}">Find cover</button></div></div>`).join('')}</div>`, () => {
     sheet.querySelectorAll('[data-odel]').forEach((b) => { b.onclick = async () => {
       b.disabled = true;
@@ -3511,9 +3511,9 @@ async function showLead(params) {
     const off = (data.away || []).filter((a) => a.person_id === p.id);
     const today_ = off.filter((a) => a.from <= day && a.to >= day), okOff = today_.find((a) => !a.pending), asked = today_.find((a) => a.pending);
     const offTxt = (a) => trText({ leave: a.pending ? 'Leave asked' : 'On leave', 'day off': a.pending ? 'Day off asked' : 'Day off', away: a.pending ? 'Away asked' : 'Away' }[a.what] || 'Away');
-    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || (okOff && !s);
+    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || p.manager || (okOff && !s);
     const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted" data-raw>${esc(p.job_title)}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}${okOff ? ` <span class="pill declined">${offTxt(okOff)}</span>` : ''}${asked ? ` <span class="pill pending">${offTxt(asked)}</span>` : ''}${lacks[p.id] ? `<small class="ldlack" style="display:block;color:var(--warn)" data-raw>${esc(lackTxt(p.id))}</small>` : ''}${off.length ? `<small class="muted" style="display:block">${off.map((a) => `${offTxt(a)}: ${dayLabel(a.from)}${a.to !== a.from ? ` – ${dayLabel(a.to)}` : ''}`).join(' · ')}</small>` : ''}`;
-    if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by the GM')}` : ''}</span></div></div>`;
+    if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by the GM')}` : p.manager && !past && !locked ? ` · ${trText('The GM plans managers')}` : ''}</span></div></div>`;
     return `<div class="card item leadrow" data-ask="${asked ? esc(offTxt(asked)) : ''}" data-p="${p.id}" data-s="${s?.start || ''}" data-e="${s?.end || ''}" data-b="${s?.break_min ?? ''}"><div class="t">${who}</div>
       <div class="row leadtimes"><label>${trText('Start')}${timeField('', s?.start || '', 'ls')}</label><label>${trText('End')}${timeField('', s?.end || '', 'le')}</label>
       <label>${trText('Break, min')}<input type="text" inputmode="numeric" class="lb" value="${s?.break_min ?? ''}" placeholder="0"></label></div></div>`;
@@ -3780,7 +3780,8 @@ async function showEnd(params) {
   const startDay = (s, orig) => (orig && hhmm(orig) === s ? orig.slice(0, 10) : s < '06:00' ? addDays(day, 1) : day);
   const stamps = (s, en, orig) => { const sd = startDay(s, orig); return [`${sd}T${s}:00`, `${en <= s ? addDays(sd, 1) : sd}T${en}:00`]; };
   const rows = hours.slice().sort((a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id)));
-  const planned = shifts.filter((s) => s.kind === 'work');
+  const leftBy = new Set(people.filter((p) => p.end_date && p.end_date < day).map((p) => p.id));   // a shift left after the last day is not missing hours
+  const planned = shifts.filter((s) => s.kind === 'work' && !leftBy.has(s.person_id));
   const notIn = planned.filter((s) => !hours.some((h) => h.person_id === s.person_id));
   // Only shifts that have ended, and nobody with a clock-in: their real times come from the clock.
   const fillable = new Set(notIn.filter((s) => tsMs(s.end_at) <= tsMs(nowBG().replace(' ', 'T')) && !clocks.some((x) => x.person_id === s.person_id)).map((s) => s.person_id)).size;
@@ -3882,7 +3883,7 @@ async function showEnd(params) {
       ${c ? `<div class="notice" id="editbox">
         <strong>${trText('This day is already closed.')}</strong> <span class="muted">${trText('Changing a figure needs a second manager and a reason. Changing a note needs a reason.')}</span>
         ${c.changed_after_close ? `<p class="muted" style="margin:6px 0 0">${trText('Changed after the close')}${c.original_sales != null ? ` · ${trText('sales before')} ${rsd(c.original_sales)} → ${rsd(c.net_sales)} RSD` : ''}${c.original_cash != null ? ` · ${trText('cash counted before')} ${rsd(c.original_cash)} → ${rsd(c.cash_counted)} RSD` : ''}${c.original_cash_diff != null ? ` · ${trText('first cash difference')} ${rsd(c.original_cash_diff)} RSD` : ''}${c.edit_reason ? ` · ${esc(c.edit_reason)}` : ''}</p>` : ''}
-        <label for="c-ewhy">${trText('Why the figures change')}</label><input id="c-ewhy" maxlength="300">
+        <label for="c-ewhy">${trText('Why the figures or reasons change')}</label><input id="c-ewhy" maxlength="300">
         <label for="c-eap">${trText('Approved by (a second manager)')}</label><select id="c-eap"><option value="">${trText('Choose…')}</option>
           ${approvers.map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join('')}</select>
       </div>` : ''}
@@ -4343,7 +4344,7 @@ async function showEnd(params) {
           if (!row.diff_reason && c.diff_reason) row.diff_reason = c.diff_reason;
           if (!row.witness_id && c.witness_id) row.witness_id = c.witness_id;
           if (!row.pay_gap_reason && c.pay_gap_reason) row.pay_gap_reason = c.pay_gap_reason;
-          const free = new Set([...(c.report_file ? [] : ['report_file']), ...(c.terminal_file ? [] : ['terminal_file']), 'diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', 'note_reason', ...NOTES.map(([k]) => k)]);
+          const free = new Set([...(c.report_file ? [] : ['report_file']), ...(c.terminal_file ? [] : ['terminal_file']), ...['diff_reason', 'pay_gap_reason', 'card_diff_reason', 'float_reason', 'paid_out_reason', 'void_reason', 'other_payments_note'].filter((k) => !String(c[k] || '').trim()), 'note_reason', ...NOTES.map(([k]) => k)]);
           const same = (a, b) => (a == null || a === '') && (b == null || b === '') ? true
             : typeof a === 'object' || typeof b === 'object' ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
             : Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' ? Math.abs(Number(a) - Number(b)) < 0.005 : String(a) === String(b);
@@ -4352,7 +4353,7 @@ async function showEnd(params) {
             if (!$('#c-ewhy').value.trim() || !$('#c-eap').value) {
               const id = !$('#c-ewhy').value.trim() ? '#c-ewhy' : '#c-eap';
               $(id).setAttribute('aria-invalid', 'true'); $(id).focus();
-              throw new Error(trText('This day is already closed. Say why the figures change and choose the second manager who approves it.'));
+              throw new Error(trText('This day is already closed. Say why the figures or reasons change and choose the second manager who approves it.'));
             }
             row.edit_reason = $('#c-ewhy').value.trim(); row.edit_approver_id = $('#c-eap').value;
           }
@@ -4907,7 +4908,7 @@ async function pinSlips(rid, people) {
       const name = people.find((p) => p.id === id).full_name;
       try { const v = newPin(); await q(sb.rpc('set_pin', { pid: id, pin: v })); slips.push([name, v]); }
       catch (err) { failed.push([name, plainError(err)]); }
-      e.submitter.textContent = `PIN ${slips.length + failed.length} of ${ids.length}…`;
+      e.submitter.textContent = `PIN ${slips.length + failed.length} / ${ids.length}…`;
     }
     if (!slips.length) { $('#ps-m', sheet).innerHTML = failed.map(([n, m]) => `<span>No PIN made for ${esc(n)}: ${esc(m)}</span>`).join('<br>'); e.submitter.disabled = false; return; }
     close();
@@ -5024,7 +5025,7 @@ async function showPerson(params) {
   view.className = 'narrowpage';
   const backTo = roleKind() !== 'mgr' && hrRestaurants().some((r) => r.id === rid) ? `#/people?r=${esc(rid)}` : '#/staff';
   view.innerHTML = `<p class="eyebrow"><a href="${backTo}">${backTo === '#/staff' ? 'Team' : 'People'}</a></p>
-    <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}${isNew ? 'Add a person' : esc(p.full_name)}</h1>
+    <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}<span>${isNew ? 'Add a person' : esc(p.full_name)}</span></h1>
     ${!isNew && p.hr_pending ? `<div class="notice warn" id="starter-wait">${esc(trText(STARTER_WAIT))} ${starterDone(p.id, p.restaurant_id)}</div>` : ''}
     <form id="f-p" class="card">
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
@@ -5116,8 +5117,8 @@ async function showPerson(params) {
         <div class="row end" style="margin-top:12px"><button type="submit">${groupHr ? 'Save rate' : 'Ask for this rate'}</button></div></form>
       <p class="error" id="paymsg"></p></details>
     <details class="card fold" ${ho ? 'hidden' : ''}><summary>Advances and deductions <span class="muted">${items.filter((i) => i.status === 'pending').length ? items.filter((i) => i.status === 'pending').length + ' waiting' : items.length ? items.length + ' recorded' : 'None'}</span></summary>
-      ${items.length ? `<div class="list">${items.map((i) => `<div class="card item"><div class="t"><b>${PAY_KIND[i.kind] || esc(i.kind)} · ${rsd(i.amount)} RSD</b>
-        <span class="muted">From ${dayLabel(i.effective_date)}${i.monthly_installment ? `, ${rsd(i.monthly_installment)} RSD a month` : ''}${i.decision_ref ? `. Decision ${esc(i.decision_ref)}` : ''}${i.consent ? '. Signed consent' : ''}${i.note ? `. ${esc(i.note)}` : ''}</span></div>
+      ${items.length ? `<div class="list">${items.map((i) => `<div class="card item"><div class="t"><b>${esc(trText(PAY_KIND[i.kind] || i.kind))} · ${rsd(i.amount)} RSD</b>
+        <span class="muted">${trText('From {d}').replace('{d}', dayLabel(i.effective_date))}${i.monthly_installment ? `, ${trText('{n} RSD a month').replace('{n}', rsd(i.monthly_installment))}` : ''}${i.decision_ref ? `. ${trText('Decision')} <span data-raw>${esc(i.decision_ref)}</span>` : ''}${i.consent ? `. ${trText('Signed consent')}` : ''}${i.note ? `. <span data-raw>${esc(i.note)}</span>` : ''}</span></div>
         ${i.status === 'pending' && groupHr && i.requested_by !== me.person_id && p.id !== me.person_id ? `<button data-prej="${i.id}">Reject</button><button class="primary" data-pok="${i.id}">Approve</button>`
           : `<span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${i.status === 'pending' ? (p.id === me.person_id ? 'Someone else approves your own pay items' : 'Waiting for group HR') : i.status === 'approved' ? 'Approved' : 'Rejected'}</span>`}</div>`).join('')}</div>` : ''}
       <form id="f-item" style="margin-top:12px"><div class="two"><div><label for="ik">Type</label><select id="ik">${['advance', 'loan', 'deduction', 'bonus', 'allowance', 'severance', 'unused_leave'].map((k) => `<option value="${k}">${trText(PAY_KIND[k])}</option>`).join('')}</select></div>
@@ -5125,6 +5126,7 @@ async function showPerson(params) {
         <div id="iat-b" hidden><label for="iat">${trText('Which allowance')}</label><select id="iat"><option value="meal">${trText('Meal allowance')}</option><option value="transport">${trText('Transport allowance')}</option><option value="other">${trText('Other allowance')}</option></select></div>
         <div class="two"><div><label for="idt">From</label><input id="idt" type="date" value="${today()}" required></div>
         <div id="im-b"><label for="im">Paid back a month, RSD</label><input id="im" type="number" inputmode="numeric" min="1" step="1" placeholder="All at once"></div></div>
+        <label class="check" id="io-b" for="io" hidden><input type="checkbox" id="io"> <span>${trText('Pay it once: leave it out of Repeat allowances')}</span></label>
         <div id="ir-b" hidden><label for="ir">Number and date of the written decision (rešenje)</label><input id="ir" maxlength="80" placeholder="e.g. 14/2026 of 10 Dec 2026"></div>
         <label class="check" id="ic-b" for="ic"><input type="checkbox" id="ic"> <span>The person signed their consent to pay it back from pay</span></label>
         <label for="in">Note</label><input id="in" maxlength="200">
@@ -5241,7 +5243,7 @@ async function showPerson(params) {
     };
   }
   if ($('#f-item')) {
-    const kindBox = () => { const k = $('#ik').value; $('#ir-b').hidden = k !== 'deduction'; $('#ic-b').hidden = !['advance', 'loan'].includes(k); $('#im-b').hidden = PLUS_KINDS.includes(k); if ($('#iat-b')) $('#iat-b').hidden = k !== 'allowance'; };
+    const kindBox = () => { const k = $('#ik').value; $('#ir-b').hidden = k !== 'deduction'; $('#ic-b').hidden = !['advance', 'loan'].includes(k); $('#im-b').hidden = PLUS_KINDS.includes(k); if ($('#iat-b')) $('#iat-b').hidden = $('#io-b').hidden = k !== 'allowance'; };
     $('#ik').onchange = kindBox; kindBox();
     $('#f-item').onsubmit = async (e) => {
       e.preventDefault(); const btn = e.submitter || e.target.querySelector('button[type=submit]'); btn.disabled = true; $('#imsg').textContent = '';
@@ -5251,8 +5253,8 @@ async function showPerson(params) {
         if (['advance', 'loan'].includes(k) && !$('#ic').checked) throw new Error('Paying back from pay needs the person\'s signed consent');
         await q(sb.from('pay_changes').insert({ restaurant_id: rid, person_id: p.id, kind: k, amount: Number($('#ia').value), effective_date: $('#idt').value,
           monthly_installment: !PLUS_KINDS.includes(k) && $('#im').value ? Number($('#im').value) : null, decision_ref: k === 'deduction' ? $('#ir').value.trim() : null,
-          consent: ['advance', 'loan'].includes(k) && $('#ic').checked, allowance_type: k === 'allowance' ? $('#iat').value : null, note: $('#in').value.trim() || null, requested_by: me.person_id, status: 'pending' }));
-        sessionStorage.setItem('flash', `${PAY_KIND[k]} sent for approval. Group HR approves it.`); render();
+          consent: ['advance', 'loan'].includes(k) && $('#ic').checked, allowance_type: k === 'allowance' ? $('#iat').value : null, ...(k === 'allowance' && $('#io').checked ? { one_off: true } : {}), note: $('#in').value.trim() || null, requested_by: me.person_id, status: 'pending' }));
+        sessionStorage.setItem('flash', `${trText(PAY_KIND[k])}: ${trText('sent for approval. Group HR approves it.')}`); render();
       } catch (err) { $('#imsg').textContent = plainError(err); btn.disabled = false; }
     };
     const decidePay = async (id, status, b) => {
@@ -5578,7 +5580,7 @@ function correctSheet(r, who) {
       <label class="check" for="cr-aw"><input type="checkbox" id="cr-aw" ${r.at_work ? 'checked' : ''}> <span>${trText('Injury at work (paid 100%)')}</span></label>` : ''}
     ${r.kind === 'sick' && me.hr_role ? `<label for="cr-kind">${trText('Kind of sickness (for the pay file)')}</label><select id="cr-kind">${[['illness', 'Sickness'], ['pregnancy', 'Pregnancy maintenance'], ['donation', 'Blood, tissue or organ donation'], ['care', 'Care of a family member']].map(([v, t]) => `<option value="${v}">${trText(t)}</option>`).join('')}</select>` : ''}
     <label for="cr-w">${trText('Why')}</label><input id="cr-w" required maxlength="200" placeholder="${esc(trText('e.g. back at work on Thursday'))}">
-    <p class="muted" style="font-size:13px">${trText('Shifts taken off the rota for these days do not come back by themselves: put them back on the rota if needed.')}</p>
+    <p class="muted" style="font-size:13px">${trText('Shifts nobody has covered yet go back on their rota. Check the rota for the others.')}</p>
     <p class="error" id="cr-m" role="alert"></p>
     <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">${trText('Back')}</button><button class="primary" type="submit">${trText('Save')}</button></div></form>`;
   sheet.hidden = false;
@@ -5947,7 +5949,7 @@ async function showRequests(params) {
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="Record an absence"><h2 style="margin-top:0">Record an absence</h2>
       <label for="ab-p">Person</label><select id="ab-p" required><option value="">Choose…</option>${staff.filter((p) => !p.end_date || p.end_date >= t).map((p) => `<option value="${p.id}" data-r="${p.restaurant_id}">${esc(p.full_name)}${rname(p.restaurant_id)}</option>`).join('')}</select>
       <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option></select>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))}</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))} ${esc(trText('Annual leave: the person asks for it in the app. When it starts too soon for that, group HR or an owner of the whole group records it.'))}</p>
       <div class="two" style="align-items:start"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
       <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select>
         <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
@@ -7663,6 +7665,8 @@ async function showLetter(params) {
   const part = { first: 'prvi deo godišnjeg odmora', second: 'drugi deo godišnjeg odmora', whole: 'godišnji odmor u celosti' }[d.part] || 'deo godišnjeg odmora';
   const partEn = { first: 'the first part of the annual leave', second: 'the second part of the annual leave', whole: 'the whole annual leave' }[d.part] || 'part of the annual leave';
   const prev = Number(d.from_last_year || 0);
+  // Over New Year: both years are stated, with the days taken from each (board round 36).
+  const yy = d.two_years ? { a: Number(d.two_years.days), b: Number(d.two_years.next_days), ent: Number(d.two_years.next_entitlement), y: Number(d.year) + 1 } : null;
   const job = d.job_title ? `, na radnom mestu: <b>${esc(d.job_title)}</b>,` : '';
   const signer = co.signatory_name ? `${esc(co.signatory_name)}${co.signatory_title ? ', ' + esc(co.signatory_title) : ''}` : '';
   const recd = L.received_at ? new Date(L.received_at).toLocaleString('sr-Latn-RS', { timeZone: 'Europe/Belgrade', dateStyle: 'short', timeStyle: 'short' }) : '';
@@ -7700,9 +7704,9 @@ async function showLetter(params) {
     <article class="letter" data-raw>
       <p>${co.name ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}` : ''}${esc(d.restaurant || '')}<br>Broj: ${esc(L.number)}<br>Datum: ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</p>
       <p>Na osnovu ${other ? other.law : 'člana 192. a u vezi sa članovima 68. do 76.'} Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje)${relig ? ' i Zakona o državnim i drugim praznicima u Republici Srbiji' : ''}, poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
-      <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. godinu`}</h2>
-      ${other ? other.body : `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}.</p>
-      <p>2. ${zNom} će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
+      <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. ${yy ? `i ${yy.y}. ` : ''}godinu`}</h2>
+      ${other ? other.body : `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}${yy ? `, a za ${yy.y}. godinu u trajanju od <b>${yy.ent}</b> ${daysSr(yy.ent)}` : ''}.</p>
+      <p>2. ${zNom} će koristiti ${part} u trajanju od <b>${d.days}</b> ${daysSr(d.days)}${prev ? ` (od toga ${prev} ${daysSr(prev)} za ${d.year - 1}. godinu)` : ''}${yy ? ` (<b>${yy.a}</b> ${daysSr(yy.a)} za ${esc(d.year)}. godinu i <b>${yy.b}</b> ${daysSr(yy.b)} za ${yy.y}. godinu)` : ''}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>3. Za vreme korišćenja godišnjeg odmora ${zNomL} ima pravo na naknadu zarade u skladu sa Zakonom, opštim aktom i ugovorom o radu.</p>
       <h3>Obrazloženje</h3>
       <p>${zNom} ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa ${zIns}, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`}
@@ -7713,7 +7717,7 @@ async function showLetter(params) {
       <p class="muted" style="font-size:12px">Kontrolni broj: ${esc(L.fingerprint.slice(0, 16))}${L.version > 1 ? ` · izmena ${L.version}` : ''}</p>
       <section class="translation" lang="en">
         <p class="muted" style="font-size:13px"><b>English translation, for information. The Serbian text above is the legal one.</b></p>
-        <p class="muted" style="font-size:13px">${other ? other.en : `Decision on annual leave for ${esc(d.year)}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`}</p>
+        <p class="muted" style="font-size:13px">${other ? other.en : `Decision on annual leave for ${esc(d.year)}${yy ? ` and ${yy.y}` : ''}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}${yy ? ` and ${yy.ent} for ${yy.y}` : ''}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}${yy ? ` (${yy.a} for ${esc(d.year)} and ${yy.b} for ${yy.y})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`}</p>
       </section>
     </article>`;
   $('#print').onclick = () => window.print();
@@ -9438,7 +9442,7 @@ const LAW_GROUPS = [
     ['fixed', 'Fixed-term contract at most 24 months', 'Warns when a fixed-term contract runs past 24 months.', 'Law']]],
   ['Leave and absence', 'Annual leave, paid leave, sickness.', [
     ['al20', 'At least 20 days annual leave a year', 'A person\'s yearly leave cannot be set below 20 days.', 'Law'],
-    ['al15', 'Ask for annual leave 15 days ahead', 'Staff cannot ask for leave that starts sooner; a manager can still record it.', 'Law'],
+    ['al15', 'Ask for annual leave 15 days ahead', 'Staff cannot ask for leave that starts sooner; group HR or an owner of the whole group can still record it.', 'Law'],
     ['alcap', 'Cannot take more leave than is left', 'A request over the balance is refused.', 'Policy'],
     ['paid5', 'Paid leave up to 5 working days a year, with a reason', 'Wedding, birth, death in the family (5), blood donation (2 each time).', 'Law'],
     ['sicknote', 'Doctor\'s note (doznaka) within 3 days', 'A sickness shows "no doctor\'s note" until it is ticked.', 'Law'],
@@ -9732,14 +9736,39 @@ async function showHrLeave(params) {
   await fill();
 }
 
+// Last month's approved allowances that this month (or the month before, while its payroll is open) does not have yet.
+async function allowanceRepeats(ids) {
+  const now = `${today().slice(0, 7)}-01`, months = [addMonths(now, -1), now], first = addMonths(now, -2);
+  const [all, closes] = await Promise.all([
+    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, moved_from, one_off, status').in('restaurant_id', ids).eq('kind', 'allowance').gte('effective_date', first).order('id')),
+    q(sb.from('payroll_closes').select('restaurant_id, month').in('restaurant_id', ids).gte('month', first))]);
+  if (!all.length) return [];
+  const ppl = Object.fromEntries((await inChunks([...new Set(all.map((i) => i.person_id))], (c) => sb.from('people').select('id, full_name, restaurant_id, end_date').in('id', c).order('id'))).map((p) => [p.id, p]));
+  return months.map((to) => {
+    const from = addMonths(to, -1), inM = (i, m) => (i.moved_from || i.effective_date).slice(0, 7) === m.slice(0, 7);   // approved late and moved on: still the month it was for
+    const can = all.filter((i) => { const p = ppl[i.person_id];
+      return i.status === 'approved' && inM(i, from) && p && p.restaurant_id === i.restaurant_id && !(p.end_date && p.end_date < to)
+        && !closes.some((c) => c.restaurant_id === i.restaurant_id && c.month === to)
+        && !all.some((x) => x.person_id === i.person_id && inM(x, to) && (x.allowance_type || 'other') === (i.allowance_type || 'other')); })
+      .map((i) => ({ ...i, name: ppl[i.person_id].full_name }));
+    const rows = can.filter((i) => !i.one_off);
+    return { from, to, rows, left: can.length - rows.length };
+  }).filter((g) => g.rows.length);
+}
+
 // ---- Pay items: advances, loans, deductions and bonuses by date
+const ALLOW_KIND = { meal: 'Meal allowance', transport: 'Transport allowance', other: 'Other allowance' };
 async function showHrPay(params) {
   if (!hrGuard()) return;
   const pick = hrPick(params), per = hrPeriod(params);
   const st = ['all', 'pending', 'approved', 'rejected'].includes(params.get('s')) ? params.get('s') : 'all';
   const ids = pick.chosen.map((r) => r.id);
-  const items = await allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, created_at')
-    .in('restaurant_id', ids).neq('kind', 'rate_change').gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date', { ascending: false }));
+  // What waits for an answer shows whatever its date (round 41): the approver's task leads here.
+  const read = () => sb.from('pay_changes').select('id, restaurant_id, person_id, kind, amount, monthly_installment, effective_date, note, status, requested_by, decided_by, decision_ref, consent, allowance_type, one_off, created_at')
+    .in('restaurant_id', ids).neq('kind', 'rate_change');
+  const [inPer, waits] = await Promise.all([allRows(() => read().gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date', { ascending: false })),
+    allRows(() => read().eq('status', 'pending').order('effective_date', { ascending: false }))]);
+  const early = waits.filter((w) => !inPer.some((i) => i.id === w.id)), items = [...early, ...inPer];
   const pids = [...new Set(items.flatMap((i) => [i.person_id, i.requested_by, i.decided_by]).filter(Boolean))];
   const names = await inChunks(pids, (c) => sb.from('people').select('id, full_name').in('id', c));
   const nameOf = (id) => names.find((p) => p.id === id)?.full_name || '';
@@ -9747,6 +9776,10 @@ async function showHrPay(params) {
   const kinds = [...new Set(items.map((i) => i.kind))];
   const groupHr = !!me.is_group_hr || isGroupOwner();
   const canDecide = (i) => i.status === 'pending' && groupHr && i.person_id !== me.person_id && i.requested_by !== me.person_id;
+  const kindName = (i) => (i.kind === 'allowance' && ALLOW_KIND[i.allowance_type] ? trText(ALLOW_KIND[i.allowance_type]) : PAY_KIND[i.kind] || esc(i.kind));
+  const allows = items.filter((i) => i.kind === 'allowance' && canDecide(i));
+  // Meal, transport and other allowances of last month, again for this one (round 40). Left out: who left or moved, who has that kind already, closed months.
+  const repeats = groupHr ? await allowanceRepeats(ids).catch((e) => { console.error(e); return null; }) : [];
   // Pay rates asked for by a GM wait here for group HR (decision 3).
   const rates = await q(sb.from('pay_rates').select('id, restaurant_id, person_id, effective_from, hourly_rate, monthly_gross, set_by, set_at, import_id').in('restaurant_id', ids).eq('status', 'pending').order('set_at'));
   // The rates of one spreadsheet import, for whoever may approve them: one button (round 26).
@@ -9761,11 +9794,15 @@ async function showHrPay(params) {
       : '<div class="kpi"><span class="k">Pay items</span><span class="v">0</span></div>'}
       <div class="kpi"><span class="k">Waiting for approval</span><span class="v">${items.filter((i) => i.status === 'pending').length}</span></div></div>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
+    ${early.length ? `<p class="muted" style="margin:12px 0 0">${esc(trText('Waiting items are shown whatever their date.'))}</p>` : ''}
+    ${repeats === null ? loadFail('Last month’s allowances could not load.') : ''}
+    ${repeats?.length || allows.length > 1 ? `<div class="row" style="margin-top:12px">${(repeats || []).map((g, i) => `<button type="button" data-rep="${i}">${esc(trText('Repeat {n} allowances from {a} in {b}').replace('{n}', g.rows.length).replace('{a}', monthName(g.from)).replace('{b}', monthName(g.to)))}</button>`).join('')}
+      ${allows.length > 1 ? `<button type="button" class="primary" id="hp-allok">${esc(trText('Approve all {n} waiting allowances').replace('{n}', allows.length))}</button>` : ''}</div>` : ''}
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Date</th><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Type</th><th class="n">Amount, RSD</th><th class="n">Per month</th><th>Status</th><th>Asked by</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}&section=pay" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
-        <td>${PAY_KIND[i.kind] || esc(i.kind)}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
+        <td>${kindName(i)}${i.one_off ? ` <span class="muted">${trText('once')}</span>` : ''}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
         <td><span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || esc(i.status)}</span></td><td data-raw>${esc(nameOf(i.requested_by))}</td><td class="wrap" data-raw>${esc(i.note || '')}</td>
-        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? '<span class="muted">Group HR approves</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? `<span class="muted">${trText(groupHr && i.requested_by === me.person_id ? 'Another person approves' : 'Group HR approves')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
     ${rates.length ? `<h2 style="margin-top:28px">${trText('Pay rates waiting for a second approval')}</h2>
     ${imports.map((g, i) => `<div class="row" style="margin-bottom:10px"><button type="button" class="primary" data-imp="${i}">${esc(trText('Approve all {n} from the import of {d}').replace('{n}', g.length).replace('{d}', dayLabel(g[0].set_at.slice(0, 10))))}</button></div>`).join('')}<div class="list">${rates.map((r) => `<div class="card item"><div class="t">
@@ -9785,6 +9822,24 @@ async function showHrPay(params) {
   };
   view.querySelectorAll('[data-ok]').forEach((b) => { b.onclick = () => decide(b, b.dataset.ok, 'approved'); });
   view.querySelectorAll('[data-no]').forEach((b) => { b.onclick = () => decide(b, b.dataset.no, 'rejected'); });
+  view.querySelectorAll('[data-rep]').forEach((b) => { b.onclick = async () => {
+    const g = repeats[Number(b.dataset.rep)];
+    if (!confirm(`${trText('Ask for these allowances again, dated {d}? A second person approves them. Check who was away.').replace('{d}', fullDate(g.to))}${g.left ? ` ${trText('Left out because they are marked to be paid once: {n}.').replace('{n}', g.left)}` : ''}\n\n${g.rows.map((i) => `${i.name}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD`).join('\n')}`)) return;
+    b.disabled = true; $('#hp-m').textContent = '';
+    try {
+      const n = await q(sb.rpc('repeat_allowances', { p_ids: g.rows.map((i) => i.id), p_month: g.to }));
+      sessionStorage.setItem('flash', trText(n ? 'Allowances sent for approval: {n}.' : 'These allowances were already asked for.').replace('{n}', n)); render();
+    } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
+  }; });
+  if ($('#hp-allok')) $('#hp-allok').onclick = async (e) => {
+    if (!confirm(`${trText('Approve {n} allowances?').replace('{n}', allows.length)}\n\n${allows.map((i) => `${nameOf(i.person_id)}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD, ${monthName(i.effective_date)}`).join('\n')}`)) return;
+    e.target.disabled = true; $('#hp-m').textContent = '';
+    let n = 0;
+    try {
+      for (let i = 0; i < allows.length; i += 100) n += (await q(sb.from('pay_changes').update({ status: 'approved', decided_by: me.person_id }).in('id', allows.slice(i, i + 100).map((x) => x.id)).eq('status', 'pending').select('id'))).length;
+      sessionStorage.setItem('flash', trText('Allowances approved: {n}.').replace('{n}', n)); render();
+    } catch (err) { $('#hp-m').textContent = `${n ? `${trText('Allowances approved: {n}.').replace('{n}', n)} ` : ''}${plainError(err)}`; e.target.disabled = false; }
+  };
   const decideRate = async (b, id, status) => {
     b.disabled = true; $('#hp-m').textContent = '';
     try {
@@ -9809,10 +9864,14 @@ async function showHrPay(params) {
     } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
   }; });
   $('#hp-csv').onclick = () => downloadCsv(`pay-items-${per.from}-${per.to}.csv`, ['Restaurant', 'Name', 'Type', 'Date', 'Amount', 'Per month', 'Status', 'Decision number', 'Consent', 'Asked by', 'Approved or declined by', 'Note'],
-    list.map((i) => [pick.rn(i.restaurant_id), nameOf(i.person_id), PAY_KIND[i.kind] || i.kind, i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), ({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || i.status,
+    list.map((i) => [pick.rn(i.restaurant_id), nameOf(i.person_id), kindName(i), i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), ({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || i.status,
       i.decision_ref, i.consent ? 'Yes' : '', nameOf(i.requested_by), nameOf(i.decided_by), i.note]));
 }
 
+// A last day the provider did not have in the closed month's file, or one that changed after it was sent.
+const lastDayTxt = (x, plain) => {
+  if (plain) return trText(!x.end_date ? 'Taken back: the person stays' : x.sent_before ? 'Changed after it was sent' : 'Recorded after that month was closed');
+  return !x.end_date ? `${trText('Taken back: the person stays')} (${fullDate(x.sent_before)})` : x.sent_before ? `${fullDate(x.end_date)} (${trText('sent before')}: ${fullDate(x.sent_before)})` : fullDate(x.end_date); };
 // How much of a pay item falls in a month: bonuses once, the rest spread by the monthly amount from its first month.
 // Money added to pay, paid once in the month it is dated (fresh board D: severance, unused leave and allowances apart).
 const PLUS_KINDS = ['bonus', 'settlement', 'severance', 'unused_leave', 'allowance'];
@@ -9844,7 +9903,7 @@ const SICK_CODE = { illness: 'Sickness up to 30 days', work_injury: 'Injury at w
 // (round 27). The server takes up to 10. Returns a reader: what that restaurant's single call would have given, or its error thrown.
 // Round 31: the heavy parts work the month out again, so they go 2 or 3 restaurants to a call and at most 2 payroll calls run
 // at once across the page; sent all together they passed the server's 8 second limit at 5 to 10 restaurants.
-const PAY_PER = { month: 3, extras: 3, periods: 3, warnings: 2 };
+const PAY_PER = { month: 3, extras: 3, periods: 3, warnings: 2, adjustments: 2, adj_spells: 2, leavers: 5 };
 let payRunning = 0;
 const payQueue = [];
 async function payTurn(fn) {
@@ -10065,6 +10124,8 @@ async function showHrPayroll(params) {
   const m0 = mParam > monthStart(today()) ? monthStart(today()) : mParam;
   let adjErr = false;
   const adjP = payMany('adjustments', pick.chosen, m0).then((read) => pick.chosen.flatMap((r) => { try { return (read(r.id) || []).map((x) => ({ ...x, restaurant_id: r.id })); } catch (e) { console.error(e); adjErr = true; return []; } }));
+  // Last days recorded after their month was closed (round 40): the same file, once.
+  const lateP = payMany('leavers', pick.chosen, m0).then((read) => pick.chosen.flatMap((r) => { try { return (read(r.id) || []).map((x) => ({ ...x, restaurant_id: r.id })); } catch (e) { console.error(e); adjErr = true; return []; } }));
   // Pay raises still waiting and rates under the legal minimum, listed before the month is closed and after.
   const warnP = payMany('warnings', pick.chosen, m0).then((read) => pick.chosen.map((r) => { try { return { r, w: read(r.id) }; } catch (e) { console.error(e); return { r, w: null, failed: true }; } }));
   const [allPay, gs, closes, recharge] = await Promise.all([payrollRows(pick.chosen, m0), q(sb.from('group_settings').select('employer_contrib_pct, payroll_cutoff_day')),
@@ -10099,6 +10160,9 @@ async function showHrPayroll(params) {
   const endedTxt = (p) => trText('contract ended on {d}, no decision').replace('{d}', fullDate(p.ended))
     + (Number(p.hours_after) > 0 ? `; ${trText('worked after contract end: decide ({h} h, paid as worked hours)').replace('{h}', n2(p.hours_after))}` : '');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const waitItems = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
+  const someItems = (l) => `${l.slice(0, 8).map(itemTxt).join(', ')}${l.length > 8 ? ` +${l.length - 8}` : ''}`;
   const belowMin = warns.flatMap((x) => (x.w?.below_min || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const noHours = warns.flatMap((x) => (x.w?.part_no_hours || []).map((p) => ({ ...p, rid: x.r.id })));
   const rateTxt = (p) => (p.monthly_gross != null ? `${rsd(p.monthly_gross)} RSD ${trText('a month')}` : `${rsd(p.hourly_rate)} RSD ${trText('an hour')}`);
@@ -10119,6 +10183,7 @@ async function showHrPayroll(params) {
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
+    ${waitItems.length && openHere.length ? `<div class="notice warn" id="pm-waititems">${esc(trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.length))} <span data-raw>${esc(someItems(waitItems))}</span>. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${closedHere.length ? `<div class="notice"><span data-raw>${esc(trText('Payroll closed for {x} on {d}.').replace('{x}', closedHere.map((r) => r.name).join(', ')).replace('{d}', closes.filter((c) => closedHere.some((r) => r.id === c.restaurant_id)).map((c) => fullDate(c.closed_at.slice(0, 10)))[0]))}</span> <span>${trText('Weeks in this month can be reopened only by group HR; put later changes in next month as an adjustment.')}</span></div>` : ''}
     ${rows.some((x) => x.closed) ? '<div class="notice">Closed for payroll: these are the figures saved when the month was closed.</div>' : ''}
     ${unconf.length ? `<div class="notice warn">${unconf.length} ${unconf.length === 1 ? 'person has' : 'people have'} hours that are not confirmed yet (${n2(sum(unconf, 'unconfirmed_hours'))} h). They are left out of pay until confirmed: by the manager or the GM, and a GM's own hours by an owner: <span data-raw>${[...new Set(unconf.map((x) => x.restaurant_id))].map((id) => isManagerOf(id) ? `<a href="#/end?at=hours&r=${esc(id)}&d=${m0}">${esc(pick.rn(id))}, ${trText('End of day')}</a>` : `${esc(pick.rn(id))} (${trText('ask the GM')})`).join(' · ')}</span>.</div>` : ''}
@@ -10165,6 +10230,7 @@ async function showHrPayroll(params) {
   if ($('#pm-close')) $('#pm-close').onclick = async (e) => {
     const here = (x) => openHere.some((r) => r.id === x.rid);
     const notes = [pendingRaise.filter(here).length ? `${trText('Still waiting for approval, not in this pay:')} ${pendingRaise.filter(here).map((p) => `${p.name} (${rateTxt(p)})`).join(', ')}. ${trText('It can be approved later as a correction.')}` : '',
+      waitItems.filter(here).length ? `${trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.filter(here).length)} ${someItems(waitItems.filter(here))}.` : '',
       belowMin.filter(here).length ? `${trText('Pay below the minimum hourly wage:')} ${belowMin.filter(here).map((p) => `${p.name} (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}` : '',
       noHours.filter(here).length ? `${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.filter(here).map((p) => p.name).join(', ')}` : '',
       ended.filter(here).length ? `${trText('Ended fixed-term contract, no decision:')} ${ended.filter(here).map((p) => `${p.name} (${fullDate(p.ended)})`).join(', ')}` : ''].filter(Boolean).join('\n');
@@ -10195,25 +10261,30 @@ async function showHrPayroll(params) {
   rewardsInto($('#pm-rewards'), pick.chosen, m0, emp).catch(intoFail($('#pm-rewards')));
   labourBridgeInto($('#pm-bridge'), pick.chosen, m0, allPay).catch(intoFail($('#pm-bridge')));
   // Corrections are per employer, like the main file: each company's file carries only its own people.
-  const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp);
-  if (adjErr && $('#pm-adj')) {
-    $('#pm-adj').innerHTML = `<div class="notice warn" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`;
-    if ($('#pm-csv')) $('#pm-csv').disabled = true;
-  }
-  if (adj.length && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Corrections to closed months')}</h2>
+  const adj = (await adjP).filter((x) => emp === 'all' || x.employer_id === emp), late = (await lateP).filter((x) => emp === 'all' || x.employer_id === emp);
+  if ((adj.length || late.length) && $('#pm-adj')) $('#pm-adj').innerHTML = `<h2 style="margin-top:28px">${trText('Corrections to closed months')}</h2>
     <p class="muted" style="margin-top:0">${esc(trText('Changes made after a month was closed for payroll. Each one is reported once, in its own file for the payroll provider, and stays with this month once it is closed.'))}</p>
     ${employers.length > 1 && emp === 'all' ? '' : `<div class="row" style="margin-bottom:10px"><button id="pm-adjcsv">${trText('Download corrections (CSV)')}</button></div>`}
-    <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
-    ${adj.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>`;
+    ${adj.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th class="n">Hours</th><th class="n">Night</th><th class="n">Holiday</th><th class="n">Overtime</th><th class="n">Leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Gross pay</th></tr></thead><tbody>
+    ${adj.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}</td><td class="n">${n2(x.hours)}</td><td class="n">${n2(x.night_hours)}</td><td class="n">${n2(x.holiday_hours)}</td><td class="n">${n2(x.overtime_hours)}</td><td class="n">${x.leave_days + x.paid_leave_days}</td><td class="n">${x.sick_days}</td><td class="n">${x.unpaid_days}</td><td class="n">${rsd(x.cost)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${late.length ? `<h3>${trText('Last days recorded after the close')}</h3><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('For month')}</th><th>Name</th><th>${trText('Last day')}</th><th class="n">${trText('Unused leave days')}</th></tr></thead><tbody>
+    ${late.map((x) => `<tr><td>${monthName(x.for_month)}</td><td data-raw>${esc(x.full_name)}${pick.rsel === 'all' ? `<br><span class="muted">${esc(pick.rn(x.restaurant_id))}</span>` : ''}</td><td>${lastDayTxt(x)}</td><td class="n">${x.unused_leave_days == null ? '' : n2(x.unused_leave_days)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  // Part of it did not load: say so above what did, and offer no file (round 41).
+  if (adjErr && $('#pm-adj')) {
+    $('#pm-adj').insertAdjacentHTML('afterbegin', `<div class="notice warn" role="alert" style="margin-top:20px">${trText('Corrections after last month’s close could not be loaded, so the file would go without them. Reload the page before you download.')}</div>`);
+    [$('#pm-csv'), $('#pm-adjcsv')].filter(Boolean).forEach((b) => { b.disabled = true; b.title = trText('Reload the page before you download.'); });
+  }
   // Payroll numbers are read for everyone in the corrections, leavers included.
-  const adjIds = [...new Set(adj.map((x) => x.person_id))];
-  let adjNos = {}, adjMat = [], adjLost = false;
+  const adjIds = [...new Set([...adj, ...late].map((x) => x.person_id))];
+  let adjNos = {}, adjMat = [], adjLost = false, lateOwed = [];
   try {
     if (adjIds.length) adjNos = Object.fromEntries((await inChunks(adjIds, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'))).map((n) => [n.id, n.payroll_no || '']));
     // Maternity has its own code: calendar days in the corrected month and the birth date (round 13).
     if (adjIds.length) adjMat = await inChunks(adjIds, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
       .eq('kind', 'maternity').eq('status', 'approved').order('id'));
     await addBirthDates(adjMat);
+    if (late.length) lateOwed = await inChunks([...new Set(late.map((x) => x.person_id))], (c) => sb.from('pay_changes').select('id, person_id, kind, amount, monthly_installment, effective_date').in('person_id', c)
+      .in('kind', ['advance', 'loan']).eq('status', 'approved').order('id'));
   } catch (e) { console.error(e); adjLost = true; }
   const matOf = (x) => {
     const a = x.for_month, b = ymd(new Date(parseYmd(a).getFullYear(), parseYmd(a).getMonth() + 1, 0));
@@ -10222,7 +10293,7 @@ async function showHrPayroll(params) {
       ms.map((r) => r.child_birth_date).filter(Boolean)[0] || ''];
   };
   // Corrections stay a preview until this month is closed: after the close they are fixed and reported once (fresh board D).
-  const adjOpen = adj.some((x) => !x.closed), adjNoSifra = adj.filter((x) => !adjNos[x.person_id]);
+  const adjOpen = [...adj, ...late].some((x) => !x.closed), adjNoSifra = [...adj, ...late].filter((x) => !adjNos[x.person_id]);
   if ($('#pm-adjcsv') && !adjOpen && adjNoSifra.length) { $('#pm-adjcsv').disabled = true; $('#pm-adjcsv').title = trText('Add the missing payroll numbers first.'); }
   if ($('#pm-adjcsv') && adjOpen) $('#pm-adjcsv').textContent = trText('Download a preview of the corrections (not for the provider)');
   if (adjLost && $('#pm-adj')) { if ($('#pm-adjcsv')) $('#pm-adjcsv').disabled = true; $('#pm-adj').insertAdjacentHTML('beforeend', loadFail('Part of the corrections could not load, so their file cannot be downloaded.')); }
@@ -10233,13 +10304,14 @@ async function showHrPayroll(params) {
   catch (e) { console.error(e); if ($('#pm-adjcsv')) { $('#pm-adjcsv').disabled = true; $('#pm-adj').insertAdjacentHTML('beforeend', `<div class="notice warn">${trText('Sickness dates for the corrections could not be loaded. Reload the page before you download.')}</div>`); } }
   const adjRows = () => adj.flatMap((x) => {
     const id = [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name];
-    const main = [...id, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, ...matOf(x), Number(x.cost), '', '', '', ''];
+    const main = [...id, x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0, x.unpaid_days, ...matOf(x), Number(x.cost), '', '', '', '', '', '', '', ''];
     const sick = spells.filter((z) => z.person_id === x.person_id && z.restaurant_id === x.restaurant_id && z.for_month === x.for_month)
-      .map((z) => [...id, ...Array(main.length - id.length - 4).fill(''), `${z.removed ? `${trText('Taken back')}: ` : ''}${trText(SICK_CODE[z.code] || SICK_CODE.illness)}`, z.d_from, z.d_to, Number(z.pct)]);
+      .map((z) => [...id, ...Array(main.length - id.length - 8).fill(''), `${z.removed ? `${trText('Taken back')}: ` : ''}${trText(SICK_CODE[z.code] || SICK_CODE.illness)}`, z.d_from, z.d_to, Number(z.pct), '', '', '', '']);
     return [main, ...sick];
-  });
+  }).concat(late.map((x) => [m0.slice(0, 7), x.for_month.slice(0, 7), employers.find(([e]) => e === x.employer_id)?.[1] || '', adjNos[x.person_id] || '', pick.rn(x.restaurant_id), x.full_name, ...Array(17).fill(''),
+    x.end_date || '', x.unused_leave_days ?? '', x.end_date ? lateOwed.filter((i) => i.person_id === x.person_id).reduce((a, i) => a + owedAfter(i, x.paid_until > x.end_date ? x.paid_until : x.end_date), 0) || '' : '', lastDayTxt(x, true)]));
   if ($('#pm-adjcsv')) $('#pm-adjcsv').onclick = () => downloadCsv(`payroll-corrections-${adjOpen ? 'PREVIEW-' : ''}${m0.slice(0, 7)}.csv`,
-    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours worked', 'Of which night hours', 'Of which public holiday hours', 'Of which overtime hours', 'Annual leave days (work days)', 'Paid leave days (work days)', 'Sick days (work days)', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days (work days)', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions), RSD', 'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %'],
+    ['Reported in', 'For month', 'Employer', 'Payroll number (šifra)', 'Restaurant', 'Name', 'Hours worked', 'Of which night hours', 'Of which public holiday hours', 'Of which overtime hours', 'Annual leave days (work days)', 'Paid leave days (work days)', 'Sick days (work days)', 'Sick days from day 31 (RFZO)', 'Of which injury at work', 'Unpaid or maternity days (work days)', 'Maternity calendar days in that month (total, not a change)', 'Child\'s birth date', 'Gross cost (before contributions), RSD', 'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Last day', 'Unused leave days at leaving', 'Advance or loan still owed by a leaver, RSD', 'Note on the last day'],
     adjRows());
   view.querySelectorAll('.pm-addno').forEach((b) => { b.onclick = () => {
     const box = document.createElement('span'); box.innerHTML = `<input class="pm-no" style="max-width:120px" placeholder="${trText('Šifra')}"> <button type="button" class="pm-nook">${trText('Save')}</button>`;
@@ -10479,11 +10551,11 @@ async function showCompanySettings(params, slot, restPage = false) {
     ${groupHr ? `<details class="card fold" style="margin-top:16px"><summary>Add a company</summary><form id="co-new">
       <div class="two"><div><label for="cn-n">Company name</label><input id="cn-n" required maxlength="120"></div><div><label for="cn-p">PIB</label><input id="cn-p" inputmode="numeric" pattern="[0-9]{9}" maxlength="9"></div></div>
       <div class="row end"><button type="submit">Add</button></div></form></details>` : ''}`}
-    ${!restPage ? '' : `${isGroupOwner() ? `<p><button type="button" id="rs-open" class="primary">${trText('Open a new restaurant')}</button></p>` : ''}<div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r, cos)}</div>`;
+    ${!restPage ? '' : `${isGroupOwner() ? `<p><button type="button" id="rs-open" class="primary">${trText('Open a new restaurant')}</button></p>` : ''}<div class="list">${rests.filter((r) => r.kind !== 'head_office').map((r) => { if (r.closed_on && r.closed_on < today()) return `<div class="card"><b data-raw>${esc(r.name)}</b> <span class="muted">${trText('Closed')} ${fullDate(r.closed_on)}</span>${restaurantForm(r, heads.some((h) => h.restaurant_id === r.id) || setup?.[r.id]?.closed ? [] : cos)}</div>`;
       const st = steps(r); const left = st.filter((x) => !x[0]).length;
       return `<details class="card fold"${left ? ' open' : ''}><summary><b data-raw>${esc(r.name)}</b> <span class="muted">${left ? trText(left === 1 ? '1 setup step left' : '{n} setup steps left').replace('{n}', left) : 'Ready'}</span></summary>
         ${r.opening_date && r.opening_date > today() ? `<p class="muted">${trText('Opens on')} ${fullDate(r.opening_date)}</p>` : ''}
-        <ul class="plain setup">${st.map(([ok, t, who, href]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>${href && canFinishStarter(r.id) ? ` <a href="${href}">${trText('Open')}</a>` : ''}`}</li>`).join('')}</ul><div data-setup="${r.id}"></div>${restaurantForm(r, cos)}</details>`; }).join('')}</div>
+        <ul class="plain setup">${st.map(([ok, t, who, href]) => `<li class="${ok ? 'good' : 'warn'}">${ok ? '✓' : '○'} ${esc(trText(t))}${ok ? '' : ` <span class="muted">· ${esc(trText(who))}</span>${href && canFinishStarter(r.id) ? ` <a href="${href}">${trText('Open')}</a>` : ''}`}</li>`).join('')}</ul><div data-setup="${r.id}"></div>${restaurantForm(r, heads.some((h) => h.restaurant_id === r.id) || setup?.[r.id]?.closed ? [] : cos)}</details>`; }).join('')}</div>
     ${isGroupOwner() ? `<details class="card fold" style="margin-top:16px" id="rs-box"><summary>Open a restaurant</summary><form id="rs-new">
       <div class="two"><div><label for="rn-n">Name</label><input id="rn-n" required maxlength="80" placeholder="e.g. Miya, Galerija"></div><div><label for="rn-c">Short code</label><input id="rn-c" required maxlength="16" placeholder="e.g. MIYA-GAL" style="text-transform:uppercase"></div></div>
       <div class="two"><div><label for="rn-s">Address name (team.lafayette.rs/…)</label><input id="rn-s" maxlength="32" pattern="[a-z0-9-]+" placeholder="e.g. miya"></div><div><label for="rn-l">Location</label><input id="rn-l" maxlength="60" placeholder="e.g. Galerija, Belgrade"></div></div>
@@ -10621,8 +10693,11 @@ async function showExports(params) {
         it.map((i) => [pick.rn(i.restaurant_id), nm(i.person_id), PAY_KIND[i.kind] || i.kind, i.effective_date, Number(i.amount), i.monthly_installment == null ? '' : Number(i.monthly_installment), ({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || i.status, i.decision_ref, i.consent ? 'Yes' : '', i.note]));
     },
     async daily() {
-      let rows = await reportRows(per.from, per.to, repIds);
-      if (rows.failed.length) rows = await reportRows(per.from, per.to, repIds);
+      // to yesterday, as on the screen: days still to come carry planned labour and budget but no sales (round 44)
+      const to = per.to >= today() ? addDays(today(), -1) : per.to;
+      if (to < per.from) throw new Error(trText('No finished day in this period yet.'));
+      let rows = await reportRows(per.from, to, repIds);
+      if (rows.failed.length) rows = await reportRows(per.from, to, repIds);
       // a file that looks complete and is not would be added up as if it were: none at all instead
       if (rows.failed.length) throw new Error(trText('No file made: the figures for {x} did not load. Try again in a minute.').replace('{x}', rows.failed.join(', ')));
       downloadCsv(`daily-${tag}.csv`, ['Restaurant', 'Date', 'Closed', 'Sales without VAT', 'Budget', 'Last year', 'Covers', 'Average spend', 'Hours', 'Hours not confirmed', 'Labour cost', 'Labour %', 'Labour target %', 'Cash difference', 'Card difference', 'Tips'],
@@ -11913,7 +11988,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 126;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 134;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

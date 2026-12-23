@@ -1309,11 +1309,13 @@ select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000
 select pg_temp.check(pg_temp.refused_with($$select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date, (select employer_id from public.people where id = '10000000-0000-0000-0000-00000000000e'))$$, 'new start'), 'also when the employer is kept but the restaurant belongs to another company');
 reset role;
 create temp table other_co as select company_id from public.restaurants where code = 'OTHER';
-update public.restaurants set company_id = (select company_id from public.restaurants where code = 'BOTTEGA-GAL') where code = 'OTHER';   -- same company for this move
+set session_replication_role = replica; update public.restaurants set company_id = (select company_id from public.restaurants where code = 'BOTTEGA-GAL') where code = 'OTHER';   -- same company for this move
+set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 select public.transfer_person('10000000-0000-0000-0000-00000000000e', (select id from public.restaurants where code = 'OTHER'), null, current_date, null);
 reset role;
-update public.restaurants set company_id = (select company_id from other_co) where code = 'OTHER';
+set session_replication_role = replica; update public.restaurants set company_id = (select company_id from other_co) where code = 'OTHER';
+set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 reset role; select set_config('request.jwt.claim.sub', '', false);
 select pg_temp.check((select r.code = 'OTHER' from public.people p join public.restaurants r on r.id = p.restaurant_id where p.id = '10000000-0000-0000-0000-00000000000e')
@@ -1517,6 +1519,13 @@ select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set cash_
 update public.daily_closes set cash_counted = 45000, edit_reason = 'recount', edit_approver_id = '10000000-0000-0000-0000-00000000000c' where business_date = '2029-05-01';
 select pg_temp.check((select changed_after_close and original_cash_diff = -200 and cash_diff = 0 from public.daily_closes where business_date = '2029-05-01'),
   'a changed close keeps the first cash difference and is marked');
+-- round 39: a direct request cannot wipe the marks or move the closing time, and a saved reason is reworded only with a reason and a second manager (207)
+update public.daily_closes set changed_after_close = false, original_cash_diff = null, original_cash = null, original_sales = null, closed_at = '2020-01-01' where business_date = '2029-05-01';
+select pg_temp.check((select changed_after_close and original_cash_diff = -200 and original_cash = 44800 and original_sales = 200000 and closed_at > '2021-01-01' from public.daily_closes where business_date = '2029-05-01'),
+  'the marks of a changed close and its time stay (207)');
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set other_payments_note = 'something else' where business_date = '2029-05-01'$$, 'already closed'), 'a saved explanation is not reworded quietly (207)');
+update public.daily_closes set diff_reason = 'coins counted later' where business_date = '2029-05-01';
+select pg_temp.check((select diff_reason = 'coins counted later' from public.daily_closes where business_date = '2029-05-01'), 'a reason added where there was none is free (207)');
 update public.daily_closes set notes = 'all good', note_reason = 'added' where business_date = '2029-05-01';
 select pg_temp.check((select notes from public.close_notes where business_date = '2029-05-01') = 'all good', 'notes change without a second manager');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -4565,7 +4574,8 @@ select pg_temp.check((select count(*) = 1 from public.notifications where kind =
 rollback;
 -- a move to a restaurant where they already have access
 begin;
-update public.restaurants set company_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where code = 'OTHER';
+set session_replication_role = replica; update public.restaurants set company_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where code = 'OTHER';
+set session_replication_role = origin;
 update public.people set employer_id = (select r.company_id from public.restaurants r, t9 where r.id = t9.b) where id = '10000000-0000-0000-0000-00000000000d';
 delete from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and restaurant_id = (select id from public.restaurants where code = 'OTHER');
 insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until)
@@ -7204,11 +7214,23 @@ select pg_temp.u('0a');   -- a group owner gives and takes ownership
 select public.add_restaurant('Company Fix', 'COFIX', null, null, null);
 select public.set_restaurant_company((select id from public.restaurants where code = 'COFIX'), (select company_id from public.restaurants where code = 'BOTTEGA-GAL'));
 select pg_temp.check((select company_id from public.restaurants where code = 'COFIX') = (select company_id from public.restaurants where code = 'BOTTEGA-GAL'), 'a group owner corrects the company of an empty restaurant (204)');
+select pg_temp.check(pg_temp.refused_with($$update public.restaurants set company_id = (select id from public.companies c where c.id is distinct from (select company_id from public.restaurants where code = 'OTHER') limit 1) where code = 'OTHER'$$, 'cannot change'), 'nor straight in the table (205)');
 select pg_temp.check(pg_temp.refused_with($$select public.set_restaurant_company((select id from public.restaurants where code = 'OTHER'), (select id from public.companies c where c.id is distinct from (select company_id from public.restaurants where code = 'OTHER') limit 1))$$, 'cannot change'), 'not once people work there (204)');
 insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.p('0c'), 'owner', pg_temp.o());
 delete from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner';
 select pg_temp.check((select count(*) = 0 from public.role_assignments where person_id = pg_temp.p('0c') and role = 'owner') and app.owns(pg_temp.r()) and app.owns(pg_temp.o()) and app.owns(null), 'a group owner gives and takes ownership, and owns everything (200)');
 reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+-- a leave over New Year states both years (205)
+set local session_replication_role = replica;
+update public.people set work_days = '{1,2,3,4,5}', start_date = '2020-01-01', probation_end = null, contract_end = null, end_date = null, annual_leave_days = 22, contract_type = 'indefinite' where id = pg_temp.p('0d');
+insert into public.requests (id, person_id, restaurant_id, kind, start_date, end_date, status, decided_at) values
+  ('50000000-0000-0000-0000-000000000205', pg_temp.p('0d'), pg_temp.r(), 'annual_leave', '2029-12-24', '2030-01-11', 'approved', now());
+insert into public.leave_balances (person_id, year, carry_days) values (pg_temp.p('0d'), 2030, 0);
+set local session_replication_role = origin;
+select pg_temp.check((select (d -> 'two_years' ->> 'days')::int + (d -> 'two_years' ->> 'next_days')::int = (d ->> 'days')::int and (d ->> 'year')::int = 2029
+    and (d -> 'two_years' ->> 'next_days')::int = (d -> 'per_year' ->> '2030')::int and (d -> 'two_years' ->> 'next_entitlement')::numeric = 22 from app.leave_letter_data_core('50000000-0000-0000-0000-000000000205') d), 'a leave over New Year states the days and right of both years (205)');
+update public.leave_balances set carry_days = 2 where person_id = pg_temp.p('0d') and year = 2030;
+select pg_temp.check((select (d -> 'two_years' ->> 'next_days')::int = (d -> 'per_year' ->> '2030')::int - 2 from app.leave_letter_data_core('50000000-0000-0000-0000-000000000205') d), 'days carried over count for the old year (205)');
 delete from public.notifications;
 select app.issue_tell('20000000-0000-0000-0000-000000000201'), app.issue_tell('20000000-0000-0000-0000-000000000202');
 select pg_temp.check((select array_agg(ref) = array['20000000-0000-0000-0000-000000000202'] from public.notifications where person_id = pg_temp.p('0f')), 'told only about their restaurant (200)');
@@ -7253,5 +7275,163 @@ select public.set_law_switch('al20', true, null, pg_temp.o());
 select pg_temp.check(app.law('al20', pg_temp.o()) and not app.law('al20', pg_temp.r()), 'a restaurant may be stricter than the group (201)');
 select pg_temp.u('0d');
 select pg_temp.check((select count(*) = 0 from public.law_overrides where restaurant_id = pg_temp.o()) and pg_temp.refused($$delete from public.law_overrides where true returning 1$$), 'staff see only their restaurant''s rules and change none (201)');
+rollback;
+-- ---------------------------------------------------------------- incidents faster, login reset (206)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.o() returns uuid language sql stable as $$ select id from public.restaurants where code = 'OTHER' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+insert into public.ops_issues (restaurant_id, kind, title, injury, status, created_by, category, check_item)
+  select r, k, 'Same rights', h and k = 'incident', st, b, c, ci
+    from unnest(array[pg_temp.r(), pg_temp.o()]) r, unnest(array['incident', 'maintenance']) k, unnest(array[true, false]) h, unnest(array['open', 'done']) st,
+         unnest(array[pg_temp.p('0d'), null]) b, unnest(array['food_safety', 'other']) c, unnest(array[null, '{"type":"number","kitchen":true}'::jsonb]) ci;
+set local session_replication_role = origin;
+do $$ declare n text; bad int; begin
+  foreach n in array array['0a', '0b', '0c', '0d', '0e', '0f', '10'] loop
+    perform pg_temp.u(n);
+    select count(*) into bad from public.ops_issues i, lateral (select app.issue_rights(i.restaurant_id) as r) t
+     where app.issue_seen(i, t.r) is distinct from (app.sees_issue(i.restaurant_id, i.status, i.injury, i.created_by, i.kind) or app.sees_incident_flag(i.restaurant_id, i.kind, i.injury))
+        or app.issue_reads(i, t.r) is distinct from app.reads_incident(i.restaurant_id, i.created_by)
+        or app.issue_reading(i, t.r) is distinct from app.sees_kitchen_reading(i.restaurant_id, i.status, i.injury, i.check_item);
+    perform pg_temp.check(bad = 0, 'the faster incident rules say the same as the old ones, person ' || n || ' (206)');
+  end loop; end $$;
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+delete from public.role_assignments where person_id = pg_temp.p('0c');
+insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0c'), pg_temp.r(), 'owner');
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(public.start_login_reset(pg_temp.p('0b')), 'an owner of one restaurant resets a manager there (209)');
+reset role; insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0b'), pg_temp.o(), 'manager');
+set local role authenticated;
+select pg_temp.check(not public.start_login_reset(pg_temp.p('0b')), 'but not one who also manages another restaurant (209)');
+reset role; insert into public.role_assignments (person_id, restaurant_id, role) select pg_temp.p('10'), null, 'group_hr' where not exists (select 1 from public.role_assignments where person_id = pg_temp.p('10') and restaurant_id is null);
+set local role authenticated;
+select pg_temp.check(not public.start_login_reset(pg_temp.p('10')), 'nor someone with a group-wide role (209)');
+select pg_temp.check(pg_temp.refused($$select app.issue_rights(null)$$), 'the rights helper is not open to the app (206)');
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+delete from public.requests where person_id = pg_temp.p('0d'); delete from public.leave_balances where person_id = pg_temp.p('0d');
+insert into public.leave_balances (person_id, year, carry_days) values (pg_temp.p('0d'), 2025, 10);
+update public.people set start_date = '2020-01-01', probation_end = null, end_date = '2025-06-15' where id = pg_temp.p('0d');
+create temp table lv as select public.leave_left(pg_temp.p('0d'), 2025) as june;
+update public.people set end_date = '2025-07-01' where id = pg_temp.p('0d');
+select pg_temp.check((select june from lv) >= 10 and public.leave_left(pg_temp.p('0d'), 2025) <= (select june from lv) - 8, 'a June leaver keeps the days carried from last year, whenever payroll is closed; a July leaver does not (207)');
+rollback;
+-- ---------------------------------------------------------------- last days recorded after the close (208)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+create function pg_temp.late(m date) returns setof record language sql as $$ select end_date, sent_before, unused_leave_days from app.late_leavers_calc(pg_temp.r(), m) where person_id = pg_temp.p('0d') $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+delete from public.payroll_snapshots where restaurant_id = pg_temp.r(); delete from public.payroll_closes where restaurant_id = pg_temp.r();
+insert into public.payroll_snapshots (restaurant_id, month, rows_json, extras_json) values (pg_temp.r(), '2025-03-01', '[]', '[]');
+update public.people set start_date = '2020-01-01', probation_end = null, end_date = '2025-03-31' where id = pg_temp.p('0d');
+select pg_temp.check((select e = '2025-03-31' and b is null and n is not null from pg_temp.late('2025-04-01') as x(e date, b date, n numeric)), 'a last day in a closed month goes out with the next one (208)');
+select pg_temp.check((select count(*) = 0 from pg_temp.late('2025-03-01') as x(e date, b date, n numeric)), 'not with its own closed month (208)');
+insert into public.payroll_closes (restaurant_id, month, closed_by) values (pg_temp.r(), '2025-04-01', pg_temp.p('10'));
+insert into public.payroll_snapshots (restaurant_id, month, rows_json, extras_json, leavers_json)
+  select pg_temp.r(), '2025-04-01', '[]', '[]', jsonb_agg(to_jsonb(l)) from app.late_leavers_calc(pg_temp.r(), '2025-04-01') l where l.person_id = pg_temp.p('0d');
+select pg_temp.check((select count(*) = 0 from pg_temp.late('2025-05-01') as x(e date, b date, n numeric)), 'and only once (208)');
+update public.people set end_date = '2025-03-15' where id = pg_temp.p('0d');
+select pg_temp.check((select e = '2025-03-15' and b = '2025-03-31' from pg_temp.late('2025-05-01') as x(e date, b date, n numeric)), 'a last day changed after it was sent goes out again, with the old one (208)');
+update public.people set end_date = null where id = pg_temp.p('0d');
+select pg_temp.check((select e is null and b = '2025-03-31' from pg_temp.late('2025-05-01') as x(e date, b date, n numeric)), 'a last day taken back does too (208)');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check((select count(*) = 1 and bool_and(closed and end_date = '2025-03-31') from public.payroll_late_leavers(pg_temp.r(), '2025-04-01') where person_id = pg_temp.p('0d')), 'a closed month shows what it was sent with (208)');
+select pg_temp.check(jsonb_array_length(public.payroll_many('leavers', '2025-04-01', array[pg_temp.r()]) -> pg_temp.r()::text -> 'data') = 1, 'the payroll page reads it (208)');
+reset role; set local session_replication_role = replica;
+delete from public.pay_changes where person_id in (pg_temp.p('0b'), pg_temp.p('0d')); delete from public.payroll_closes where restaurant_id = pg_temp.r() and month >= '2031-01-01';
+update public.people set end_date = null where id = pg_temp.p('0b');
+insert into public.pay_changes (id, restaurant_id, person_id, kind, allowance_type, amount, effective_date, status, requested_by, decided_by) values
+  ('60000000-0000-0000-0000-000000000208', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'meal', 8000, '2031-03-10', 'approved', pg_temp.p('0c'), pg_temp.p('10')),
+  ('60000000-0000-0000-0000-000000000209', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'transport', 4000, '2031-03-10', 'pending', pg_temp.p('0c'), null);
+update public.payroll_snapshots set rows_json = jsonb_build_array(jsonb_build_object('person_id', pg_temp.p('0d'))) where restaurant_id = pg_temp.r() and month = '2025-04-01';
+select pg_temp.check((select paid_until = '2025-04-01' from app.late_leavers_calc(pg_temp.r(), '2025-05-01') where person_id = pg_temp.p('0d')), 'the last month a late leaver was paid in is known (208)');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000000000208', '60000000-0000-0000-0000-000000000209']::uuid[], '2031-04-01') = 1, 'an approved allowance repeats, a waiting one does not (208)');
+select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000000000208']::uuid[], '2031-04-01') = 0, 'and only once, however often it is asked (208)');
+select pg_temp.check((select count(*) = 1 and bool_and(status = 'pending' and amount = 8000 and requested_by = pg_temp.p('10')) from public.pay_changes where person_id = pg_temp.p('0b') and effective_date = '2031-04-01'), 'it waits for a second person (208)');
+select pg_temp.check((select jsonb_array_length(public.payroll_close_warnings(pg_temp.r(), '2031-03-01') -> 'pending_items') = 1 and jsonb_array_length(public.payroll_close_warnings(pg_temp.r(), '2031-04-01') -> 'pending_items') = 2), 'closing a month names what still waits (208)');
+reset role; set local session_replication_role = replica;
+insert into public.pay_changes (id, restaurant_id, person_id, kind, allowance_type, amount, effective_date, moved_from, note, status, requested_by, decided_by) values
+  ('60000000-0000-0000-0000-000000000210', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'transport', 4000, '2031-06-01', '2031-05-02', '(moved from 05.2031: that payroll was already closed)', 'approved', pg_temp.p('0c'), pg_temp.p('10')),
+  ('60000000-0000-0000-0000-000000000211', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'other', 900, '2031-05-02', null, 'adjusts April', 'approved', pg_temp.p('0c'), pg_temp.p('10'));
+update public.pay_changes set one_off = true where id = '60000000-0000-0000-0000-000000000211';
+update public.pay_changes set note = 'topli obrok' where id = '60000000-0000-0000-0000-000000000208';
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, calc_hours) select pg_temp.r(), pg_temp.p('0b'), current_date - 2, (current_date - 2) + time '10:00', (current_date - 2) + time '15:00', 5
+  where not exists (select 1 from public.hours where person_id = pg_temp.p('0b') and work_date = current_date - 2);
+set local session_replication_role = origin; set local role authenticated;
+select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000000000210', '60000000-0000-0000-0000-000000000211']::uuid[], '2031-06-01') = 1, 'one approved late counts for its own month, and one marked to be paid once is left out (208)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_last_day(%L, %L, %L)', pg_temp.p('0b'), current_date - 5, 'resigned that day'), 'are recorded after this day'), 'no last day before hours already worked (208)');
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($$select public.repeat_allowances(array['60000000-0000-0000-0000-000000000208']::uuid[], '2031-05-01')$$, 'Only group HR'), 'a GM does not repeat them for everyone (208)');
+select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_late_leavers((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2025-04-01')$$, 'Only the GM or HR'), 'staff cannot (208)');
+rollback;
+-- ---------------------------------------------------------------- person page rights, after the last day, cover goes back (209, 210, 291)
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.u(n text) returns void language sql as $$ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000' || n, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.p(n text) returns uuid language sql immutable as $$ select ('10000000-0000-0000-0000-0000000000' || n)::uuid $$;
+create function pg_temp.d(n int) returns date language sql stable as $$ select (now() at time zone 'Europe/Belgrade')::date + n $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+delete from public.requests where person_id = pg_temp.p('0b'); delete from public.shifts where person_id = pg_temp.p('0b'); delete from public.hours where person_id = pg_temp.p('0b'); delete from public.open_shifts;
+delete from public.rota_weeks where restaurant_id = pg_temp.r() and status = 'locked'; delete from public.payroll_closes where restaurant_id = pg_temp.r();
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) select pg_temp.r(), pg_temp.p('0b'), pg_temp.d(n), 'work', pg_temp.d(n) + time '10:00', pg_temp.d(n) + time '16:00' from generate_series(1, 4) n;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.r(), pg_temp.p('0b'), pg_temp.d(-3), 'work', pg_temp.d(-3) + time '10:00', pg_temp.d(-3) + time '16:00');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+-- every column the person form sends, as group HR
+with done as (update public.people set full_name = full_name, department_id = department_id, job_title = job_title, gender = 'f', email = email, phone = '+381601112233', no_nights_until = null, contract_type = contract_type,
+  employment_type = employment_type, employer_id = employer_id, contract_end = contract_end, probation_end = probation_end, date_of_birth = '1990-01-01', start_date = start_date, annual_leave_days = annual_leave_days, off_rota = off_rota, agency = agency
+  where id = pg_temp.p('0b') returning gender) select pg_temp.check((select gender = 'f' from done), 'group HR saves a person''s page (210)');
+with done as (insert into public.people (full_name, department_id, job_title, gender, email, phone, contract_type, employment_type, contract_end, probation_end, date_of_birth, start_date, end_date, annual_leave_days, week_hours, work_days, off_rota, agency, no_nights_until, restaurant_id)
+  values ('Nova Osoba', null, null, 'f', null, null, 'indefinite', 'employee', null, null, '1990-01-01', current_date, null, 20, null, '{1,2,3,4,5}', false, false, null, pg_temp.r()) returning gender)
+  select pg_temp.check((select gender = 'f' from done), 'and adds a person (210)');
+select pg_temp.u('0c'); insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, decided_by) values ('70000000-0000-0000-0000-000000000210', pg_temp.r(), pg_temp.p('0b'), 'sick', pg_temp.d(1), pg_temp.d(3), 'approved', pg_temp.p('0c'));
+reset role; select pg_temp.check((select count(*) = 3 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null), 'a sickness opens its shifts for cover (210)');
+update public.open_shifts set filled_by = pg_temp.p('0d'), filled_at = now() where from_person = pg_temp.p('0b') and work_date = pg_temp.d(1);
+set local role authenticated;
+select public.correct_request('70000000-0000-0000-0000-000000000210', pg_temp.d(1), pg_temp.d(2), false, 'back one day earlier');
+reset role; select pg_temp.check((select count(*) = 2 from public.shifts where person_id = pg_temp.p('0b') and work_date in (pg_temp.d(3), pg_temp.d(4))) and (select count(*) = 1 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null), 'back earlier: that day''s shift is theirs again (210)');
+set local role authenticated;
+select public.correct_request('70000000-0000-0000-0000-000000000210', null, null, true, 'entered for the wrong person');
+reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3), pg_temp.d(4)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)) and not exists (select 1 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null), 'cancelled: uncovered shifts go back, a covered one stays with the cover (210)');
+select pg_temp.u('0c'); set local role authenticated;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, decided_by) values ('70000000-0000-0000-0000-000000000211', pg_temp.r(), pg_temp.p('0b'), 'sick', pg_temp.d(2), pg_temp.d(4), 'approved', pg_temp.p('0c'));
+reset role; select pg_temp.check((select count(*) = 3 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null and work_date > pg_temp.d(1)), 'recorded again: every shift opens for cover again (210)');
+set local session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values ('70000000-0000-0000-0000-000000000212', pg_temp.r(), pg_temp.p('0b'), 'annual_leave', pg_temp.d(4), pg_temp.d(5), 'approved');
+set local session_replication_role = origin; set local role authenticated;
+select public.correct_request('70000000-0000-0000-0000-000000000211', null, null, true, 'back at work, was on leave too');
+reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0))
+  and (select count(*) = 1 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null and work_date = pg_temp.d(4)), 'a day still on other leave stays to cover (210)');
+set local session_replication_role = replica; delete from public.requests where id = '70000000-0000-0000-0000-000000000212'; set local session_replication_role = origin;
+-- a plain colleague sending someone's id learns nothing: the same bare refusal on every table
+set local role authenticated; select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (%L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), 'annual_leave', pg_temp.d(1), pg_temp.d(300), 'pending'), 'row-level security'), 'no leave balance from a colleague''s request (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at) values (%L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(-1), pg_temp.d(-1) + time '10:00', pg_temp.d(-1) + time '09:00'), 'row-level security'), 'nor from hours (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(2), 'work', pg_temp.d(2) + time '10:00', pg_temp.d(2) + time '12:00'), 'row-level security'), 'nor from a shift (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, status, decision_ref) values (%L, %L, %L, 900000, current_date, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), 'deduction', pg_temp.p('0d'), 'pending', '1'), 'row-level security'), 'nor base pay from a deduction (210)');
+set local role authenticated; select pg_temp.u('10');
+select public.set_last_day(pg_temp.p('0b'), pg_temp.d(-4), 'resigned that day');
+reset role; select pg_temp.check(not exists (select 1 from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)) and (select count(*) = 2 from public.open_shifts where from_person = pg_temp.p('0b') and filled_at is null and reason = 'left'), 'shifts after the last day go to cover (291)');
+set local role authenticated;
+select pg_temp.u('0c');
+select pg_temp.check(public.hours_from_rota(pg_temp.r(), pg_temp.d(-3)) >= 0 and not exists (select 1 from public.hours where person_id = pg_temp.p('0b')), 'no hours from the rota after the last day (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at) values (%L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(-3), pg_temp.d(-3) + time '10:00', pg_temp.d(-3) + time '12:00'), 'Change the last day first'), 'nor by hand (210)');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0b'), pg_temp.d(5), 'work', pg_temp.d(5) + time '10:00', pg_temp.d(5) + time '12:00'), 'Change the last day first'), 'nor a new shift (210)');
+select pg_temp.u('10'); select public.set_last_day(pg_temp.p('0b'), pg_temp.d(3), 'stays a little longer');
+reset role; select pg_temp.check((select array_agg(work_date order by work_date) = array[pg_temp.d(2), pg_temp.d(3)] from public.shifts where person_id = pg_temp.p('0b') and work_date > pg_temp.d(0)), 'a later last day gives them back up to it (291)');
 rollback;
 \echo ALL TESTS PASSED
