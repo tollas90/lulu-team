@@ -5473,6 +5473,7 @@ rollback;
 -- Step 5, Recognition (migration 184) -------------------------------------------------------------------------------------
 begin;
 select pg_temp.as_('');
+create function pg_temp.td() returns date language sql security definer as $$ select app.task_today() $$;   -- the business day (05:00 cut-off), never the calendar date
 create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18400000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
 create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0184-0000000000' || lpad(n::text, 2, '0') end, true),
   set_config('request.jwt.claims', case when n in (1, 2, 7, 8) then '{"aal": "aal2"}' else '{"aal": "aal1"}' end, true) $$;
@@ -5488,7 +5489,7 @@ insert into public.departments (id, restaurant_id, name, section) values (pg_tem
 insert into auth.users (id, email) select ('00000000-0000-0000-0184-0000000000' || lpad(n::text, 2, '0'))::uuid,
   case when n in (1, 2, 7, 8) then 'rc' || n || '@test' else 'staff-' || pg_temp.k(n) || '@pin.lafayette.rs' end from generate_series(1, 12) n;
 insert into public.people (id, user_id, restaurant_id, full_name, department_id, job_title, work_days, start_date)
-select pg_temp.k(n), ('00000000-0000-0000-0184-0000000000' || lpad(n::text, 2, '0'))::uuid, r, nm, dp, job, '{1,2,3,4,5,6,7}', current_date - 40
+select pg_temp.k(n), ('00000000-0000-0000-0184-0000000000' || lpad(n::text, 2, '0'))::uuid, r, nm, dp, job, '{1,2,3,4,5,6,7}', pg_temp.td() - 40
   from (values (1, 'R GM', pg_temp.k(90), pg_temp.k(92), 'General manager'), (2, 'R Manager', pg_temp.k(90), pg_temp.k(92), 'Manager'),
                (3, 'R Chef', pg_temp.k(90), pg_temp.k(91), 'Chef de partie'), (4, 'R Cook', pg_temp.k(90), pg_temp.k(91), 'Commis'),
                (5, 'R Waiter', pg_temp.k(90), pg_temp.k(92), 'Waiter'), (6, 'S Cook', pg_temp.k(95), pg_temp.k(96), 'Cook'),
@@ -5510,7 +5511,7 @@ select public.publish_check(pg_temp.id('quiz'));
 select pg_temp.be(1);
 insert into ids select 'skill', public.save_skill(jsonb_build_object('title', 'Allergen service', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'points', '[{"en":"x"}]'::jsonb));
 insert into ids select 'ch', public.create_challenge(jsonb_build_object('restaurant_id', pg_temp.k(90), 'department_id', pg_temp.k(91), 'title', 'Kitchen passes allergens',
-  'goal', 'check_all', 'ref', pg_temp.id('quiz'), 'starts_on', (now() at time zone 'Europe/Belgrade')::date, 'ends_on', (now() at time zone 'Europe/Belgrade')::date + 14));
+  'goal', 'check_all', 'ref', pg_temp.id('quiz'), 'starts_on', pg_temp.td(), 'ends_on', pg_temp.td() + 14));
 select pg_temp.be(4);
 select pg_temp.check(pg_temp.refused($$select * from public.xp_ledger$$) and pg_temp.refused($$select * from public.points_ledger$$) and pg_temp.refused($$select * from public.thanks$$)
   and pg_temp.refused($$insert into public.xp_ledger (person_id, source, ref, xp) values (pg_temp.k(4), 'sop', 'x', 100)$$), 'the recognition tables are closed (184)');
@@ -5536,12 +5537,12 @@ select pg_temp.check(pg_temp.refused($$insert into public.xp_ledger (person_id, 
   and pg_temp.refused($$insert into public.xp_ledger (person_id, source, ref, xp) values (pg_temp.k(4), 'hours', 'n', 5)$$)
   and pg_temp.refused($$insert into public.xp_ledger (person_id, source, ref, xp) values (pg_temp.k(4), 'sales', 'n', 5)$$), 'never negative, never changed, nothing for hours or sales (184)');
 set local session_replication_role = replica;
-insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) select pg_temp.k(90), pg_temp.k(5), current_date - n, 'work', (current_date - n) + time '06:00', (current_date - n) + time '23:00' from generate_series(1, 7) n;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) select pg_temp.k(90), pg_temp.k(5), pg_temp.td() - n, 'work', (pg_temp.td() - n) + time '06:00', (pg_temp.td() - n) + time '23:00' from generate_series(1, 7) n;
 set local session_replication_role = origin;
 select pg_temp.check(pg_temp.xp(5) = 0, 'long hours earn nothing (184)');
 set local session_replication_role = replica;
 insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at)
-  select pg_temp.k(90), pg_temp.k(n), current_date - 1, 'work', (current_date - 1) + time '10:00', (current_date - 1) + time '18:00' from unnest('{3,4,9}'::int[]) n;
+  select pg_temp.k(90), pg_temp.k(n), pg_temp.td() - 1, 'work', (pg_temp.td() - 1) + time '10:00', (pg_temp.td() - 1) + time '18:00' from unnest('{3,4,9}'::int[]) n;
 set local session_replication_role = origin;
 
 -- a skill: 50 when the person confirms
@@ -5694,7 +5695,7 @@ values (pg_temp.k(12), null, pg_temp.k(95), 'R Cook moved', pg_temp.k(96), 'Cook
 select pg_temp.check(pg_temp.xp(12) = (select x from mv) and pg_temp.pts(12) = (select p from mv) and pg_temp.xp(4) = 0, 'XP and points move with the person (184)');
 select pg_temp.check(app.person_data_more(pg_temp.k(12)) -> 'recognition' -> 'xp' <> '[]', 'in the personal data export (184)');
 set local session_replication_role = replica;
-update public.people set end_date = current_date - 120, start_date = current_date - 400 where id = pg_temp.k(12);
+update public.people set end_date = pg_temp.td() - 120, start_date = pg_temp.td() - 400 where id = pg_temp.k(12);
 set local session_replication_role = origin;
 select app.recog_forget();
 select pg_temp.check(pg_temp.xp(12) = 0 and pg_temp.pts(12) = 0 and exists (select 1 from public.reward_requests where person_id = pg_temp.k(12)), 'removed after leaving; reward costs stay (184)');
@@ -5719,7 +5720,7 @@ insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'R20A', '
 insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH');
 insert into auth.users (id, email) select ('00000000-0000-0000-0185-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r20-' || n || '@test' from generate_series(1, 9) n;
 insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, job_title, work_days, start_date)
-select pg_temp.k(n), ('00000000-0000-0000-0185-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', current_date - 40
+select pg_temp.k(n), ('00000000-0000-0000-0185-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', pg_temp.td() - 40
   from (values (1, 'N Gm', pg_temp.k(92), null::uuid, 'General manager'), (2, 'N Manager', pg_temp.k(92), null, 'Manager'), (3, 'N Chef', pg_temp.k(91), pg_temp.k(91), 'Chef'),
                (4, 'N Cook', pg_temp.k(91), null, 'Cook'), (5, 'N Waiter', pg_temp.k(92), null, 'Waiter'), (6, 'N Waiter Two', pg_temp.k(92), null, 'Waiter'),
                (7, 'N Ghr', null, null, 'HR'), (8, 'N Owner', null, null, 'Owner'), (9, 'N Closer', pg_temp.k(92), null, 'Shift lead')) v(n, nm, dp, ld, job);
@@ -5728,7 +5729,7 @@ select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90
   (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(90)), (7, 'group_hr', null::uuid), (8, 'owner', null), (9, 'manager', pg_temp.k(90))) v(n, r, rid);
 insert into public.staff_pins (person_id, pin_hash, set_by) select pg_temp.k(n), crypt('482916', gen_salt('bf', 4)), pg_temp.k(n) from unnest('{3,4,5,6}'::int[]) n;
 insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at)
-  select pg_temp.k(90), pg_temp.k(n), current_date - 1, 'work', (current_date - 1) + time '10:00', (current_date - 1) + time '18:00' from unnest('{2,4,5,6}'::int[]) n;
+  select pg_temp.k(90), pg_temp.k(n), pg_temp.td() - 1, 'work', (pg_temp.td() - 1) + time '10:00', (pg_temp.td() - 1) + time '18:00' from unnest('{2,4,5,6}'::int[]) n;
 set local session_replication_role = origin;
 
 -- H1: no farming. Three thanks, then challenge after challenge: nothing
@@ -5820,7 +5821,7 @@ set local role authenticated; select pg_temp.be(1);
 select public.hand_reward(pg_temp.id('q1'));
 select pg_temp.be(4);
 select public.dispute_reward(pg_temp.id('q1'), 'I did not get it');
-select pg_temp.check(pg_temp.refused($$select public.reward_register(current_date)$$), 'staff see no register (185)');
+select pg_temp.check(pg_temp.refused($$select public.reward_register(pg_temp.td())$$), 'staff see no register (185)');
 select pg_temp.be(1);
 select pg_temp.check(pg_temp.refused_with(format($$select public.resolve_reward('%s', true)$$, pg_temp.id('q1')), 'did not approve'), 'the approver or hander cannot settle the dispute (186)');
 select pg_temp.be(7);
@@ -5837,7 +5838,7 @@ select pg_temp.be(4);
 select public.confirm_reward(pg_temp.id('q2'), '482916');
 reset role; update public.rewards set title = 'Renamed' where id = pg_temp.id('v'); set local role authenticated; select pg_temp.be(7);
 select pg_temp.check((select jsonb_array_length(j) = 1 and j -> 0 ->> 'title' = 'Voucher' and j -> 0 ->> 'person' = 'N Cook' and (j -> 0 ->> 'cost_rsd')::numeric = 1000
-  and j -> 0 ->> 'approved_by' = 'N Gm' and j -> 0 ->> 'handed_by' = 'N Gm' and j -> 0 ->> 'given' is not null from (select public.reward_register(current_date) j) z), 'the register: who, what, cost, day, approver, hander (185)');
+  and j -> 0 ->> 'approved_by' = 'N Gm' and j -> 0 ->> 'handed_by' = 'N Gm' and j -> 0 ->> 'given' is not null from (select public.reward_register(pg_temp.td()) j) z), 'the register: who, what, cost, day, approver, hander (185)');
 select pg_temp.check(jsonb_array_length(public.reward_admin() -> 'given') >= 1 and (select (x ->> 'unspent')::int > 0 from jsonb_array_elements(public.reward_admin() -> 'restaurants') x where x ->> 'name' = 'R20 A'),
   'monthly report lists rows and unspent points (185)');
 select pg_temp.check((select x ->> 'budget' is null from jsonb_array_elements(public.reward_admin((pg_temp.td() - interval '2 months')::date) -> 'restaurants') x where x ->> 'name' = 'R20 A'), 'past months keep their own budget (185)');
@@ -5845,7 +5846,7 @@ select pg_temp.be(5);
 insert into ids select 'q3', public.request_reward(pg_temp.id('v'));
 reset role; select pg_temp.be(0);
 create temp table p5 as select pg_temp.pts(5) as p; grant select on p5 to public;
-update public.people set end_date = current_date - 1 where id = pg_temp.k(5);
+update public.people set end_date = pg_temp.td() - 1 where id = pg_temp.k(5);
 select pg_temp.check((select status from public.reward_requests where id = pg_temp.id('q3')) = 'cancelled' and pg_temp.pts(5) = (select p + 10 from p5), 'a leaver''s request is cancelled and refunded (185)');
 update public.people set end_date = null where id = pg_temp.k(5);
 
@@ -5950,7 +5951,7 @@ select pg_temp.check(public.my_tasks()::text ~ 'Career talk', 'the GM does (185)
 reset role; select pg_temp.be(0);
 select pg_temp.check(jsonb_array_length(app.person_data_more(pg_temp.k(6)) -> 'tasks') >= 2, 'tasks are in the personal data export (185)');
 set local session_replication_role = replica;
-update public.people set end_date = current_date - 4000, start_date = current_date - 4400 where id = pg_temp.k(6);
+update public.people set end_date = pg_temp.td() - 4000, start_date = pg_temp.td() - 4400 where id = pg_temp.k(6);
 set local session_replication_role = origin;
 select app.clean_leavers();
 select pg_temp.check(not exists (select 1 from public.tasks where title like '%N Waiter Two%') and not exists (select 1 from public.check_results where person_id = pg_temp.k(6)), 'after 10 years no name in tasks, no results (185)');
@@ -5987,7 +5988,7 @@ insert into public.restaurants (id, code, name, company_id) values (pg_temp.k(90
 insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH');
 insert into auth.users (id, email) select ('00000000-0000-0000-0186-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r21-' || n || '@test' from generate_series(1, 9) n;
 insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, job_title, work_days, start_date)
-select pg_temp.k(n), ('00000000-0000-0000-0186-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', current_date - 40
+select pg_temp.k(n), ('00000000-0000-0000-0186-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', pg_temp.td() - 40
   from (values (1, 'M Gm', pg_temp.k(92), null::uuid, 'General manager'), (2, 'M Manager', pg_temp.k(92), null, 'Manager'), (3, 'M Chef', pg_temp.k(91), pg_temp.k(91), 'Chef'),
                (4, 'M Cook', pg_temp.k(91), null, 'Cook'), (5, 'Jovana Waiter', pg_temp.k(92), null, 'Waiter'), (6, 'M Waiter Two', pg_temp.k(92), null, 'Waiter'),
                (7, 'M Ghr', null, null, 'HR'), (8, 'M Owner', null, null, 'Owner'), (9, 'M Closer', pg_temp.k(92), null, 'Shift lead')) v(n, nm, dp, ld, job);
@@ -6197,7 +6198,7 @@ insert into public.restaurants (id, code, name, company_id) values (pg_temp.k(90
 insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Kitchen', 'BOH'), (pg_temp.k(92), pg_temp.k(90), 'Floor', 'FOH');
 insert into auth.users (id, email) select ('00000000-0000-0000-0187-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r22-' || n || '@test' from generate_series(1, 9) n;
 insert into public.people (id, user_id, restaurant_id, full_name, department_id, lead_department, job_title, work_days, start_date)
-select pg_temp.k(n), ('00000000-0000-0000-0187-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', current_date - 40
+select pg_temp.k(n), ('00000000-0000-0000-0187-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, dp, ld, job, '{1,2,3,4,5,6,7}', pg_temp.td() - 40
   from (values (1, 'M Gm', pg_temp.k(92), null::uuid, 'General manager'), (2, 'M Manager', pg_temp.k(92), null, 'Manager'), (3, 'M Chef', pg_temp.k(91), pg_temp.k(91), 'Chef'),
                (4, 'M Cook', pg_temp.k(91), null, 'Cook'), (5, 'Jovana Waiter', pg_temp.k(92), null, 'Waiter'), (6, 'M Waiter Two', pg_temp.k(92), null, 'Waiter'),
                (7, 'M Ghr', null, null, 'HR'), (8, 'M Owner', null, null, 'Owner'), (9, 'M Closer', pg_temp.k(92), null, 'Shift lead')) v(n, nm, dp, ld, job);
@@ -6323,7 +6324,7 @@ set local session_replication_role = origin;
 set local role authenticated; select pg_temp.be(2);
 select pg_temp.check((select count(*) = 1 and min(x ->> 'left') is not null and min(x ->> 'version') = '1' from jsonb_array_elements(public.training_register(pg_temp.k(90))) x where x ->> 'title' = 'Allergens'),
   'the register keeps a leaver with their read (187)');
-select pg_temp.check(public.training_register(pg_temp.k(90), pg_temp.td() + 1) = '[]', 'the period filters (187)');
+select pg_temp.check(public.training_register(pg_temp.k(90), (now() at time zone 'Europe/Belgrade')::date + 1) = '[]', 'the period filters (187)');
 select pg_temp.be(5);
 select pg_temp.check(pg_temp.refused($$select public.training_register('18700000-0000-0000-0000-000000000090')$$), 'staff do not open it (187)');
 reset role; select pg_temp.be(0);
@@ -6370,13 +6371,13 @@ insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'R23A', '
 insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Floor', 'FOH');
 insert into auth.users (id, email) select ('00000000-0000-0000-0188-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r23-' || n || '@test' from generate_series(1, 9) n;
 insert into public.people (id, user_id, restaurant_id, full_name, department_id, date_of_birth, work_days, start_date)
-select pg_temp.k(n), ('00000000-0000-0000-0188-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, pg_temp.k(91), dob, '{1,2,3,4,5,6,7}', current_date - 400
-  from (values (1, 'N Gm', date '1980-01-01'), (2, 'N Manager', date '1985-01-01'), (3, 'N Minor', (current_date - interval '17 years')::date), (4, 'N Parent', date '1995-01-01'),
+select pg_temp.k(n), ('00000000-0000-0000-0188-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, pg_temp.k(91), dob, '{1,2,3,4,5,6,7}', pg_temp.today_() - 400
+  from (values (1, 'N Gm', date '1980-01-01'), (2, 'N Manager', date '1985-01-01'), (3, 'N Minor', (pg_temp.today_() - interval '17 years')::date), (4, 'N Parent', date '1995-01-01'),
                (5, 'N Mother', date '1993-01-01'), (6, 'N Single', date '1990-01-01'), (7, 'N Ghr', date '1980-01-01'), (8, 'N Owner', date '1970-01-01'), (9, 'N Witness', date '1990-01-01')) v(n, nm, dob);
 insert into public.role_assignments (person_id, role, restaurant_id)
 select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
   (5, 'staff', pg_temp.k(90)), (6, 'staff', pg_temp.k(90)), (7, 'group_hr', null::uuid), (8, 'owner', null), (9, 'manager', pg_temp.k(90))) v(n, r, rid);
-insert into public.person_checks (person_id, item, done_on) select pg_temp.k(n), i, current_date - 30 from generate_series(1, 9) n,
+insert into public.person_checks (person_id, item, done_on) select pg_temp.k(n), i, pg_temp.today_() - 30 from generate_series(1, 9) n,
   unnest(array['contract_signed', 'croso_registered', 'parental_consent', 'medical_fitness']) i on conflict do nothing;
 insert into public.rota_weeks (restaurant_id, week_start) values (pg_temp.k(90), pg_temp.w());
 set local session_replication_role = origin;
@@ -6397,11 +6398,11 @@ reset role; delete from public.shifts where restaurant_id = pg_temp.k(90);
 -- a parent of a child under 3 (typed on the page, or known from maternity leave), a single parent under 7
 set local session_replication_role = replica;
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, child_birth_date)
-  values (pg_temp.k(90), pg_temp.k(5), 'maternity', current_date - 500, current_date - 100, 'approved', current_date - 480);
+  values (pg_temp.k(90), pg_temp.k(5), 'maternity', pg_temp.today_() - 500, pg_temp.today_() - 100, 'approved', pg_temp.today_() - 480);
 set local session_replication_role = origin;
 set local role authenticated; select pg_temp.be(2);
-select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, current_date - 300, false, current_date - 1)', pg_temp.k(4)), 'Only group HR or the GM'), 'a manager records no consent (188)');
-select pg_temp.check(pg_temp.refused_with(format('update public.people set night_consent_at = current_date where id = %L', pg_temp.k(4)), 'permission denied'), 'no direct write (188)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, pg_temp.today_() - 300, false, pg_temp.today_() - 1)', pg_temp.k(4)), 'Only group HR or the GM'), 'a manager records no consent (188)');
+select pg_temp.check(pg_temp.refused_with(format('update public.people set night_consent_at = pg_temp.today_() where id = %L', pg_temp.k(4)), 'permission denied'), 'no direct write (188)');
 select pg_temp.be(7); select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, null);
 select public.set_night_consent(pg_temp.k(6), pg_temp.today_() - 5 * 365, true, null);
 select pg_temp.be(1);
@@ -6409,8 +6410,8 @@ select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 0, '18:00', '02:00'),
 select pg_temp.check(pg_temp.refused_with(pg_temp.shift(5, 0, '18:00', '23:00'), 'needs their written consent'), 'maternity birth date counts too (188)');
 select pg_temp.check(pg_temp.refused_with(pg_temp.shift(6, 0, '18:00', '23:00'), 'needs their written consent'), 'single parent under 7 (188)');
 do $$ begin execute pg_temp.shift(4, 1, '10:00', '18:00'); end $$;
-select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, current_date - 300, false, current_date + 1)', pg_temp.k(4)), 'not later than today'), 'no consent dated ahead (188)');
-select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, current_date - 300, false, current_date - 301)', pg_temp.k(4)), 'before the child was born'), 'consent before the birth does not count (188)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, pg_temp.today_() - 300, false, pg_temp.today_() + 1)', pg_temp.k(4)), 'not later than today'), 'no consent dated ahead (188)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, pg_temp.today_() - 300, false, pg_temp.today_() - 301)', pg_temp.k(4)), 'before the child was born'), 'consent before the birth does not count (188)');
 select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, pg_temp.today_());
 select public.set_night_consent(pg_temp.k(5), null, false, pg_temp.today_());
 do $$ begin execute pg_temp.shift(4, 0, '18:00', '02:00'); execute pg_temp.shift(5, 0, '18:00', '23:00'); end $$;
@@ -6443,5 +6444,97 @@ select pg_temp.be(3); select pg_temp.check(pg_temp.reads() = 0, 'not staff (188)
 reset role; select pg_temp.be(0);
 select pg_temp.check(not has_function_privilege('anon', 'public.set_night_consent(uuid,date,boolean,date)', 'execute') and not has_function_privilege('anon', 'app.may_read_slip(text)', 'execute')
   and not has_function_privilege('authenticated', 'app.night_consent_missing(uuid,date)', 'execute'), 'nothing for anon, helper closed (188)');
+rollback;
+-- =============================================================================================================================
+-- Board round 24 (189): a parent's overtime, who reads the family fields, closed-all-day days in comparisons
+begin;
+select pg_temp.as_('');
+create function pg_temp.k(n int) returns uuid language sql immutable as $$ select ('18900000-0000-0000-0000-0000000000' || lpad(n::text, 2, '0'))::uuid $$;
+create function pg_temp.be(n int) returns void language sql as $$ select set_config('request.jwt.claim.sub', case when n = 0 then '' else '00000000-0000-0000-0189-0000000000' || lpad(n::text, 2, '0') end, true),
+  set_config('request.jwt.claims', '{"aal": "aal2"}', true) $$;
+create function pg_temp.w() returns date language sql security definer as $$ select (date_trunc('week', now() at time zone 'Europe/Belgrade') + interval '28 days')::date $$;
+create function pg_temp.today_() returns date language sql security definer as $$ select (now() at time zone 'Europe/Belgrade')::date $$;
+create function pg_temp.td() returns date language sql security definer as $$ select app.task_today() $$;
+create function pg_temp.shift(n int, day int, a time, b time) returns text language sql as $$
+  select format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, ''work'', %L, %L)',
+    pg_temp.k(90), pg_temp.k(n), pg_temp.w() + day, (pg_temp.w() + day) + a, (pg_temp.w() + day) + b) $$;
+grant execute on all functions in schema pg_temp to authenticated;
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name) values (pg_temp.k(90), 'R24A', 'R24 A');
+insert into public.departments (id, restaurant_id, name, section) values (pg_temp.k(91), pg_temp.k(90), 'Floor', 'FOH');
+insert into auth.users (id, email) select ('00000000-0000-0000-0189-0000000000' || lpad(n::text, 2, '0'))::uuid, 'r24-' || n || '@test' from generate_series(1, 8) n;
+insert into public.people (id, user_id, restaurant_id, full_name, department_id, work_days, start_date)
+select pg_temp.k(n), ('00000000-0000-0000-0189-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.k(90), nm, pg_temp.k(91), '{1,2,3,4,5,6,7}', pg_temp.today_() - 400
+  from (values (1, 'P Gm'), (2, 'P Manager'), (3, 'P Plain'), (4, 'P Parent'), (7, 'P Ghr'), (8, 'P Owner')) v(n, nm);
+insert into public.role_assignments (person_id, role, restaurant_id)
+select pg_temp.k(n), r::public.app_role, rid from (values (1, 'gm', pg_temp.k(90)), (2, 'manager', pg_temp.k(90)), (3, 'staff', pg_temp.k(90)), (4, 'staff', pg_temp.k(90)),
+  (7, 'group_hr', null::uuid), (8, 'owner', null)) v(n, r, rid);
+insert into public.person_checks (person_id, item, done_on) select pg_temp.k(n), i, pg_temp.today_() - 30 from unnest('{1,2,3,4,7,8}'::int[]) n,
+  unnest(array['contract_signed', 'croso_registered']) i on conflict do nothing;
+insert into public.rota_weeks (restaurant_id, week_start) values (pg_temp.k(90), pg_temp.w());
+set local session_replication_role = origin;
+
+set local role authenticated; select pg_temp.be(1);
+select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, null);
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 0, '09:00', '18:00'), 'overtime .over 8 h a day or 40 h a week. needs their written consent'), 'parent: no 9 h day without consent (189)');
+do $$ begin for d in 0..4 loop execute pg_temp.shift(4, d, '09:00', '17:00'); end loop; end $$;
+select pg_temp.check(pg_temp.refused_with(pg_temp.shift(4, 5, '09:00', '11:00'), 'overtime .over 8 h'), 'parent: no 41st hour without consent (189)');
+do $$ begin for d in 0..5 loop execute pg_temp.shift(3, d, '09:00', '18:00'); end loop; end $$;   -- not a parent: 54 h is for the other rules
+-- a birth date that arrives after the week was planned: the rota says so and the week cannot go out
+select public.set_night_consent(pg_temp.k(4), null, false, null);
+do $$ begin execute pg_temp.shift(4, 5, '09:00', '17:00'); end $$;
+select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, null);
+select pg_temp.check(exists (select 1 from public.rota_warnings(pg_temp.k(90), pg_temp.w()) where person_id = pg_temp.k(4) and warning = 'Parent of a young child: 48.0 h this week; over 40 h needs their written consent'),
+  'the rota warns about the week (189)');
+select pg_temp.check(not exists (select 1 from public.rota_warnings(pg_temp.k(90), pg_temp.w()) where person_id = pg_temp.k(3) and warning like 'Parent%'), 'and not about others (189)');
+select pg_temp.check(pg_temp.refused_with(format('update public.rota_weeks set status = ''published'' where restaurant_id = %L and week_start = %L', pg_temp.k(90), pg_temp.w()), 'cannot be published.*overtime'),
+  'overtime without consent cannot be published (189)');
+select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, pg_temp.today_());
+update public.shifts set end_at = end_at + interval '1 hour' where person_id = pg_temp.k(4) and work_date = pg_temp.w();
+update public.rota_weeks set status = 'published' where restaurant_id = pg_temp.k(90) and week_start = pg_temp.w();
+select pg_temp.check((select status = 'published' from public.rota_weeks where restaurant_id = pg_temp.k(90)), 'with consent, overtime is saved and published (189)');
+
+-- the family fields: not through the table, for anyone signed in
+select pg_temp.be(2);
+select pg_temp.check(pg_temp.refused_with(format('select child_born from public.people where id = %L', pg_temp.k(4)), 'permission denied')
+  and pg_temp.refused_with(format('select single_parent from public.people where id = %L', pg_temp.k(4)), 'permission denied')
+  and pg_temp.refused_with('select night_consent_at from public.people', 'permission denied')
+  and pg_temp.refused_with('select * from public.people', 'permission denied'), 'a shift manager reads no family field (189)');
+select pg_temp.check((select full_name = 'P Parent' from public.people where id = pg_temp.k(4)), 'the other columns are still read (189)');
+select pg_temp.check(not exists (select 1 from public.parent_details(pg_temp.k(4))), 'nor through the function (189)');
+select pg_temp.be(1);
+select pg_temp.check(pg_temp.refused_with('select child_born from public.people', 'permission denied'), 'the GM does not read them from the table either (189)');
+select pg_temp.check((select child_born = pg_temp.today_() - 300 and night_consent_at = pg_temp.today_() from public.parent_details(pg_temp.k(4))), 'the GM, who records them, reads them by the function (189)');
+select pg_temp.be(7); select pg_temp.check(exists (select 1 from public.parent_details(pg_temp.k(4))), 'group HR reads them (189)');
+select pg_temp.be(8); select pg_temp.check(exists (select 1 from public.parent_details(pg_temp.k(4))), 'an owner reads them (189)');
+select pg_temp.be(4); select pg_temp.check(exists (select 1 from public.parent_details(pg_temp.k(4))) and (public.my_data() -> 'person' ->> 'child_born') is not null, 'the person reads their own (189)');
+select pg_temp.be(3); select pg_temp.check(not exists (select 1 from public.parent_details(pg_temp.k(4))), 'a colleague does not (189)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(not has_function_privilege('anon', 'public.parent_details(uuid)', 'execute') and not has_function_privilege('anon', 'public.report(date,date,uuid)', 'execute'), 'nothing for anon (189)');
+select pg_temp.check((select count(*) = 3 from pg_attribute a where a.attrelid = 'public.people'::regclass and a.attnum > 0 and not a.attisdropped
+  and not has_column_privilege('authenticated', 'public.people', a.attname, 'select')), 'exactly the three columns are hidden: a new column needs its grant (189)');
+
+-- closed all day: no budget, no last-year figure, no forecast sample
+set local session_replication_role = replica;
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget)
+  select distinct pg_temp.k(90), date_trunc('month', d)::date, 3000000 from unnest(array[pg_temp.td() - 1, pg_temp.td() - 2]) d on conflict do nothing;
+insert into public.daily_closes (restaurant_id, business_date, closed_by, net_sales, covers, closed_all_day, closed_reason)
+  values (pg_temp.k(90), pg_temp.td() - 1, pg_temp.k(1), 0, 0, true, 'Water cut'), (pg_temp.k(90), pg_temp.td() - 2, pg_temp.k(1), 120000, 40, false, null),
+         (pg_temp.k(90), pg_temp.td() - 1 - 364, pg_temp.k(1), 90000, 30, false, null);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(8);
+select pg_temp.check((select closed and closed_all_day and closed_reason = 'Water cut' and budget_sales is null and ly_sales is null from public.report(pg_temp.td() - 1, pg_temp.td() - 1, pg_temp.k(90))),
+  'a day closed all day has no budget and no last year to miss (189)');
+select pg_temp.check((select closed and not closed_all_day and budget_sales > 0 from public.report(pg_temp.td() - 2, pg_temp.td() - 2, pg_temp.k(90))), 'a trading day keeps its budget (189)');
+select pg_temp.check((select forecast_sales = 0 from public.rota_plan(pg_temp.k(90), pg_temp.td() + 6) where day = pg_temp.td() + 6), 'a weekday only ever closed forecasts 0 (189)');
+reset role; select pg_temp.be(0);
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, closed_by, net_sales, covers) values (pg_temp.k(90), pg_temp.td() - 8, pg_temp.k(1), 100000, 30);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.be(8);
+select pg_temp.check((select forecast_sales = (select sales_ex_vat from public.daily_closes where restaurant_id = pg_temp.k(90) and business_date = pg_temp.td() - 8)
+  from public.rota_plan(pg_temp.k(90), pg_temp.td() + 6) where day = pg_temp.td() + 6), 'the closed day does not pull the forecast down (189)');
+reset role; select pg_temp.be(0);
+select pg_temp.check(public.app_min_version() = 110, 'the old app is asked to reload (189)');
 rollback;
 \echo ALL TESTS PASSED
