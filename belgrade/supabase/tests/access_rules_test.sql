@@ -7475,6 +7475,32 @@ set local role authenticated;
 select pg_temp.check(public.answer_borrow('70000000-0000-0000-0000-0000000002d1', true) = 'yes', 'a person lent before is lent again (211)');
 reset role;
 select pg_temp.check((select array_agg(valid_from) = array[pg_temp.d(8)] and max(valid_until) = pg_temp.d(8) from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and restaurant_id = pg_temp.r()), 'on the one loan row (211)');
+-- a third day, weeks later: only the agreed days are lent, not the weeks between (212)
+set local session_replication_role = replica;
+insert into public.open_shifts (id, restaurant_id, work_date, start_at, end_at, break_min, reason) values ('70000000-0000-0000-0000-0000000002c2', pg_temp.r(), pg_temp.d(120), pg_temp.d(120) + time '10:00', pg_temp.d(120) + time '15:00', 0, 'sick');
+insert into public.borrow_asks (id, open_shift_id, person_id, from_restaurant, to_restaurant, asked_by) values ('70000000-0000-0000-0000-0000000002d2', '70000000-0000-0000-0000-0000000002c2', '70000000-0000-0000-0000-0000000002a1', pg_temp.m(), pg_temp.r(), pg_temp.p('0c'));
+set local session_replication_role = origin; set local role authenticated;
+select pg_temp.check(public.answer_borrow('70000000-0000-0000-0000-0000000002d2', true) = 'yes', 'lent for a third day (212)');
+reset role;
+select pg_temp.check((select array_agg(n order by n) = array[-3, 8, 120] from generate_series(-10, 130) n where app.works_on('70000000-0000-0000-0000-0000000002a1', pg_temp.r(), pg_temp.d(n))), 'only the three agreed days (212)');
+update public.role_assignments set days = days + datemultirange(daterange(pg_temp.d(-1), pg_temp.d(-1), '[]')) where person_id = '70000000-0000-0000-0000-0000000002a1' and restaurant_id = pg_temp.r();
+select pg_temp.check(not app.works_at('70000000-0000-0000-0000-0000000002a1', pg_temp.r()), 'and is no member there today (212)');
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (%L, %L, %L, %L, %L, %L)', pg_temp.r(), '70000000-0000-0000-0000-0000000002a1', pg_temp.d(20), 'work', pg_temp.d(20) + time '10:00', pg_temp.d(20) + time '12:00'), 'on that day'), 'no shift on a day in between (212)');
+select pg_temp.check(pg_temp.refused_with(format('update public.shifts set work_date = %L, start_at = %L, end_at = %L where person_id = %L and work_date = %L', pg_temp.d(21), pg_temp.d(21) + time '10:00', pg_temp.d(21) + time '12:00', '70000000-0000-0000-0000-0000000002a1', pg_temp.d(8)), 'on that day'), 'nor one moved there (212)');
+-- the home GM ends it, although the days are further apart than a GM may give
+reset role; set local session_replication_role = replica;
+update public.people set end_date = null, is_system = false where id = pg_temp.p('e1');
+update public.role_assignments set valid_from = null, valid_until = null, restaurant_id = pg_temp.m() where person_id = pg_temp.p('e1') and role = 'gm';
+set local session_replication_role = origin; select pg_temp.u('e1'); set local role authenticated;
+with done as (update public.role_assignments set valid_from = pg_temp.d(-3), valid_until = pg_temp.d(-1) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff' returning 1) select pg_temp.check((select count(*) = 1 from done), 'the home GM ends the loan (212)');
+reset role;
+select pg_temp.check((select array_agg(n order by n) = array[-3, -1] from generate_series(-10, 130) n where app.works_on('70000000-0000-0000-0000-0000000002a1', pg_temp.r(), pg_temp.d(n))), 'the days already worked stay, the coming ones are gone (212)');
+set local role authenticated;
+update public.role_assignments set days = '{[2020-01-01,2030-01-01)}' where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
+reset role;
+select pg_temp.check(not app.works_on('70000000-0000-0000-0000-0000000002a1', pg_temp.r(), pg_temp.d(1)), 'the days cannot be written directly (212)');
+select pg_temp.check(app.limit_text_sr(null) = 'uklonjeno', 'limits message in Serbian (212)');
 -- refused first: no names, no facts
 set local role authenticated; select pg_temp.u('0d');
 select pg_temp.check(pg_temp.refused_with(format('insert into public.rota_weeks (restaurant_id, week_start, status) values (%L, %L, %L)', x.r, pg_temp.d(0) - (extract(isodow from pg_temp.d(0))::int - 1), 'published'), 'row-level security'), 'publishing tells nothing to who may not (211)') from (values (pg_temp.r()), (pg_temp.m())) x(r);
