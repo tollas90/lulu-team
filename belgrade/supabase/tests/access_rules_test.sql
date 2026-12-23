@@ -2268,10 +2268,11 @@ select pg_temp.check((app.rules_at(date '2028-11-01') ->> 'min_hourly_gross')::n
 -- the hourly part-timer's leave average includes the +26% band above the contract
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
   select id, '10000000-0000-0000-0000-000000000099', 'paid_leave', '2029-03-13', '2029-03-13', 'approved', 'wedding' from public.restaurants where code = 'BOTTEGA-GAL';
+-- round 29: the contracted day (20 h / 5) at the average pay of an hour worked, the +26% band above the contract in it
 select pg_temp.check((select round(cost) from app.absence_cost(array[(select id from public.restaurants where code = 'BOTTEGA-GAL')], date '2029-03-13', date '2029-03-13')
                       where person_id = '10000000-0000-0000-0000-000000000099')
-                     >= round((6 + 2 * 0.26) * 500),
-  'the leave day of an hourly part-timer includes their regular hours above the contract');
+                     = round(4 * (1 + 2 * 0.26 / 6) * 500 * app.seniority((select coalesce(service_from, start_date) from public.people where id = '10000000-0000-0000-0000-000000000099'), date '2029-03-13', app.rules_at(date '2029-03-13'))),
+  'the leave day of an hourly part-timer is a contracted day at the average pay, the band above the contract in it');
 -- no hours on a day of approved leave; a sick note may start on a day they worked
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
 select pg_temp.check(pg_temp.refused_with($$insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at)
@@ -6845,5 +6846,55 @@ reset role; select pg_temp.be(0);
 select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.k(1) and kind = 'delivery_refused' and body_en like '%Dry Co%'), 'the GM is told of a refusal (193)');
 select pg_temp.check(not has_function_privilege('anon', 'public.hours_not_mine(uuid[])', 'execute') and not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text,boolean,uuid,text)', 'execute')
   and not has_function_privilege('anon', 'public.fix_delivery(uuid,text,boolean,text,text,text,text,boolean,text)', 'execute') and not has_function_privilege('anon', 'public.delivery_list(uuid,date,date)', 'execute'), 'nothing for anon (193)');
+rollback;
+-- ---------------------------------------------------------------- round 29 (193 -> 194): paid days away by the contract
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+create function pg_temp.r() returns uuid language sql stable as $$ select id from public.restaurants where code = 'BOTTEGA-GAL' $$;
+create function pg_temp.p(n int) returns uuid language sql immutable as $$ select ('29000000-0000-0000-0000-00000000000' || n)::uuid $$;
+create function pg_temp.pay(n int, a date, b date) returns numeric language sql stable as
+  $$ select round(coalesce(sum(cost), 0)) from app.absence_cost(array[pg_temp.r()], a, b) where person_id = pg_temp.p(n) $$;
+set local session_replication_role = replica;
+delete from public.public_holidays where day between '2032-01-01' and '2032-12-31';
+insert into public.public_holidays (country, day, name) values ('RS', '2032-03-03', 'T holiday');
+-- 1: 20 h part-timer, no hours yet; 2: full time on 12 h shifts two on, two off; 3: 20 h over three days; 4: part-timer with no hours on file
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, week_hours, work_days, employer_id)
+  select pg_temp.p(v.n), r.id, v.nm, '2032-01-01', v.ct, v.wh, v.wd::smallint[], r.company_id from public.restaurants r,
+         (values (1, 'R29 Part', 'part_time', 20, '{1,2,3,4,5}'), (2, 'R29 Twelve', 'indefinite', null, '{1,2,3,4,5}'),
+                 (3, 'R29 Three Days', 'part_time', 20, '{1,3,5}'), (4, 'R29 Legacy', 'part_time', null, '{1,2,3,4,5}')) v(n, nm, ct, wh, wd)
+   where r.id = pg_temp.r();
+insert into public.person_homes (person_id, restaurant_id, valid_from) select id, restaurant_id, '2032-01-01' from public.people where id in (pg_temp.p(1), pg_temp.p(2), pg_temp.p(3), pg_temp.p(4)) on conflict do nothing;
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, status) select pg_temp.r(), pg_temp.p(n), '2032-01-01', 500, 'approved' from generate_series(1, 4) n;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, confirmed_at, calc_hours, calc_night, calc_holiday)
+  select pg_temp.r(), pg_temp.p(2), d::date, d::date + time '09:00', d::date + time '21:00', 0, 'changed', '10000000-0000-0000-0000-00000000000c', now(), 12, 0, 0
+    from generate_series(date '2032-04-05', date '2032-05-30', '1 day') d where (d::date - date '2032-04-05') % 4 < 2;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select pg_temp.r(), pg_temp.p(v.n), v.k, v.a::date, v.b::date, 'approved'
+    from (values (1, 'annual_leave', '2032-06-07', '2032-06-13'), (2, 'annual_leave', '2032-06-07', '2032-06-13'), (3, 'annual_leave', '2032-06-07', '2032-06-13'),
+                 (1, 'sick', '2032-07-05', '2032-07-09')) v(n, k, a, b);
+set local session_replication_role = origin;
+select pg_temp.check(pg_temp.pay(1, '2032-06-07', '2032-06-13') = 10000, 'a week of leave of a 20 h part-timer with no history is 20 h, not 40 (194)');
+select pg_temp.check(pg_temp.pay(3, '2032-06-07', '2032-06-13') = 10000, 'three working days a week: the same 20 h (194)');
+-- 40 h contract at the average pay of an hour worked: 16 h of overtime premium in 8 weeks of 42 h (4 weeks of 48)
+select pg_temp.check(pg_temp.pay(2, '2032-06-07', '2032-06-13') = round(40 * 500 * (1 + 32 * 0.26 / 336)), 'a week of leave on 12 h shifts is the contract week at the average pay, not five 12 h days (194)');
+select pg_temp.check(pg_temp.pay(1, '2032-07-05', '2032-07-09') = 6500, 'sick pay is 65% of the contracted hours (194)');
+select pg_temp.check(pg_temp.pay(1, '2032-03-03', '2032-03-03') = 2000 and pg_temp.pay(4, '2032-03-03', '2032-03-03') = 4000, 'a public holiday is one contracted day (194)');
+set local role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+select pg_temp.check((select holiday_off_hours from public.payroll_extras(pg_temp.r(), '2032-03-01') where person_id = pg_temp.p(1)) = 4, 'the file says the hours that were paid (194)');
+-- part time needs hours
+select pg_temp.check(pg_temp.refused_with($$insert into public.people (restaurant_id, full_name, contract_type) values (pg_temp.r(), 'R29 New', 'part_time')$$, 'under 40'), 'a new part-time contract needs hours (194)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.people (restaurant_id, full_name, contract_type, week_hours) values (pg_temp.r(), 'R29 New', 'part_time', 40)$$, 'under 40'), '40 is not part time (194)');
+select pg_temp.check(pg_temp.refused_with($$update public.people set contract_type = 'part_time' where id = pg_temp.p(2)$$, 'under 40'), 'nor can a contract become part time without hours (194)');
+select pg_temp.check(pg_temp.refused_with($$update public.people set week_hours = null where id = pg_temp.p(1)$$, 'under 40'), 'nor can the hours be taken away (194)');
+update public.people set job_title = 'Waiter' where id = pg_temp.p(4);
+insert into public.people (restaurant_id, full_name, contract_type, week_hours) values (pg_temp.r(), 'R29 New', 'part_time', 20);
+select pg_temp.check((select string_agg(x ->> 'name', ',') from jsonb_array_elements(public.payroll_close_warnings(pg_temp.r(), '2032-03-01') -> 'part_no_hours') x) = 'R29 Legacy',
+  'payroll close names the part-timer with no hours (194)');
+-- a month closed before this change keeps its pricing (8 h a day here); one closed since does not
+reset role;
+insert into public.payroll_closes (restaurant_id, month, closed_by, old_absence) values (pg_temp.r(), '2032-06-01', '10000000-0000-0000-0000-000000000010', true);
+select pg_temp.check(pg_temp.pay(1, '2032-06-07', '2032-06-13') = 20000, 'closed months are not re-priced (194)');
+update public.payroll_closes set old_absence = default where restaurant_id = pg_temp.r() and month = '2032-06-01';
+select pg_temp.check(pg_temp.pay(1, '2032-06-07', '2032-06-13') = 10000, 'a month closed from now on is priced by the contract (194)');
 rollback;
 \echo ALL TESTS PASSED

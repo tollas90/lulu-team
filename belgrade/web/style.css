@@ -101,6 +101,8 @@ button:disabled { opacity: .45; cursor: default; }
 
 /* ---------------------------------------------------------------- rota grid */
 .grid-wrap { position: relative; overflow-x: auto; border: 1px solid var(--line); background: #fff; }
+/* more to the right: the edge fades until the table is scrolled to its end (app.js markWide) */
+@media screen { .grid-wrap.more-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); } }
 table.rota { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13.5px; }
 .rota th, .rota td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; vertical-align: top; }
 .rota th { font-weight: 500; font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase; color: #fff; background: var(--black); position: sticky; top: 0; }
@@ -373,6 +375,19 @@ details.more.note textarea { margin-top: 6px; }
 .kpis.cmpk { margin-bottom: 0; }
 .endgrid > section:first-child { min-width: 0; }
 @media (max-width: 640px) { .board.hours td.cmp { white-space: normal; } }
+/* desktop and tablet (round 29): as a table it never fitted, status and No-show were off screen. A person's fields wrap, status under them */
+@media screen and (min-width: 641px) {
+  .board.hours, .board.hours tbody, .board.hours tr, .board.hours td { display: block; }
+  .board.hours thead { display: none; }
+  .board.hours tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); gap: 6px 10px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
+  .board.hours td { border: 0; padding: 0; min-width: 0; white-space: normal; }
+  .board.hours td.who, .board.hours td.st { grid-column: 1 / -1; }
+  .board.hours td[data-l]::before { content: attr(data-l); display: block; min-height: 30px; font-size: 11px; line-height: 15px; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+  .board.hours td.n { text-align: left; }
+  .board.hours td.cmp, .board.hours td[data-l] small { white-space: normal !important; }
+  .board.hours .st { white-space: normal; }
+  .board.hours input.tm, .board.hours input.hb { width: 100%; min-width: 0; max-width: 130px; }
+}
 /* one column: the takings card, then the hours table at full width */
 .endgrid > section { min-width: 0; }
 #f-close, .card.done { max-width: 640px; }
