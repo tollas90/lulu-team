@@ -131,6 +131,19 @@ begin
 end $$;
 select pg_temp.purge('public.people', 'id', (select array_agg(id) from td_test where id not in (select id from td_keep)));
 
+-- head office people (owners, group HR) who were once listed at a restaurant but never worked, clocked in or were paid there:
+-- their home is head office from the start, so no restaurant's payroll counts them (the old rows are in the archive)
+create temp table td_ho on commit drop as
+  select p.id, p.restaurant_id as ho from public.people p join public.restaurants r on r.id = p.restaurant_id
+   where r.kind = 'head_office' and p.id not in (select id from td_test)
+     and exists (select 1 from public.person_homes h where h.person_id = p.id and h.restaurant_id <> p.restaurant_id)
+     and not exists (select 1 from public.pay_rates x where x.person_id = p.id)
+     and not exists (select 1 from public.hours x where x.person_id = p.id)
+     and not exists (select 1 from public.shifts x where x.person_id = p.id);
+delete from public.person_homes h using td_ho t where h.person_id = t.id and h.restaurant_id <> t.ho;
+update public.person_homes h set valid_from = date '2000-01-01' from td_ho t
+ where h.person_id = t.id and h.valid_from = (select min(x.valid_from) from public.person_homes x where x.person_id = t.id);
+
 -- 3. the team -------------------------------------------------------------------------------------------------------------------
 -- a Management department for the GM and the assistant manager
 insert into public.departments (restaurant_id, name, section, sort_order)
