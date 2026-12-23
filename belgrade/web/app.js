@@ -426,7 +426,7 @@ async function showSecurity() {
       <div class="card item"><div class="t"><b>Password</b><span class="muted">At least 12 characters with upper and lower case, a number and a symbol.</span></div>
         <button id="chpw">Change</button></div>
       <div class="card item"><div class="t"><b>2-step code</b><span class="muted">${totp.length ? 'On: ' + totp.map((f) => esc(f.friendly_name || 'authenticator app')).join(', ') : 'Not set up'}</span></div>
-        <span class="pill ${totp.length ? 'approved' : 'pending'}">${totp.length ? 'On' : 'Off'}</span></div>
+        <span class="pill ${totp.length ? 'approved' : 'pending'}">${totp.length ? 'On' : trText('Not set up')}</span></div>
       ${passkeysOn() && me?.strong ? `<div class="card item"><div class="t"><b>Passkey</b><span class="muted">Sign in with Face ID, Touch ID or Windows Hello instead of password and code.</span></div>
         <button id="addpk">Add a passkey</button></div>` : ''}
     </div><p class="error" id="msg"></p>`;
@@ -4976,7 +4976,7 @@ async function showPerson(params) {
   const yr = Number(today().slice(0, 4));
   const [depts, roles, pins, rates, checks, items, carry, left, companies, gset] = await Promise.all([
     q(sb.from('departments').select('id, name').eq('restaurant_id', rid).order('sort_order')),
-    !isNew && hr ? q(sb.from('role_assignments').select('id, role, restaurant_id, valid_from, valid_until').eq('person_id', p.id)) : Promise.resolve([]),
+    !isNew && hr ? q(sb.from('role_assignments').select('id, role, restaurant_id, valid_from, valid_until, days').eq('person_id', p.id)) : Promise.resolve([]),
     !isNew ? q(sb.rpc('pin_status', { rid })) : Promise.resolve([]),
     !isNew && hr ? q(sb.from('pay_rates').select('*').eq('person_id', p.id).order('effective_from', { ascending: false })) : Promise.resolve([]),
     !isNew ? q(sb.from('person_checks').select('item, done_on, expires_on, note').eq('person_id', p.id)) : Promise.resolve([]),
@@ -4993,6 +4993,20 @@ async function showPerson(params) {
   const checksFrom = gset[0]?.starter_checks_from || '2026-12-01';
   const missingStart = !isNew && !ho && p.start_date && p.start_date >= checksFrom && !p.start_override
     ? [['contract_signed', 'Contract not signed'], ['croso_registered', 'CROSO registration not done']].filter(([k]) => !checks.some((c) => c.item === k && c.done_on)).map(([, t]) => t) : [];
+  // The days a loan was agreed for, when they are not one stretch: [first day, last day] each (round 46).
+  const loanDays = (r) => [...String(r.days || '').matchAll(/[[(]([\d-]*),([\d-]*)[\])]/g)].map(([, a, b]) => [a, b && addDays(b, -1)]);
+  const loanTxt = (r) => {
+    const left = loanDays(r).filter(([, b]) => !b || b >= today());
+    if (left.length > 1) return ` <span data-raw>${left.map(([a, b]) => (a === b ? dayLabel(a) : `${a ? dayLabel(a) : ''}–${b ? dayLabel(b) : ''}`)).join(', ')}</span>`;
+    return `${r.valid_from ? ` <span>${trText('from {d}').replace('{d}', dayLabel(r.valid_from))}</span>` : ''}${r.valid_until ? ` <span>${trText('until {d}').replace('{d}', dayLabel(r.valid_until))}</span>` : ''}`;
+  };
+  // Taking a loan away keeps the days already worked, so their hours can still be confirmed.
+  const endLoan = async (r) => {
+    const past = (r.days ? loanDays(r) : [[r.valid_from, r.valid_until]]).filter(([a]) => !a || a < today()).slice(-1)[0];
+    if (!past || r.role !== 'staff' || r.restaurant_id === rid) return q(sb.from('role_assignments').delete().eq('id', r.id).select('id'));
+    const last = past[1] && past[1] < today() ? past[1] : addDays(today(), -1);
+    return q(sb.from('role_assignments').update({ valid_from: past[0] || null, valid_until: last }).eq('id', r.id).select('id'));
+  };
   // One row per person, level and restaurant: a finished loan or acting time is used again for the new dates (round 45).
   const giveRole = async (role, at, dates) => {
     const old = roles.find((r) => r.role === role && r.restaurant_id === at);
@@ -5002,7 +5016,7 @@ async function showPerson(params) {
     if (!done.length) throw new Error(trText('The access was not changed.'));
     return done;
   };
-  const elsewhere = roles.filter((r) => r.restaurant_id && r.restaurant_id !== rid);
+  const elsewhere = roles.filter((r) => r.restaurant_id && r.restaurant_id !== rid && (!r.valid_until || r.valid_until >= today()));
   // Someone who already signs in gets a new PIN from HR only (a manager-set PIN would let them see that person's data).
   const canPin = hr || !p.user_id;
   // Fixed-term work is limited to 24 months in total (Art. 37).
@@ -5024,7 +5038,7 @@ async function showPerson(params) {
   const grantable = isGroupOwner() ? ['manager', 'gm', 'group_hr', 'owner'] : groupHr ? ['manager', 'gm'].filter((r) => ORDER.indexOf(r) < myRank) : [];
   const owned = above.filter((r) => r.role === 'owner' && r.restaurant_id).map((r) => r.restaurant_id);
   const isGmHere = myRank >= ORDER.indexOf('gm');
-  const acting = roles.find((r) => r.role === 'manager' && r.restaurant_id === rid && r.valid_until);
+  const acting = roles.find((r) => r.role === 'manager' && r.restaurant_id === rid && r.valid_until && r.valid_until >= today());
   const topRole = above.filter((r) => r.restaurant_id === null || r.restaurant_id === rid).map((r) => r.role).sort((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0] || 'staff';
   const restName = (id) => (me.restaurants || []).find((r) => r.id === id)?.name || 'another restaurant';
   const ratePending = rates.filter((r) => r.status === 'pending');
@@ -5099,7 +5113,7 @@ async function showPerson(params) {
         <p class="muted" style="font-size:13px">${trText('For holiday cover, up to 3 months. While it lasts they sign in with email and a 2-step code, not their PIN: make them a temporary password under Sign-in. Their PIN works again afterwards. The owners are told.')}</p>`}` : ''}
       <h3 style="margin:18px 0 6px;font-size:14px">Also works at</h3>
       ${elsewhere.length ? `<div class="list">${elsewhere.map((r) => `<div class="card item"><div class="t"><b>${esc(restName(r.restaurant_id))}</b>
-        <span class="muted"><span>${ROLE_LABEL[r.role] || esc(r.role)}</span>${r.valid_from ? ` <span>${trText('from {d}').replace('{d}', dayLabel(r.valid_from))}</span>` : ''}${r.valid_until ? ` <span>${trText('until {d}').replace('{d}', dayLabel(r.valid_until))}</span>` : ''}</span></div>
+        <span class="muted"><span>${ROLE_LABEL[r.role] || esc(r.role)}</span>${loanTxt(r)}</span></div>
         ${grantable.length || isGroupOwner() || (isGmHere && r.valid_until) ? `<button type="button" data-rmrole="${r.id}">Remove</button>` : ''}</div>`).join('')}</div>` : '<p class="muted" style="margin:0">Only here.</p>'}
       ${grantable.length || isGroupOwner() || isGmHere ? `<form id="f-also" class="row" style="margin-top:10px;flex-wrap:wrap;align-items:flex-end">
         <div><label for="aw-r">Restaurant</label><select id="aw-r">${(me.restaurants || []).filter((r) => r.id !== rid && r.kind !== 'head_office').map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
@@ -5421,7 +5435,7 @@ async function showPerson(params) {
   };
   view.querySelectorAll('[data-rmrole]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
-    try { const gone = await q(sb.from('role_assignments').delete().eq('id', b.dataset.rmrole).select('id'));
+    try { const gone = await endLoan(roles.find((r) => r.id === b.dataset.rmrole));
       if (!gone.length) throw new Error('Only someone above that level can remove it.'); render(); }
     catch (err) { $('#rmsg').textContent = plainError(err); b.disabled = false; }
   }; });
@@ -9118,7 +9132,7 @@ async function showRewardsAdmin(params) {
     ${d.given.length ? `<div class="grid-wrap"><table class="board" id="ra-reg"><thead><tr>${REG_HEAD.map((h) => `<th>${trText(h)}</th>`).join('')}</tr></thead>
       <tbody>${d.given.map((g) => `<tr>${regRow(g).map((v) => `<td data-raw>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       <p><button type="button" id="ra-csv">${trText('Download the register (CSV)')}</button></p>` : `<p class="muted">${trText('Nothing was given this month.')}</p>`}
-    <h2>${trText('Rewards')}</h2><div class="list">${d.rewards.map((x) => `<a class="card item linkcard" href="#/rewards-admin?id=${x.id}"><div class="t"><b data-raw>${esc(sopTitle(x))}</b><span class="muted">${x.cost} ${trText('points')} · ${srNums(rsd(x.cost_rsd))} RSD${x.stock == null ? '' : ` · ${esc(trText('{n} left').replace('{n}', x.stock))}`}${x.active ? '' : ` · ${trText('Off')}`}</span></div><span class="chev">›</span></a>`).join('') || `<p class="muted">${trText('No rewards yet.')}</p>`}</div>
+    <h2>${trText('Rewards')}</h2><div class="list">${d.rewards.map((x) => `<a class="card item linkcard" href="#/rewards-admin?id=${x.id}"><div class="t"><b data-raw>${esc(sopTitle(x))}</b><span class="muted">${x.cost} ${trText('points')} · ${srNums(rsd(x.cost_rsd))} RSD${x.stock == null ? '' : ` · ${esc(trText('{n} left').replace('{n}', x.stock))}`}${x.active ? '' : ` · ${trText('Switched off')}`}</span></div><span class="chev">›</span></a>`).join('') || `<p class="muted">${trText('No rewards yet.')}</p>`}</div>
     <details class="card fold"${edit ? ' open' : ''}><summary>${trText(w.id ? 'Edit reward' : 'New reward')}</summary><form id="ra-f" novalidate>
       ${f('ra-en', 'Title in English', w.title, 'maxlength="100"')}${f('ra-sr', 'Title in Serbian', w.title_sr, 'maxlength="100"')}
       <div class="two"><div>${f('ra-cp', 'Cost in points', w.cost, 'type="number" min="1"')}</div><div>${f('ra-cr', 'Real cost (RSD)', w.cost_rsd, 'type="number" min="0"')}</div></div>
@@ -10191,7 +10205,7 @@ async function showHrPayroll(params) {
     ${warnLost.length && groupHr && m0 < monthStart(today()) ? `<div class="notice warn" id="pm-warnfail" role="alert"><span data-raw>${esc(trText('The payroll warnings for {x} could not load, so the month cannot be closed yet.').replace('{x}', warnLost.join(', ')))}</span> <button type="button" class="link" id="pm-warnretry">${trText('Try again')}</button></div>` : ''}
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
-    ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
+    ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. The GM or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
     ${waitItems.length && openHere.length ? `<div class="notice warn" id="pm-waititems">${esc(trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.length))} <span data-raw>${esc(someItems(waitItems))}</span>. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
@@ -11999,7 +12013,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 135;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 136;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
