@@ -7511,6 +7511,12 @@ update public.role_assignments set valid_from = pg_temp.d(2), valid_until = pg_t
 select public.lend_more((select id from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff'), pg_temp.d(9), pg_temp.d(9));
 reset role;
 select pg_temp.check((select array_agg(n order by n) = array[2, 3, 9] from generate_series(0, 30) n where app.works_on('70000000-0000-0000-0000-0000000002a1', (select id from public.restaurants where code = 'BOTTEGA-GAL'), pg_temp.d(n))), 'days added to a running loan (292)');
+set constraints all immediate;
+select pg_temp.check((select array_agg(o.work_date order by o.work_date) = array[pg_temp.d(5), pg_temp.d(8), pg_temp.d(120)] from public.open_shifts o where o.from_person = '70000000-0000-0000-0000-0000000002a1' and o.filled_at is null), 'days that are not lent again stay to cover (293)');
+update public.role_assignments set days = days + datemultirange(daterange(pg_temp.d(8), pg_temp.d(8), '[]')) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
+select pg_temp.check(exists (select 1 from public.shifts where person_id = '70000000-0000-0000-0000-0000000002a1' and work_date = pg_temp.d(8)) and (select count(*) = 2 from public.open_shifts where from_person = '70000000-0000-0000-0000-0000000002a1' and filled_at is null), 'lent again for a day: that shift is theirs again (293)');
+select pg_temp.check(app.cover_back('70000000-0000-0000-0000-0000000002a1', pg_temp.d(0), pg_temp.d(300)) = 0, 'nothing comes back where they are not lent (293)');
+set constraints all deferred;
 select set_config('app.t_loan', (select id::text from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff'), true);
 select pg_temp.u('0c'); set local role authenticated;
 select pg_temp.check(pg_temp.refused_with(format('select public.lend_more(%L, %L, %L)', current_setting('app.t_loan'), pg_temp.d(9), pg_temp.d(9)), 'Only the GM'), 'not by the borrowing GM (292)');
@@ -7521,6 +7527,16 @@ set local role authenticated;
 update public.role_assignments set days = '{[2020-01-01,2030-01-01)}' where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
 reset role;
 select pg_temp.check(not app.works_on('70000000-0000-0000-0000-0000000002a1', pg_temp.r(), pg_temp.d(1)), 'the days cannot be written directly (212)');
+-- leave asked at home shows at the borrowing restaurant without its kind; a move is not called a loan (293)
+set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', 'annual_leave', pg_temp.d(30), pg_temp.d(31), 'approved');
+update public.role_assignments set valid_from = pg_temp.d(28), valid_until = pg_temp.d(35), days = null where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
+set local session_replication_role = origin; select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check((select array_agg(distinct kind) = array['day_off'] from public.rota_away(pg_temp.r(), pg_temp.d(30) - (extract(isodow from pg_temp.d(30))::int - 1))), 'a lent person''s leave shows as off (293)');
+select pg_temp.check(exists (select 1 from public.cover_names(pg_temp.r()) where full_name = 'Pozajmljena Osoba'), 'a shift to cover names whose it was (293)');
+select pg_temp.u('0d');
+select pg_temp.check(not exists (select 1 from public.rota_away(pg_temp.m(), pg_temp.d(30))) and not exists (select 1 from public.cover_names(pg_temp.m())), 'neither for another restaurant (293)');
+reset role;
 select pg_temp.check(app.limit_text_sr(null) = 'uklonjeno', 'limits message in Serbian (212)');
 -- refused first: no names, no facts
 set local role authenticated; select pg_temp.u('0d');
