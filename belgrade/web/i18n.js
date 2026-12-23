@@ -32,6 +32,7 @@ const SR = {
   'Cover {n} shifts freed by leave': 'Pokrij {n|smenu oslobođenu|smene oslobođene|smena oslobođenih} odsustvom',
   'First one {d}': 'Prva: {d}',
   'To cover': 'Za pokrivanje',
+  'Tap again to clock out': 'Dodirni ponovo za odjavu',
   'New for you': 'Novo za tebe',
   'Mark all as read': 'Označi sve kao pročitano',
   'Pay starts at the rota time {n}.': 'Plata se računa od vremena iz rasporeda {n}.',

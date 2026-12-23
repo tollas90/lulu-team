@@ -485,6 +485,14 @@ const ICON = {
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   doc: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
   grid: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>',
+  gift: '<svg viewBox="0 0 24 24"><path d="M4 9h16v3.500H4zM5.500 12.500v8h13v-8M12 9v11.500"/><path d="M12 9C9.500 9 7.500 8 7.500 6.200S10.500 4 12 9c1.500-5 4.500-4.600 4.500-2.800S14.500 9 12 9z"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M12 6.500C10 5 7 4.500 3.500 4.500v14c3.500 0 6.500.5 8.500 2 2-1.500 5-2 8.500-2v-14c-3.500 0-6.500.5-8.500 2zM12 6.500v14"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.800l2.500 5.300 5.800.7-4.300 4 1.100 5.700-5.100-2.800-5.100 2.800 1.100-5.700-4.300-4 5.800-.7z"/></svg>',
+  heart: '<svg viewBox="0 0 24 24"><path d="M12 20S4 15.200 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15.200 12 20 12 20z"/></svg>',
+  alert: '<svg viewBox="0 0 24 24"><path d="M12 4l9 15.500H3zM12 10v4.500M12 16.800v.4"/></svg>',
+  shield: '<svg viewBox="0 0 24 24"><path d="M12 3.500l7 2.500v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6z"/></svg>',
+  swap: '<svg viewBox="0 0 24 24"><path d="M4 8.500h15M15.500 5L19 8.500 15.500 12M20 15.500H5M8.500 12L5 15.500 8.500 19"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><rect x="4.500" y="3.500" width="15" height="17"/><path d="M7.500 8.500l1.200 1.200 2-2.200M7.500 14.500l1.200 1.200 2-2.200M13 9h4M13 15h4"/></svg>',
   audit: '<svg viewBox="0 0 24 24"><path d="M9 4.500H5.500v16h13v-16H15"/><path d="M9 3h6v3.500H9zM8.500 13.500l2.500 2.500 4.500-5"/></svg>',
   ask: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11.500h-8.500L7.500 20v-3.500H4z"/><path d="M8 9.500h8M8 12.500h5"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M4 19.500h16"/></svg>',
@@ -645,16 +653,16 @@ function moreGroups() {
       hasOwnShifts() && k !== 'staff' ? t('/team', 'My rota', 'cal', 'Your shifts and who works when') : null,
       me.lead_department ? t('/lead', 'My department', 'grid', 'Plan the rota and confirm clocked hours') : null,
       mgr ? t('/requests', 'Days off requests', 'leave', 'Approve requests and record sickness') : null,
-      mgr ? t('/borrow', 'Cover asked by other restaurants', 'people', 'Lend someone for a shift') : null,
-      staffHere ? t('/issues', 'Incidents and repairs', 'doc', 'Report something broken or an accident') : (hr || k === 'owner' ? t('/issues', 'Incidents and repairs', 'doc', 'Report something broken or an accident') : null),
+      mgr ? t('/borrow', 'Cover asked by other restaurants', 'swap', 'Lend someone for a shift') : null,
+      staffHere ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : (hr || k === 'owner' ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : null),
     ]),
     g('Learning', [
-      me.person_id ? t('/academy', 'Academy', 'doc', 'Step by step procedures, and who has read them') : null,
+      me.person_id ? t('/academy', 'Academy', 'book', 'Step by step procedures, and who has read them') : null,
     ]),
     g('Recognition', [
-      me.person_id ? t('/journey', 'My journey', 'me', 'Level, badges, thanks and points') : null,
-      me.person_id ? t('/team-wall', 'Team wall', 'people', 'Thanks, badges and team wins') : null,
-      me.person_id ? t('/rewards', 'Rewards', 'check', 'Use your points') : null,
+      me.person_id ? t('/journey', 'My journey', 'star', 'Level, badges, thanks and points') : null,
+      me.person_id ? t('/team-wall', 'Team wall', 'heart', 'Thanks, badges and team wins') : null,
+      me.person_id ? t('/rewards', 'Rewards', 'gift', 'Use your points') : null,
       me.person_id && (me.is_group_hr || isGroupOwner()) ? t('/rewards-admin', 'Rewards admin', 'gear', 'Rewards, budgets and the monthly report') : null,
       me.person_id && managedRestaurants().length ? t('/shout', 'Shout-out', 'me', 'Praise someone, with a reason') : null,
       me.person_id && managedRestaurants().length ? t('/challenges', 'Challenges', 'tasks', 'Goals for a whole team') : null,
@@ -679,7 +687,7 @@ function moreGroups() {
       ccRestaurants().length || hr ? t('/exports', 'Exports', 'down', 'All the files to download') : null,
     ]),
     g('Food safety', [
-      staffHere ? t('/checklists', 'Checklists', 'check', 'Opening and closing checks') : null,
+      staffHere ? t('/checklists', 'Checklists', 'list', 'Opening and closing checks') : null,
       auditRestaurants().length ? t('/audits', 'Audits', 'audit', 'Audits and corrective actions') : null,
       me.is_group_hr || isGroupOwner() ? t('/audit-templates', 'Audit templates', 'doc', 'The questions of each audit') : null,
       inspectRestaurants().length ? t(`/inspect${rq}`, 'Labour inspection', 'lock', 'Who is here today and their papers, for an inspector') : null,
@@ -692,7 +700,7 @@ function moreGroups() {
       staffHere && me.restaurant_id && !me.head_office ? t('/myhours', 'My hours', 'clock', 'What you clocked and what is paid') : null,
       me.restaurant_id && !me.head_office ? t('/leave', 'Days off', 'leave', 'Ask for time off, see what is left') : null,
       strong ? t('/security', 'Sign-in and security', 'lock', 'Password, 2-step sign-in and devices') : null,
-      t('/privacy', 'Your data', 'doc', 'What we keep about you and why'),
+      t('/privacy', 'Your data', 'shield', 'What we keep about you and why'),
     ]),
   ].filter(([, list]) => list.length);
 }
@@ -1260,12 +1268,14 @@ async function shiftLeadCard(rid) {
       <div><span class="k">${trText('Clocked in now')}</span><b>${clocks.filter((c) => !c.out_at).length}</b></div></div>
     ${late.length ? `<p class="label">${trText('Not clocked in yet')}</p><div class="list">${late.map((sh) => `<div class="card item"><div class="t"><b data-raw>${esc(nm(sh.person_id))}</b><span class="muted">${trText('Rota')} ${hhmm(sh.start_at)}–${hhmm(sh.end_at)}</span></div>
       <button type="button" class="ns" data-nsp="${sh.person_id}" data-nsr="${rid}">${trText('No-show')}</button></div>`).join('')}</div>` : ''}
-    ${inNow.length ? `<p class="label">${trText('Clocked in')}</p><div class="list">${inNow.map((c) => `<div class="card item"><div class="t"><b data-raw>${esc(nm(c.person_id))}</b><span class="muted">${trText('since')} ${timeBG(c.in_at)}</span></div>
-      <button type="button" data-out="${c.id}">${trText('Clock out now')}</button></div>`).join('')}</div>` : ''}
+    ${inNow.length ? `<details class="fold inlist"><summary>${trText('Clocked in')} (${inNow.length})</summary><div class="list">${inNow.map((c) => `<div class="card item"><div class="t"><b data-raw>${esc(nm(c.person_id))}</b><span class="muted">${trText('since')} ${timeBG(c.in_at)}</span></div>
+      <button type="button" data-out="${c.id}">${trText('Clock out now')}</button></div>`).join('')}</div></details>` : ''}
     <p class="error" id="lead-m" role="alert"></p></div></section>`;
 }
 function bindShiftLead() {
   view.querySelectorAll('[data-out]').forEach((b) => { b.onclick = async () => {
+    // Someone else's working time: a second tap says yes, so a slip of the finger changes nothing.
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = trText('Tap again to clock out'); setTimeout(() => { if (b.isConnected && !b.disabled) { delete b.dataset.sure; b.textContent = trText('Clock out now'); } }, 5000); return; }
     b.disabled = true;
     try { await q(sb.rpc('close_clock_entry', { entry: b.dataset.out, out_local: nowBG().replace(' ', 'T').slice(0, 16) + ':00' }));
       sessionStorage.setItem('flash', trText('Clocked out.')); render(); }
@@ -11892,7 +11902,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 123;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 124;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

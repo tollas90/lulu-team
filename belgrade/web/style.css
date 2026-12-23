@@ -1692,3 +1692,14 @@ main .row > button, main .row > a.btn, main .row > .chipbtn { padding-inline: 14
 .audto p { margin: 0; }
 /* v123: no restaurant list at the bottom of the side menu: the menu uses that room */
 @media screen and (min-width: 1024px) { body:has(#pickbar[hidden]) .tabs:not([hidden]) { bottom: 100px; } }
+/* v124: today's shift on paper, not on a black block; the clock button is the only strong thing in it */
+body .card.todaycard { --hero-fg: var(--ink); --hero-k: var(--muted); --cta: var(--accent); --cta-fg: var(--acc-fg); background: none; border: 1px solid var(--line); border-radius: 0; }
+.todaycard .muted, .todaycard .fine, .todaycard .pos, .todaycard label { color: var(--muted); }
+.todaycard .error { color: var(--bad); }
+.todaycard .clockbtn.out, .todaycard .clockbtn.out:hover:not(:disabled) { background: none; border: 1px solid var(--line2); color: var(--ink); }
+.clockstate .dot { background: var(--good); }
+@media (min-width: 761px) { body .todaycard .clockbtn { width: auto; min-width: 220px; min-height: 48px; } }
+.inlist { margin-top: 14px; border-top: 1px solid var(--line); } .inlist > summary { padding: 14px 0; }
+.rclname { font-weight: 500 !important; }
+.leadtimes input { padding-inline: 10px !important; }
+@media (max-width: 640px) { .item.todo .pill { width: auto; height: auto; background: none; white-space: nowrap; flex: none; margin-right: 4px; } }
