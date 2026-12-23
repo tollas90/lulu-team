@@ -2,7 +2,6 @@
 -- A: "Changed after the close", the first figures and the closing time of a day are kept by the database; a direct request could wipe them.
 --    Rewording a reason already saved needs an edit reason and a second manager, like a changed figure.
 -- B: the unused leave of someone who left is counted on their last day, so days carried from last year are not lost when payroll is closed after 30 June.
--- C: a login reset of someone with a group-wide role needs a group owner or group HR.
 -- No existing row is changed or deleted.
 begin;
 
@@ -251,29 +250,5 @@ AS $function$
        + (select case when least((now() at time zone 'Europe/Belgrade')::date, (select p.end_date from public.people p where p.id = pid and extract(year from p.end_date) = yr)) <= app.carry_until(pid, yr) then c.carry
                       else least(c.carry, (select used from early)) end from c)
 $function$;
-
-CREATE OR REPLACE FUNCTION public.start_login_reset(pid uuid)
- RETURNS boolean
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-declare p record;
-begin
-  select * into p from public.people where id = pid;
-  if p is null or app.me() is null or pid = app.me() or not app.strong_session() then return false; end if;
-  if not (app.can(p.restaurant_id, 'hr_records', 2) and (app.is_owner() or app.person_rank(pid) < app.my_rank(p.restaurant_id))) then
-    return false;
-  end if;
-  if exists (select 1 from public.role_assignments ra where ra.person_id = pid and ra.role <> 'staff' and app.role_live(ra)
-              and case when ra.restaurant_id is null then not (app.is_owner() or app.is_group_hr()) else not app.can(ra.restaurant_id, 'hr_records', 2) end) then return false; end if;
-  if not app.standing_manager(pid, null) then
-    update public.people set docs_locked = true, docs_ok_at = null where id = pid;
-    delete from app.doc_codes where person_id = pid;
-  end if;
-  insert into public.audit_log (actor, table_name, row_id, action, new_row)
-  values (app.me(), 'people', pid::text, 'MANAGER LOGIN RESET', jsonb_build_object('restaurant_id', p.restaurant_id));
-  return true;
-end $function$;
 
 commit;

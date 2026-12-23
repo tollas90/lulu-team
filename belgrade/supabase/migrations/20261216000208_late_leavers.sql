@@ -1,7 +1,7 @@
 -- Board round 40 (23 Dec). A last day recorded after that month's payroll was closed never reached the payroll provider: no last day, no unused
 -- leave days. It now goes out once, with the corrections of the next month that closes. A last day changed or taken back after it was sent does too.
 -- Also: closing a month names the pay items still waiting (decided after it, they are paid a month late), and last month's allowances repeat once only.
--- Adds one column to the payroll snapshots; no existing row is changed or deleted.
+-- A last day before hours already recorded is refused. Adds one column to the payroll snapshots and one to pay items; no existing row is changed or deleted.
 begin;
 
 do $guard$ declare newer boolean := false; begin
@@ -14,6 +14,8 @@ do $guard$ declare newer boolean := false; begin
 end $guard$;
 
 alter table public.payroll_snapshots add column if not exists leavers_json jsonb;
+-- The month a pay item was asked for, when it was approved after that month closed and moved on.
+alter table public.pay_changes add column if not exists moved_from date;
 
 create or replace function app.late_leavers_calc(rid uuid, p_month date)
 returns table(person_id uuid, full_name text, employer_id uuid, for_month date, end_date date, unused_leave_days numeric, sent_before date, paid_until date)
@@ -204,6 +206,87 @@ begin
       where p.contract_type = 'part_time' and coalesce(app.wh_on(p.id, m1, p.week_hours), 40) >= 40));
 end $function$;
 
+CREATE OR REPLACE FUNCTION app.guard_pay_changes()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  if auth.uid() is null then return new; end if;
+  if row(new.restaurant_id, new.person_id, new.kind, new.amount, new.effective_date, new.requested_by,
+         new.monthly_installment, new.consent, new.decision_ref)
+     is distinct from row(old.restaurant_id, old.person_id, old.kind, old.amount, old.effective_date, old.requested_by,
+         old.monthly_installment, old.consent, old.decision_ref) then
+    raise exception 'A pay change cannot be edited while deciding it. Reject it and ask again' using errcode = '42501';
+  end if;
+  if new.status is distinct from old.status and not app.outranks(new.person_id, new.restaurant_id) then
+    raise exception 'Only someone ranked above this person can decide their pay' using errcode = '42501';
+  end if;
+  new.moved_from := old.moved_from;
+  if new.status = 'approved' and old.status <> 'approved' then
+    -- approved after its month was closed: it goes into the first open month, so the sent file stays as it was
+    declare first_open date := date_trunc('month', new.effective_date)::date; moved boolean := false;
+    begin
+      while exists (select 1 from public.payroll_closes c join public.people p on p.id = new.person_id
+                     where c.restaurant_id = p.restaurant_id and c.month = first_open) loop
+        first_open := (first_open + interval '1 month')::date; moved := true;
+      end loop;
+      if moved then
+        new.note := trim(coalesce(new.note, '') || ' (moved from ' || to_char(new.effective_date, 'MM.YYYY') || ': that payroll was already closed)');
+        new.moved_from := old.effective_date;
+        new.effective_date := first_open;
+      end if;
+    end;
+    perform app.check_deduction_limits(new.person_id, new.restaurant_id, new.kind, new.amount, new.monthly_installment,
+                                       new.effective_date, new.id, true);
+  end if;
+  new.decided_at := now();
+  return new;
+end $function$;
+
+CREATE OR REPLACE FUNCTION app.guard_last_day()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare x record; h record; why text := coalesce(current_setting('app.last_day_reason', true), '');
+begin
+  if auth.uid() is null or new.end_date is not distinct from old.end_date then return new; end if;
+  select * into x from app.last_day_needs(new.id, old.end_date, new.end_date);
+  if x.closed is not null then
+    if not app.is_group_hr() then
+      raise exception 'Payroll for % is closed and this last day changes it. Group HR changes it, with a reason', to_char(x.closed, 'MM.YYYY') using errcode = '42501';
+    end if;
+    if length(why) < 10 then
+      raise exception 'This last day changes the closed payroll for %. Write why (10 characters or more): it goes to the payroll provider as a correction',
+        to_char(x.closed, 'MM.YYYY') using errcode = '23514';
+    end if;
+  end if;
+  if x.maternity then
+    if not app.is_group_hr() then
+      raise exception 'This last day changes a maternity leave. Only group HR changes it' using errcode = '42501';
+    end if;
+    if length(why) < 10 then
+      raise exception 'During maternity leave employment ends only if the employee resigns or agrees (ZOR art. 187). Write who asked and when (10 characters or more)'
+        using errcode = '23514';
+    end if;
+  end if;
+  if x.sick_note and length(why) < 10 then
+    raise exception 'This last day changes a sickness with a doctor''s note. Write why (10 characters or more)' using errcode = '23514';
+  end if;
+  -- Hours after the last day would be in the payroll file but not in a salary (round 42).
+  if new.end_date is not null and new.end_date >= coalesce(new.start_date, new.end_date) then
+    select sum(z.hours) as n, max(z.work_date) as upto into h from public.hours_detail z where z.person_id = new.id and z.work_date > new.end_date and z.hours > 0
+       and z.work_date <= (now() at time zone 'Europe/Belgrade')::date;
+    if h.n > 0 then
+      raise exception '% h are recorded after this day, up to %. Choose a later last day, or correct the hours first', round(h.n, 2), to_char(h.upto, 'DD.MM.YYYY') using errcode = '23514';
+    end if;
+  end if;
+  return new;
+end $function$;
+
 -- Last month's allowances again: only for people who have none of that kind in the new month yet (a declined one counts as an answer),
 -- so a second tap, a retry after a lost reply or two people at once never ask twice. Row rights decide who may ask, as on the person's page.
 create or replace function public.repeat_allowances(p_ids uuid[], p_month date) returns integer
@@ -212,14 +295,19 @@ declare m0 date := date_trunc('month', p_month)::date; n integer;
 begin
   if not app.is_group_hr() then raise exception 'Only group HR repeats allowances' using errcode = '42501'; end if;
   if coalesce(cardinality(p_ids), 0) > 2000 then raise exception 'At most 2000 allowances at a time' using errcode = '22023'; end if;
+  if exists (select 1 from public.payroll_closes z join public.pay_changes c on c.restaurant_id = z.restaurant_id where c.id = any (p_ids) and z.month = m0) then
+    raise exception 'Payroll for % is already closed', to_char(m0, 'MM.YYYY') using errcode = '23514';
+  end if;
   perform pg_advisory_xact_lock(hashtext('repeat_allowances ' || m0));
   insert into public.pay_changes (restaurant_id, person_id, kind, allowance_type, amount, effective_date, requested_by, status)
   select c.restaurant_id, c.person_id, 'allowance', coalesce(c.allowance_type, 'other'), c.amount, m0, app.me(), 'pending'
     from public.pay_changes c join public.people p on p.id = c.person_id
-   where c.id = any (p_ids) and c.kind = 'allowance' and c.status = 'approved' and date_trunc('month', c.effective_date) = m0 - interval '1 month'
+   where c.id = any (p_ids) and c.kind = 'allowance' and c.status = 'approved' and date_trunc('month', coalesce(c.moved_from, c.effective_date)) = m0 - interval '1 month'
+     -- one with a note is a one-off (a catch-up, an exception): it is asked for by hand
+     and trim(regexp_replace(coalesce(c.note, ''), '\(moved from .*$', '')) = ''
      and p.restaurant_id = c.restaurant_id and (p.end_date is null or p.end_date >= m0)
      and not exists (select 1 from public.pay_changes x where x.person_id = c.person_id and x.kind = 'allowance'
-                      and coalesce(x.allowance_type, 'other') = coalesce(c.allowance_type, 'other') and date_trunc('month', x.effective_date) = m0);
+                      and coalesce(x.allowance_type, 'other') = coalesce(c.allowance_type, 'other') and date_trunc('month', coalesce(x.moved_from, x.effective_date)) = m0);
   get diagnostics n = row_count;
   return n;
 end $$;

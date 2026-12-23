@@ -106,25 +106,4 @@ $$;
 revoke all on function app.issue_rights(uuid), app.issue_reads(public.ops_issues, jsonb), app.issue_reading(public.ops_issues, jsonb), app.issue_seen(public.ops_issues, jsonb),
   app.issue_json(public.ops_issues, jsonb), app.issue_json(public.ops_issues) from public, anon, authenticated;
 
--- A login reset looked only at the person's home restaurant: an owner of one restaurant could reset someone who manages another one too.
-create or replace function public.start_login_reset(pid uuid) returns boolean
-language plpgsql security definer set search_path = public, pg_temp as $$
-declare p record;
-begin
-  select * into p from public.people where id = pid;
-  if p is null or app.me() is null or pid = app.me() or not app.strong_session() then return false; end if;
-  if not (app.can(p.restaurant_id, 'hr_records', 2) and (app.is_owner() or app.person_rank(pid) < app.my_rank(p.restaurant_id))) then
-    return false;
-  end if;
-  if exists (select 1 from public.role_assignments ra where ra.person_id = pid and ra.role <> 'staff' and app.role_live(ra)
-              and ra.restaurant_id is not null and not app.can(ra.restaurant_id, 'hr_records', 2)) then return false; end if;
-  if not app.standing_manager(pid, null) then
-    update public.people set docs_locked = true, docs_ok_at = null where id = pid;
-    delete from app.doc_codes where person_id = pid;
-  end if;
-  insert into public.audit_log (actor, table_name, row_id, action, new_row)
-  values (app.me(), 'people', pid::text, 'MANAGER LOGIN RESET', jsonb_build_object('restaurant_id', p.restaurant_id));
-  return true;
-end $$;
-
 commit;

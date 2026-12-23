@@ -9738,18 +9738,20 @@ async function showHrLeave(params) {
 async function allowanceRepeats(ids) {
   const now = `${today().slice(0, 7)}-01`, months = [addMonths(now, -1), now], first = addMonths(now, -2);
   const [all, closes] = await Promise.all([
-    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, status').in('restaurant_id', ids).eq('kind', 'allowance').gte('effective_date', first).order('id')),
+    allRows(() => sb.from('pay_changes').select('id, restaurant_id, person_id, amount, allowance_type, effective_date, moved_from, note, status').in('restaurant_id', ids).eq('kind', 'allowance').gte('effective_date', first).order('id')),
     q(sb.from('payroll_closes').select('restaurant_id, month').in('restaurant_id', ids).gte('month', first))]);
   if (!all.length) return [];
   const ppl = Object.fromEntries((await inChunks([...new Set(all.map((i) => i.person_id))], (c) => sb.from('people').select('id, full_name, restaurant_id, end_date').in('id', c).order('id'))).map((p) => [p.id, p]));
   return months.map((to) => {
-    const from = addMonths(to, -1), inM = (i, m) => i.effective_date.slice(0, 7) === m.slice(0, 7);
-    const rows = all.filter((i) => { const p = ppl[i.person_id];
+    const from = addMonths(to, -1), inM = (i, m) => (i.moved_from || i.effective_date).slice(0, 7) === m.slice(0, 7);   // approved late and moved on: still the month it was for
+    const oneOff = (i) => !!(i.note || '').replace(/\(moved from .*$/, '').trim();
+    const can = all.filter((i) => { const p = ppl[i.person_id];
       return i.status === 'approved' && inM(i, from) && p && p.restaurant_id === i.restaurant_id && !(p.end_date && p.end_date < to)
         && !closes.some((c) => c.restaurant_id === i.restaurant_id && c.month === to)
         && !all.some((x) => x.person_id === i.person_id && inM(x, to) && (x.allowance_type || 'other') === (i.allowance_type || 'other')); })
       .map((i) => ({ ...i, name: ppl[i.person_id].full_name }));
-    return { from, to, rows };
+    const rows = can.filter((i) => !oneOff(i));
+    return { from, to, rows, left: can.length - rows.length };
   }).filter((g) => g.rows.length);
 }
 
@@ -9821,7 +9823,7 @@ async function showHrPay(params) {
   view.querySelectorAll('[data-no]').forEach((b) => { b.onclick = () => decide(b, b.dataset.no, 'rejected'); });
   view.querySelectorAll('[data-rep]').forEach((b) => { b.onclick = async () => {
     const g = repeats[Number(b.dataset.rep)];
-    if (!confirm(`${trText('Ask for these allowances again, dated {d}? A second person approves them. Check who was away.').replace('{d}', fullDate(g.to))}\n\n${g.rows.map((i) => `${i.name}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD`).join('\n')}`)) return;
+    if (!confirm(`${trText('Ask for these allowances again, dated {d}? A second person approves them. Check who was away.').replace('{d}', fullDate(g.to))}${g.left ? ` ${trText('Left out because they have a note, so they count as one-offs: {n}.').replace('{n}', g.left)}` : ''}\n\n${g.rows.map((i) => `${i.name}: ${trText(ALLOW_KIND[i.allowance_type || 'other'])} ${rsdL(i.amount)} RSD`).join('\n')}`)) return;
     b.disabled = true; $('#hp-m').textContent = '';
     try {
       const n = await q(sb.rpc('repeat_allowances', { p_ids: g.rows.map((i) => i.id), p_month: g.to }));
@@ -10157,7 +10159,7 @@ async function showHrPayroll(params) {
   const endedTxt = (p) => trText('contract ended on {d}, no decision').replace('{d}', fullDate(p.ended))
     + (Number(p.hours_after) > 0 ? `; ${trText('worked after contract end: decide ({h} h, paid as worked hours)').replace('{h}', n2(p.hours_after))}` : '');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
-  const waitItems = warns.flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const waitItems = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
   const someItems = (l) => `${l.slice(0, 8).map(itemTxt).join(', ')}${l.length > 8 ? ` +${l.length - 8}` : ''}`;
   const belowMin = warns.flatMap((x) => (x.w?.below_min || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
@@ -11982,7 +11984,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 131;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 132;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

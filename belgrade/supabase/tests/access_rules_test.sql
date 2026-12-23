@@ -7303,13 +7303,13 @@ select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.cl
 delete from public.role_assignments where person_id = pg_temp.p('0c');
 insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0c'), pg_temp.r(), 'owner');
 set local role authenticated; select pg_temp.u('0c');
-select pg_temp.check(public.start_login_reset(pg_temp.p('0b')), 'an owner of one restaurant resets a manager there (206)');
+select pg_temp.check(public.start_login_reset(pg_temp.p('0b')), 'an owner of one restaurant resets a manager there (209)');
 reset role; insert into public.role_assignments (person_id, restaurant_id, role) values (pg_temp.p('0b'), pg_temp.o(), 'manager');
 set local role authenticated;
-select pg_temp.check(not public.start_login_reset(pg_temp.p('0b')), 'but not one who also manages another restaurant (206)');
+select pg_temp.check(not public.start_login_reset(pg_temp.p('0b')), 'but not one who also manages another restaurant (209)');
 reset role; insert into public.role_assignments (person_id, restaurant_id, role) select pg_temp.p('10'), null, 'group_hr' where not exists (select 1 from public.role_assignments where person_id = pg_temp.p('10') and restaurant_id is null);
 set local role authenticated;
-select pg_temp.check(not public.start_login_reset(pg_temp.p('10')), 'nor someone with a group-wide role (207)');
+select pg_temp.check(not public.start_login_reset(pg_temp.p('10')), 'nor someone with a group-wide role (209)');
 select pg_temp.check(pg_temp.refused($$select app.issue_rights(null)$$), 'the rights helper is not open to the app (206)');
 reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
 set local session_replication_role = replica;
@@ -7360,6 +7360,15 @@ select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000
 select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000000000208']::uuid[], '2031-04-01') = 0, 'and only once, however often it is asked (208)');
 select pg_temp.check((select count(*) = 1 and bool_and(status = 'pending' and amount = 8000 and requested_by = pg_temp.p('10')) from public.pay_changes where person_id = pg_temp.p('0b') and effective_date = '2031-04-01'), 'it waits for a second person (208)');
 select pg_temp.check((select jsonb_array_length(public.payroll_close_warnings(pg_temp.r(), '2031-03-01') -> 'pending_items') = 1 and jsonb_array_length(public.payroll_close_warnings(pg_temp.r(), '2031-04-01') -> 'pending_items') = 2), 'closing a month names what still waits (208)');
+reset role; set local session_replication_role = replica;
+insert into public.pay_changes (id, restaurant_id, person_id, kind, allowance_type, amount, effective_date, moved_from, note, status, requested_by, decided_by) values
+  ('60000000-0000-0000-0000-000000000210', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'transport', 4000, '2031-06-01', '2031-05-02', '(moved from 05.2031: that payroll was already closed)', 'approved', pg_temp.p('0c'), pg_temp.p('10')),
+  ('60000000-0000-0000-0000-000000000211', pg_temp.r(), pg_temp.p('0b'), 'allowance', 'other', 900, '2031-05-02', null, 'adjusts April', 'approved', pg_temp.p('0c'), pg_temp.p('10'));
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, calc_hours) select pg_temp.r(), pg_temp.p('0b'), current_date - 2, (current_date - 2) + time '10:00', (current_date - 2) + time '15:00', 5
+  where not exists (select 1 from public.hours where person_id = pg_temp.p('0b') and work_date = current_date - 2);
+set local session_replication_role = origin; set local role authenticated;
+select pg_temp.check(public.repeat_allowances(array['60000000-0000-0000-0000-000000000210', '60000000-0000-0000-0000-000000000211']::uuid[], '2031-06-01') = 1, 'one approved late counts for its own month, and a one-off with a note is left out (208)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_last_day(%L, %L, %L)', pg_temp.p('0b'), current_date - 5, 'resigned that day'), 'are recorded after this day'), 'no last day before hours already worked (208)');
 select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused_with($$select public.repeat_allowances(array['60000000-0000-0000-0000-000000000208']::uuid[], '2031-05-01')$$, 'Only group HR'), 'a GM does not repeat them for everyone (208)');
 select pg_temp.u('0d');
