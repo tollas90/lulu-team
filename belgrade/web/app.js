@@ -494,6 +494,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c1-4 3.8-6 7.5-6s6.500 2 7.5 6"/></svg>',
   pay: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12"/><circle cx="12" cy="12" r="2.800"/><path d="M6 9h1M17 15h1"/></svg>',
   more: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500"/><rect x="13.500" y="4" width="6.500" height="6.500"/><rect x="4" y="13.500" width="6.500" height="6.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500"/></svg>',
+  fold: '<svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6M18.500 5v14"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg>',
 };
 // Simplify (22 Dec): at most four tabs per role; everything else is on the More page. One name per thing.
@@ -510,7 +511,7 @@ const hasOwnShifts = () => !!me?.restaurant_id && !me.head_office;
 function mainPages() {
   const k = roleKind();
   if (k === 'mgr') return [['/', 'Today', 'check'], ['/rota', 'Rota', 'grid'], ['/tasks', 'Tasks', 'tasks'], ['/staff', 'Team', 'people']];
-  if (k === 'hr') return [['/people', 'People', 'people'], ['/tasks', 'Tasks', 'tasks'], ['/hr/payroll', 'Payroll', 'pay'], ['/more', 'More', 'more']];
+  if (k === 'hr') return [['/people', 'People', 'people'], ['/tasks', 'Tasks', 'tasks'], ['/hr/payroll', 'Payroll', 'pay']];
   if (k === 'owner') return [['/g/today', 'Today', 'check'], ['/cc', 'Reports', 'chart'], ['/tasks', 'Tasks', 'tasks'], ['/people', 'People', 'people']]
     .filter(([h]) => h === '/g/today' ? groupPages().some(([x]) => x === h) : h === '/cc' ? reportRestaurants().length : h === '/people' ? groupHrRestaurants().length : true);
   return [['/', 'Today', 'check'], hasOwnShifts() ? ['/team', 'My rota', 'cal'] : null, ['/tasks', 'Tasks', 'tasks'], me?.person_id ? ['/me', 'Me', 'me'] : null].filter(Boolean);
@@ -529,25 +530,34 @@ function setChrome(signedIn) {
   document.body.classList.toggle('has-tabs', signedIn);
   if (!signedIn) { const p = $('#pickbar'); if (p) { p.hidden = true; p.innerHTML = ''; delete p.dataset.opts; } }
 }
+function sideFold(f) {
+  document.body.classList.toggle('sfold', f);
+  const b = $('#side-fold'); if (!b) return;
+  b.setAttribute('aria-expanded', String(!f));
+  b.title = trText(f ? 'Open the menu' : 'Fold the menu');
+  $('#tabs').querySelectorAll('a').forEach((a) => { if (f) a.title = trText(a.querySelector('span')?.textContent || ''); else a.removeAttribute('title'); });
+}
 function renderNav(path) {
   setChrome(true);
   const main = mainPages();
   const here = SECTION_OF[path] && main.some(([h]) => h === SECTION_OF[path]) ? SECTION_OF[path] : path;
-  // Every role gets the More button in the header; group HR has More as a tab instead.
-  // Calm paper: on a desktop the tabs are the side menu, and More is its last item there (the header button is for phones).
-  const withMore = !main.some(([h]) => h === '/more');
-  const items = main.concat(withMore ? [['/more', 'More', 'more', 'tab-more']] : []);
+  // On a desktop the side menu shows every page this role works with; on a phone the last tab, Menu, opens the same list.
+  const side = menuPages().mine.flatMap(([, l]) => l);
+  const items = main.concat(side.map((x) => [x.h, x.name, x.icon, 'side']), [['/more', 'All pages', 'more', 'tab-more']]);
   const tabs = $('#tabs'), key = items.map(([h, t]) => h + ':' + t).join('|');
+  const inSide = side.find((x) => x.h.split('?')[0] === path);
   // The same tabs as before: only the chosen one changes, so the indicator slides to it.
   if (tabs.dataset.key !== key) {
     tabs.dataset.key = key;
-    tabs.innerHTML = '<span class="tabind" aria-hidden="true"></span>' + items.map(([h, t, ic, cls]) => `<a href="#${h}"${cls ? ` class="${cls}"` : ''}>${ICON[ic]}<span>${t}</span></a>`).join('');
+    tabs.innerHTML = '<span class="tabind" aria-hidden="true"></span>' + items.map(([h, t, ic, cls]) => `<a href="#${h}"${cls ? ` class="${cls}"` : ''}>${ICON[ic]}${cls === 'tab-more' ? '<span class="dt">All pages</span><span class="mt">Menu</span>' : `<span>${t}</span>`}</a>`).join('')
+      + `<button type="button" class="foldbtn" id="side-fold">${ICON.fold}<span>Fold the menu</span></button>`;
+    $('#side-fold').onclick = () => { const f = !document.body.classList.contains('sfold'); localStorage.setItem('side_fold', f ? '1' : '0'); sideFold(f); calmIndicator(); };
   }
-  tabs.querySelectorAll('a').forEach((a) => { const on = a.getAttribute('href') === '#' + here; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  sideFold(localStorage.getItem('side_fold') === '1');
+  const wide = matchMedia('(min-width: 1024px)').matches;
+  tabs.querySelectorAll('a').forEach((a) => { const on = a.getAttribute('href') === '#' + (wide && inSide ? inSide.h : here); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   calmIndicator();
-  const mb = $('#more-btn');
-  mb.hidden = !withMore;
-  mb.classList.toggle('on', path === '/more');
+  $('#more-btn').hidden = true;
   $('header.top .logo')?.setAttribute('href', '#' + homePath());
   renderPicker();
 }
@@ -683,12 +693,40 @@ function moreGroups() {
     ]),
   ].filter(([, list]) => list.length);
 }
+// Who works with which page. Nothing is taken away: a page this role rarely needs is folded at the end of All pages.
+// Owners follow results, decisions and serious risks; the daily work belongs to the GM and group HR.
+const MENU_FOR = {
+  owner: ['/audits', '/hr/surveys', '/hr/payroll', '/exports', '/settings', '/me'],
+  hr: ['/hr/leave', '/hr/checks', '/doc-dates', '/hr/forms', '/hr/surveys', '/academy', '/audits', '/audit-templates', '/inspect', '/exports', '/settings', '/me'],
+  mgr: ['/end', '/weekhours', '/requests', '/checklists', '/audits', '/issues', '/borrow', '/academy', '/cc', '/exports', '/settings', '/me'],
+  staff: null,   // everything a team member can open is theirs
+};
+function menuPages() {
+  const keep = MENU_FOR[roleKind()], path = (x) => x.h.split('?')[0];
+  const pick = (f) => moreGroups().map(([n, l]) => [n, l.filter(f)]).filter(([, l]) => l.length);
+  return { mine: pick((x) => !keep || keep.includes(path(x))), rest: keep ? pick((x) => !keep.includes(path(x))) : [] };
+}
 function showMore() {
   view.className = '';
-  view.innerHTML = `<h1>${trText('More')}</h1>${moreGroups().map(([name, list]) => `<section><h2>${trText(name)}</h2><div class="tiles small">${list.map((x) =>
-    `<a class="tile" href="#${x.h}"><span class="ic">${ICON[x.icon]}</span><span class="t"><b>${trText(x.name)}</b><span>${trText(x.desc)}</span></span></a>`).join('')}</div></section>`).join('')}
+  const { mine, rest } = menuPages();
+  const tile = (x) => `<a class="tile" href="#${x.h}"><span class="ic">${ICON[x.icon]}</span><span class="t"><b>${trText(x.name)}</b><span>${trText(x.desc)}</span></span></a>`;
+  const block = ([name, list]) => `<section><h2>${trText(name)}</h2><div class="tiles small">${list.map(tile).join('')}</div></section>`;
+  const tabs = mainPages().map(([h, name, icon]) => ({ h, name, icon, desc: '' }));
+  view.innerHTML = `<h1>${trText('All pages')}</h1>
+    <input type="search" id="pg-find" class="pgfind" placeholder="${esc(trText('Find a page'))}" aria-label="${esc(trText('Find a page'))}" autocomplete="off">
+    <div id="pg-hits" class="tiles small" hidden></div>
+    <div id="pg-all">${mine.map(block).join('')}
+    ${rest.length ? `<details class="more pgrest"><summary>${trText(roleKind() === 'owner' ? 'Daily work, done by your GMs and group HR' : 'Rarely needed')} (${rest.reduce((n, [, l]) => n + l.length, 0)})</summary>${rest.map(block).join('')}</details>` : ''}</div>
     <p style="margin-top:28px"><span data-raw>${esc(me.full_name)}</span> · <button type="button" class="link" id="d-signout">${trText('Sign out')}</button></p>`;
   $('#d-signout').onclick = () => signOut();
+  // Finds a page in either language, with or without the Serbian accents.
+  const plain = (x) => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'dj');
+  const every = tabs.concat(mine.concat(rest).flatMap(([, l]) => l));
+  $('#pg-find').oninput = (e) => {
+    const w = plain(e.target.value.trim()), hits = every.filter((x) => plain([x.name, x.desc, trText(x.name), trText(x.desc)].join(' ')).includes(w));
+    $('#pg-all').hidden = !!w; $('#pg-hits').hidden = !w;
+    $('#pg-hits').innerHTML = !w ? '' : hits.map(tile).join('') || `<p class="muted">${trText('No page with that name.')}</p>`;
+  };
 }
 
 // ------------------------------------------------------------------ times typed as 24-hour hh:mm
@@ -1276,14 +1314,24 @@ const borrowItems = (asks) => (asks.length ? [inboxItem('soon', null, { href: '#
 // Today shows the top three only, and how many there are in all. Context cards (extra hours, borrow, survey) show
 // when they are needed and are not repeated in the list.
 const byUrgency = (items) => TIERS.flatMap(([k]) => inTier(items, k));
-function topTasks(items) {
+// What an owner sees at once: decisions only they take, anything serious, and what a GM left past the deadline.
+// The rest is the managers' work: still here, folded under one line.
+const GM_WORK = new Set(['close', 'cash', 'slip', 'other', 'papers', 'audit', 'health_cron', 'repair', 'checklist', 'late']);
+function ownerSplit(items) {
+  if (roleKind() !== 'owner') return { own: items, gm: [] };
+  const gm = (x) => GM_WORK.has(x.kind) && !x.ctx && !x.overdue && !/budget=1/.test(x.href || '');
+  return { own: items.filter((x) => !gm(x)), gm: items.filter(gm) };
+}
+const gmFold = (gm, card) => (gm.length ? `<details class="more gmwork"><summary>${trText('With your managers, inside their deadline ({n})').replace('{n}', gm.length)}</summary><div class="list">${gm.map(card).join('')}</div></details>` : '');
+function topTasks(all) {
+  const { own: items, gm } = ownerSplit(all);
   const ctx = items.filter((x) => x.ctx), rest = byUrgency(items.filter((x) => !x.ctx)), act = inTier(items, 'act');
   const asks = items.filter((x) => x.req), soon = asks.filter((x) => x.soon).length;
   const asksLine = asks.length ? `<a class="card item linkcard reqline ${soon ? 'todo bad' : ''}" href="#/tasks?f=requests"><div class="t"><b>${trText('Day-off and leave requests waiting: {n}').replace('{n}', asks.length)}</b>${soon ? `<span class="muted">${trText('Starting within 2 days: {n}').replace('{n}', soon)}</span>` : ''}</div><span class="chev">›</span></a>` : '';
   return `${asksLine ? `<div class="list">${asksLine}</div>` : ''}${ctx.length ? `<div class="list ctxcards">${ctx.map(inboxCard).join('')}</div>` : ''}
     <section class="todo-now" aria-labelledby="h-todo"><h2 id="h-todo">${trText('Tasks')}${act.length ? ` <span class="muted" style="font-size:15px">${trText('{n} to act on now').replace('{n}', act.length)}</span>` : ''}</h2>
     ${failedNote()}${rest.length ? `<div class="list">${rest.slice(0, 3).map(inboxCard).join('')}</div>` : itemsFailed ? '' : `<div class="ok">${trText('Nothing to act on right now.')}</div>`}
-    <a class="card item linkcard alltasks" href="#/tasks"><div class="t"><b>${trText('All tasks ({n})').replace('{n}', items.length)}</b></div><span class="chev">›</span></a></section>`;
+    <a class="card item linkcard alltasks" href="#/tasks"><div class="t"><b>${trText('All tasks ({n})').replace('{n}', items.length)}</b></div><span class="chev">›</span></a>${gmFold(gm, inboxCard)}</section>`;
 }
 // What waits for this person themselves: one reader per source, all drawn the same way. Step 2 adds sources here.
 const TASK_SOURCES = {
@@ -1380,7 +1428,7 @@ async function showTasks(params) {
   if (!only && !team) { own = await myItems(boss ? (group ? ['signoff'] : ['signoff', 'checklist']) : []); items = items.concat(own, await leadItems(boss, own)); }
   const tv = only ? { mine: items, team: [], toCheck: [], done: [] }
     : await taskView(items, { filter: team || (group ? !isOwner() && !!me.is_group_hr : managed.length > 0 || hrRestaurants().length > 0), computes: group ? hrRestaurants() : managed, group, team });
-  const list = team ? tv.team : tv.mine;
+  const { own: list, gm: gmList } = team ? { own: tv.team, gm: [] } : ownerSplit(tv.mine);
   const aud = !boss && me.person_id ? await auditMine() : { html: '', list: [] };
   // group HR has no Today tab: what is new for them shows here
   const news = group && roleKind() === 'hr' && me.person_id && !team ? await q(sb.from('notifications').select('id, title_en, body_en, title_sr, body_sr, url, created_at').eq('person_id', me.person_id)
@@ -1417,6 +1465,7 @@ async function showTasks(params) {
     ${team ? '' : aud.html}
     ${ownerBlock}
     ${sections || (ownerBlock || (aud.html && !team) || itemsFailed ? '' : `<div class="ok">${trText(only ? 'No requests waiting.' : team ? 'Nothing open in the team.' : 'All done. Nothing is waiting for you.')}</div>`)}
+    ${gmFold(gmList, card)}
     ${missed.length ? `<details class="more missed"><summary>${trText('Missed in the last 7 days')} (${missed.length})</summary><p class="muted" data-raw>${esc(missedBy)}</p>${cards(missed)}</details>` : ''}
     ${done.length ? `<details class="more donetoday"><summary>${trText('Done today')} (${done.length})</summary>${cards(done)}</details>` : ''}
     ${boss && !group ? `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>` : ''}`;
@@ -11455,7 +11504,7 @@ const HELP = {
   '/me': ['Your hours, leave, payslips and details.', 'Ask for days off here.', 'Check that your phone and email are right.'],
   '/cc': ['Sales, labour, cash and audits.', 'Start on Overview.', 'Use Exports to download the figures.'],
   '/hr/payroll': ['The monthly pay file.', 'Check the warnings first.', 'Pay items and payslips are next to it.'],
-  '/more': ['Everything else you can open.', 'The tiles are grouped by job.', 'Sign out is at the bottom.'],
+  '/more': ['Every page you can open.', 'Type a word to find a page.', 'Sign out is at the bottom.'],
 };
 function helpCard(path) {
   if (!me?.person_id && !me?.full_name) return;
@@ -11783,7 +11832,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 119;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 120;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

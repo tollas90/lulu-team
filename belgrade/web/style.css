@@ -1579,3 +1579,95 @@ button b, button strong, .on b, .on strong, a.btn b { color: inherit; }
 /* round 26: several deliveries a day in the kitchen opening list */
 .delvl { margin: 6px 0; padding-left: 18px; }
 .delvl li.bad { color: var(--bad); }
+
+/* ================================================================ QUIET (v120)
+   One layer over Calm paper: Source Serif for titles and figures, Source Sans for everything read or tapped, larger text,
+   square corners, hairlines instead of cards. Colours and logos still come from the restaurant (applyTheme). */
+:root { --serif: "Source Serif 4", Georgia, "Times New Roman", serif; --sans: "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --paper: #fdfaf5; --bg: #fdfaf5; --card: transparent; --ink: #2b2a28; --text: #3b3935; --muted: #6b665e; --line: #dcd5c9; --line2: #cfc6b7; --soft: #f4efe6; --warm: #f7f2e9; --boh: transparent; --foh: transparent; }
+body { font-family: var(--sans); font-size: 16.5px; line-height: 1.5; letter-spacing: 0; }
+body *:not(.dot):not(.lvdot):not(.lt):not(input[type=radio]):not(.avatar):not(.av):not(.avatar *):not(.stepper *) { border-radius: 0 !important; }
+b, strong { font-weight: 600; }
+h1 { font-weight: 400; letter-spacing: -.005em; line-height: 1.18; }
+h2 { font-family: var(--sans); font-weight: 600; font-size: 17px; line-height: 1.4; margin: 38px 0 8px; }
+h3 { font-size: 16px; }
+.eyebrow, .label, p.sublabel, .kpi .k, .gl-row .k, .hrfilters .lbl, .sopset legend, label, .board th, .rota th, .hrtabs a, .rota tr.dept td, .rota tr.section td, .rota tr.grp td,
+  details.fold > summary, #f-close h3, .psec .psec-part > h3, .si .ey, body .foot, .psec > summary, .setgrp > summary { text-transform: none; letter-spacing: 0; }
+.eyebrow, .label, p.sublabel, .kpi .k, .gl-row .k, .hrfilters .lbl, .sopset legend, label { font-size: 15px; color: var(--muted); }
+label { font-weight: 600; color: var(--ink); } label.check, .ckopt, label.person { font-weight: 400; }
+.fine, .muted { letter-spacing: 0; }
+
+/* rows on hairlines */
+.list, .days { gap: 0; }
+body .card.item, body .item, body .day, .days.compact .day { background: none; padding: 14px 0; border-top: 1px solid var(--line); }
+body .list > :last-child, body .days > :last-child { border-bottom: 1px solid var(--line); }
+body .list + .list > :first-child { border-top: 0; }
+a.item:hover { box-shadow: none; } a.item:hover .t b, a.card.item:hover b { text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 4px; }
+.todo.bad, .taskrow.bad, .isstuck, .isstuck > .card, .day.today, .rcard, .rcard.l-red, .rcard.l-amber, .rcard.l-green { box-shadow: none; }
+.todo.bad .t b, .taskrow.bad .t b { color: var(--bad); }
+.taskwrap { border-top: 1px solid var(--line); } .taskwrap > .card.item { border-top: 0; } .taskwrap > .taskbar { border-top: 0; padding: 0 0 14px; background: none; }
+body .card:not(.item):not(.todaycard):not(.day) { background: none; border: 1px solid var(--line); }
+.sheet .card:not(.item), body .sheet .card:not(.item) { background: var(--paper); border: 0; }
+.notice, details.asks, .ndnote, .helpcard { border: 0; }
+.rcard { border-top: 1px solid var(--line) !important; } .rcard .rname { font-size: 21px; }
+.grid-wrap, body .grid-wrap { background: none; border-top: 1px solid var(--line); }
+.sticky1 table thead th:first-child, .weekhours th:first-child, .sticky1 table td:first-child, .rota td.name, .rota td:first-child, .board th, .rota th { background: var(--paper); }
+.board th, .rota th { font-size: 14px; } .board td, .rota td { font-size: 15.5px; font-variant-numeric: tabular-nums; }
+.rota tr.section td { color: var(--muted); font-size: 15px; padding-top: 24px; } .rota tr.dept td { font-weight: 600; font-size: 15.5px; border-top: 1px solid var(--ink); }
+
+/* figures */
+.kpis { gap: 22px 36px; border-top: 1px solid var(--line) !important; padding-top: 20px; }
+.kpi { background: none; padding: 0; } .kpi .v { font-size: 31px; } .kpi .k { order: 2; } .kpi .v { order: 1; } .kpi .d { order: 3; font-size: 14.5px; }
+.kpis.mini .kpi { padding: 0; }
+
+/* buttons, fields, marks */
+button, a.btn, a.button, .chipbtn, .chipmore > summary, .chipbtn { font-size: 16px; font-weight: 400; letter-spacing: 0; padding: 9px 17px; }
+.chipbtn, .chipmore > summary { min-height: 44px; font-size: 15.5px; } button.small { font-size: 15px; min-height: 40px; }
+button.primary, a.btn.primary { font-weight: 400; }
+button.primary:hover:not(:disabled), a.btn.primary:hover { box-shadow: none; }
+input, select, textarea { font-size: 16.5px; letter-spacing: 0; border-color: #a59d90; background-color: #fffdfa; }
+.pill, .badge { text-transform: none; letter-spacing: 0; font-size: 14px; padding: 2px 0; background: none !important; border: 0; }
+.pill.pending, .pill.draft, .pill.none { background: none; } .badge.dark { background: none; color: var(--ink); font-weight: 600; }
+.seg { padding: 0; } .hrtabs a { font-size: 16px; padding-inline: 0; margin-right: 22px; } .hrtabs a.on { font-weight: 600; color: var(--ink); }
+.tile { background: none !important; border-top: 1px solid var(--line) !important; padding: 13px 0; min-height: 64px; } a.tile:hover { transform: none; box-shadow: none; } .tiles { gap: 0 36px; }
+.tile .ic { background: none; width: 26px; } .tile .t b { font-size: 16.5px; font-weight: 400; } .tile .t span { font-size: 15px; }
+a.tile:hover b { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line2); }
+.pgfind { max-width: 460px; margin-bottom: 8px; } .pgrest, .gmwork { margin-top: 34px; } .gmwork > summary, .pgrest > summary { font-size: 16.5px; padding: 12px 0; cursor: pointer; }
+#pg-all[hidden], #pg-hits[hidden] { display: none; }
+.sheet .card h2:first-child, .sheet .card > h2 { font-family: var(--serif); font-weight: 400; font-size: 26px; }
+.sheet .card { box-shadow: 0 24px 70px -30px rgba(40,30,15,.4); }
+.tiergroup > summary { font-family: var(--sans); font-size: 17px; font-weight: 600; }
+
+/* menu */
+.tabs .foldbtn, .tabs a.side, .tabs .mt { display: none; } .morebtn { display: none !important; }
+@media (max-width: 1023px) { .tabs a.tab-more { display: flex !important; } .tabs .dt { display: none; } .tabs .mt { display: inline; } }
+@media (max-width: 760px) { .top > .right { grid-column: 4; } .tabs a { font-size: 13px; } h1 { font-size: 29px; } .kpi .v, .kpis:not(.mini) .kpi .v { font-size: 27px; } .kpis { gap: 18px 20px; } }
+@media screen and (min-width: 1024px) {
+  h1 { font-size: 38px; }
+  .tabs:not([hidden]) { padding: 20px 0 170px; gap: 0; }
+  .tabs a, .tabs a.side, .tabs .foldbtn { display: flex; align-items: center; gap: 13px; padding: 9px 20px 9px 26px; font-size: 16.5px; color: var(--muted); min-height: 0; border: 0; background: none; width: 100%; text-align: left; white-space: nowrap; }
+  .tabs a.side { font-size: 15.5px; padding-block: 7px; } .tabs a:not(.side) + a.side { margin-top: 12px; }
+  .tabs a.tab-more { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .tabs a.on { color: var(--ink); } .tabs a:hover, .tabs .foldbtn:hover:not(:disabled) { color: var(--ink); background: none; }
+  .tabs svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
+  .tabs .tabind { left: 0; right: auto; width: 3px !important; background: var(--accent); }
+  body { --side: 248px; } body.sfold { --side: 72px; }
+  body.sfold .tabs span:not(.tabind) { opacity: 0; } body.sfold .tabs .foldbtn svg { transform: rotate(180deg); } body.sfold .tabs { overflow-x: hidden; }
+  body.sfold.has-tabs:not(.doors) .top { padding: 0 8px; } body.sfold.has-tabs:not(.doors) .top .logo img { max-width: 54px; }
+  body.sfold.has-tabs:not(.doors) #pickbar, body.sfold.has-tabs:not(.doors) .top .right, body.sfold.has-tabs:not(.doors)::after { display: none; }
+  main { padding-top: 46px; }
+}
+/* quiet: nothing in capitals or spaced out, small print stays readable */
+:is(main, .sheet, .nd) * { text-transform: none !important; letter-spacing: 0 !important; }
+.list, .days { margin-top: 8px; margin-bottom: 0; } h2 + .list, h2 + .days { margin-top: 0; }
+.pill, .badge { margin-right: 12px; } .item .pill, .taskwrap .pill { font-size: 14px !important; width: auto; height: auto; }
+.psec > summary, .setgrp > summary, details.fold > summary, .psec summary b, .setgrp summary b, details > summary { font-size: 16.5px; }
+.psec > summary { font-weight: 600; }
+.rota td.cell, .rota .shift { font-size: 15px; } .daychips button { font-size: 15px; } .daychips small { font-size: 14px; }
+.hrtabs, .subtabs { -webkit-mask-image: none; mask-image: none; }
+.tile { gap: 14px; } .tile .ic { width: 24px; height: 24px; min-width: 0; flex: none; padding: 0; } .tile .ic svg { width: 21px; height: 21px; }
+.fine, small, .muted small, .kpi small { font-size: 14px; }
+details.more > summary, details.more summary, details.asks summary { font-size: 16px; }
+main .row > button, main .row > a.btn, main .row > .chipbtn { padding-inline: 14px; }
+.psec .card, .psec .psec-body, .card .card { border-left: 0 !important; border-right: 0 !important; }
+@media screen and (min-width: 1024px) { .tabs a span { white-space: normal; line-height: 1.25; } body.sfold .tabs a span { white-space: nowrap; } }
