@@ -46,7 +46,7 @@ $$;
 revoke all on function app.law(text, uuid), app.law_at(text, date, uuid), app.track_law_override() from public, anon;
 grant execute on function app.law(text, uuid), app.law_at(text, date, uuid) to authenticated, service_role;
 
-create function pg_temp.swap(fn text, was text, now_ text, times int default 1) returns void language plpgsql as $$
+create or replace function pg_temp.swap(fn text, was text, now_ text, times int default 1) returns void language plpgsql as $$
 declare o oid; d text; n int;
 begin
   select p.oid into strict o from pg_proc p join pg_namespace s on s.oid = p.pronamespace
@@ -58,7 +58,7 @@ begin
   execute replace(d, was, now_);
 end $$;
 -- Give every check of a rule its restaurant
-create function pg_temp.at_rest(fn text, rid text, times int) returns void language plpgsql as $$
+create or replace function pg_temp.at_rest(fn text, rid text, times int) returns void language plpgsql as $$
 declare o oid; d text; n int;
 begin
   select p.oid into strict o from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname || '.' || p.proname = fn;

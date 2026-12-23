@@ -33,7 +33,7 @@ grant execute on function app.owns(uuid), app.is_any_owner(), app.may_confirm_ed
 grant execute on function app.owner_ids(uuid) to service_role;
 
 -- Change one exact piece of a function; stops the whole migration if the text is not there the expected number of times.
-create function pg_temp.swap(fn text, was text, now_ text, times int default 1) returns void language plpgsql as $$
+create or replace function pg_temp.swap(fn text, was text, now_ text, times int default 1) returns void language plpgsql as $$
 declare o oid; d text; n int;
 begin
   select p.oid into strict o from pg_proc p join pg_namespace s on s.oid = p.pronamespace
