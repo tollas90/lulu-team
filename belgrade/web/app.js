@@ -5608,9 +5608,9 @@ async function confirmLastDay(p, d) {
 
 function correctSheet(r, who) {
   sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Correct or cancel'))}"><h2 style="margin-top:0">${esc(trText('Correct or cancel'))}</h2>
-    <p class="muted" style="margin-top:-8px">${esc(who)} · ${REQ_LABEL[r.kind] || esc(r.kind)}</p>
-    <div class="two"><div><label for="cr-s">${trText('From')}</label><input id="cr-s" type="date" value="${r.start_date}"></div>
-      <div><label for="cr-e">${trText('To')}</label><input id="cr-e" type="date" value="${r.end_date}"></div></div>
+    <p class="muted" style="margin-top:-8px">${esc(who)} · ${trText(reqLabel(r))}</p>
+    <div class="two"><div><label for="cr-s">${trText('From')}</label><input id="cr-s" type="date" value="${r.start_date}"${noCome(r) ? ` max="${today()}"` : ''}></div>
+      <div><label for="cr-e">${trText('To')}</label><input id="cr-e" type="date" value="${r.end_date}"${noCome(r) ? ` max="${today()}"` : ''}></div></div>
     <label class="check" for="cr-x"><input type="checkbox" id="cr-x"> <span>${trText('Cancel it completely (entered by mistake)')}</span></label>
     ${r.kind === 'sick' && 'at_work' in r ? `<label class="check" for="cr-dn"><input type="checkbox" id="cr-dn" ${r.doctor_note ? 'checked' : ''} ${me.hr_role || r.doctor_note ? '' : 'disabled'}> <span>${trText('Doctor\'s note (doznaka) received')}</span></label>
       <label class="check" for="cr-aw"><input type="checkbox" id="cr-aw" ${r.at_work ? 'checked' : ''}> <span>${trText('Injury at work (paid 100%)')}</span></label>` : ''}
@@ -12038,7 +12038,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 141;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 142;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

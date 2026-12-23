@@ -7565,13 +7565,17 @@ select pg_temp.check((select a.hours < 0 from app.payroll_adj_calc(pg_temp.m(), 
 -- did not come: unpaid, no leave decision; leave the employer entered does not say they asked (294)
 select pg_temp.u('10');
 insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, reason) values
-  ('70000000-0000-0000-0000-0000000002e1', pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', 'unpaid_leave', pg_temp.d(50), pg_temp.d(50), 'approved', 'Did not come to work'),
+  ('70000000-0000-0000-0000-0000000002e1', pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', 'unpaid_leave', pg_temp.d(-50), pg_temp.d(-50), 'approved', 'Did not come to work'),
   ('70000000-0000-0000-0000-0000000002e2', pg_temp.m(), '70000000-0000-0000-0000-0000000002a1', 'unpaid_leave', pg_temp.d(52), pg_temp.d(52), 'approved', null);
 select pg_temp.check(not exists (select 1 from public.leave_letters where request_id = '70000000-0000-0000-0000-0000000002e1')
   and exists (select 1 from public.notifications where ref = '70000000-0000-0000-0000-0000000002e1:absent'), 'no decision for a day they did not come, but they are told (294)');
 select pg_temp.check((select data ->> 'asked_on' is null and data ->> 'kind' = 'unpaid_leave' from public.leave_letters where request_id = '70000000-0000-0000-0000-0000000002e2'), 'the decision does not claim a request (294)');
 select pg_temp.check(pg_temp.refused_with(format('select public.hr_record_absence(%L, %L, %L, %L, %L, %L)', '70000000-0000-0000-0000-0000000002a1', 'unpaid_leave', pg_temp.d(1), pg_temp.d(1), 'x', 'Did not come to work'), 'only up to today'), 'did not come: not for tomorrow (295)');
+select pg_temp.check(pg_temp.refused_with(format('select public.correct_request(%L, %L, %L, false, %L)', '70000000-0000-0000-0000-0000000002e1', pg_temp.d(1), pg_temp.d(2), 'moved'), 'only up to today'), 'nor corrected to a coming day (296)');
 select public.correct_request('70000000-0000-0000-0000-0000000002e1', null, null, true, 'wrong person');
 select pg_temp.check(exists (select 1 from public.notifications where person_id = '70000000-0000-0000-0000-0000000002a1' and kind = 'absence_corrected' and ref like '70000000-0000-0000-0000-0000000002e1%'), 'and they hear when it is taken back (295)');
+select pg_temp.u('0d'); set local role authenticated;
+select pg_temp.check(pg_temp.refused_with(format('insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason) values (%L, %L, %L, %L, %L, %L, %L)', pg_temp.r(), pg_temp.p('0d'), 'unpaid_leave', pg_temp.d(0), pg_temp.d(0), 'pending', 'Did not come to work'), 'group HR'), 'nor written by the person (296)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
