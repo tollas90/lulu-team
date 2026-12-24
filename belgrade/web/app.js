@@ -584,6 +584,7 @@ function renderNav(path) {
   $('#more-btn').hidden = true; $('#msg-btn').hidden = !me?.person_id; $('#msg-btn').classList.toggle('on', path === '/messages'); $('#msg-btn').setAttribute('aria-label', trText('Messages'));
   if (chat.n) chatBadge(chat.n);
   if (path !== '/messages') chatCount();
+  dmQuiet();
   $('header.top .logo')?.setAttribute('href', '#' + homePath());
   renderPicker();
 }
@@ -803,7 +804,7 @@ async function chatCount(force) {
 }
 setInterval(() => { if (me && route().path !== '/messages') chatCount(); }, 45000);
 
-const chatUnreadSum = () => (chat.list?.rooms || []).reduce((n, r) => n + (r.muted ? 0 : r.unread), 0);
+const chatUnreadSum = () => (chat.list?.rooms || []).concat(chat.dms || []).reduce((n, r) => n + (r.muted ? 0 : r.unread), 0);
 const chatRow = (r) => `<button type="button" class="chrow${chat.room === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-room="${esc(r.id)}" data-raw>
   <span class="t"><b>${esc(chatName(r))}</b><span class="muted">${r.last ? esc(r.last.text == null ? trText('Message taken back') : `${(r.last.by || '').split(' ')[0]}: ${r.last.text}`) : esc(chatSub(r))}</span></span>
   <span class="w">${r.last ? `<span class="muted">${esc(chatWhen(r.last.at))}</span>` : ''}${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`;
@@ -817,7 +818,8 @@ function chatDrawList() {
   const html = places.map((p) => sec(p, by((r) => r.rid && r.place === p))).join('')
     + sec(trText('Your groups'), rooms.filter((r) => r.kind === 'group').sort(last))
     + sec(trText('All restaurants'), by((r) => ['leaders', 'office'].includes(r.kind)))
-    + sec(trText('Private'), by((r) => r.kind === 'ask' && r.mine), l.ask && !rooms.some((r) => r.kind === 'ask' && r.mine) ? `<button type="button" class="chrow" id="ch-ask" data-raw><span class="t"><b>${esc(chatName({ kind: 'ask' }))}</b><span class="muted">${esc(chatSub({ kind: 'ask' }))}</span></span></button>` : '')
+    + sec(trText('Private messages'), [], dmRows())
+    + sec(trText('Group HR'), by((r) => r.kind === 'ask' && r.mine), l.ask && !rooms.some((r) => r.kind === 'ask' && r.mine) ? `<button type="button" class="chrow" id="ch-ask" data-raw><span class="t"><b>${esc(chatName({ kind: 'ask' }))}</b><span class="muted">${esc(chatSub({ kind: 'ask' }))}</span></span></button>` : '')
     + sec(trText('Questions to HR'), hr)
     + (l.team_left ? `<p><button type="button" class="link chcome" id="ch-come">${trText('Come back to the Team room')}</button></p>` : '');
   if (box.dataset.h !== html) { const y = box.scrollTop; box.innerHTML = html; box.dataset.h = html; box.scrollTop = y; }
@@ -975,16 +977,24 @@ async function chatGoto(id) {
 async function chatTick(force, jump) {
   if (route().path !== '/messages' || !$('#ch')) { clearInterval(chat.timer); chat.timer = null; return; }
   if (document.hidden && !force) return;
-  const id = chat.room, run = ++chat.open;
-  const [list, d] = await Promise.all([q(sb.rpc('chat_list')), id ? q(sb.rpc('chat_open', { p_room: id })) : null]);
-  if (run !== chat.open || chat.room !== id || !$('#ch')) return;
-  chat.list = list;
+  const id = chat.room, pair = chat.dm, run = ++chat.open;
+  const [list, d, dms, pd] = await Promise.all([q(sb.rpc('chat_list')), id ? q(sb.rpc('chat_open', { p_room: id })) : null, q(sb.rpc('dm_list')), pair ? dmFetch(pair) : null]);
+  if (pd) await dmCheck(pd).catch(console.error);
+  if (run !== chat.open || chat.room !== id || chat.dm !== pair || !$('#ch')) return;
+  chat.list = list; chat.dms = dms || [];
+  if (pd) { dm.data = pd; if (dm.drawn !== dmState()) { dmDrawFrame(); jump ||= 'end'; } dmDrawRoom(jump); await dmSeen(); }
   if (d) {
     const was = chat.data; chat.data = d;
     if (was && (was.write !== d.write || was.people !== d.people || was.name !== d.name)) chatDrawFrame();
     chatDrawRoom(jump); await chatSeen();
   }
   chatDrawList();
+}
+async function dmSeen() {
+  const d = dm.data, last = d.messages.at(-1)?.at;
+  if (!last || document.hidden || !dm.on || last <= (d.since || '')) return;
+  await q(sb.rpc('dm_read', { p_pair: d.id, p_at: last })).catch(console.error);
+  const r = chat.dms.find((x) => x.id === d.id); if (r) r.unread = 0;
 }
 async function chatSeen() {
   const d = chat.data, last = d.messages.concat(d.replies).reduce((a, m) => (m.at > a ? m.at : a), '');
@@ -993,13 +1003,16 @@ async function chatSeen() {
   const r = chat.list?.rooms.find((x) => x.id === d.id); if (r) r.unread = 0;
 }
 async function showMessages(params) {
-  const want = params.get('c');
+  const want = params.get('c'), pair = want ? null : params.get('d');
   if (chat.room !== want) { chat.older = []; chat.reply = null; }
-  chat.room = want; chat.open++;
-  const [list, d] = await Promise.all([q(sb.rpc('chat_list')), want ? q(sb.rpc('chat_open', { p_room: want })).catch((e) => { if (/not in this group/.test(e.message)) return null; throw e; }) : null, want ? chatMembers(want, true).catch(() => []) : null]);
-  if (route().path !== '/messages' || route().params.get('c') !== want) return;
-  chat.list = list; chat.data = d; chat.since = d?.since || null;
-  if (want && !d) { gonePage('This group is not here', 'It is closed, or you are no longer in it.', ['#/messages', 'Messages']); return; }
+  if (chat.dm !== pair) { dm.older = []; dm.news = []; }
+  chat.room = want; chat.dm = pair; chat.open++; dm.data = null;
+  if (dm.pid !== me.person_id) await dmReady().catch(console.error);
+  const [list, dms, pd, d] = await Promise.all([q(sb.rpc('chat_list')), q(sb.rpc('dm_list')), pair ? dmFetch(pair).catch((e) => { if (/not in this conversation/.test(e.message)) return null; throw e; }) : null, want ? q(sb.rpc('chat_open', { p_room: want })).catch((e) => { if (/not in this group/.test(e.message)) return null; throw e; }) : null, want ? chatMembers(want, true).catch(() => []) : null]);
+  if (pd) await dmCheck(pd).catch(console.error);
+  if (route().path !== '/messages' || route().params.get('c') !== want || (!want && route().params.get('d') !== pair)) return;
+  chat.list = list; chat.data = d; chat.since = (d || pd)?.since || null; chat.dms = dms || []; dm.data = pd;
+  if ((want && !d) || (pair && !pd)) { gonePage('This group is not here', 'It is closed, or you are no longer in it.', ['#/messages', 'Messages']); return; }
   view.className = 'chatpage';
   view.innerHTML = `<div class="chtop"><h1>${trText('Messages')}</h1><div class="row">${list.may_news.length ? `<button type="button" class="primary" id="ch-new">${trText('Message to staff')}</button>` : ''}${list.may_group ? `<button type="button" id="ch-grp">${trText('New group')}</button>` : ''}</div></div>
     <div id="ch" class="ch"><div class="chside"><input type="search" id="ch-q" placeholder="${esc(trText('Search messages'))}" aria-label="${esc(trText('Search messages'))}" autocomplete="off"><div id="ch-hits" hidden></div><div id="ch-list"></div></div><section id="ch-room"></section></div>`;
@@ -1008,6 +1021,8 @@ async function showMessages(params) {
   $('#ch-list').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'ch-ask') { b.disabled = true; try { go(`#/messages?c=${await q(sb.rpc('chat_ask'))}`); } catch (x) { b.disabled = false; fail(x); } return; }
+    if (b.id === 'ch-dm') { b.disabled = true; try { await dmNew(); } catch (x) { fail(x); } b.disabled = false; return; }
+    if (b.dataset.dm) { go(`#/messages?d=${b.dataset.dm}`); return; }
     if (b.id === 'ch-come') { b.disabled = true; try { await q(sb.rpc('chat_back')); await chatTick(true); } catch (x) { b.disabled = false; fail(x); } return; }
     go(`#/messages?c=${b.dataset.room}`);
   };
@@ -1023,7 +1038,7 @@ async function showMessages(params) {
     }, 300);
   };
   $('#ch-hits').onclick = (e) => { const b = e.target.closest('[data-room]'); if (!b) return; chat.go = b.dataset.id; go(`#/messages?c=${b.dataset.room}`); };
-  chatDrawList(); chatDrawFrame();
+  chatDrawList(); if (pd) { dmDrawFrame(); dmDrawRoom('new'); dmSeen().then(chatDrawList); } else chatDrawFrame();
   if (d) {
     chatDrawRoom('new');
     if (chat.go) { const g = chat.go; chat.go = null; chatGoto(g).catch(console.error); }
@@ -1097,6 +1112,167 @@ async function chatGroup(d) {
     const id = await q(sb.rpc('chat_group_save', { p_room: d?.id || null, p_name: $('#cg-n', sheet).value, p_ends: $('#cg-d', sheet).value || null, p_people: boxes().filter((b) => b.checked).map((b) => b.value) }));
     closeSheet(); go(`#/messages?c=${id}`);
   });
+}
+
+// ------------------------------------------------------------------ Private messages (v201): locked on this phone, opened on the other's (see dmlock.js)
+const dm = { lib: null, devs: [], on: false, data: null, older: [], text: new Map(), seen: null, news: [], pend: null, tried: '' };
+const LOCK = '<svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/></svg>';
+// Makes this phone ready. By itself only on a person's own phone; on any other device the person turns it on.
+async function dmReady(force) {
+  const pid = me?.person_id; if (!pid || !globalThis.indexedDB || !crypto.subtle) return false;
+  dm.lib ||= await import(`./dmlock.js?v=${APP_V}`);
+  const work = async () => {
+    let devs = (await dm.lib.load('me:' + pid)) || [];
+    const last = devs[0], reg = (d) => q(sb.rpc('dm_device', { p_id: d.id, p_box: d.box, p_sign: d.sign, p_label: /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer' }));
+    let on = !!last && !last.off && await reg(last);
+    if (!on && (force || (personalPhone() && !last?.off))) {
+      const d = await dm.lib.newDevice(); devs = [d, ...devs].slice(0, 6);   // the older keys stay, to read what came before
+      await dm.lib.save('me:' + pid, devs); on = await reg(d); navigator.storage?.persist?.().catch(() => {});
+    }
+    if (me?.person_id === pid) { dm.devs = devs; dm.on = on; dm.pid = pid; }
+    return on;
+  };
+  return navigator.locks ? navigator.locks.request('lafayette-dm', work) : work();
+}
+// Once after signing in, quietly: so colleagues can write to someone who has not opened Messages yet.
+const dmQuiet = () => { if (dm.tried === me?.person_id || !me?.person_id) return; dm.tried = me.person_id; dm.on = false; dm.devs = []; dm.text.clear(); setTimeout(() => dmReady().catch(console.error), 3000); };
+function dmRows() {
+  const l = chat.dms || [];
+  return l.map((r) => `<button type="button" class="chrow${chat.dm === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-dm="${esc(r.id)}" data-raw><span class="t"><b>${esc(r.who)}</b><span class="muted">${LOCK}${esc(trText(r.blocked ? 'Blocked' : 'Only the two of you can read this'))}</span></span>
+    <span class="w"><span class="muted">${esc(chatWhen(r.at))}</span>${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`).join('')
+    + `<p><button type="button" class="link chcome" id="ch-dm">${trText('New private message')}</button></p>`;
+}
+async function dmFetch(id, before) {
+  const d = await q(sb.rpc('dm_open', before ? { p_pair: id, p_before: before } : { p_pair: id }));
+  const from = new Map(d.devices.map((x) => [x.id, x]));
+  if (dm.lib) await Promise.all(d.messages.filter((m) => !m.gone && !dm.text.has(m.id)).map(async (m) => dm.text.set(m.id, await dm.lib.unlock({ ...m, pair: d.id }, dm.devs, from.get(m.device)))));
+  return d;
+}
+// A phone never seen before is said out loud before anything more is written: this is how a stranger in between would show.
+async function dmCheck(d) {
+  if (!dm.lib) return;
+  const news = [];
+  for (const who of [d.other, d.me]) {
+    const live = d.devices.filter((x) => x.live && x.person === who), prints = await Promise.all(live.map(dm.lib.print)), key = `seen:${d.me}:${who}`, had = await dm.lib.load(key);
+    if (!had) { if (prints.length) await dm.lib.save(key, prints); }
+    else { const fresh = prints.filter((p) => !had.includes(p)); const mine = who === d.me ? await Promise.all(dm.devs.map(dm.lib.print)) : []; const real = fresh.filter((p) => !mine.includes(p)); if (real.length) news.push({ who, key, all: [...had, ...real] }); }
+  }
+  dm.news = news;
+}
+const dmState = () => { const d = dm.data; return d ? [dm.on, d.here, d.blocked, d.devices.some((x) => x.live && x.person === d.other), dm.news.map((n) => n.who)].join() : ''; };
+async function dmSafety(title, wide) {
+  const d = dm.data, code = await dm.lib.safetyCode(d.devices.filter((x) => x.live)), l = await q(sb.rpc('dm_my_devices'));
+  openSheet(title || 'Private and locked', `<p>${trText('Messages are locked on your phone and opened only on the other person’s phone. Managers, HR and owners cannot read them. The app does know who wrote to whom, and when.')}</p>
+    <h3>${trText('Safety code')}</h3><p class="dmcode" data-raw>${esc(code)}</p><p class="muted">${esc(trText('Compare it with {x}, in person or on a call. The same numbers mean nobody stands in between.').replace('{x}', () => d.who))}</p>
+    <div class="row"><button type="button" id="dm-mute">${trText(d.muted ? 'Turn the sound on' : 'Turn the sound off')}</button><button type="button" class="danger" id="dm-block">${trText(d.blocked ? 'Unblock' : 'Block')}</button></div>
+    <h3>${trText('Your phones')}</h3>${l.map((x) => `<p class="chrd"><span><span data-raw>${esc(x.label)}</span>${x.id === dm.devs[0]?.id ? ` <span class="muted">${trText('This one')}</span>` : ''} <span class="muted" data-raw>${esc(chatDay(x.at))}</span></span><button type="button" class="link" data-off="${esc(x.id)}">${trText('Take off')}</button></p>`).join('') || `<p>–</p>`}
+    <p class="muted">${trText('On a new phone you start empty: older private messages stay on the old one. They are kept for 12 months.')}</p>`);
+  $('#ts-ok', sheet).hidden = true;
+  const act = (b, f) => { b.onclick = async () => { b.disabled = true; try { await f(); closeSheet(); await chatTick(true); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; };
+  act($('#dm-mute', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: !d.muted, p_blocked: d.blocked })));
+  act($('#dm-block', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: !d.blocked })));
+  sheet.querySelectorAll('[data-off]').forEach((b) => act(b, async () => { await q(sb.rpc('dm_device_off', { p_id: b.dataset.off })); if (b.dataset.off === dm.devs[0]?.id) { dm.devs[0].off = true; await dm.lib.save('me:' + me.person_id, dm.devs); dm.on = false; } }));
+}
+function dmMsg(m) {
+  const mine = m.by === me.person_id, t = dm.text.get(m.id), d = dm.data;
+  const body = m.gone ? 'Message taken back' : !t ? 'Private messages are off on this device.' : t.why === 'other' ? 'Locked for another phone. It can only be read there.' : t.why === 'bad' ? 'This message could not be checked, so it is not shown.' : null;
+  const canReport = !mine && !m.gone && t?.text != null && !d.hr && !me.is_group_hr;
+  return `<article class="chm" data-m="${esc(m.id)}"><header><b data-raw>${esc(mine ? me.full_name : d.who)}</b> <time class="muted" data-raw>${esc(timeBG(m.at))}</time></header>
+    ${body ? `<p class="tx muted">${trText(body)}</p>` : `<p class="tx" data-raw>${chatText({ text: t.text })}</p>`}
+    ${(mine && !m.gone) || canReport ? `<div class="acts"><details class="chmore"><summary aria-label="${esc(trText('More'))}">···</summary><div>${mine ? `<button type="button" data-gone>${trText('Take back')}</button>` : `<button type="button" data-report>${trText('Report to group HR')}</button>`}</div></details></div>` : ''}</article>`;
+}
+function dmDrawRoom(jump) {
+  const box = $('#ch-msgs'), d = dm.data; if (!box || !d) return;
+  const all = dm.older.flatMap((o) => o.messages).concat(d.messages), more = (dm.older[0] || d).more;
+  let day = null, fresh = false;
+  const rows = all.map((m) => {
+    const dd = dayBG(m.at); let h = '';
+    if (dd !== day) { day = dd; h += `<p class="chday" data-raw>${esc(dd === today() ? trText('Today') : chatDay(m.at))}</p>`; }
+    if (!fresh && chat.since && m.by !== me.person_id && m.at > chat.since) { fresh = true; h += `<p class="chnew">${trText('New')}</p>`; }
+    return h + dmMsg(m);
+  }).join('');
+  const html = `${more ? `<p class="chold"><button type="button" class="link" id="ch-old">${trText('Earlier messages')}</button></p>` : ''}${rows || `<p class="muted chempty">${esc(trText('Only you and {x} can read what is written here.').replace('{x}', () => d.who))}</p>`}`;
+  if (box.dataset.h !== html) {
+    if (box.querySelector('.chmore[open]') && !jump) return;
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.innerHTML = html; box.dataset.h = html;
+    if (jump === 'end' || (atEnd && !jump)) box.scrollTop = box.scrollHeight;
+  }
+  if (jump === 'new') { const n = box.querySelector('.chnew'); if (n) n.scrollIntoView({ block: 'start' }); else box.scrollTop = box.scrollHeight; }
+}
+function dmDrawFrame() {
+  const pane = $('#ch-room'), d = dm.data; if (!pane || !d) return;
+  $('#ch').classList.add('open'); dm.drawn = dmState();
+  const ready = d.devices.some((x) => x.live && x.person === d.other), n = dm.news[0];
+  pane.innerHTML = `<header class="chhd"><button type="button" class="chback" id="ch-back" aria-label="${esc(trText('Back'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="t"><h2 data-raw>${esc(d.who)}</h2><span class="muted">${trText('Only the two of you can read this')}</span></div>
+      ${dm.on ? `<button type="button" id="dm-safe" aria-label="${esc(trText('Private and locked'))}">${LOCK}</button>` : ''}</header>
+    <div id="ch-msgs" tabindex="0" role="log" aria-label="${esc(d.who)}"></div>
+    ${!dm.on ? `<div class="chfoot"><p>${trText('Private messages are off on this device. Turn them on only if it is your own.')}</p><button type="button" class="primary" id="dm-on">${trText('Turn on here')}</button><p class="error" id="ch-err" role="alert"></p></div>`
+      : !d.here ? `<p class="chfoot muted">${trText('This person no longer works here.')}</p>`
+      : d.blocked ? `<div class="chfoot"><p class="muted">${trText('You blocked this person. They cannot write to you.')}</p><button type="button" id="dm-unblock">${trText('Unblock')}</button></div>`
+      : n ? `<div class="chfoot"><p><b>${n.who === d.me ? trText('Private messages were turned on on another phone of yours.') : esc(trText('{x} has a new phone.').replace('{x}', () => d.who))}</b> ${trText(n.who === d.me ? 'If that was not you, tap the lock, take that phone off and tell your manager.' : 'If you are not sure, ask in person or compare the safety code behind the lock.')}</p><button type="button" class="primary" id="dm-ok">${trText('All right, go on')}</button></div>`
+      : !ready ? `<p class="chfoot muted">${esc(trText('{x} has not opened the app on their own phone yet. You can write as soon as they do.').replace('{x}', () => d.who))}</p>`
+      : `<form class="chfoot" id="ch-form"><div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a private message'))}" placeholder="${esc(trText('Write a private message'))}"></textarea><button type="submit" class="primary" id="ch-send">${trText('Send')}</button></div><p class="error" id="ch-err" role="alert"></p></form>`}`;
+  $('#ch-back').onclick = () => go('#/messages');
+  if ($('#dm-safe')) $('#dm-safe').onclick = () => dmSafety().catch(fail);
+  if ($('#dm-on')) $('#dm-on').onclick = async (e) => { e.target.disabled = true; try { if (!await dmReady(true)) throw new Error('This browser cannot keep private messages. Open the app outside private browsing.'); dm.text.clear(); await chatTick(true); } catch (x) { console.error(x); if ($('#ch-err')) $('#ch-err').textContent = trText(plainError(x)); e.target.disabled = false; } };
+  if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; fail(x); } };
+  if ($('#dm-ok')) $('#dm-ok').onclick = async () => { try { for (const x of dm.news) await dm.lib.save(x.key, x.all); await chatTick(true); } catch (x) { fail(x); } };
+  $('#ch-msgs').onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'ch-old') { b.disabled = true; try { const box = $('#ch-msgs'), h = box.scrollHeight; dm.older.unshift(await dmFetch(d.id, (dm.older[0] || dm.data).messages[0].at)); dmDrawRoom('stay'); box.scrollTop = box.scrollHeight - h; } catch (x) { fail(x); } return; }
+    const id = b.closest('[data-m]')?.dataset.m, m = dm.data.messages.concat(...dm.older.map((o) => o.messages)).find((x) => x.id === id); if (!m) return;
+    b.closest('details')?.removeAttribute('open');
+    if ('gone' in b.dataset) { const form = openSheet('Take this message back?', `<p>${trText('The words go away for both of you.')}</p>`); $('#ts-ok', sheet).textContent = trText('Take back'); sheetSubmit(form, async () => { await q(sb.rpc('dm_gone', { p_msg: m.id })); closeSheet(); dm.older = []; await chatTick(true); }); }
+    if ('report' in b.dataset) dmReport(m);
+  };
+  const inp = $('#ch-in'); if (!inp) return;
+  const size = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight + 2, 140) + 'px'; };
+  inp.value = chat.drafts.get(d.id) || ''; size();
+  inp.oninput = () => { chat.drafts.set(d.id, inp.value); size(); };
+  inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(min-width: 1024px)').matches) { e.preventDefault(); $('#ch-form').requestSubmit(); } };
+  $('#ch-form').onsubmit = async (e) => {
+    e.preventDefault(); const text = inp.value.trim(), btn = $('#ch-send'), err = $('#ch-err'); if (!text) return;
+    if (dm.pend?.text !== text || dm.pend.pair !== d.id) dm.pend = { text, pair: d.id, id: crypto.randomUUID() };   // sent again after a lost connection: still one message
+    btn.disabled = true; err.textContent = '';
+    const send = async () => {
+      const x = dm.data, l = await dm.lib.lock({ id: dm.pend.id, pair: d.id, by: me.person_id }, text, dm.devs[0], x.devices.filter((v) => v.live));
+      await q(sb.rpc('dm_send', { p_id: l.id, p_pair: l.pair, p_device: l.device, p_eph: l.eph, p_iv: l.iv, p_cipher: l.cipher, p_sig: l.sig, p_keys: l.keys }));
+    };
+    try {
+      try { await send(); } catch (x) {
+        if (/off on this phone/.test(x.message)) { dm.on = await dmReady(); }
+        else if (!/dm_phones_changed/.test(x.message)) throw x;
+        const f = await dmFetch(d.id); await dmCheck(f); if (chat.dm !== d.id) return; dm.data = f;
+        if (dm.news.length || !dm.on) { dmDrawFrame(); dmDrawRoom('end'); return; }   // a new phone: the person sees it first, the words stay in the box
+        await send();
+      }
+      dm.pend = null; chat.drafts.delete(d.id); chat.since = null; if (chat.dm !== d.id || !inp.isConnected) return;
+      inp.value = ''; size(); await chatTick(true, 'end').catch(console.error);
+    } catch (x) { if (err.isConnected) err.textContent = trText(/dm_phones_changed/.test(x.message) ? 'Try again.' : plainError(x)); }
+    finally { btn.disabled = false; if (matchMedia('(min-width: 1024px)').matches && inp.isConnected) inp.focus(); }
+  };
+}
+// Nobody can look into a private message, so a report is a copy the person sends themselves, in their own Ask HR.
+function dmReport(m) {
+  const d = dm.data, t = dm.text.get(m.id).text;
+  const form = openSheet('Report to group HR', `<p class="muted" data-raw>${esc(t.slice(0, 300))}</p><p>${trText('Group HR gets a copy of this one message and your words. The other person is not told.')}</p><label for="rp-w">${trText('What is wrong? (optional)')}</label><textarea id="rp-w" rows="3" maxlength="500"></textarea>`);
+  $('#ts-ok', sheet).textContent = trText('Send');
+  const id = crypto.randomUUID();
+  sheetSubmit(form, async () => {
+    const w = $('#rp-w', sheet).value.trim(), room = await q(sb.rpc('chat_ask'));
+    await q(sb.rpc('chat_send', { p_id: id, p_room: room, p_body: `${trText('I report a private message from {x}, {d}:').replace('{x}', () => d.who).replace('{d}', chatDay(m.at) + ' ' + timeBG(m.at))}\n“${t.slice(0, 1200)}”${w ? '\n' + w : ''}` }));
+    closeSheet(); calmToast(trText('Sent to group HR. You can also block this person: tap the lock.'));
+  });
+}
+async function dmNew() {
+  const l = await q(sb.rpc('dm_people')), places = new Set(l.map((p) => p.place));
+  openSheet('New private message', `<input type="search" id="dn-q" placeholder="${esc(trText('Find a person'))}" aria-label="${esc(trText('Find a person'))}" autocomplete="off">
+    <div class="chpk">${l.map((p) => `<button type="button" class="chrow" data-p="${esc(p.id)}" data-f="${esc(fold(p.name))}"${p.ready ? '' : ' disabled'}><span class="t"><b data-raw>${esc(p.name)}</b><span class="muted">${trText(p.role)}${places.size > 1 ? `, <span data-raw>${esc(p.place.split(',')[0])}</span>` : ''}${p.ready ? '' : ` · ${trText('not in the app yet')}`}</span></span></button>`).join('')}</div>`);
+  $('#ts-ok', sheet).hidden = true;
+  $('#dn-q', sheet).oninput = (e) => { const w = fold(e.target.value); sheet.querySelectorAll('.chpk .chrow').forEach((b) => { b.hidden = !!w && !b.dataset.f.includes(w); }); };
+  sheet.querySelectorAll('[data-p]').forEach((b) => { b.onclick = async () => { b.disabled = true; try { const id = await q(sb.rpc('dm_start', { p_person: b.dataset.p })); closeSheet(); go(`#/messages?d=${id}`); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; });
 }
 
 // ------------------------------------------------------------------ times typed as 24-hour hh:mm
@@ -13182,7 +13358,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 200;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 201;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
