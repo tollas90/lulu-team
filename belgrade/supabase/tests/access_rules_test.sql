@@ -6775,9 +6775,10 @@ select pg_temp.check((select count(*) from public.delivery_list(pg_temp.k(90), a
   and (select refused from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Ice Co'), 'one line per delivery (192)');
 -- who entered it corrects it, with a reason; the old value stays
 select pg_temp.check(pg_temp.refused_with(format('select public.fix_delivery(%L, '''', true)', (select id from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dairy Co')), 'Say why'), 'a reason is needed (192)');
+-- removing first: it once worked only after a correction in the same session (322)
+select public.fix_delivery((select id from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Ice Co'), 'entered twice', true);
 select public.fix_delivery((select id from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dairy Co'),
   'typed wrongly', false, 'Dairy Co', '07:15', '2,5');
-select public.fix_delivery((select id from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Ice Co'), 'entered twice', true);
 select pg_temp.check((select temp = 2.5 and changes -> 0 -> 'old' ->> 'temp' = '3.50' and changes -> 0 ->> 'reason' = 'typed wrongly' from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dairy Co')
   and (select removed and not can_fix from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Ice Co'), 'corrected and removed, old value kept (192)');
 select pg_temp.be(6);
@@ -8242,5 +8243,31 @@ select pg_temp.u('0c');
 select pg_temp.check((select count(*) = 0 from public.swap_times(array['20000000-0000-0000-0000-000000000411']::uuid[])), 'nobody else does through this call (321)');
 reset role;
 select pg_temp.check(exists (select 1 from public.close_signoffs where business_date = '2030-02-03' and role = 'witness' and detail like 'counted 55,000 RSD · %'), 'the witness sees what was counted (321)');
+-- 322: round 80
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, employment_type, work_days, agency) values
+  ('70000000-0000-0000-0000-0000000009d1', pg_temp.r(), 'Iz Agencije', date '2025-01-01', 'employee', '{1,2,3,4,5}', true);
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) values
+  (pg_temp.r(), pg_temp.p('0d'), app.business_day() - 1, (app.business_day() - 1) + time '10:00', (app.business_day() - 1) + time '14:00', 'work');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, swap_person_id, swap_agreed_at, status) values
+  ('20000000-0000-0000-0000-000000000421', pg_temp.r(), pg_temp.p('0d'), 'swap', app.business_day() - 1, app.business_day() - 1, pg_temp.p('0b'), now(), 'pending');
+insert into public.close_signoffs (id, close_id, restaurant_id, business_date, role, person_id, named_by, detail) values
+  ('32200000-0000-0000-0000-0000000000a1', gen_random_uuid(), pg_temp.r(), '2031-04-02', 'witness', pg_temp.p('0b'), pg_temp.p('0c'), 'counted 80,000 RSD');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (pg_temp.r(), '70000000-0000-0000-0000-0000000009d1', 'unpaid_leave', '2031-05-05', '2031-05-06', 'approved')$$, 'The agency gives'), 'no leave from us for an agency worker (322)');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values ('20000000-0000-0000-0000-000000000422', pg_temp.r(), '70000000-0000-0000-0000-0000000009d1', 'sick', '2031-05-05', '2031-05-06', 'approved');   -- sickness still frees the rota
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason, status) values (pg_temp.r(), pg_temp.p('0d'), 'paid_leave', '2031-06-02', '2031-06-08', 'Your wedding', 'approved');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, reason, status) values ('20000000-0000-0000-0000-000000000423', pg_temp.r(), pg_temp.p('0d'), 'paid_leave', '2031-06-11', '2031-06-11', 'Called to court or a state body', 'approved');
+select pg_temp.check((select status = 'approved' from public.requests where id = '20000000-0000-0000-0000-000000000423'), 'a call to court is outside the 5 days (322)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, reason, status) values (pg_temp.r(), pg_temp.p('0d'), 'paid_leave', '2031-06-12', '2031-06-14', 'Moving house', 'approved')$$, 'up to 5 working days'), 'the 5 days still hold (322)');
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($$update public.requests set status = 'approved' where id = '20000000-0000-0000-0000-000000000421'$$, 'That day has passed'), 'a swap whose day has passed is not approved (322)');
+update public.requests set status = 'declined', decline_reason = 'too late' where id = '20000000-0000-0000-0000-000000000421';
+select pg_temp.check((select status = 'declined' from public.requests where id = '20000000-0000-0000-0000-000000000421'), 'it can be declined (322)');
+select pg_temp.u('0b');
+select pg_temp.check(pg_temp.refused_with($$select public.answer_close_seen('32200000-0000-0000-0000-0000000000a1', true, 'counted 130,000 RSD')$$, 'figures changed'), 'an answer to old figures is refused (322)');
+reset role;
+select pg_temp.check((select answer is null from public.close_signoffs where id = '32200000-0000-0000-0000-0000000000a1'), 'and nothing is stored (322)');
 rollback;
 \echo ALL TESTS PASSED
