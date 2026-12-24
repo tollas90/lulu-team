@@ -7781,5 +7781,23 @@ select pg_temp.check((select count(*) = 1 from public.audit_log where action = '
 select pg_temp.check((select bool_and(exists (select 1 from public.notifications n where n.person_id = o and n.body_en like '%Lost phone 303%' and n.body_sr like '%Lost phone 303%')) from app.owner_ids(pg_temp.r()) o), 'every owner is told (303)');
 select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.p('0c') and kind = 'login_reset' and title_en like 'Your 2-step%'), 'and the person (303)');
 select set_config('request.jwt.claims', '{}', true);
+-- 304: round 61
+set local role authenticated; select pg_temp.u('0b');
+select pg_temp.check(pg_temp.refused_with($q$update public.people set work_days = '{1}' where id = pg_temp.p('0b')$q$, 'only your contact details'), 'a manager cannot change their own working days (304)');
+update public.people set phone = '+381600000304' where id = pg_temp.p('0b');
+select pg_temp.check((select phone = '+381600000304' from public.people where id = pg_temp.p('0b')), 'but their phone, yes (304)');
+select pg_temp.u('10');
+select pg_temp.check(pg_temp.refused_with(format($q$update public.people set contract_type = 'supplementary', week_hours = null where id = %L$q$, current_setting('t.w')), 'A second job needs its hours'), 'a second job needs its weekly hours (304)');
+reset role;
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, job_title, start_date, contract_type, employment_type) values ('70000000-0000-0000-0000-000000000341', pg_temp.r(), 'Satnica Osoba', 'Waiter', date '2026-09-20', 'indefinite', 'employee');
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, status, set_by) values (pg_temp.r(), '70000000-0000-0000-0000-000000000341', date '2026-09-20', 1000, 'approved', pg_temp.p('0a'));
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, confirmed_by, confirmed_at, calc_hours, calc_night, calc_holiday)
+  select pg_temp.r(), '70000000-0000-0000-0000-000000000341', d::date, d + interval '9 hours', d + interval '17 hours', pg_temp.p('0a'), now(), 8, 0, 0
+    from (select d from generate_series(timestamp '2026-10-26', timestamp '2026-10-30', interval '1 day') d union all select d from generate_series(timestamp '2026-11-02', timestamp '2026-11-27', interval '1 day') d where extract(isodow from d) < 6) x;
+set local session_replication_role = origin;
+select pg_temp.check((select sum(hours) between 140 and 160 from public.hours_detail where person_id = '70000000-0000-0000-0000-000000000341' and work_date between date '2026-11-01' and date '2026-11-30'), 'a full November (304)');
+select app.check_deduction_limits('70000000-0000-0000-0000-000000000341', pg_temp.r(), 'loan', 60000, 30000, date '2026-12-10', null, true);
+select pg_temp.check(pg_temp.refused_with($q$select app.check_deduction_limits('70000000-0000-0000-0000-000000000341', pg_temp.r(), 'loan', 60000, 40000, date '2026-12-10', null, true)$q$, 'a third of net pay'), 'a third is counted from the one full month, and still holds (304)');
 rollback;
 \echo ALL TESTS PASSED
