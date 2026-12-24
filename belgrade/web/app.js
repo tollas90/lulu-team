@@ -519,6 +519,8 @@ const groupPages = () => GROUP_MAIN.filter((h) => h === '/g/today' ? (isOwner() 
 let inGroup = false;
 const isManagerUser = () => managedRestaurants().length > 0;
 // Who is this, for the tabs: owners and the CEO; managers and managers; group HR; everyone else (staff, shift and department leads).
+// Signs in with email, password and code, not with a PIN: managers and up, and the corporate chef.
+const ownSignIn = () => !!me?.strong && (!!me.group_chef || me.roles.some((r) => r.role !== 'staff'));
 const roleKind = () => (isOwner() || me?.is_ceo ? 'owner' : isManagerUser() ? 'mgr' : groupHrRestaurants().length ? 'hr' : reportRestaurants().length ? 'owner' : me?.group_chef ? 'chef' : 'staff');
 const groupKind = () => ['owner', 'hr'].includes(roleKind()) && isGroupUser();
 const hasOwnShifts = () => !!me?.restaurant_id && !me.head_office;
@@ -718,7 +720,7 @@ function moreGroups() {
       me.person_id ? t('/me', 'Me', 'me', 'Hours, days off, payslips and your details') : null,
       staffHere && me.restaurant_id && !me.head_office ? t('/myhours', 'My hours', 'clock', 'What you clocked and what is paid') : null,
       me.restaurant_id && !me.head_office ? t('/leave', 'Days off', 'leave', 'Ask for time off, see what is left') : null,
-      strong && me.roles.some((r) => r.role !== 'staff') ? t('/security', 'Sign-in and security', 'lock', 'Password, 2-step sign-in and devices') : null,
+      ownSignIn() ? t('/security', 'Sign-in and security', 'lock', 'Password, 2-step sign-in and devices') : null,
       t('/privacy', 'Your data', 'shield', 'What we keep about you and why'),
     ]),
   ].filter(([, list]) => list.length);
@@ -976,9 +978,10 @@ async function chatGoto(id) {
 // Every 7 seconds while the page is in front: the list, and the open group.
 async function chatTick(force, jump) {
   if (route().path !== '/messages' || !$('#ch')) { clearInterval(chat.timer); chat.timer = null; return; }
-  if (document.hidden && !force) return;
+  if (!force && (document.hidden || chat.busy > Date.now() - 30000)) return;   // on a slow line the look before this one still runs
   const id = chat.room, pair = chat.dm, run = ++chat.open;
-  const [list, d, dms, pd] = await Promise.all([q(sb.rpc('chat_list')), id ? q(sb.rpc('chat_open', { p_room: id })) : null, q(sb.rpc('dm_list')), pair ? dmFetch(pair) : null]);
+  chat.busy = Date.now();
+  const [list, d, dms, pd] = await Promise.all([q(sb.rpc('chat_list')), id ? q(sb.rpc('chat_open', { p_room: id })) : null, q(sb.rpc('dm_list')), pair ? dmFetch(pair) : null]).finally(() => { if (run === chat.open) chat.busy = 0; });
   if (pd) await dmCheck(pd).catch(console.error);
   if (run !== chat.open || chat.room !== id || chat.dm !== pair || !$('#ch')) return;
   chat.list = list; chat.dms = dms || [];
@@ -8987,7 +8990,7 @@ async function showMe() {
     <div class="card" id="me-push"><b>Notifications on this phone</b>
       <p class="muted" style="margin:4px 0 10px">A message when the rota is published, your shift changes or a request is decided.</p>
       <div id="push-st"></div></div>
-    ${me.strong ? `<section><h2>${trText('Security')}</h2><a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a></section>` : ''}
+    ${ownSignIn() ? `<section><h2>${trText('Security')}</h2><a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a></section>` : ''}
     <section><h2>${trText('Privacy')}</h2><a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></section>
     <p style="margin-top:28px"><button type="button" class="link" id="d-signout">${trText('Sign out')}</button></p>`;
   $('#d-signout').onclick = () => signOut();
@@ -12988,9 +12991,8 @@ async function renderOnce() {
     const pages = { '/messages': showMessages, '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
       '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
-    const isMgr = me.roles.some((r) => r.role !== 'staff');
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
-    await ((path === '/security' && !isMgr) || path === '/' ? showToday : pages[path])(params);
+    await ((path === '/security' && !ownSignIn()) || path === '/' ? showToday : pages[path])(params);
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
     if (path === '/end') alsoLogOffer();
     const flash = sessionStorage.getItem('flash'), kept = sessionStorage.getItem('notice');
@@ -13358,7 +13360,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 202;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 203;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
