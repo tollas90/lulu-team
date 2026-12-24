@@ -8181,5 +8181,30 @@ update public.people set start_date = '2025-03-01' where id = '70000000-0000-000
 select pg_temp.check((select count(*) = 2 from public.people where (id, start_date) in (('70000000-0000-0000-0000-000000000993', date '2025-02-03'), ('70000000-0000-0000-0000-000000000994', date '2025-03-01'))), 'up to the first hours it does, and freely with none (318)');
 update public.people set start_date = '2024-12-01' where id = '70000000-0000-0000-0000-000000000993';
 reset role;
+-- 319: round 77: a week published again says what changed
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-0000000009a1', pg_temp.r(), 'Izgubila Smenu', date '2025-01-01', 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-0000000009a2', pg_temp.r(), 'Ista Smena', date '2025-01-01', 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-0000000009a3', pg_temp.r(), 'Nova Smena', date '2025-01-01', 'indefinite', 'employee', '{1,2,3,4,5}');
+insert into public.rota_weeks (id, restaurant_id, week_start, status) values ('20000000-0000-0000-0000-000000000391', pg_temp.r(), '2031-03-03', 'published');
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) values
+  (pg_temp.r(), '70000000-0000-0000-0000-0000000009a1', '2031-03-04', '2031-03-04 10:00', '2031-03-04 18:00', 'work'),
+  (pg_temp.r(), '70000000-0000-0000-0000-0000000009a2', '2031-03-04', '2031-03-04 10:00', '2031-03-04 18:00', 'work');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+update public.rota_weeks set status = 'draft' where id = '20000000-0000-0000-0000-000000000391';
+reset role;
+set local session_replication_role = replica;
+delete from public.shifts where person_id = '70000000-0000-0000-0000-0000000009a1' and work_date = '2031-03-04';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) values
+  (pg_temp.r(), '70000000-0000-0000-0000-0000000009a3', '2031-03-05', '2031-03-05 10:00', '2031-03-05 18:00', 'work');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+update public.rota_weeks set status = 'published' where id = '20000000-0000-0000-0000-000000000391';
+reset role;
+select pg_temp.check((select string_agg(right(person_id::text, 2) || ' ' || title_en || ' ' || body_en, ' | ' order by person_id) ~ '^a1 Shift changed: .* You no longer have a shift on .* [|] a3 Rota published '
+    from public.notifications where person_id::text like '70000000-0000-0000-0000-0000000009a_'), 'who lost a shift is told, who got a first one too, who has the same one is not (319)');
+select pg_temp.check((select shifts is null from app.rota_before where week_id = '20000000-0000-0000-0000-000000000391'), 'and the kept copy is emptied (319)');
 rollback;
 \echo ALL TESTS PASSED

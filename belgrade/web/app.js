@@ -2957,10 +2957,10 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
       $('#emsg', sheet).textContent = plainError(e); sheet.querySelectorAll('button').forEach((b) => { b.disabled = false; }); busy = false;
       // above a part-time contract: ask the person to agree to the extra hours this week (they answer with their PIN)
       if (/part-time contract/.test(e?.message || '') && kind === 'work') {
-        $('#emsg', sheet).insertAdjacentHTML('beforeend', ` <span class="row" style="gap:6px;margin-top:6px"><input id="xh-h" type="number" min="1" max="20" step="0.5" value="4" style="max-width:80px" aria-label="${esc(trText('Extra hours'))}"><button type="button" id="xh-ask">${trText('Ask them to agree to extra hours')}</button></span>`);
+        $('#emsg', sheet).insertAdjacentHTML('beforeend', ` <span class="row" style="gap:6px;margin-top:6px"><input id="xh-h" type="text" inputmode="decimal" data-num="1|20|0.5" value="4" style="max-width:80px" aria-label="${esc(trText('Extra hours'))}"><button type="button" id="xh-ask">${trText('Ask them to agree to extra hours')}</button></span>`);
         $('#xh-ask', sheet).onclick = async (ev) => {
           ev.target.disabled = true;
-          try { await q(sb.rpc('ask_extra_hours', { pid, week: day, hrs: Number($('#xh-h', sheet).value), at_rid: rid })); $('#emsg', sheet).className = 'ok'; $('#emsg', sheet).textContent = trText('Asked. Save the shift once they agree.'); }
+          try { await q(sb.rpc('ask_extra_hours', { pid, week: day, hrs: numOf($('#xh-h', sheet)), at_rid: rid })); $('#emsg', sheet).className = 'ok'; $('#emsg', sheet).textContent = trText('Asked. Save the shift once they agree.'); }
           catch (err) { fail(err); ev.target.disabled = false; }
         };
       }
@@ -3119,6 +3119,16 @@ function parseMoney(raw) {
   if (/\.\d{3,}$/.test(t)) return NaN;              // amounts have at most 2 decimals
   return Number(t);
 }
+// Number boxes are text boxes with data-num="lowest|highest|step": a number box reads "150.000" as 150 (round 77).
+function numWrong(el) {
+  if (!el.value.trim()) return '';
+  const [lo, hi, step] = el.dataset.num.split('|').map((x) => (x === '' ? null : Number(x))), n = parseMoney(el.value);
+  if (!isNaN(n) && n >= lo && (hi == null || n <= hi) && Math.abs(n / step - Math.round(n / step)) < 1e-6) return '';
+  return (hi != null ? trText('Write a number from {a} to {b}, in steps of {c}').replace('{b}', hi)
+    : step === 1 ? trText('Write a whole number, {a} or more, for example 150.000') : trText('Write a number, {a} or more, in steps of {c}')).replace('{a}', lo).replace('{c}', step);
+}
+const numOf = (el) => { if (!el.value.trim()) return null; const w = numWrong(el); if (w) throw new Error(w); return parseMoney(el.value); };
+document.addEventListener('input', (e) => { if (e.target.dataset?.num) e.target.setCustomValidity(numWrong(e.target)); }, true);
 const rsd = (n) => n == null ? '–' : Math.round(n).toLocaleString('en-GB');
 // for text the translator does not walk (data-raw, confirm boxes): the number in the screen's language
 const rsdL = (n) => srNums(rsd(n));
@@ -5166,7 +5176,7 @@ async function showPerson(params) {
       ${hr && !ho ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.length && !p.employer_id ? `<option value="" selected>${trText('Choose employer')}</option>` : ''}${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
         <div ${ho ? 'hidden' : ''}><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
-      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div ${ho || isNew ? 'hidden' : ''}><label for="pwf">Contract, hours and working days change from</label><input ${hrOnly} id="pwf" type="date" value="${today()}"></div></div>
+      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="text" inputmode="decimal" data-num="1|40|0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div ${ho || isNew ? 'hidden' : ''}><label for="pwf">Contract, hours and working days change from</label><input ${hrOnly} id="pwf" type="date" value="${today()}"></div></div>
       ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract, hours or working days counts from this date. Days before it keep the old terms, so closed months do not change. To correct a mistake, put their first day.')}</p>${termsPast.length ? `<p class="muted" id="terms-past" style="font-size:13px;margin:4px 0 0" data-raw>${termsPast.map((t) => esc(trText('Until {d}: {t}').replace('{d}', fullDate(t.valid_until)).replace('{t}', [trText(CONTRACT_LABEL[t.contract_type || p.contract_type] || ''), `${srNums(String(t.week_hours ?? 40))} h`, trText('{n} days a week').replace('{n}', (t.work_days || p.work_days || []).length || 5)].join(', ')))).join('<br>')}</p>` : ''}` : ''}
       ${over24 ? '<div class="notice" role="status">This fixed-term contract runs past 24 months from the start date. Over 24 months it usually becomes permanent (Art. 37): check with HR or the lawyer.</div>' : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
@@ -5175,7 +5185,7 @@ async function showPerson(params) {
       <div class="two"><div><label for="pe">Email</label><input id="pe" type="email" value="${esc(p.email || '')}"></div>
         <div><label for="pp">Phone</label><input id="pp" type="tel" value="${esc(p.phone || '')}"></div></div>
       <div class="two"><div><label for="ps">Start date</label><input ${hrOnly} id="ps" type="date" value="${p.start_date || ''}"></div>
-        <div ${ho ? 'hidden' : ''}><label for="pl">Leave days a year</label><input ${hrOnly} id="pl" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Legal minimum" value="${p.annual_leave_days ?? ''}"></div></div>
+        <div ${ho ? 'hidden' : ''}><label for="pl">Leave days a year</label><input ${hrOnly} id="pl" type="text" inputmode="decimal" data-num="0||0.5" placeholder="Legal minimum" value="${p.annual_leave_days ?? ''}"></div></div>
       <fieldset class="wdays" ${ho ? 'hidden' : ''}><legend>Usual working days</legend>${WEEKDAY_SHORT.map(([n, l]) => `<label class="check"><input type="checkbox" name="wd" value="${n}" ${hrOnly} ${(p.work_days || [1, 2, 3, 4, 5]).includes(n) ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
       <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="poff" ${hrOnly} ${p.off_rota ? 'checked' : ''}> Back office: never on a rota</label>
       <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="pag" ${hrOnly} ${p.agency ? 'checked' : ''}> Agency or student service: works here, employed by them (no contract checks, no HR documents or payslips here)</label>
@@ -5207,7 +5217,7 @@ async function showPerson(params) {
       <p class="error" id="pinmsg"></p></details>
     ${hr && !ho && p.id !== me.person_id ? `<details class="card fold"><summary>Leave <span class="muted">${left != null ? `${Number(left)} days left in ${yr}` : ''}</span></summary>
       <p class="muted" style="margin-top:0">Days carried over from ${yr - 1} can only be used until the end of June ${yr} (31 December after maternity or child-care leave). From 2028 the app works them out; for ${yr <= 2027 ? yr : 'an earlier year'} enter the opening balance here.</p>
-      <form id="f-carry" class="row"><div><label for="cy">Days carried into ${yr}</label><input id="cy" type="number" inputmode="decimal" min="0" max="40" step="0.5" value="${carry[0]?.carry_days ?? ''}" placeholder="${yr <= 2027 ? '0' : 'Worked out'}" style="max-width:140px"></div>
+      <form id="f-carry" class="row"><div><label for="cy">Days carried into ${yr}</label><input id="cy" type="text" inputmode="decimal" data-num="0|40|0.5" value="${carry[0]?.carry_days ?? ''}" placeholder="${yr <= 2027 ? '0' : 'Worked out'}" style="max-width:140px"></div>
         <button type="submit" style="align-self:flex-end">Save</button></form><p class="error" id="cymsg" role="alert"></p></details>` : ''}
     ${hr ? `<details class="card fold"><summary>Access <span class="muted">${owned.length ? `${trText('Owner of')} <span data-raw>${owned.map((x) => esc(restName(x))).join(', ')}</span>` : ROLE_LABEL[topRole] || 'Staff'}</span></summary>
       ${locked ? `<p><b>${ROLE_LABEL[topRole] || 'Staff'}</b>. <span>${p.id === me.person_id ? 'Someone above you changes your own access.' : 'Only someone above this level can change it.'}</span></p>` : `<p class="muted" style="margin-top:0">One level. Each level includes everything below it.</p>
@@ -5241,8 +5251,8 @@ async function showPerson(params) {
       ${ratePending.map((r) => `<div class="card item"><div class="t"><b>Waiting for group HR: ${r.monthly_gross ? rsd(r.monthly_gross) + ' RSD a month' : rsd(r.hourly_rate) + ' RSD an hour'}</b>
         <span class="muted">From ${dayLabel(r.effective_from)}</span></div>
         ${groupHr && r.set_by !== me.person_id && p.id !== me.person_id ? `<button type="button" data-rrej="${r.id}">Turn down</button><button type="button" class="primary" data-rok="${r.id}">Approve</button>` : '<span class="pill pending">Waiting</span>'}</div>`).join('')}
-      <form id="f-rate"><div class="two"><div><label for="rh">Hourly rate, RSD</label><input id="rh" type="number" inputmode="numeric" min="1" step="1" value="${rate?.hourly_rate ?? ''}"></div>
-        <div><label for="rm">Or monthly salary, gross RSD</label><input id="rm" type="number" inputmode="numeric" min="1" step="1" value="${rate?.monthly_gross ?? ''}" placeholder="Hourly staff: leave empty"></div></div>
+      <form id="f-rate"><div class="two"><div><label for="rh">Hourly rate, RSD</label><input id="rh" type="text" inputmode="decimal" data-num="1||1" value="${rate?.hourly_rate ?? ''}"></div>
+        <div><label for="rm">Or monthly salary, gross RSD</label><input id="rm" type="text" inputmode="decimal" data-num="1||1" value="${rate?.monthly_gross ?? ''}" placeholder="Hourly staff: leave empty"></div></div>
         ${lateRate ? `<p class="notice warn" id="rf-late">${trText('The days from {a} to {b} have no pay rate, so they are paid 0. Add a rate from the first day.').replace('{a}', dayLabel(p.start_date)).replace('{b}', dayLabel(addDays(firstRate.effective_from, -1)))}</p>` : ''}
         <label for="rf">From</label><input id="rf" type="date" value="${rateFrom}" required style="max-width:200px">
         <p class="muted" style="font-size:13px">${groupHr ? 'A rate you set applies at once.' : 'Group HR approves the new rate before it counts.'} One rate per person: it applies wherever they work.</p>
@@ -5254,10 +5264,10 @@ async function showPerson(params) {
         ${i.status === 'pending' && groupHr && i.requested_by !== me.person_id && p.id !== me.person_id ? `<button data-prej="${i.id}">Reject</button><button class="primary" data-pok="${i.id}">Approve</button>`
           : `<span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${i.status === 'pending' ? (p.id === me.person_id ? 'Someone else approves your own pay items' : 'Waiting for group HR') : i.status === 'approved' ? 'Approved' : 'Rejected'}</span>${canStop(i, p.id) ? `<button type="button" class="link" data-stop="${i.id}">${trText('Stop')}</button>` : ''}`}</div>`).join('')}</div>` : ''}
       <form id="f-item" style="margin-top:12px"><div class="two"><div><label for="ik">Type</label><select id="ik">${['advance', 'loan', 'deduction', 'bonus', 'allowance', 'severance', 'unused_leave'].map((k) => `<option value="${k}">${trText(PAY_KIND[k])}</option>`).join('')}</select></div>
-        <div><label for="ia">Amount, RSD</label><input id="ia" type="number" inputmode="numeric" min="1" step="1" required></div></div>
+        <div><label for="ia">Amount, RSD</label><input id="ia" type="text" inputmode="decimal" data-num="1||1" required></div></div>
         <div id="iat-b" hidden><label for="iat">${trText('Which allowance')}</label><select id="iat"><option value="meal">${trText('Meal allowance')}</option><option value="transport">${trText('Transport allowance')}</option><option value="other">${trText('Other allowance')}</option></select></div>
         <div class="two"><div><label for="idt">From</label><input id="idt" type="date" value="${today()}" required></div>
-        <div id="im-b"><label for="im">Paid back a month, RSD</label><input id="im" type="number" inputmode="numeric" min="1" step="1" placeholder="All at once"></div></div>
+        <div id="im-b"><label for="im">Paid back a month, RSD</label><input id="im" type="text" inputmode="decimal" data-num="1||1" placeholder="All at once"></div></div>
         <label class="check" id="io-b" for="io" hidden><input type="checkbox" id="io"> <span>${trText('Pay it once: leave it out of Repeat allowances')}</span></label>
         <div id="ir-b" hidden><label for="ir">Number and date of the written decision (rešenje)</label><input id="ir" maxlength="80" placeholder="e.g. 14/2026 of 10 Dec 2026"></div>
         <label class="check" id="ic-b" for="ic"><input type="checkbox" id="ic"> <span>The person signed their consent to pay it back from pay</span></label>
@@ -5313,8 +5323,8 @@ async function showPerson(params) {
     if (!hrOnly) Object.assign(row, { contract_type: ct, employment_type: ['temporary', 'student', 'supplementary'].includes(ct) ? 'casual' : 'employee',
       ...($('#pemp')?.value && $('#pemp').value !== (p.employer_id || '') ? { employer_id: $('#pemp').value } : {}),
       contract_end: $('#pce').value || null, probation_end: $('#ppe').value || null, date_of_birth: $('#pdob').value || null, start_date: $('#ps').value || null,
-      annual_leave_days: $('#pl').value === '' ? null : Number($('#pl').value),
-      week_hours: $('#pwh').value === '' || Number($('#pwh').value) >= 40 ? null : Number($('#pwh').value),
+      annual_leave_days: numOf($('#pl')),
+      week_hours: numOf($('#pwh')) >= 40 ? null : numOf($('#pwh')),
       work_days: [...view.querySelectorAll('input[name=wd]:checked')].map((x) => Number(x.value)), off_rota: !!$('#poff')?.checked, agency: !!$('#pag')?.checked });
     try {
       if (!hrOnly && !ho) {
@@ -5392,8 +5402,8 @@ async function showPerson(params) {
       try {
         if (k === 'deduction' && !$('#ir').value.trim()) throw new Error('A disciplinary deduction needs the number and date of the written decision');
         if (['advance', 'loan'].includes(k) && !$('#ic').checked) throw new Error('Paying back from pay needs the person\'s signed consent');
-        await q(sb.from('pay_changes').insert({ restaurant_id: rid, person_id: p.id, kind: k, amount: Number($('#ia').value), effective_date: $('#idt').value,
-          monthly_installment: !PLUS_KINDS.includes(k) && $('#im').value ? Number($('#im').value) : null, decision_ref: k === 'deduction' ? $('#ir').value.trim() : null,
+        await q(sb.from('pay_changes').insert({ restaurant_id: rid, person_id: p.id, kind: k, amount: numOf($('#ia')), effective_date: $('#idt').value,
+          monthly_installment: PLUS_KINDS.includes(k) ? null : numOf($('#im')), decision_ref: k === 'deduction' ? $('#ir').value.trim() : null,
           consent: ['advance', 'loan'].includes(k) && $('#ic').checked, allowance_type: k === 'allowance' ? $('#iat').value : null, ...(k === 'allowance' && $('#io').checked ? { one_off: true } : {}), note: $('#in').value.trim() || null, requested_by: me.person_id, status: 'pending' }));
         sessionStorage.setItem('flash', `${trText(PAY_KIND[k])}: ${trText('sent for approval. Group HR approves it.')}`); render();
       } catch (err) { $('#imsg').textContent = plainError(err); btn.disabled = false; }
@@ -5440,8 +5450,7 @@ async function showPerson(params) {
     try {
       if (raw === '') await q(sb.from('leave_balances').delete().eq('person_id', p.id).eq('year', yr));
       else {
-        const v = Number(raw.replace(',', '.'));
-        if (!(v >= 0 && v <= 40)) throw new Error('Enter 0 to 40 days.');
+        const v = numOf($('#cy'));
         await q(sb.from('leave_balances').upsert({ person_id: p.id, year: yr, carry_days: v, set_by: me.person_id }, { onConflict: 'person_id,year' }));
       }
       sessionStorage.setItem('flash', 'Carry-over saved.'); render();
@@ -5618,7 +5627,7 @@ async function showPerson(params) {
   if ($('#f-rate')) $('#f-rate').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      const hRate = $('#rh').value === '' ? null : Number($('#rh').value), mRate = $('#rm').value === '' ? null : Number($('#rm').value);
+      const hRate = numOf($('#rh')), mRate = numOf($('#rm'));
       if (hRate == null && mRate == null) throw new Error('Enter an hourly rate or a monthly salary');
       if (!(await okMinimum(p.id, $('#rf').value, hRate, mRate))) return;
       await q(sb.from('pay_rates').upsert({ restaurant_id: rid, person_id: p.id, effective_from: $('#rf').value, hourly_rate: hRate, monthly_gross: mRate }, { onConflict: 'person_id,effective_from' }));
@@ -5783,7 +5792,7 @@ function starterSheet(r, depts) {
     <label for="st-s">${trText('First day')}</label><input id="st-s" type="date" required value="${today()}">
     <label for="st-b">${trText('Date of birth')}</label><input id="st-b" type="date" required max="${today()}">
     <p class="fine" style="margin:2px 0 0">${trText('Needed for the under-18 rules (night work, 8 h a day, parent\'s consent).')}</p>
-    <label for="st-r">${trText('Pay')}</label><div class="two"><input id="st-r" type="number" min="1" step="1" inputmode="numeric" required aria-label="${esc(trText('Amount in RSD'))}">
+    <label for="st-r">${trText('Pay')}</label><div class="two"><input id="st-r" type="text" inputmode="decimal" data-num="1||1" required aria-label="${esc(trText('Amount in RSD'))}">
       <select id="st-k" aria-label="${esc(trText('Per hour or per month'))}"><option value="h">${trText('RSD per hour')}</option><option value="m">${trText('RSD per month, gross')}</option></select></div>
     <p class="error" id="st-m" role="alert"></p>
     <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">${trText('Back')}</button><button class="primary" type="submit">${trText('Add')}</button></div></form>`;
@@ -5795,7 +5804,7 @@ function starterSheet(r, depts) {
   sheet.onclick = (e) => { if (e.target === sheet) close(); };
   $('form', sheet).onsubmit = async (e) => {
     e.preventDefault(); const b = $('button[type=submit]', sheet); b.disabled = true;
-    const name = $('#st-n', sheet).value.trim().replace(/\s+/g, ' '); const start = $('#st-s', sheet).value; const amt = Number($('#st-r', sheet).value);
+    const name = $('#st-n', sheet).value.trim().replace(/\s+/g, ' '); const start = $('#st-s', sheet).value; const amt = numOf($('#st-r', sheet));
     try {
       if (!made) {
         [made] = await q(sb.from('people').insert({ restaurant_id: r.id, full_name: name, job_title: $('#st-j', sheet).value.trim(),
@@ -9309,7 +9318,7 @@ async function showRewardsAdmin(params) {
     <h2>${trText('Rewards')}</h2><div class="list">${d.rewards.map((x) => `<a class="card item linkcard" href="#/rewards-admin?id=${x.id}"><div class="t"><b data-raw>${esc(sopTitle(x))}</b><span class="muted">${x.cost} ${trText('points')} · ${srNums(rsd(x.cost_rsd))} RSD${x.stock == null ? '' : ` · ${esc(trText('{n} left').replace('{n}', x.stock))}`}${x.active ? '' : ` · ${trText('Switched off')}`}</span></div><span class="chev">›</span></a>`).join('') || `<p class="muted">${trText('No rewards yet.')}</p>`}</div>
     <details class="card fold"${edit ? ' open' : ''}><summary>${trText(w.id ? 'Edit reward' : 'New reward')}</summary><form id="ra-f" novalidate>
       ${f('ra-en', 'Title in English', w.title, 'maxlength="100"')}${f('ra-sr', 'Title in Serbian', w.title_sr, 'maxlength="100"')}
-      <div class="two"><div>${f('ra-cp', 'Cost in points', w.cost, 'type="number" min="1"')}</div><div>${f('ra-cr', 'Real cost (RSD)', w.cost_rsd, 'type="number" min="0"')}</div></div>
+      <div class="two"><div>${f('ra-cp', 'Cost in points', w.cost, 'inputmode="decimal" data-num="1||1"')}</div><div>${f('ra-cr', 'Real cost (RSD)', w.cost_rsd, 'inputmode="decimal" data-num="0||1"')}</div></div>
       <label class="check"><input type="checkbox" id="ra-free"${w.id && Number(w.cost_rsd) === 0 ? ' checked' : ''}> <span>${trText('Free: it costs nothing')}</span></label>
       ${f('ra-st', 'Stock (empty: no limit)', w.stock, 'type="number" min="0"')}
       ${w.photo ? rcPhoto(w.photo) : ''}<label for="ra-ph">${trText('Photo (optional)')}</label><input id="ra-ph" type="file" accept="image/*">
@@ -9318,7 +9327,7 @@ async function showRewardsAdmin(params) {
       <label class="check"><input type="checkbox" id="ra-on"${w.active === false ? '' : ' checked'}> <span>${trText('In the shop')}</span></label>
       <p class="error" id="ra-m" role="alert"></p><button type="submit" class="primary" id="ra-ok">${trText('Save')}</button></form></details>
     <details class="card fold"><summary>${trText('Budgets, points and levels')}</summary><form id="rs-f" novalidate>
-      ${d.restaurants.map((r) => `<label for="rs-b${r.id}">${esc(trText('Monthly budget (RSD)'))}: <span data-raw>${esc(r.name)}</span></label><input id="rs-b${r.id}" data-budget="${r.id}" type="number" min="0" value="${r.budget_now ?? ''}" placeholder="${esc(trText('No budget set'))}">`).join('')}
+      ${d.restaurants.map((r) => `<label for="rs-b${r.id}">${esc(trText('Monthly budget (RSD)'))}: <span data-raw>${esc(r.name)}</span></label><input id="rs-b${r.id}" data-budget="${r.id}" type="text" inputmode="decimal" data-num="0||1" value="${r.budget_now ?? ''}" placeholder="${esc(trText('No budget set'))}">`).join('')}
       ${f('rs-rate', 'Points for each XP', d.settings.points_per_xp, 'type="number" min="0" max="10" step="0.1"')}
       ${f('rs-lv', 'XP needed for levels 1 to 8', d.settings.levels.join(', '), 'inputmode="numeric"')}
       <p class="error" id="rs-m" role="alert"></p><button type="submit" class="primary" id="rs-ok">${trText('Save')}</button></form></details>
@@ -9334,11 +9343,11 @@ async function showRewardsAdmin(params) {
   send('#ra-f', '#ra-ok', '#ra-m', async () => {
     const file = $('#ra-ph').files[0];
     const rids = [...view.querySelectorAll('[name=ra-r]:checked')].map((c) => c.value);
-    await q(sb.rpc('save_reward', { r: { id: w.id || null, title: $('#ra-en').value.trim(), title_sr: $('#ra-sr').value.trim(), cost: $('#ra-cp').value, cost_rsd: $('#ra-free').checked ? '0' : $('#ra-cr').value, free: $('#ra-free').checked, stock: $('#ra-st').value,
+    await q(sb.rpc('save_reward', { r: { id: w.id || null, title: $('#ra-en').value.trim(), title_sr: $('#ra-sr').value.trim(), cost: numOf($('#ra-cp')) ?? '', cost_rsd: $('#ra-free').checked ? '0' : numOf($('#ra-cr')) ?? '', free: $('#ra-free').checked, stock: $('#ra-st').value,
       photo: file ? await uploadSopFile(file) : w.photo || null, restaurant_ids: rids.length ? rids : null, by_group: $('#ra-g').checked, active: $('#ra-on').checked } }));
   }, '#/rewards-admin');
   send('#rs-f', '#rs-ok', '#rs-m', () => q(sb.rpc('save_recog_settings', { s: { levels: $('#rs-lv').value.split(/[,\s]+/).filter(Boolean).map(Number), points_per_xp: Number($('#rs-rate').value),
-    budgets: Object.fromEntries([...view.querySelectorAll('[data-budget]')].map((i) => [i.dataset.budget, i.value === '' ? null : Number(i.value)])) } })));
+    budgets: Object.fromEntries([...view.querySelectorAll('[data-budget]')].map((i) => [i.dataset.budget, numOf(i)])) } })));
   send('#cs-f', '#cs-ok', '#cs-m', () => q(sb.rpc('save_career_step', { p_from: $('#cs-a').value.trim(), p_to: $('#cs-b').value.trim() })));
   view.querySelectorAll('[data-rmstep]').forEach((b) => { b.onclick = async () => { b.disabled = true; try { await q(sb.rpc('save_career_step', { p_from: null, p_to: null, p_remove: b.dataset.rmstep })); render(); } catch (err) { b.disabled = false; fail(err); } }; });
 }
@@ -9695,7 +9704,7 @@ async function showLawSettings(params, slot) {
     <h2 style="margin-top:28px">${trText('Minimum wage')}</h2>
     <p class="muted" style="margin-top:-8px">${trText('Sick pay is never below the minimum wage (ZOR čl. 115). The government decision gives the NET hourly minimum. Ask the payroll provider for its GROSS equivalent and enter that, with the month it starts. A rate already set for a later month stays.')}</p>
     <div id="mw-now" class="muted"></div>
-    ${canEdit ? `<form id="f-mw" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label for="mw-a">${trText('RSD gross an hour')}</label><input id="mw-a" type="number" min="1" max="5000" step="0.01" required style="max-width:140px"></div>
+    ${canEdit ? `<form id="f-mw" class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap"><div><label for="mw-a">${trText('RSD gross an hour')}</label><input id="mw-a" type="text" inputmode="decimal" data-num="1|5000|0.01" required style="max-width:140px"></div>
       <div><label for="mw-m">${trText('From month')}</label><input id="mw-m" type="month" required value="${today().slice(0, 7)}"></div><button type="submit">${trText('Save')}</button></form>
       <p class="error" id="mw-msg" role="alert"></p>` : ''}
     ${me.is_owner ? `<h2 style="margin-top:28px">${trText('Leavers\' data')}</h2>
@@ -9735,7 +9744,7 @@ async function showLawSettings(params, slot) {
   q(sb.rpc('min_wage_now')).catch((e) => { const el = $('#mw-now'); if (el) el.innerHTML = loadFail(); throw e; }).then((r) => { const el = $('#mw-now'); if (el) el.textContent = (r?.amount ? `${trText('Now')}: ${rsd(r.amount)} RSD` : trText('Not set yet: the sick-pay floor is off.')) + (r?.later || []).map((x) => ` · ${trText('from')} ${fullDate(x.from)}: ${rsd(x.amount)} RSD`).join(''); }).catch(() => {});
   if ($('#f-mw')) $('#f-mw').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#mw-msg').textContent = '';
-    try { await q(sb.rpc('set_min_wage', { amount: Number($('#mw-a').value), from_month: `${$('#mw-m').value}-01` })); render(); }
+    try { await q(sb.rpc('set_min_wage', { amount: numOf($('#mw-a')), from_month: `${$('#mw-m').value}-01` })); render(); }
     catch (err) { $('#mw-msg').textContent = plainError(err); b.disabled = false; }
   };
   $('#law-r').onchange = (e) => { sessionStorage.setItem('law_r', e.target.value); params.delete('lr'); showLawSettings(params, slot).then(() => $('#law-r')?.focus()).catch(fail); };
@@ -10286,13 +10295,13 @@ async function otherLabourInto(el, restaurants, m0, payRows = []) {
     ${allowed.length ? `<div class="notice warn">${trText('These restaurants also have allowances entered per person this month. Make sure the same costs are not in both places:')} <span data-raw>${allowed.map((r) => esc(r.name)).join(', ')}</span></div>` : ''}
     <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Restaurant')}</th><th class="n">${trText('Amount, RSD')}</th><th>${trText('Note')}</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
     ${restaurants.map((r) => { const o = have.find((x) => x.restaurant_id === r.id); return `<tr data-r="${r.id}"><td data-raw>${esc(r.name)}</td>
-      <td class="n">${can ? `<input type="number" min="0" step="1" class="ol-amt" value="${o ? Number(o.amount) : ''}" style="width:120px">` : rsd(o?.amount || 0)}</td>
+      <td class="n">${can ? `<input type="text" inputmode="decimal" data-num="0||1" class="ol-amt" value="${o ? Number(o.amount) : ''}" style="width:120px">` : rsd(o?.amount || 0)}</td>
       <td>${can ? `<input class="ol-note" maxlength="300" value="${esc(o?.note || '')}">` : esc(o?.note || '')}</td>
       ${can ? `<td><button class="ol-save">${trText('Save')}</button> <span class="ol-msg muted"></span></td>` : ''}</tr>`; }).join('')}</tbody></table></div>`;
   el.querySelectorAll('.ol-save').forEach((b) => { b.onclick = async () => {
     const tr = b.closest('tr'), msg = tr.querySelector('.ol-msg'); b.disabled = true; msg.textContent = '';
     try {
-      await q(sb.rpc('set_other_labour_cost', { rid: tr.dataset.r, p_month: m0, p_amount: Number(tr.querySelector('.ol-amt').value || 0), p_note: tr.querySelector('.ol-note').value }));
+      await q(sb.rpc('set_other_labour_cost', { rid: tr.dataset.r, p_month: m0, p_amount: numOf(tr.querySelector('.ol-amt')) || 0, p_note: tr.querySelector('.ol-note').value }));
       msg.textContent = trText('Saved');
     } catch (err) { msg.textContent = plainError(err); } finally { b.disabled = false; }
   }; });
@@ -12251,7 +12260,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 166;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 167;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
