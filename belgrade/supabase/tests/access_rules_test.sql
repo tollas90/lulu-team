@@ -8400,5 +8400,19 @@ select pg_temp.u('0e');
 select pg_temp.check(public.tasks_i_gave()::text not like '%Deep clean%', '330: another person does not');
 reset role;
 
+-- 331 (round 90): one person with two shifts at once does not stop Fill from the rota for the others
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date) values
+  ('10000000-0000-0000-0000-0000000009a5', pg_temp.r(), 'Dupla Smena', '2026-01-01'), ('10000000-0000-0000-0000-0000000009a6', pg_temp.r(), 'Jedna Smena', '2026-01-01');
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
+select pg_temp.r(), v.p::uuid, '2026-06-10', v.s::timestamp, v.e::timestamp, 'work' from (values
+  ('10000000-0000-0000-0000-0000000009a5', '2026-06-10 15:00', '2026-06-10 23:00'), ('10000000-0000-0000-0000-0000000009a5', '2026-06-10 18:00', '2026-06-10 23:30'),
+  ('10000000-0000-0000-0000-0000000009a6', '2026-06-10 09:00', '2026-06-10 17:00')) v(p, s, e);
+set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+select public.hours_from_rota(pg_temp.r(), '2026-06-10');
+select pg_temp.check((select array_agg(person_id::text) from public.hours where work_date = '2026-06-10' and person_id::text like '%09a_') = '{10000000-0000-0000-0000-0000000009a6}', '331: the other person is filled, the double one is not');
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED
