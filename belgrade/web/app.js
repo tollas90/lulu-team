@@ -11424,7 +11424,7 @@ async function showExports(params) {
   const REPORTING = [
     ['daily', 'Daily figures', 'One row per restaurant per day: sales without VAT, budget, last year, covers, average spend, hours, labour cost and %, cash and card differences.'],
     ['takings', 'Daily takings', 'Everything from End of day: Z report, VAT, payments, terminals, float, paid-outs, tips, voids, comps, discounts, refunds.'],
-    ['dept', 'Labour by department', 'Hours and labour cost by department, with employer contributions (up to 6 months at a time).'],
+    ['dept', 'Labour by department', managedRestaurants().some((r) => isPayOf(r.id)) ? 'Hours and labour cost by department, with employer contributions (up to 6 months at a time).' : 'Hours by department (up to 6 months at a time).'],
   ];
   const HR_FILES = [
     ['staff', 'Staff list', 'Everyone employed at any time in the period: position, department, contract, dates, contact details, leave days and pay rate.'],
@@ -12824,7 +12824,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 195;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 196;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

@@ -3260,6 +3260,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Hours by department (up to 6 months at a time).": "Sati po odeljenjima (najviše 6 meseci odjednom).",
   "This shift is no longer there: someone else changed the rota. Refresh the page": "Ova smena više ne postoji: neko drugi je promenio raspored. Osveži stranicu",
   "Group HR or an owner corrects a manager's leave": "Odsustvo menadžera ispravlja HR grupe ili vlasnik",
   "Group HR adds the pay rate.": "Satnicu ili platu upisuje HR grupe.",
