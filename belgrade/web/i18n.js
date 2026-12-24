@@ -3260,6 +3260,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "1 day not closed yet": "1 dan još nije zatvoren",
   "Open as a full page": "Otvori preko cele strane",
   "Fold away": "Sklopi",
   "Pick a conversation on the left.": "Izaberi razgovor sa leve strane.",
