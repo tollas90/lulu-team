@@ -8822,5 +8822,23 @@ select public.correct_request('34100000-0000-0000-0000-0000000000c1', null, null
 reset role;
 select pg_temp.check((select status::text from public.requests where id = '34100000-0000-0000-0000-0000000000c1') = 'cancelled', '342: a wrong sickness of another manager is taken back');
 
+-- 343: board round 95: the kitchen published while the week is back in draft tells also who has no shift left
+reset role; set session_replication_role = replica;
+create temp table p343 on commit drop as select id, user_id from public.people where user_id = '00000000-0000-0000-0000-0000000000fb' or id = '33800000-0000-0000-0000-000000000001';
+insert into public.rota_weeks (restaurant_id, week_start, status, published_at) values (current_setting('t.r335')::uuid, '2033-10-10', 'published', now()) on conflict (restaurant_id, week_start) do update set status = 'published', kitchen_published_at = null;
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind) select current_setting('t.r335')::uuid, p.id, (select k from dd), d::date, d::date + time '10:00', d::date + time '18:00', 'work'
+  from p343 p, generate_series('2033-10-10'::date, '2033-10-13', interval '1 day') d;
+set session_replication_role = origin;
+update public.rota_weeks set status = 'draft' where restaurant_id = current_setting('t.r335')::uuid and week_start = '2033-10-10';
+set session_replication_role = replica;
+delete from public.shifts where person_id = '33800000-0000-0000-0000-000000000001' and work_date between '2033-10-10' and '2033-10-16';
+delete from public.notifications where person_id in (select id from p343);
+set session_replication_role = origin;
+select pg_temp.u('fb'); set local role authenticated;
+select public.lead_publish_week('2033-10-10');
+reset role;
+select pg_temp.check((select string_agg(title_en, ',') from public.notifications where person_id = '33800000-0000-0000-0000-000000000001') = 'Rota changed', '343: who lost every shift is told');
+select pg_temp.check((select count(*) from public.notifications where person_id = (select id from p343 where id <> '33800000-0000-0000-0000-000000000001') and kind in ('rota', 'shift')) = 0, '343: who keeps the same shifts is not');
+
 rollback;
 \echo ALL TESTS PASSED
