@@ -718,7 +718,7 @@ function moreGroups() {
       me.person_id ? t('/me', 'Me', 'me', 'Hours, days off, payslips and your details') : null,
       staffHere && me.restaurant_id && !me.head_office ? t('/myhours', 'My hours', 'clock', 'What you clocked and what is paid') : null,
       me.restaurant_id && !me.head_office ? t('/leave', 'Days off', 'leave', 'Ask for time off, see what is left') : null,
-      strong ? t('/security', 'Sign-in and security', 'lock', 'Password, 2-step sign-in and devices') : null,
+      strong && me.roles.some((r) => r.role !== 'staff') ? t('/security', 'Sign-in and security', 'lock', 'Password, 2-step sign-in and devices') : null,
       t('/privacy', 'Your data', 'shield', 'What we keep about you and why'),
     ]),
   ].filter(([, list]) => list.length);
@@ -842,7 +842,7 @@ function chatMsg(m, d, replies = []) {
     ${m.gone ? '' : `<div class="acts">${m.ask_read && m.my_read === false ? `<button type="button" class="chack" data-ack>${trText('I’ve read it')}</button>` : m.ask_read && m.my_read ? `<span class="muted">${trText('You’ve read it')}</span>` : ''}
       ${m.reads ? `<button type="button" class="link" data-reads>${esc(trText('Read by {a} of {b}').replace('{a}', m.reads.n).replace('{b}', m.reads.of))}</button>` : ''}
       <button type="button" class="chlike${m.liked ? ' on' : ''}" data-like aria-pressed="${!!m.liked}" aria-label="${esc(trText('Thumbs up'))}">${THUMB}${m.likes ? `<span data-raw>${m.likes}</span>` : ''}</button>
-      ${d.write ? `<button type="button" class="link" data-reply>${trText('Reply')}</button>` : ''}${m.task ? `<span class="muted">${trText('Made into a task')}</span>` : ''}
+      ${d.write && d.kind !== 'news' ? `<button type="button" class="link" data-reply>${trText('Reply')}</button>` : ''}${m.task ? `<span class="muted">${trText('Made into a task')}</span>` : ''}
       ${more ? `<details class="chmore"><summary aria-label="${esc(trText('More'))}">···</summary><div>${canTask ? `<button type="button" data-task>${trText('Make it a task')}</button>` : ''}${canPin ? `<button type="button" data-pin="${m.pinned ? '' : '1'}">${trText(m.pinned ? 'Take the pin off' : 'Pin to the top')}</button>` : ''}${canGo ? `<button type="button" data-gone>${trText('Take back')}</button>` : ''}</div></details>` : ''}</div>`}
     ${replies.length ? `<div class="chth">${replies.map((x) => chatMsg(x, d)).join('')}</div>` : ''}</article>`;
 }
@@ -883,7 +883,7 @@ function chatDrawFrame() {
       : d.write ? `<form class="chfoot" id="ch-form"><div id="ch-re" hidden></div><div id="ch-at" hidden></div>
         <div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a message'))}" placeholder="${esc(trText('Write a message'))}"></textarea><button type="submit" class="primary" id="ch-send">${trText('Send')}</button></div>
         ${d.boss ? `<label class="check chur"><input type="checkbox" id="ch-urg"> <span>${trText('Urgent: sounds also outside a shift')}</span></label>` : ''}<p class="error" id="ch-err" role="alert"></p></form>`
-      : `<p class="chfoot muted">${trText(d.closed ? 'This group is closed. You can still read it.' : 'You can read here. The kitchen and the managers write.')}</p>`}`;
+      : `<p class="chfoot muted">${trText(d.kind === 'ask' ? 'This person no longer works here.' : d.closed ? 'This group is closed. You can still read it.' : 'You can read here. The kitchen and the managers write.')}</p>`}`;
   chatBindRoom();
 }
 function chatReplyBar() {
@@ -907,7 +907,7 @@ function chatBindRoom() {
     try {
       if ('like' in b.dataset) { b.disabled = true; await q(sb.rpc('chat_like', { p_msg: m.id, p_on: !m.liked })); }
       else if ('ack' in b.dataset) { b.disabled = true; await q(sb.rpc('chat_ack', { p_msg: m.id })); }
-      else if ('reply' in b.dataset) { chat.reply = m; chatReplyBar(); if ($('#ch-in')) $('#ch-in').focus(); else chatNewsReply(m); return; }
+      else if ('reply' in b.dataset) { chat.reply = m; chatReplyBar(); $('#ch-in').focus(); return; }
       else if ('reads' in b.dataset) { await chatReads(m); return; }
       else if ('pin' in b.dataset) await q(sb.rpc('chat_pin', { p_msg: m.id, p_on: !!b.dataset.pin }));
       else if ('gone' in b.dataset) { chatGone(m); return; }
@@ -13358,7 +13358,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 201;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 202;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

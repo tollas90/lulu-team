@@ -480,7 +480,7 @@ export const VALUES = {
   "M": "Muško",
   "Final pay": "Konačna isplata",
   "Gone": "Otišlo",
-  "Group hr": "Group HR",
+  "Group hr": "HR grupe",
   "Handed": "Uručeno",
   "Head office": "Centrala",
   "Health": "Zdravlje",

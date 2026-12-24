@@ -3320,7 +3320,7 @@ const SR = {
   "{x} took out {y}": "{x} uklanja: {y}",
   "{x} left": "{x} više nije u grupi",
   "Pinned": "Zakačeno",
-  "I’ve read it": "Pročitano je",
+  "I’ve read it": "Potvrdi čitanje",
   "You’ve read it": "Potvrđeno da si pročitao/la",
   "Thumbs up": "Palac gore",
   "Made into a task": "Napravljen je zadatak",
