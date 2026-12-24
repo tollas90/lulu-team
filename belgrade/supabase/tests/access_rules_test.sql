@@ -8378,5 +8378,15 @@ set session_replication_role = origin;
 select pg_temp.check(app.uncounted_days(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2033-05-01', '2033-05-31') -> 0 @> '{"planned": 2, "days": 0}', '328: Payroll names the planned days that do not count');
 select pg_temp.check(app.closed_gaps(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2026-06-01', '2026-06-30') -> 0 ->> 'reason' = 'No electricity', '328: Payroll names the closed day');
 
+-- 329 (round 87): single leave days of a two-day-a-week worker add up over the year; a five-day worker is as before
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, work_days) values ('10000000-0000-0000-0000-0000000009f2', pg_temp.r(), 'Subota Nedelja', '2026-01-01', '{6,7}');
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+select pg_temp.r(), '10000000-0000-0000-0000-0000000009f2', 'annual_leave', d, d, 'approved' from (values (date '2033-05-14'), (date '2033-05-15'), (date '2033-05-21'), (date '2033-05-28')) v(d);
+set session_replication_role = origin;
+select pg_temp.check((select array_agg(app.annual_leave_days(person_id, start_date, end_date, 2033) order by start_date) from public.requests where person_id = '10000000-0000-0000-0000-0000000009f2') = '{3,2,3,2}', '329: four single days cost 10, like two whole weekends');
+select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-0000000009f2', '2033-06-04', '2033-06-05', 2033) = 5, '329: a whole weekend costs 5');
+select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-0000000009f1', '2033-05-16', '2033-05-22', 2033) = 5 and app.annual_leave_days('10000000-0000-0000-0000-0000000009f1', '2033-05-16', '2033-05-16', 2033) = 1, '329: five days a week as before');
+
 rollback;
 \echo ALL TESTS PASSED
