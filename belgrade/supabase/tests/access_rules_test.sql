@@ -8269,5 +8269,19 @@ select pg_temp.u('0b');
 select pg_temp.check(pg_temp.refused_with($$select public.answer_close_seen('32200000-0000-0000-0000-0000000000a1', true, 'counted 130,000 RSD')$$, 'figures changed'), 'an answer to old figures is refused (322)');
 reset role;
 select pg_temp.check((select answer is null from public.close_signoffs where id = '32200000-0000-0000-0000-0000000000a1'), 'and nothing is stored (322)');
+-- 323: round 81
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, end_date, employment_type, work_days) values
+  ('70000000-0000-0000-0000-0000000009e1', pg_temp.r(), 'Raniji Zapis', date '2025-01-01', date '2031-01-31', 'employee', '{1,2,3,4,5}');
+update public.people set previous_id = '70000000-0000-0000-0000-0000000009e1' where id = pg_temp.p('0d');
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday) values
+  (pg_temp.r(), '70000000-0000-0000-0000-0000000009e1', '2031-01-15', '2031-01-15 10:00', '2031-01-15 18:00', 0, 8, 0, 0);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0d');
+select pg_temp.check(jsonb_array_length(public.my_earlier_hours('2031-01-01', '2031-01-31') -> 'hours') = 1, 'after a new start the earlier hours can be read (323)');
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date) values (pg_temp.r(), pg_temp.p('0d'), 'day_off', '2032-01-05', 'infinity')$$, 'too far apart'), 'days off have an end (323)');
+select pg_temp.u('0b');
+select pg_temp.check(jsonb_array_length(public.my_earlier_hours('2031-01-01', '2031-01-31') -> 'hours') = 0, 'nobody else reads them this way (323)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
