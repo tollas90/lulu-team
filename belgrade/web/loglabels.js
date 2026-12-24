@@ -448,6 +448,9 @@ export const ACTIONS = {
 };
 // values that the rest of the app does not translate
 export const VALUES = {
+  "Open": "Otvoreno",
+  "Done": "Gotovo",
+  "Edit": "Izmena",
   "Accident": "Nesreća",
   "Active": "Aktivno",
   "Again": "Ponovo",
@@ -513,4 +516,12 @@ export const VALUES = {
   "Weekly": "Nedeljno",
   "Witness": "Svedok",
   "Won": "Osvojeno",
+};
+// what a line of a list is made of (questions, steps, terminals)
+export const PARTS = {
+  "label": ["Text in English", "Tekst na engleskom"], "label_sr": ["Text in Serbian", "Tekst na srpskom"], "en": ["Text in English", "Tekst na engleskom"], "sr": ["Text in Serbian", "Tekst na srpskom"],
+  "min": ["Lowest", "Najmanje"], "max": ["Highest", "Najviše"], "type": ["Kind of answer", "Vrsta odgovora"], "alert": ["Report when the answer is No", "Prijava kada je odgovor Ne"],
+  "critical": ["Critical", "Kritično"], "options": ["Possible answers", "Ponuđeni odgovori"], "correct": ["Right answer", "Tačan odgovor"], "photo": ["Photo", "Fotografija"],
+  "optional": ["Optional", "Nije obavezno"], "required": ["Required", "Obavezno"], "photo_required": ["Photo required", "Fotografija obavezna"], "retired": ["No longer used", "Više se ne koristi"], "section_en": ["Section", "Deo"],
+  "kitchen": ["Kitchen", "Kuhinja"], "section": ["Section", "Deo"], "section_sr": ["Section in Serbian", "Deo na srpskom"], "points": ["Points", "Poeni"], "weight": ["Weight", "Težina"], "help": ["Help text", "Objašnjenje"], "help_sr": ["Help text in Serbian", "Objašnjenje na srpskom"], "unit": ["Unit", "Jedinica"], "due": ["Due after", "Rok posle"],
 };
