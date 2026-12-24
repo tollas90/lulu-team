@@ -1,10 +1,10 @@
-# Nightly off-site backup: the whole database (encrypted) plus the photo and Z-report files,
+# Nightly off-site backup: the whole database plus every uploaded file, both encrypted with our passphrase,
 # copied to a private Cloudflare R2 bucket. Runs at 02:30 Belgrade time, or by hand from the Actions tab.
 # Secrets (Settings > Secrets and variables > Actions), added by the owner, never committed:
 #   SUPABASE_DB_URL        Supabase > Connect > Session pooler connection string (with the DB password)
 #   BACKUP_PASSPHRASE      long random passphrase; keep a copy in the password manager, it is needed to restore
 #   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY   Cloudflare R2 API token (Object Read & Write, this bucket only)
-#   SUPABASE_S3_KEY_ID, SUPABASE_S3_SECRET  (optional) Supabase > Storage > S3 access keys, for the file copy
+#   SUPABASE_S3_KEY_ID, SUPABASE_S3_SECRET  Supabase > Storage > S3 access keys, for the file copy (until then only the database is saved)
 # Restore steps: belgrade/BACKUP.md
 name: Nightly backup
 on:
@@ -20,48 +20,89 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Check that every key is there
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          bad=0
+          for k in SUPABASE_DB_URL BACKUP_PASSPHRASE R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            if [ -z "${!k}" ]; then echo "::error::The secret $k is missing"; bad=1; fi
+          done
+          case "$SUPABASE_DB_URL" in *"[YOUR-PASSWORD]"*) echo "::error::SUPABASE_DB_URL still says [YOUR-PASSWORD]: put the database password there"; bad=1;; esac
+          case "$SUPABASE_DB_URL" in *:6543/*) echo "::error::SUPABASE_DB_URL is the Transaction pooler: copy the Session pooler (port 5432)"; bad=1;; esac
+          exit $bad
       - name: Install rclone
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+      - name: Find the bucket (made with the EU jurisdiction or without)
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          ACCOUNT: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          for host in "$ACCOUNT.eu.r2.cloudflarestorage.com" "$ACCOUNT.r2.cloudflarestorage.com"; do
+            if RCLONE_CONFIG_R2_ENDPOINT="https://$host" rclone lsf "r2:$BUCKET" --max-depth 1 --retries 1 --low-level-retries 2 >/dev/null 2>&1; then
+              echo "RCLONE_CONFIG_R2_ENDPOINT=https://$host" >> "$GITHUB_ENV"; echo "Bucket found"; exit 0
+            fi
+          done
+          echo "::error::The bucket $BUCKET does not open: check its name, R2_ACCOUNT_ID and the two R2 keys"; exit 1
       - name: Dump the database (pg_dump 17)
         env:
           DB: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          test -n "$DB" || { echo "SUPABASE_DB_URL secret is missing"; exit 1; }
           docker run --rm -e DB -v "$PWD:/out" postgres:17 \
-            sh -c 'pg_dump "$DB" -Fc --no-owner --no-privileges -f /out/db.dump'
-          test "$(stat -c %s db.dump)" -gt 100000 || { echo "Dump looks too small"; exit 1; }
-          docker run --rm -v "$PWD:/out" postgres:17 pg_restore -l /out/db.dump | grep -c "TABLE DATA" 
+            sh -c 'pg_dump "$DB" -Fc --no-owner --no-privileges -n public -n app -n auth -n storage -n supabase_migrations -f /out/db.dump'
+          test "$(stat -c %s db.dump)" -gt 100000 || { echo "::error::The dump looks too small"; exit 1; }
+      - name: Restore it into an empty database, to know that it works
+        run: |
+          docker run -d --name try -e POSTGRES_HOST_AUTH_METHOD=trust -v "$PWD:/out" postgres:17 >/dev/null
+          for i in $(seq 1 30); do docker exec try psql -h localhost -U postgres -qAtc 'select 1' >/dev/null 2>&1 && break; sleep 1; done
+          docker exec -i try psql -h localhost -U postgres -q -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon; create role authenticated; create role service_role;
+          create schema extensions;
+          create extension pgcrypto schema extensions; create extension "uuid-ossp" schema extensions;
+          SQL
+          docker exec try pg_restore -h localhost -U postgres -d postgres --no-owner --no-privileges /out/db.dump 2> restore.log || true
+          echo "Restore messages: $(grep -c 'error:' restore.log || true)"
+          n=$(docker exec try psql -h localhost -U postgres -qAtc 'select least((select count(*) from public.people), (select count(*) from public.restaurants), (select count(*) from public.hours), (select count(*) from auth.users))')
+          docker rm -f try >/dev/null
+          test "${n:-0}" -gt 0 || { echo "::error::The backup could not be read back"; exit 1; }
+          echo "People, restaurants, hours and sign-ins are all in the backup."
       - name: Encrypt
         env:
           PASS: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
-          test -n "$PASS" || { echo "BACKUP_PASSPHRASE secret is missing"; exit 1; }
           echo "STAMP=$(TZ=Europe/Belgrade date +%Y-%m-%d)" >> "$GITHUB_ENV"
           gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" \
               --symmetric --cipher-algo AES256 -o db.dump.gpg db.dump
-          rm db.dump
+          sudo rm -f db.dump
       - name: Upload to R2 and prune old copies
         env:
           RCLONE_CONFIG_R2_TYPE: s3
           RCLONE_CONFIG_R2_PROVIDER: Cloudflare
           RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
         run: |
           rclone copyto db.dump.gpg "r2:$BUCKET/daily/db-$STAMP.dump.gpg"
-          if [ "$(date +%d)" = "01" ]; then rclone copyto db.dump.gpg "r2:$BUCKET/monthly/db-$STAMP.dump.gpg"; fi
-          rclone delete "r2:$BUCKET/daily" --min-age 31d
-          rclone delete "r2:$BUCKET/monthly" --min-age 370d
+          if [ "${STAMP##*-}" = "01" ]; then rclone copyto db.dump.gpg "r2:$BUCKET/monthly/db-$STAMP.dump.gpg"; fi
+          rclone delete "r2:$BUCKET/daily" --min-age 31d || echo "Nothing old in daily"
+          rclone delete "r2:$BUCKET/monthly" --min-age 370d || echo "Nothing old in monthly"
           rclone lsl "r2:$BUCKET/daily" | tail -3
-      - name: Copy photo and Z-report files
+      # Payslips, sick notes and photos: encrypted here before they leave. A file deleted in the app stays 31 days in files-removed.
+      - name: Copy the uploaded files
         env:
-          HAS_KEYS: ${{ secrets.SUPABASE_S3_KEY_ID != '' }}
+          HAS_KEYS: ${{ secrets.SUPABASE_S3_KEY_ID != '' && secrets.SUPABASE_S3_SECRET != '' }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
           RCLONE_CONFIG_R2_TYPE: s3
           RCLONE_CONFIG_R2_PROVIDER: Cloudflare
           RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
           RCLONE_CONFIG_SB_TYPE: s3
           RCLONE_CONFIG_SB_PROVIDER: Other
@@ -70,8 +111,13 @@ jobs:
           RCLONE_CONFIG_SB_ENDPOINT: https://${{ env.SUPABASE_REF }}.storage.supabase.co/storage/v1/s3
           RCLONE_CONFIG_SB_REGION: eu-central-1
           RCLONE_CONFIG_SB_FORCE_PATH_STYLE: "true"
+          RCLONE_CONFIG_SAFE_TYPE: crypt
         run: |
-          if [ "$HAS_KEYS" != "true" ]; then echo "No Supabase S3 keys yet: skipping the file copy"; exit 0; fi
-          for b in profile-photos z-reports; do
-            rclone sync "sb:$b" "r2:$BUCKET/storage/$b" --checksum
-          done
+          if [ "$HAS_KEYS" != "true" ]; then echo "::warning::No Supabase S3 keys yet: only the database was saved, not the uploaded files"; exit 0; fi
+          export RCLONE_CONFIG_SAFE_REMOTE="r2:$BUCKET" RCLONE_CONFIG_SAFE_PASSWORD="$(rclone obscure "$PASS")" RCLONE_CONFIG_SAFE_FILENAME_ENCRYPTION=off
+          rclone lsf sb: --dirs-only > buckets.txt
+          test -s buckets.txt || { echo "::error::No file folders found in Supabase"; exit 1; }
+          while read -r b; do
+            rclone sync "sb:${b%/}" "safe:files/${b%/}" --backup-dir "safe:files-removed/$STAMP/${b%/}" < /dev/null
+          done < buckets.txt
+          rclone delete "r2:$BUCKET/files-removed" --min-age 31d || echo "Nothing old in files-removed"

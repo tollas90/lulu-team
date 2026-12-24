@@ -8840,5 +8840,20 @@ reset role;
 select pg_temp.check((select string_agg(title_en, ',') from public.notifications where person_id = '33800000-0000-0000-0000-000000000001') = 'Rota changed', '343: who lost every shift is told');
 select pg_temp.check((select count(*) from public.notifications where person_id = (select id from p343 where id <> '33800000-0000-0000-0000-000000000001') and kind in ('rota', 'shift')) = 0, '343: who keeps the same shifts is not');
 
+-- 344: board round 97: a leaver's loan that would start after the last day is in the final pay file, not a line of its own later
+reset role; set session_replication_role = replica;
+insert into public.people (id, full_name, restaurant_id, start_date, end_date) values ('34400000-0000-0000-0000-000000000001', 'Leaver Loan', current_setting('t.r335')::uuid, '2030-01-01', '2033-11-30');
+insert into public.person_homes (person_id, restaurant_id, valid_from) values ('34400000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, '2030-01-01');
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, monthly_installment, effective_date, status, decided_at, requested_by)
+  values (current_setting('t.r335')::uuid, '34400000-0000-0000-0000-000000000001', 'loan', 60000, 10000, '2033-12-01', 'approved', now(), '10000000-0000-0000-0000-00000000000b'),
+         (current_setting('t.r335')::uuid, '34400000-0000-0000-0000-000000000001', 'bonus', 5000, null, '2034-01-10', 'approved', now(), '10000000-0000-0000-0000-00000000000b');
+insert into public.payroll_snapshots (restaurant_id, month, rows_json) values (current_setting('t.r335')::uuid, '2033-11-01', '[{"person_id": "34400000-0000-0000-0000-000000000001"}]');
+set session_replication_role = origin;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', true), set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);   -- group HR
+select app.payroll_freeze(current_setting('t.r335')::uuid, '2033-11-01');
+select pg_temp.check((select jsonb_array_length(items_json) = 1 and items_json -> 0 ->> 'kind' = 'loan' from public.payroll_snapshots where restaurant_id = current_setting('t.r335')::uuid and month = '2033-11-01'), '344: the closed last month keeps the loan still owed');
+select pg_temp.check(not exists (select 1 from app.payroll_month_live(current_setting('t.r335')::uuid, '2033-12-01') m where m.person_id = '34400000-0000-0000-0000-000000000001'), '344: no instalment row after the last day');
+select pg_temp.check(exists (select 1 from app.payroll_month_live(current_setting('t.r335')::uuid, '2034-01-01') m where m.person_id = '34400000-0000-0000-0000-000000000001'), '344: a late bonus still gives a row');
+
 rollback;
 \echo ALL TESTS PASSED
