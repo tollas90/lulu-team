@@ -5128,8 +5128,8 @@ async function showPerson(params) {
       ${hr && !ho ? `<label for="pemp">Employer</label><select ${hrOnly} id="pemp">${companies.length && !p.employer_id ? `<option value="" selected>${trText('Choose employer')}</option>` : ''}${companies.map((c) => `<option value="${c.id}" ${c.id === p.employer_id ? 'selected' : ''}>${esc(c.name)}${c.pib ? ' · PIB ' + esc(c.pib) : ''}</option>`).join('')}${companies.length ? '' : '<option value="">The restaurant\'s company</option>'}</select>` : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
         <div ${ho ? 'hidden' : ''}><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
-      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div ${ho || isNew ? 'hidden' : ''}><label for="pwf">Hours and working days change from</label><input ${hrOnly} id="pwf" type="date" value="${today()}"></div></div>
-      ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract hours or working days counts from this date. Days before it keep the old terms, so closed months do not change.')}</p>` : ''}
+      <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div ${ho || isNew ? 'hidden' : ''}><label for="pwf">Contract, hours and working days change from</label><input ${hrOnly} id="pwf" type="date" value="${today()}"></div></div>
+      ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract, hours or working days counts from this date. Days before it keep the old terms, so closed months do not change. To correct a mistake, put their first day.')}</p>` : ''}
       ${over24 ? '<div class="notice" role="status">This fixed-term contract runs past 24 months from the start date. Over 24 months it usually becomes permanent (Art. 37): check with HR or the lawyer.</div>' : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
         ${seeFam ? `<div ${ho ? 'hidden' : ''}><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${kid?.no_nights_until || ''}"></div>` : ''}</div>
@@ -5297,17 +5297,14 @@ async function showPerson(params) {
         go(`#/person?id=${made.id}`);
       } else {
         if (newEnd !== undefined && newEnd !== (p.end_date || null) && !(await confirmLastDay(p, newEnd))) { btn.disabled = false; return; }
-        // Contract hours and working days are dated (fresh board J): saved from the chosen day, earlier days keep the old terms.
-        const terms = !hrOnly && !ho && ((row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
+        // The contract, its hours and working days are dated (fresh board J, round 64): saved from the chosen day, earlier days keep the old terms.
+        const terms = !hrOnly && !ho && (ct !== p.contract_type || (row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
           || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())
-          ? { pid: p.id, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value, p_reason: null } : null;
+          ? { pid: p.id, p_contract: ct, p_contract_end: row.contract_end, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value } : null;
         if (terms && !terms.p_from) throw new Error('Give the date the change starts');
         delete row.week_hours; delete row.work_days;
-        // Leaving part time, the contract is saved first: a part-time contract cannot be left without its hours.
-        const first = p.contract_type === 'part_time' && ct !== 'part_time';
-        if (first) await q(sb.from('people').update(row).eq('id', p.id));
-        if (terms) await q(sb.rpc('set_contract_terms', terms));
-        if (!first) await q(sb.from('people').update(row).eq('id', p.id));
+        if (terms) { await q(sb.rpc('set_contract', terms)); delete row.contract_type; delete row.employment_type; delete row.contract_end; }
+        await q(sb.from('people').update(row).eq('id', p.id));
         if (!hrOnly && ((row.no_nights_until ?? null) !== (p.no_nights_until || null) && 'no_nights_until' in row || (row.date_of_birth ?? null) !== (p.date_of_birth || null))) await tellConflicts(p.id);
         if (p.lead_department && !hrOnly && row.department_id !== p.department_id) stayNote(trText('Saved. They no longer lead their old department. If they lead the new one, tick it under Access.'), 'notice');
         sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render();
@@ -5540,11 +5537,19 @@ async function showPerson(params) {
       if (!$('#hist').open || $('#hist').dataset.done) return; $('#hist').dataset.done = '1';
       try {
         const rows = (await q(sb.rpc('person_history', { pid: p.id, lim: 200 }))) || [];
+        // A pay row says its amount and first day, also when it is new or approved (round 64).
+        const ids = [...new Set(rows.flatMap((h) => [h.old_row, h.new_row].flatMap((x) => Object.entries(x || {}).filter(([k, v]) => /(_by|_person|^actor)$/.test(k) && v).map(([, v]) => v))))];
+        const hn = ids.length ? await inChunks(ids, (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []) : [];
+        const payLine = (h) => { const x = h.new_row || h.old_row || {};
+          if (h.table_name === 'pay_rates' && (x.monthly_gross || x.hourly_rate)) return `${x.monthly_gross ? `${rsdL(x.monthly_gross)} ${trText('RSD a month')}` : `${rsdL(x.hourly_rate)} ${trText('RSD an hour')}`}${x.effective_from ? `, ${trText('from {d}').replace('{d}', fullDate(x.effective_from))}` : ''}`;
+          if (h.table_name === 'pay_changes' && x.amount != null) return `${trText(PAY_KIND[x.kind] || x.kind || '')} ${rsdL(x.amount)} RSD${x.effective_date ? `, ${fullDate(x.effective_date)}` : ''}`;
+          return ''; };
+        const hv = (k, v) => (/(_by|_person)$/.test(k) && hn.find((n) => n.id === v)?.full_name) || val(v);
         $('#hist-b').innerHTML = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('When')}</th><th>${trText('What')}</th><th>${trText('Change')}</th><th>${trText('By')}</th></tr></thead><tbody>
           ${rows.map((h) => { const keys = Object.keys(h.new_row || h.old_row || {}).slice(0, 5);
-            const what = h.action === 'UPDATE' ? keys.map((k) => `${esc(k)}: ${esc(val(h.old_row?.[k]))} → ${esc(val(h.new_row?.[k]))}`).join('<br>')
+            const what = h.action === 'UPDATE' ? keys.map((k) => `${esc(k)}: ${esc(hv(k, h.old_row?.[k]))} → ${esc(hv(k, h.new_row?.[k]))}`).join('<br>')
               : `${trText(({ INSERT: 'Added', DELETE: 'Removed', TRANSFER: 'Transferred', CORRECT: 'Corrected', CANCEL: 'Cancelled' })[h.action] || h.action)}`;
-            return `<tr><td>${new Date(h.at).toLocaleString('en-GB', { timeZone: 'Europe/Belgrade', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td>${trText(HT[h.table_name] || h.table_name)}</td><td class="wrap" data-raw>${what}</td><td data-raw>${esc(h.actor_name || trText('System'))}</td></tr>`; }).join('')}</tbody></table></div>`
+            return `<tr><td>${new Date(h.at).toLocaleString('en-GB', { timeZone: 'Europe/Belgrade', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td>${trText(HT[h.table_name] || h.table_name)}</td><td class="wrap" data-raw>${payLine(h) ? `<b>${esc(payLine(h))}</b><br>` : ''}${what}</td><td data-raw>${esc(h.actor_name || trText('System'))}</td></tr>`; }).join('')}</tbody></table></div>`
           : `<p class="muted">${trText('No changes recorded yet.')}</p>`;
       } catch (err) { $('#hist-b').innerHTML = `<p class="error">${esc(plainError(err))}</p>`; }
     });
@@ -6800,7 +6805,7 @@ async function showAudits(params) {
   const entryCols = 'id, template_id, score, crit_fail, low_coverage, independent, started_by, filled_by, filled_at, voided_at, void_reason, form_templates(key, title, title_sr), filler:people!form_entries_filled_by_fkey(full_name)';
   const fixCols = 'id, entry_id, restaurant_id, item_id, answer, label, label_sr, note, photo, fix_photo, fix_note, status, severity, assignee, due_at, due_history, is_repeat, fixed_by, fixed_at, verified_by, verified_at, verify_note';
   const lim = Math.min(Math.max(Number(params.get('n')) || 30, 30), 990);
-  const [open, fixes, closed, hist, people, rec, auditors] = await Promise.all([
+  const [open, fixes, closed, hist, people, rec, auditors, anames] = await Promise.all([
     q(sb.from('form_entries').select('id, template_id, independent, started_by, created_at').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'open').order('created_at')),
     q(sb.from('audit_fixes').select(fixCols).eq('restaurant_id', rid).in('status', ['open', 'verify']).order('due_at')),
     q(sb.from('audit_fixes').select(fixCols).eq('restaurant_id', rid).eq('status', 'done').order('fixed_at', { ascending: false }).limit(lim)),
@@ -6808,6 +6813,7 @@ async function showAudits(params) {
     canDo || place.manages ? q(sb.rpc('audit_people', { p_rid: rid })) : [],
     groupAudits() ? q(sb.rpc('audit_recurring')) : [],
     isGroupOwner() ? q(sb.rpc('auditors_list')) : [],
+    q(sb.rpc('audit_names', { p_rid: rid })).catch(() => []),
   ]);
   const older = (hist || []).length > lim;
   if (older) hist.length = lim;
@@ -6815,7 +6821,7 @@ async function showAudits(params) {
   const needIds = [...new Set((fixes || []).map((f) => f.entry_id))];
   const flds = needIds.length ? await q(sb.from('form_entries').select('id, independent, fields').in('id', needIds)) : [];
   (fixes || []).forEach((f) => { const x = (flds || []).find((y) => y.id === f.entry_id); f.independent = !!x?.independent; f.photo_needed = !!x?.independent && !!(x.fields || []).find((y) => y.id === f.item_id)?.photo_required; });
-  const name = (id) => (people || []).find((p) => p.id === id)?.full_name || (id === me.person_id ? me.full_name : '');
+  const name = (id) => [...(people || []), ...(anames || [])].find((p) => p.id === id)?.full_name || (id === me.person_id ? me.full_name : '');
   const mineOpen = (t) => (open || []).find((o) => o.template_id === t.id && (o.independent ? o.started_by === me.person_id : place.self));
   const card = (t) => {
     const last = (ind) => (hist || []).find((h) => h.template_id === t.id && !!h.independent === ind && !h.voided_at);
@@ -6839,7 +6845,7 @@ async function showAudits(params) {
     ${(closed || []).length ? `<details class="card fold audclosed"><summary>${trText('Closed actions')} (${closed.length})</summary>${closed.map((f) => `<div class="audclosedrow"><b data-raw>${esc(actionLabel(f))}</b><br><span class="muted">${from(f)}${trText('Done by')} <span data-raw>${esc(name(f.fixed_by) || '–')}</span>${f.fixed_at ? ` · ${auditWhen(f.fixed_at)}` : ''}${f.verified_by ? ` · ${trText('verified by')} <span data-raw>${esc(name(f.verified_by) || '–')}</span>` : ''}</span>${f.fix_note ? `<br><span data-raw>${esc(f.fix_note)}</span>` : ''}${movedHtml(f)}${f.photo ? ` <button type="button" class="link" data-ph="${esc(f.photo)}">${trText('See photo')}</button>` : ''}${f.fix_photo ? ` <button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</div>`).join('')}</details>` : ''}
     <h2>${trText('Done audits')}</h2>
     ${(hist || []).length ? `<div class="list audhist">${hist.map((h) => `<div class="card item${h.voided_at ? ' voided' : ''}"><a class="t" href="#/form?id=${h.id}"><b>${fullDate(belgradeTime(h.filled_at).slice(0, 10))} · <span data-raw>${esc(auditTitle(h.form_templates))}</span></b>
-      <span class="audres">${auditResult(h.score, h.crit_fail, h.low_coverage)}</span><span class="muted">${auditKind(h.independent)} · <span data-raw>${esc(h.filler?.full_name || '')}</span>${h.voided_at ? ` · ${esc(trText('voided'))}: <span data-raw>${esc(h.void_reason || '')}</span>` : ''}</span></a>${canVoid(h) && !h.voided_at ? `<button class="link" data-void="${h.id}">${trText('Void')}</button>` : ''}<span class="chev">›</span></div>`).join('')}</div>${older ? `<p><a href="#/audits?r=${rid}&n=${lim + 60}">${trText('Show older')}</a></p>` : ''}`
+      <span class="audres">${auditResult(h.score, h.crit_fail, h.low_coverage)}</span><span class="muted">${auditKind(h.independent)} · <span data-raw>${esc(h.filler?.full_name || name(h.filled_by))}</span>${h.voided_at ? ` · ${esc(trText('voided'))}: <span data-raw>${esc(h.void_reason || '')}</span>` : ''}</span></a>${canVoid(h) && !h.voided_at ? `<button class="link" data-void="${h.id}">${trText('Void')}</button>` : ''}<span class="chev">›</span></div>`).join('')}</div>${older ? `<p><a href="#/audits?r=${rid}&n=${lim + 60}">${trText('Show older')}</a></p>` : ''}`
       : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}
     ${recurringHtml(rec || [])}
     ${isGroupOwner() && (auditors || []).length ? `<details class="card fold" id="auditors"><summary>${trText('Cross-restaurant auditors')}</summary><p class="muted">${trText('A GM with this can run independent audits at other restaurants, never at their own.')}</p>
@@ -6879,12 +6885,13 @@ async function showAuditForm(e) {
   // Fresh board G: headings and items in the screen's language (the Serbian wording is kept as label_sr).
   const secName = (sn) => (!srLang() && checks.find((f) => f.section === sn && f.section_en)?.section_en) || sn;
   const rname = auditPlace(e.restaurant_id)?.name || (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name || '';
-  const [fixes, people, lists] = await Promise.all([
+  const [anames, fixes, people, lists] = await Promise.all([
+    done ? q(sb.rpc('audit_names', { p_rid: e.restaurant_id })).catch(() => []) : [],
     done ? q(sb.from('audit_fixes').select('item_id, status, is_repeat, fix_note, fix_photo, fixed_at, fixed_by, verified_by, verified_at, due_at, due_history').eq('entry_id', e.id)) : [],
     editable || (done && auditPlace(e.restaurant_id)) ? q(sb.rpc('audit_people', { p_rid: e.restaurant_id })) : [],
     /^audit_openclose/.test(e.form_templates?.key || '') ? q(sb.rpc('checklist_days', { p_rid: e.restaurant_id, p_days: 14 })) : []]);
   const failedA = (a) => a === 'partly' || a === 'no';
-  const who = (id) => (people || []).find((p) => p.id === id)?.full_name || (id === me.person_id ? me.full_name : '');
+  const who = (id) => [...(people || []), ...(anames || [])].find((p) => p.id === id)?.full_name || (id === me.person_id ? me.full_name : '');
   const proof = (x) => `${x.fixed_at ? `<p class="muted audproof">${trText('Done by')} <span data-raw>${esc(who(x.fixed_by) || '–')}</span> · ${auditWhen(x.fixed_at)}${x.fix_note ? ` · <span data-raw>${esc(x.fix_note)}</span>` : ''}${x.verified_at ? `<br>${trText('verified by')} <span data-raw>${esc(who(x.verified_by) || '–')}</span> · ${auditWhen(x.verified_at)}` : ''}${x.fix_photo ? ` <button type="button" class="link" data-ph="${esc(x.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</p>` : ''}${movedHtml(x)}`;
   const item = (f) => { const a = ans[f.id] || '', x = done ? (fixes || []).find((y) => y.item_id === f.id) : null;
     return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl"><span data-raw>${esc(fLabel(f))}</span> <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}${f.photo_required && editable ? ` <small class="muted">${trText('photo needed if not right')}</small>` : ''}</div>
@@ -6904,7 +6911,7 @@ async function showAuditForm(e) {
   const history = (lists || []).length ? `<details class="card fold" open><summary>${trText('Daily checklists, last 14 days')}</summary><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Date')}</th><th>${trText('Checklist')}</th><th>${trText('Problems')}</th></tr></thead><tbody>
     ${lists.map((l) => `<tr><td>${dayLabel(l.day)}</td><td>${trText(CHECK_TITLE[l.which])}<br>${l.done ? `<span class="muted">${auditWhen(l.at)} · <span data-raw>${esc(l.by_name || '')}</span></span>` : `<b class="bad">${trText('Not done')}</b>`}${l.readings ? `<br><small>${readings(l)}</small>` : ''}</td><td class="${l.noes + l.out_of_range ? 'bad' : ''}">${l.done || l.out_of_range ? `${l.noes ? `${trText('No')}: ${l.noes}` : ''}${l.noes && l.out_of_range ? '<br>' : ''}${l.out_of_range ? outText(l.out_of_range) : ''}${!l.noes && !l.out_of_range ? '–' : ''}` : '–'}</td></tr>`).join('')}</tbody></table></div></details>` : '';
   view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(auditTitle(e.form_templates))}</h1>
-    <p class="muted"><span class="pill ${e.independent ? 'approved' : ''}">${auditKind(e.independent)}</span> <span data-raw>${esc(rname)}</span> · ${fullDate(e.due_on)}${done ? ` · <span data-raw>${esc(e.filler?.full_name || '')}</span>` : ''}</p>
+    <p class="muted"><span class="pill ${e.independent ? 'approved' : ''}">${auditKind(e.independent)}</span> <span data-raw>${esc(rname)}</span> · ${fullDate(e.due_on)}${done ? ` · <span data-raw>${esc(e.filler?.full_name || who(e.filled_by))}</span>` : ''}</p>
     <div id="ahead">${head()}</div>${history}
     ${sections.map((s, si) => `<section class="audsec"><div class="row"><h2 data-raw style="margin-right:auto">${esc(secName(s))}</h2>${editable ? `<button type="button" class="link" data-allyes="${si}">${trText('All the rest: Yes')}</button>` : ''}</div>${checks.filter((f) => f.section === s).map(item).join('')}</section>`).join('')}
     <section class="audsec">${texts.map((f) => `<label for="f-${esc(f.id)}">${esc(fLabel(f))}</label><textarea id="f-${esc(f.id)}" rows="2" maxlength="2000" ${editable ? '' : 'disabled'}>${esc(ans[f.id] || '')}</textarea>`).join('')}</section>
@@ -9938,11 +9945,11 @@ async function showHrPay(params) {
     ${repeats === null ? loadFail('Last month’s allowances could not load.') : ''}
     ${repeats?.length || allows.length > 1 ? `<div class="row" style="margin-top:12px">${(repeats || []).map((g, i) => `<button type="button" data-rep="${i}">${esc(trText('Repeat {n} allowances from {a} in {b}').replace('{n}', g.rows.length).replace('{a}', monthName(g.from)).replace('{b}', monthName(g.to)))}</button>`).join('')}
       ${allows.length > 1 ? `<button type="button" class="primary" id="hp-allok">${esc(trText('Approve all {n} waiting allowances').replace('{n}', allows.length))}</button>` : ''}</div>` : ''}
-    ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Date</th><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Type</th><th class="n">Amount, RSD</th><th class="n">Per month</th><th>Status</th><th>Asked by</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td><a href="#/person?id=${i.person_id}&section=pay" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
-        <td>${kindName(i)}${i.one_off ? ` <span class="muted">${trText('once')}</span>` : ''}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n">${rsd(i.amount)}</td><td class="n">${i.monthly_installment ? rsd(i.monthly_installment) : ''}</td>
-        <td><span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || esc(i.status)}</span></td><td data-raw>${esc(nameOf(i.requested_by))}</td><td class="wrap" data-raw>${esc(i.note || '')}</td>
-        <td>${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? `<span class="muted">${trText(groupHr && i.requested_by === me.person_id ? 'Another person approves' : 'Group HR approves')}</span>` : canStop(i, i.person_id) ? `<button type="button" class="link small" data-stop="${i.id}">${trText('Stop')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+    ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board payitems"><thead><tr><th>Date</th><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>Type</th><th class="n">Amount, RSD</th><th class="n">Per month</th><th>Status</th><th>Asked by</th><th>Note</th><th></th></tr></thead><tbody>
+      ${list.map((i) => `<tr><td>${fullDate(i.effective_date)}</td><td class="pi-who"><a href="#/person?id=${i.person_id}&section=pay" data-raw>${esc(nameOf(i.person_id))}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(i.restaurant_id))}</td>` : ''}
+        <td>${kindName(i)}${i.one_off ? ` <span class="muted">${trText('once')}</span>` : ''}${i.decision_ref ? ` <span class="muted">${esc(i.decision_ref)}</span>` : ''}</td><td class="n pi-sum">${rsd(i.amount)}<span class="pi-m"> RSD</span></td><td class="n">${i.monthly_installment ? `<span class="pi-m">${trText('Per month')}: </span>${rsd(i.monthly_installment)}` : ''}</td>
+        <td><span class="pill ${i.status === 'rejected' ? 'declined' : i.status}">${({ pending: 'Waiting', approved: 'Approved', rejected: 'Declined' })[i.status] || esc(i.status)}</span></td><td>${nameOf(i.requested_by) ? `<span class="pi-m">${trText('Asked by')}: </span>` : ''}<span data-raw>${esc(nameOf(i.requested_by))}</span></td><td class="wrap" data-raw>${esc(i.note || '')}</td>
+        <td class="pi-do">${canDecide(i) ? `<button class="small" data-ok="${i.id}">Approve</button> <button class="small" data-no="${i.id}">Decline</button>` : i.status === 'pending' ? `<span class="muted">${trText(groupHr && i.requested_by === me.person_id ? 'Another person approves' : 'Group HR approves')}</span>` : canStop(i, i.person_id) ? `<button type="button" class="link small" data-stop="${i.id}">${trText('Stop')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
     ${rates.length ? `<h2 style="margin-top:28px">${trText('Pay rates waiting for a second approval')}</h2>
     ${imports.map((g, i) => `<div class="row" style="margin-bottom:10px"><button type="button" class="primary" data-imp="${i}">${esc(trText('Approve all {n} from the import of {d}').replace('{n}', g.length).replace('{d}', dayLabel(g[0].set_at.slice(0, 10))))}</button></div>`).join('')}<div class="list">${rates.map((r) => `<div class="card item"><div class="t">
@@ -10315,6 +10322,8 @@ async function showHrPayroll(params) {
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
   const someItems = (l) => `${l.slice(0, 8).map(itemTxt).join(', ')}${l.length > 8 ? ` +${l.length - 8}` : ''}`;
   const belowMin = warns.flatMap((x) => (x.w?.below_min || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const newCt = warns.flatMap((x) => (x.w?.contract_changed || []).map((p) => ({ ...p, rid: x.r.id })));
+  const ctLine = (p) => trText('{a} until {d}, then {b}').replace('{a}', trText(CONTRACT_LABEL[p.was] || p.was)).replace('{d}', fullDate(addDays(p.from, -1))).replace('{b}', trText(CONTRACT_LABEL[p.now] || p.now));
   const noHours = warns.flatMap((x) => (x.w?.part_no_hours || []).map((p) => ({ ...p, rid: x.r.id })));
   const rateTxt = (p) => (p.monthly_gross != null ? `${rsd(p.monthly_gross)} RSD ${trText('a month')}` : `${rsd(p.hourly_rate)} RSD ${trText('an hour')}`);
   view.innerHTML = `${hrHead('Payroll', '/hr/payroll', pick)}
@@ -10331,6 +10340,7 @@ async function showHrPayroll(params) {
     ${warnGone.length ? loadFail(trText('The payroll warnings for {x} could not load.').replace('{x}', warnGone.join(', '))) : ''}
     ${warnLost.length && groupHr && m0 < monthStart(today()) ? `<div class="notice warn" id="pm-warnfail" role="alert"><span data-raw>${esc(trText('The payroll warnings for {x} could not load, so the month cannot be closed yet.').replace('{x}', warnLost.join(', ')))}</span> <button type="button" class="link" id="pm-warnretry">${trText('Try again')}</button></div>` : ''}
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
+    ${newCt.length ? `<div class="notice warn" id="pm-newct">${trText('Contract changed inside this month. The file shows the last one, so tell the payroll provider:')} ${newCt.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> <span data-raw>(${esc(ctLine(p))})</span>`).join(', ')}</div>` : ''}
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. The GM or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
     ${hourGaps.length ? `<div class="notice warn" id="pm-hourgaps">${trText('Paid by the hour, on the rota, but no hours and no absence. These days are not paid. The GM adds the hours, the absence or a no-show:')} ${hourGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span data-raw>${(g.days || []).map((d) => dayLabel(d)).join(', ')}</span>)`).join(', ')}</div>` : ''}
@@ -10386,6 +10396,7 @@ async function showHrPayroll(params) {
     const notes = [pendingRaise.filter(here).length ? `${trText('Still waiting for approval, not in this pay:')} ${pendingRaise.filter(here).map((p) => `${p.name} (${rateTxt(p)})`).join(', ')}. ${trText('It can be approved later as a correction.')}` : '',
       waitItems.filter(here).length ? `${trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.filter(here).length)} ${someItems(waitItems.filter(here))}.` : '',
       belowMin.filter(here).length ? `${trText('Pay below the minimum hourly wage:')} ${belowMin.filter(here).map((p) => `${p.name} (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}` : '',
+      newCt.filter(here).length ? `${trText('Contract changed inside this month. The file shows the last one, so tell the payroll provider:')} ${newCt.filter(here).map((p) => `${p.name} (${ctLine(p)})`).join(', ')}` : '',
       noHours.filter(here).length ? `${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.filter(here).map((p) => p.name).join(', ')}` : '',
       ended.filter(here).length ? `${trText('Ended fixed-term contract, no decision:')} ${ended.filter(here).map((p) => `${p.name} (${fullDate(p.ended)})`).join(', ')}` : ''].filter(Boolean).join('\n');
     if (!confirm(`${notes ? notes + '\n\n' : ''}${trText('Close payroll for')} ${monthName(m0)}: ${openHere.map((r) => r.name).join(', ')}? ${trText('This cannot be undone.')}`)) return;
@@ -12156,7 +12167,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 153;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 154;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
