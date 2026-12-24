@@ -7662,7 +7662,7 @@ async function showHrSurveys(params) {
 const inspectFull = (rid) => managedRestaurants().some((m) => m.id === rid) || isHrOf(rid) || isOwner();
 // A shift lead on duty opens "Here today" too (the database checks they are clocked in there): fresh board K.
 const inspectRestaurants = () => (me?.restaurants || []).filter((r) => r.kind !== 'head_office' && (inspectFull(r.id) || (me.shift_lead && r.id === me.restaurant_id)));
-const EVID_CODE = { RAD: 'Worked day', GO: 'Annual leave', BO: 'Sick leave', PO: 'Paid leave', NO: 'Unpaid leave', PD: 'Maternity leave', DP: 'Public holiday not worked' };
+const EVID_CODE = { RAD: 'Worked day', RDR: 'Worked at another restaurant of the group', GO: 'Annual leave', BO: 'Sick leave', PO: 'Paid leave', NO: 'Unpaid leave', PD: 'Maternity leave', DP: 'Public holiday not worked' };
 async function showInspect(params) {
   view.className = '';
   const mine = inspectRestaurants();
@@ -7701,7 +7701,7 @@ async function showInspect(params) {
     body = rows.length ? `<section class="evid"><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Name')}</th><th>${trText('Department')}</th><th>${trText('Health certificate valid until')}</th><th>${trText('Hygiene minimum valid until')}</th></tr></thead><tbody>${rows.map((x) => `<tr><td><b data-raw>${esc(x.full_name)}</b>${x.job_title ? `<br><small class="muted" data-raw>${esc(x.job_title)}</small>` : ''}${x.home_name ? `<br><small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(x.home_name)}</span></small>` : ''}</td><td data-raw>${esc(x.department || '')}</td><td>${cell(x.health_done, x.health_until)}</td><td>${cell(x.hygiene_done, x.hygiene_until)}</td></tr>`).join('')}</tbody></table></div></section>`
       : `<div class="card"><p style="margin:0">${trText('No staff on file.')}</p></div>`;
   } else if (tab === 'hours') {
-    const [rows0, head] = await Promise.all([allRows(() => sb.rpc('evidencija', { rid, month: month + '-01' })), q(sb.rpc('evidencija_head', { rid }))]);
+    const [rows0, head, employers] = await Promise.all([allRows(() => sb.rpc('evidencija', { rid, month: month + '-01' })), q(sb.rpc('evidencija_head', { rid })), q(sb.rpc('evidencija_employers', { rid, month: month + '-01' }))]);
     const rows = rows0 || [];
     const people = [...new Map(rows.map((x) => [x.person_id, x])).values()];
     body = `<div class="row noprint"><label for="in-m" class="sr">${trText('Month')}</label><input type="month" id="in-m" value="${month}" max="${today().slice(0, 7)}" style="max-width:200px"></div>
@@ -7710,12 +7710,13 @@ async function showInspect(params) {
       <p class="muted" style="font-size:13px">${trText('Codes')}: ${Object.entries(EVID_CODE).map(([k, v]) => `${k} = ${trText(v)}`).join(' · ')}. ${trText('Paid times are what is paid; clock times are when the person actually clocked in and out.')}</p>
       ${people.length ? people.map((pp) => { const mine2 = rows.filter((x) => x.person_id === pp.person_id); const tot = (k) => mine2.reduce((a, x) => a + Number(x[k] || 0), 0);
         return `<section class="evid"><h2 data-raw>${esc(pp.full_name)}${pp.job_title ? ` <small class="muted">${esc(pp.job_title)}</small>` : ''}</h2>
+        ${employers?.[pp.person_id] ? `<p style="margin:0 0 8px"><b>${trText('Employer')}</b>: ${employers[pp.person_id].agency ? trText('Agency') : `<span data-raw>${esc(employers[pp.person_id].name || '–')}</span>${employers[pp.person_id].pib ? ` · PIB <span data-raw>${esc(employers[pp.person_id].pib)}</span>` : ''}`}</p>` : ''}
         <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th><th>${trText('Code')}</th><th>${trText('Paid from–to')}</th><th>${trText('Unpaid break')}</th><th>${trText('Hours')}</th><th>${trText('Night')}</th><th>${trText('Holiday')}</th><th>${trText('Day total')}</th><th>${trText('Over 8 h')}</th><th>${trText('Over 40 h a week')}</th><th>${trText('Rest before')}</th><th>${trText('Clocked in–out')}</th><th>${trText('Confirmed by')}</th><th>${trText('Note')}</th></tr></thead><tbody>
         ${mine2.map((x) => `<tr><td>${srDate(x.work_date)}</td><td><b>${esc(x.code)}</b></td><td>${x.start_at ? `${hm(x.start_at)}–${hm(x.end_at)}` : ''}</td><td>${x.break_min ? x.break_min + '′' : ''}</td><td class="n">${num(x.hours)}</td><td class="n">${num(x.night_hours)}</td><td class="n">${num(x.holiday_hours)}</td>
           <td class="n">${x.day_hours == null ? '' : (() => { const hs = mine2.filter((y) => y.work_date === x.work_date && y.code === 'RAD'); const other = Number(x.day_hours) - hs.reduce((a, y) => a + Number(y.hours || 0), 0);
             return other > 0.005 ? `<b>${num(x.day_hours)}</b><br><small>${trText('incl. {h} h at another restaurant').replace('{h}', num(other))}</small>` : hs.length > 1 ? `<b>${num(x.day_hours)}</b>` : ''; })()}</td><td class="n">${num(x.over_8)}</td><td class="n">${num(x.week_over_40)}${x.week_over_40 != null && Number(x.week_elsewhere) > 0 ? `<br><small>${trText('week {w} h, incl. {h} h elsewhere').replace('{w}', num(x.week_hours)).replace('{h}', num(x.week_elsewhere))}</small>` : ''}</td>
           <td class="n">${x.rest_hours != null ? `<span class="pill pending">${num(x.rest_hours)} h</span>` : ''}${x.weekly_rest_short ? `<br><span class="pill declined">${trText('No weekly rest')}</span>` : ''}</td>
-          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}${x.hand_made ? `<br><small>✎ ${trText('typed or changed by')} <span data-raw>${esc(x.changed_by || '')}</span></small>` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${srStamp(x.confirmed_at)}</small>` : x.code === 'RAD' ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td><small>${esc(x.code === 'DP' ? (x.note || '') : trText(x.note || ''))}</small></td></tr>`).join('')}
+          <td>${x.clock_in ? `${hm(x.clock_in)}–${hm(x.clock_out)}` : ''}${x.hand_made ? `<br><small>✎ ${trText('typed or changed by')} <span data-raw>${esc(x.changed_by || '')}</span></small>` : ''}</td><td data-raw>${esc(x.confirmed_by || '')}${x.confirmed_at ? `<br><small class="muted">${srStamp(x.confirmed_at)}</small>` : /^(RAD|RDR)$/.test(x.code) ? `<span class="pill pending">${trText('Not confirmed')}</span>` : ''}</td><td><small>${esc(/^(DP|RDR)$/.test(x.code) ? (x.note || '') : trText(x.note || ''))}</small></td></tr>`).join('')}
         <tr class="tot"><td colspan="4"><b>${trText('Total')}</b></td><td class="n"><b>${num(tot('hours'))}</b></td><td class="n">${num(tot('night_hours'))}</td><td class="n">${num(tot('holiday_hours'))}</td><td></td><td class="n">${num(tot('over_8'))}</td><td class="n">${num(tot('week_over_40'))}</td><td class="n">${mine2.filter((x) => x.rest_hours != null).length || ''}</td><td colspan="3">${['GO', 'BO', 'PO', 'NO', 'PD', 'DP'].map((c) => { const n = mine2.filter((x) => x.code === c).length; return n ? `${c} ${n}` : ''; }).filter(Boolean).join(' · ')}</td></tr></tbody></table></div></section>`; }).join('')
       : `<div class="card"><p style="margin:0">${trText('No hours or absences this month.')}</p></div>`}
       <p class="muted" style="font-size:13px">${trText('Rest before: hours since the last shift ended, shown when under 12. Over 8 h counts the whole day, split shifts together.')} ${trText('Over 8 h and over 40 h count hours at every restaurant of the group, by the real week (Monday to Sunday, also across months). "No weekly rest": less than 36 hours off in a row (24 h + 12 h, Art. 67) in the 7 days to that day. ✎ = hours typed or changed by hand, not from the clock.')}</p>
@@ -12155,7 +12156,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 152;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 153;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
