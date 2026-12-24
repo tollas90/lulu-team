@@ -528,7 +528,7 @@ function mainPages() {
   if (k === 'hr') return [['/people', 'People', 'people'], ['/tasks', 'Tasks', 'tasks'], ['/hr/payroll', 'Payroll', 'pay']];
   if (k === 'owner') return [['/g/today', 'Today', 'check'], ['/cc', 'Reports', 'chart'], ['/tasks', 'Tasks', 'tasks'], ['/people', 'People', 'people']]
     .filter(([h]) => h === '/g/today' ? groupPages().some(([x]) => x === h) : h === '/cc' ? reportRestaurants().length : h === '/people' ? groupHrRestaurants().length : true);
-  return [['/', 'Today', 'check'], hasOwnShifts() ? ['/team', 'My rota', 'cal'] : null, ['/tasks', 'Tasks', 'tasks'], me?.person_id ? ['/me', 'Me', 'me'] : null].filter(Boolean);
+  return [['/', 'Today', 'check'], me?.head_chef ? ['/lead', 'Kitchen', 'grid'] : hasOwnShifts() ? ['/team', 'My rota', 'cal'] : null, ['/tasks', 'Tasks', 'tasks'], me?.person_id ? ['/me', 'Me', 'me'] : null].filter(Boolean);
 }
 const homePath = () => mainPages()[0]?.[0] || '/';
 // Restaurants whose people you can open: the ones you manage, and every one where you are HR.
@@ -660,7 +660,7 @@ function moreGroups() {
       k !== 'staff' && !tabs.has('/') && hasOwnShifts() ? t('/', 'My shift', 'clock', 'Your shift and clock in') : null,
       mgr || hrView ? t('/rota', 'Rota', 'grid', mgr ? 'Plan the week, notes for the team, days off' : "Look at any restaurant's rota (view only)") : null,
       mgr && k !== 'mgr' ? t('/staff', 'Team', 'people', 'Help with PINs and clock times') : null,
-      hasOwnShifts() && k !== 'staff' ? t('/team', 'My rota', 'cal', 'Your shifts and who works when') : null,
+      hasOwnShifts() && (k !== 'staff' || me.head_chef) ? t('/team', 'My rota', 'cal', 'Your shifts and who works when') : null,
       me.lead_department ? t('/lead', 'My department', 'grid', 'Plan the rota of your department') : null,
       mgr ? t('/requests', 'Days off requests', 'leave', 'Approve requests and record sickness') : null,
       mgr ? t('/borrow', 'Cover for others', 'swap', 'Lend someone for a shift') : null,
@@ -1035,8 +1035,10 @@ async function showToday() {
     const leadRid = !hrOnly && me.restaurant_id && me.shift_lead ? me.restaurant_id : null;
     const lead = leadRid ? await shiftLeadCard(leadRid).catch((e) => { console.error(e); return loadFail('The shift lead card could not load.'); }) : '';
     const onDuty = leadRid && st && st !== 'failed' && st.open;
+    const chef = me.head_chef ? await q(sb.rpc('chef_day')).catch((e) => { lostSrc(e); return null; }) : undefined;
     view.innerHTML = `${hello}
       ${todayCard}
+      ${chef === undefined ? '' : chef ? chefToday(chef) : loadFail('The kitchen overview could not load.')}
       ${delivery}
       ${audMine.html}
       ${todoHtml}
@@ -1066,6 +1068,7 @@ async function showToday() {
   bindWaiting();
   if (st === 'failed') $('#clk-retry').onclick = () => render(); else if (st) bindClock(st);
   bindShiftLead();
+  bindChef();
   wireNews();
   bindSwapAnswers(view);
   if ($('#aud-mine')) bindActions($('#aud-mine'), audMine.list);
@@ -1343,6 +1346,30 @@ async function shiftLeadCard(rid) {
     ${inNow.length ? `<details class="fold inlist"><summary>${trText('Clocked in')} (${inNow.length})</summary><div class="list">${inNow.map((c) => `<div class="card item"><div class="t"><b data-raw>${esc(nm(c.person_id))}</b><span class="muted">${trText('since')} ${timeBG(c.in_at)}</span></div>
       <button type="button" data-out="${c.id}">${trText('Clock out now')}</button></div>`).join('')}</div></details>` : ''}
     <p class="error" id="lead-m" role="alert"></p></div></section>`;
+}
+// The head chef's Today: the kitchen only. Who is in, who to cover, days off to decide, sales and the kitchen's share. No cash, no pay.
+function chefToday(x) {
+  const inNow = x.team.filter((p) => p.in).length, late = x.team.filter((p) => p.late && p.id !== me.person_id), last = x.sales[0];
+  const call = (phone, name) => (phone ? `<a class="btn" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">${trText('Call')}${name ? ` <span data-raw>${esc(name)}</span>` : ''}</a>` : '');
+  return `<section aria-labelledby="h-chef"><h2 id="h-chef">${trText('Kitchen today')}</h2><div class="card glance"><div class="gl-row">
+      <div><span class="k">${trText('In the kitchen now')}</span><b>${inNow}</b><span class="muted">${trText('of {n} today').replace('{n}', new Set(x.team.map((p) => p.id)).size)}</span></div>
+      <div><span class="k">${trText('Guests expected')}</span><b>${x.guests == null ? '–' : rsd(x.guests)}</b></div>
+      <div><span class="k">${last ? esc(dayLabel(last.day)) : trText('Sales')}</span><b>${!last ? '–' : last.closed ? trText('Closed') : rsd(last.sales)}</b><span class="muted">${last && !last.closed ? `RSD · ${rsd(last.covers)} ${trText('covers')}` : ''}</span></div>
+      <div><span class="k">${trText('Kitchen labour')}</span><b>${x.share == null ? '–' : pct(x.share)}</b><span class="muted">${trText('of sales, last 7 days')}</span></div></div>
+      ${x.sales.length > 1 ? `<details class="more"><summary>${trText('Sales by day')}</summary>${x.sales.map((d) => `<div class="kv"><span>${esc(dayLabel(d.day))}</span><b>${d.closed ? trText('Closed') : `${rsd(d.sales)} RSD · ${rsd(d.covers)} ${trText('covers')}`}</b></div>`).join('')}<p class="muted" style="font-size:13px">${trText('Without VAT.')}</p></details>` : ''}</div></section>
+    ${late.length ? `<section aria-labelledby="h-clate"><h2 id="h-clate">${trText('Not clocked in yet')}</h2><div class="list">${late.map((p) => `<div class="card item"><div class="t"><b data-raw>${esc(p.name)}</b><span class="muted">${trText('Rota')} ${p.start}–${p.end}</span></div>${call(p.phone)}</div>`).join('')}</div></section>` : ''}
+    ${x.open.length ? `<section aria-labelledby="h-copen"><h2 id="h-copen">${trText('Shifts to cover')}</h2><div class="list">${x.open.map((o) => `<details class="card fold"><summary><b>${esc(dayLabel(o.day))} ${o.start}–${o.end}</b> <span class="muted" data-raw>${esc(o.job_title || '')}</span></summary>
+        ${o.free.length ? `<div class="list">${o.free.map((f) => `<div class="card item"><div class="t"><b data-raw>${esc(f.name)}</b><span class="muted"><span data-raw>${esc(f.job_title || '')}</span> · ${trText('{n} h this week').replace('{n}', n2(f.hours))}</span></div>${call(f.phone)}<button type="button" class="primary" data-cgive="${o.id}" data-p="${f.id}">${trText('Give the shift')}</button></div>`).join('')}</div>` : `<p class="muted">${trText('Nobody in the kitchen is free then. Ask the manager to look at other teams or restaurants.')}</p>`}</details>`).join('')}</div></section>` : ''}
+    ${x.requests.length ? `<section aria-labelledby="h-creq"><h2 id="h-creq">${trText('Days off to decide')}</h2><div class="list">${x.requests.map((r) => `<div class="card item req"><div class="t"><b data-raw>${esc(r.name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>
+        ${r.swap_name ? `<span class="muted">${trText('Swap with {x}').replace('{x}', `<span data-raw>${esc(r.swap_name)}</span>`)}</span>` : ''}${r.note ? `<span class="muted" data-raw>${esc(r.note)}</span>` : ''}${r.also ? `<span class="pill pending">${trText('Also off in the kitchen then: {n}').replace('{n}', r.also)}</span>` : ''}${lateLeave(r)}</div>
+        <div class="row"><button type="button" data-cno="${r.id}">${trText('Decline')}</button>${swapPast(r) ? `<span class="pill pending">${trText('The day has passed')}</span>` : r.kind === 'swap' && !r.swap_agreed_at ? `<span class="pill pending">${trText('Colleague has not agreed')}</span>` : `<button type="button" class="primary" data-cyes="${r.id}">${trText('Approve')}</button>`}</div></div>`).join('')}</div></section>` : ''}`;
+}
+function bindChef() {
+  const tap = (sel, run) => view.querySelectorAll(sel).forEach((b) => { b.onclick = async () => { b.disabled = true; try { await run(b); render(); } catch (e) { fail(e); b.disabled = false; } }; });
+  tap('[data-cyes]', async (b) => { await q(sb.rpc('lead_decide', { req: b.dataset.cyes, yes: true })); sessionStorage.setItem('flash', 'Approved. The person can see it now.'); });
+  tap('[data-cgive]', async (b) => { await q(sb.rpc('lead_cover', { oid: b.dataset.cgive, pid: b.dataset.p })); sessionStorage.setItem('flash', 'Shift covered. They see it on their rota.'); });
+  view.querySelectorAll('[data-cno]').forEach((b) => { b.onclick = () => askDecline(async (why) => { await q(sb.rpc('lead_decide', { req: b.dataset.cno, yes: false, why }));
+    sessionStorage.setItem('flash', 'Declined. The person sees your reason.'); sheet.hidden = true; sheet.innerHTML = ''; render(); }); });
 }
 function bindShiftLead() {
   view.querySelectorAll('[data-out]').forEach((b) => { b.onclick = async () => {
@@ -3632,6 +3659,7 @@ const endOfDayDefault = () => { const h = Number(nowBG().slice(11, 13)); return 
 // Typed but unsaved rota times, kept per person and day while the lead moves between days (board round 17).
 const leadDrafts = new Map();   // "me|restaurant|week|person|day" -> { s, e, b }
 const leadFails = new Map();    // the same keys -> why the last save of that draft was refused
+let leadJump = false;   // a tap in the week table goes down to that day
 async function showLead(params) {
   if (!me.lead_department) return noAccess();
   const w = /^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? monday(params.get('w')) : monday(businessDay());
@@ -3658,26 +3686,45 @@ async function showLead(params) {
       <div class="row leadtimes"><label>${trText('Start')}${timeField('', s?.start || '', 'ls')}</label><label>${trText('End')}${timeField('', s?.end || '', 'le')}</label>
       <label>${trText('Unpaid break, min')}<input type="text" inputmode="numeric" class="lb" value="${s?.break_min ?? ''}" placeholder="0"></label></div></div>`;
   };
-  view.className = 'narrowpage';
-  view.innerHTML = `<p class="eyebrow" data-raw>${esc(data.department || '')}</p><h1>${trText('My department')}</h1>
+  // The head chef sees the whole week at once and confirms the clocked hours; a tap on a day opens it below.
+  const chef = !!me.head_chef, depts = [...new Set(data.people.map((p) => p.dept))];
+  const cellTxt = (pid, d) => { const ss = data.shifts.filter((x) => x.person_id === pid && x.day === d), off = (data.away || []).find((a) => a.person_id === pid && !a.pending && a.from <= d && a.to >= d);
+    return ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join('<br>') : off ? `<span class="muted">${trText({ leave: 'On leave', 'day off': 'Day off' }[off.what] || 'Away')}</span>` : '<span class="muted">–</span>'; };
+  const onDay = (d) => new Set(data.shifts.filter((x) => x.day === d && x.kind === 'work').map((x) => x.person_id)).size;
+  const weekTable = !chef || !data.people.length ? '' : `<div class="grid-wrap"><table class="board ldweek"><thead><tr><th>${trText('Name')}</th>${days.map((d) => `<th><button type="button" class="link" data-d="${d}">${dayLabel(d)}</button></th>`).join('')}<th class="n">${trText('Hours')}</th></tr></thead>
+      ${depts.map((dn) => `<tbody>${depts.length > 1 ? `<tr><th colspan="9" class="muted" style="text-align:left">${esc(trText(dn))}</th></tr>` : ''}${data.people.filter((p) => p.dept === dn).map((p) => `<tr><td><b data-raw>${esc(p.name)}</b></td>${days.map((d) => `<td data-d="${d}" class="${d === day ? 'on' : ''}">${cellTxt(p.id, d)}</td>`).join('')}<td class="n">${n2(weekH[p.id] || 0)}</td></tr>`).join('')}</tbody>`).join('')}
+      <tfoot><tr><th style="text-align:left">${trText('On shift')}</th>${days.map((d) => `<th>${onDay(d)}</th>`).join('')}<th></th></tr></tfoot></table></div>`;
+  const canCopy = chef && !['published', 'locked'].includes(data.status) && days[6] >= businessDay();
+  const clean = chef ? data.hours.filter((h) => h.can) : [];
+  const rotaBox = `<section aria-labelledby="h-ld-r"><h2 id="h-ld-r">${trText('Rota')}</h2>
+      ${chef ? `<p class="muted">${trText(data.status === 'published' ? 'Published: your changes go to the person at once and the GM sees them.' : data.status === 'locked' ? 'This week is locked: hours and pay are final.' : 'Not published yet. Plan the kitchen, then the GM publishes the week.')}</p>` : ''}
+      ${canCopy ? `<p><button type="button" id="ld-copy">${trText('Copy last week to the empty days')}</button></p>` : ''}
+      ${weekTable && `<details class="more"${matchMedia('(min-width: 800px)').matches ? ' open' : ''}><summary>${trText('The whole week')}</summary>${weekTable}</details>`}
+      <div class="row ld-days">${days.map((d) => `<button type="button" class="chipbtn${d === day ? ' on' : ''}" data-d="${d}"${d === day ? ' aria-current="true"' : ''}>${dayLabel(d)}</button>`).join('')}</div>
+      ${data.people.length && !past && !locked ? `<p class="muted" style="font-size:13px;margin:12px 0 0">${trText('Unpaid break: leave it at 0. The legal break is paid working time.')}</p>` : ''}
+      ${chef ? `<h3 id="ld-day" style="margin:18px 0 0">${dayLabel(day)}</h3>` : ''}<div class="list" style="margin-top:12px">${data.people.map(rowOf).join('') || `<div class="card">${trText('Nobody in this department yet.')}</div>`}</div>
+      <p class="muted" style="font-size:13px">${trText('Empty both times to remove a shift. Split shifts, days off and leave are changed by the manager.')}</p>
+      <p class="notice warn" id="ld-unsaved" role="status" hidden></p>
+      <div id="ld-fails"></div>
+      <p class="error" id="ld-m" role="alert"></p>
+      ${!past && !locked && data.people.length ? `<div class="row end"><button type="button" class="primary" id="ld-save">${trText('Save the day')}</button></div>` : ''}</section>`;
+  // hours that wait for the head chef come first
+  const hoursBox = `<section aria-labelledby="h-ld-h"><h2 id="h-ld-h">${trText('Hours this week')}</h2>
+      ${clean.length ? `<div class="list" id="ld-clean">${[...new Set(clean.map((h) => h.day))].sort().map((d) => { const of = clean.filter((h) => h.day === d);
+          return `<details class="card fold"><summary><b>${dayLabel(d)}</b> <span class="muted">${trText('{n} people')
+            .replace('{n}', of.length)} · ${n2(of.reduce((x, h) => x + net(h), 0))} h · ${trText('as on the rota')}</span></summary>${of.map((h) => `<label class="check"><input type="checkbox" value="${h.id}" checked> <span><b data-raw>${esc(h.name)}</b> <span class="muted">${h.start}–${h.end} · ${n2(net(h))} h</span></span></label>`).join('')}</details>`; }).join('')}</div>
+        <p class="error" id="ld-hm" role="alert"></p><div class="row end"><button type="button" class="primary" id="ld-conf">${trText('Confirm hours ({n})').replace('{n}', clean.length)}</button></div>` : ''}
+      ${data.hours.length ? `${clean.length ? `<details class="more"><summary>${trText('All hours this week')} (${data.hours.length})</summary>` : ''}<div class="list">${data.hours.map((h) => `<div class="card item"><div class="t"><b data-raw>${esc(h.name)}</b><span class="muted">${dayLabel(h.day)} · ${h.start}–${h.end} · ${n2(net(h))} h</span></div>
+        <span class="pill ${h.confirmed ? 'approved' : ''}">${trText(h.confirmed ? 'Confirmed' : 'Not confirmed yet')}</span></div>`).join('')}</div>${clean.length ? '</details>' : ''}` : `<div class="card">${trText('No hours this week')}</div>`}
+      <p class="muted" style="font-size:13px">${trText(chef ? 'You or the GM confirms. Untick a row that looks wrong and tell the GM. Your own hours, and hours that were changed or run longer than the rota, go to the GM.' : 'The manager confirms the hours.')}</p></section>`;
+  view.className = chef ? '' : 'narrowpage';
+  view.innerHTML = `<p class="eyebrow" data-raw>${esc(chef ? (me.restaurants || []).find((r) => r.id === rid)?.name || '' : data.department || '')}</p><h1>${trText(chef ? 'Kitchen' : 'My department')}</h1>
     <div class="row weeknav" style="margin:12px 0"><button id="ld-prev" aria-label="${esc(trText('Week before'))}">‹</button><b style="min-width:180px;text-align:center">${trText('Week of')} ${dayLabel(w)}</b>
       <button id="ld-next" aria-label="${esc(trText('Next week'))}">›</button></div>
     ${locked ? `<div class="notice">${trText('This week is locked: hours and pay are final.')}</div>` : ''}
     ${warns.length ? `<div class="notice ldwarn"><b>${trText('Labour rule warnings')}</b><ul class="warnlist">${warns.map((x) => `<li>${x.full_name ? `<span data-raw>${esc(x.full_name)}</span>${x.work_date ? `, ${dayLabel(x.work_date)}` : ''}: ` : ''}<span>${esc(trText(x.warning))}</span></li>`).join('')}</ul></div>` : ''}
     ${gaps.length ? `<details class="notice warn" id="ld-gaps"><summary>${esc(trText('Shifts needing a skill the person does not have yet: {n}').replace('{n}', gaps.length))}</summary><ul class="plain">${gaps.map((x) => `<li><span data-raw>${esc(x.name)}</span> · ${esc(dayLabel(x.day))} · <span data-raw>${esc(x.skills)}</span></li>`).join('')}</ul></details>` : ''}
-    <section aria-labelledby="h-ld-r"><h2 id="h-ld-r">${trText('Rota')}</h2>
-      <div class="row ld-days">${days.map((d) => `<button type="button" class="chipbtn${d === day ? ' on' : ''}" data-d="${d}"${d === day ? ' aria-current="true"' : ''}>${dayLabel(d)}</button>`).join('')}</div>
-      ${data.people.length && !past && !locked ? `<p class="muted" style="font-size:13px;margin:12px 0 0">${trText('Unpaid break: leave it at 0. The legal break is paid working time.')}</p>` : ''}
-      <div class="list" style="margin-top:12px">${data.people.map(rowOf).join('') || `<div class="card">${trText('Nobody in this department yet.')}</div>`}</div>
-      <p class="muted" style="font-size:13px">${trText('Empty both times to remove a shift. Split shifts, days off and leave are changed by the manager.')}</p>
-      <p class="notice warn" id="ld-unsaved" role="status" hidden></p>
-      <div id="ld-fails"></div>
-      <p class="error" id="ld-m" role="alert"></p>
-      ${!past && !locked && data.people.length ? `<div class="row end"><button type="button" class="primary" id="ld-save">${trText('Save the day')}</button></div>` : ''}</section>
-    <section aria-labelledby="h-ld-h"><h2 id="h-ld-h">${trText('Hours this week')}</h2>
-      ${data.hours.length ? `<div class="list">${data.hours.map((h) => `<div class="card item"><div class="t"><b data-raw>${esc(h.name)}</b><span class="muted">${dayLabel(h.day)} · ${h.start}–${h.end} · ${n2(net(h))} h</span></div>
-        <span class="pill ${h.confirmed ? 'approved' : ''}">${trText(h.confirmed ? 'Confirmed' : 'Not confirmed yet')}</span></div>`).join('')}</div>` : `<div class="card">${trText('No hours this week')}</div>`}
-      <p class="muted" style="font-size:13px">${trText('The manager confirms the hours.')}</p></section>
+    ${clean.length ? hoursBox + rotaBox : rotaBox + hoursBox}
     ${certs0 ? '' : loadFail('Certificates could not load.')}
     ${certs.length ? `<section aria-labelledby="h-ld-c"><h2 id="h-ld-c">${trText('Certificates')}</h2><div class="list">${certs.map((c) => { const one = (t, until) => `${trText(t)}: ${until ? `<span class="${until < today() ? 'bad' : ''}">${srDate(until)}${until < today() ? ` (${trText('Expired')})` : ''}</span>` : `<span class="bad">${trText('Missing')}</span>`}`;
       return `<div class="card item"><div class="t"><b data-raw>${esc(c.full_name)}</b>${c.home_name ? `<small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(c.home_name)}</span></small>` : ''}<span class="muted">${one('Health certificate', c.health_until)} · ${one('Hygiene minimum', c.hygiene_until)}</span></div></div>`; }).join('')}</div></section>` : ''}
@@ -3685,7 +3732,20 @@ async function showLead(params) {
   const to = (ww, d) => go(`#/lead?w=${ww}${d ? `&d=${d}` : ''}`);
   $('#ld-prev').onclick = () => to(addDays(w, -7));
   $('#ld-next').onclick = () => to(addDays(w, 7));
-  view.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => to(w, b.dataset.d); });
+  view.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => { leadJump = !!b.closest('table'); to(w, b.dataset.d); }; });
+  if (leadJump) { leadJump = false; setTimeout(() => $('#ld-day')?.scrollIntoView({ block: 'start' }), 60); }
+  if ($('#ld-copy')) $('#ld-copy').onclick = async (e) => {
+    e.target.disabled = true;
+    try { const x = await q(sb.rpc('lead_copy_week', { week: w }));
+      const lines = [trText('Shifts copied: {n}').replace('{n}', x.copied), ...x.skipped.map((y) => `${y.name}, ${dayLabel(y.day)}: ${trText(y.why)}`)];
+      if (x.skipped.length) stayNote(lines, 'notice'); else sessionStorage.setItem('flash', lines[0]);
+      render(); }
+    catch (err) { fail(err); e.target.disabled = false; } };
+  if ($('#ld-conf')) { const picked = () => [...view.querySelectorAll('#ld-clean input:checked')].map((x) => x.value);
+    $('#ld-clean').onchange = () => { const n = picked().length; $('#ld-conf').textContent = trText('Confirm hours ({n})').replace('{n}', n); $('#ld-conf').disabled = !n; };
+    $('#ld-conf').onclick = async (e) => { e.target.disabled = true;
+      try { const n = await q(sb.rpc('lead_confirm_hours', { ids: picked() })); sessionStorage.setItem('flash', trText('Hours confirmed: {n}').replace('{n}', n)); render(); }
+      catch (err) { $('#ld-hm').textContent = plainError(err); e.target.disabled = false; } }; }
   const mine = `${me.person_id}|${rid}|`, week = `${mine}${w}|`;
   const savedOf = (pid, d) => { const s = data.shifts.find((x) => x.person_id === pid && x.day === d); return { s: s?.start || '', e: s?.end || '', b: String(s?.break_min ?? '') }; };
   const draftDays = () => [...new Set([...leadDrafts.keys()].filter((k) => k.startsWith(week)).map((k) => k.split('|')[4]))].sort();
@@ -5152,7 +5212,8 @@ const isMinor = (dob) => !!dob && plusMonths(dob, 18 * 12) > today();
 // people is readable column by column (migration 189): the child's birth date, single parent and the consent date are not in
 // the table for anyone (nor is no_nights_until, migration 192); group HR, the GM and owners get them from parent_details().
 // A new people column goes here too.
-const PEOPLE_COLS = 'id, user_id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, end_date, annual_leave_days, created_at, contract_type, contract_end, probation_end, date_of_birth, job_title, photo_path, work_days, employer_id, start_override, start_override_by, start_override_at, off_rota, week_hours, shift_lead, is_system, hr_pending, agency, privacy_seen_at, docs_ok_at, payroll_no, payslip_consent_at, docs_locked, docs_pin_at, service_from, previous_id, permit_ok_until, permit_ok_reason, permit_ok_by, permit_ok_at, contacts_removed_at, privacy_wording, gender, lead_department';
+const KITCHEN_RE = /kitchen|kuhinj|pastry|poslasti/i;
+const PEOPLE_COLS = 'head_chef, id, user_id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, end_date, annual_leave_days, created_at, contract_type, contract_end, probation_end, date_of_birth, job_title, photo_path, work_days, employer_id, start_override, start_override_by, start_override_at, off_rota, week_hours, shift_lead, is_system, hr_pending, agency, privacy_seen_at, docs_ok_at, payroll_no, payslip_consent_at, docs_locked, docs_pin_at, service_from, previous_id, permit_ok_until, permit_ok_reason, permit_ok_by, permit_ok_at, contacts_removed_at, privacy_wording, gender, lead_department';
 
 async function showPerson(params) {
   const isNew = params.get('new') === '1';
@@ -5322,6 +5383,7 @@ async function showPerson(params) {
       ${!grantable.length && !locked ? '<p class="muted" style="font-size:13px">Group HR gives access levels.</p>' : ''}
       ${topRole === 'staff' && p.id !== me.person_id ? `<label class="check" for="p-lead" style="margin-top:12px"><input type="checkbox" id="p-lead"${p.shift_lead ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Shift lead')}</b> <span class="muted">${trText('sees the whole day with their PIN, clocks people out and marks no-shows. No pay, no confirming hours.')}</span></span></label>` : ''}
       ${topRole === 'staff' && p.id !== me.person_id && p.department_id ? `<label class="check" for="p-dlead" style="margin-top:12px"><input type="checkbox" id="p-dlead"${p.lead_department === p.department_id ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Leads their department')}</b> <span class="muted">${trText('plans the rota of their own department only. No pay, cash or sales.')}</span></span></label>` : ''}
+      ${topRole === 'staff' && p.id !== me.person_id && KITCHEN_RE.test(depts.find((d) => d.id === p.department_id)?.name || '') ? `<label class="check" for="p-chef" style="margin-top:12px"><input type="checkbox" id="p-chef"${p.head_chef ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Head chef')}</b> <span class="muted">${trText('the kitchen and stewarding only: rota, days off, clocked hours, daily sales. No cash, pay or other teams.')}</span></span></label>` : ''}
       ${isGmHere && p.id !== me.person_id && (topRole === 'staff' || acting) ? `<h3 style="margin:18px 0 6px;font-size:14px">${trText('Acting manager')}</h3>
         ${acting ? `<div class="card item"><div class="t"><b>${trText('Acting manager until {d}').replace('{d}', dayLabel(acting.valid_until))}</b></div><button type="button" data-rmrole="${acting.id}">${trText('End now')}</button></div>`
         : `<form id="f-act" class="row" style="flex-wrap:wrap;align-items:flex-end"><div><label for="act-u">${trText('Manager here until')}</label><input id="act-u" type="date" min="${today()}" max="${addDays(today(), 92)}" required></div><button type="submit">${trText('Make acting manager')}</button></form>
@@ -5622,6 +5684,13 @@ async function showPerson(params) {
     try { const done = await q(sb.from('people').update({ shift_lead: e.target.checked }).eq('id', p.id).select('id'));
       if (!done.length) throw new Error(trText('The GM or HR ticks who is a shift lead'));
       sessionStorage.setItem('flash', e.target.checked ? trText('{x} is now a shift lead.').replace('{x}', p.full_name.split(' ')[0]) : trText('{x} is no longer a shift lead.').replace('{x}', p.full_name.split(' ')[0])); render(); }
+    catch (err) { $('#rmsg').textContent = plainError(err); e.target.checked = !e.target.checked; e.target.disabled = false; }
+  };
+  if ($('#p-chef')) $('#p-chef').onchange = async (e) => {
+    e.target.disabled = true; $('#rmsg').textContent = '';
+    try { const done = await q(sb.from('people').update(e.target.checked ? { lead_department: p.department_id, head_chef: true } : { lead_department: null, head_chef: false }).eq('id', p.id).select('id'));
+      if (!done.length) throw new Error(trText('The GM or HR ticks who is head chef'));
+      sessionStorage.setItem('flash', trText('Saved.')); render(); }
     catch (err) { $('#rmsg').textContent = plainError(err); e.target.checked = !e.target.checked; e.target.disabled = false; }
   };
   if ($('#p-dlead')) $('#p-dlead').onchange = async (e) => {
@@ -12434,7 +12503,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 186;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 187;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
