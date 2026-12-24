@@ -1430,8 +1430,8 @@ const TASK_SOURCES = {
     return list.filter((c) => checkPart(c.which) === now && !c.done && !c.before_opening).map((c) => inboxItem('checklist', null, { key: checkKey(c), href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
   },
   survey: async () => (await loadSurveys()).map((x) => inboxItem('other', null, { ctx: true, card: () => surveyCards([x]) })),
-  letter: async () => ((await q(sb.from('leave_letters').select('request_id').eq('person_id', me.person_id).is('received_at', null).is('voided_at', null))) || [])
-    .map((x) => inboxItem('signoff', null, { href: `#/letter?id=${x.request_id}`, title: trText('Leave decision'), sub: trText('Confirm you received it'), tag: trText('To confirm') })),
+  letter: async () => ((await q(sb.from('leave_letters').select('request_id, data').eq('person_id', me.person_id).is('received_at', null).is('voided_at', null))) || [])
+    .map((x) => inboxItem('signoff', null, { href: `#/letter?id=${x.request_id}`, title: trText((x.data?.kind || 'annual_leave') === 'annual_leave' ? 'Leave decision' : 'Absence decision'), sub: trText('Confirm you received it'), tag: trText('To confirm') })),
   fix: async () => ((await q(sb.from('hour_fix_requests').select('id, work_date, status, answer, created_at').eq('person_id', me.person_id).order('created_at', { ascending: false }).limit(10))) || [])
     .filter((a) => a.status !== 'open' && String(a.created_at || '').slice(0, 10) >= addDays(today(), -14))
     .map((a) => inboxItem('other', null, { href: `#/myhours?d=${a.work_date}`, title: trText('Your request to fix hours is answered'), sub: `${dayLabel(a.work_date)} · ${trText(FIX_PILL[a.status]?.[1] || a.status)}` })),
@@ -6521,7 +6521,14 @@ async function showChecklists(params) {
   if (!editable || only) return;
   // Each tick is saved at once, one after the other; only what changed is sent.
   let saving = Promise.resolve();
-  const save = (delta, finish = false) => { const run = saving.catch(() => {}).then(() => q(sb.rpc('save_checklist', { p_rid: rid, p_which: k, p_ans: delta, p_finish: finish }))); saving = run; return run; };
+  // An answer the connection lost goes again with the next one (round 89); one the server refused does not.
+  let unsent = {};
+  const send = async (delta, finish) => {
+    const all = { ...unsent, ...delta };
+    try { await q(sb.rpc('save_checklist', { p_rid: rid, p_which: k, p_ans: all, p_finish: finish })); unsent = {}; }
+    catch (err) { unsent = /^(You are offline|The connection is slow)/.test(plainError(err)) ? all : {}; throw err; }
+  };
+  const save = (delta, finish = false) => { const run = saving.catch(() => {}).then(() => send(delta, finish)); saving = run; return run; };
   const tick = (delta) => save(delta).then(() => { $('#ck-m').textContent = ''; $('#ck-s').textContent = trText('Saved as you go.'); }).catch((err) => { $('#ck-m').textContent = trText(plainError(err)); });
   view.querySelectorAll('.auditem:not([data-delv])').forEach((row) => {
     const id = row.dataset.id, f = c.fields.find((x) => x.id === id), nt = $('[data-note]', row), num = $('[data-num]', row);
@@ -12369,7 +12376,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 178;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 179;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
