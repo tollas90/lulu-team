@@ -707,6 +707,7 @@ function moreGroups() {
     ]),
     g('Settings', [
       isHrOf(rc?.id) || hr ? t('/settings', 'Settings', 'gear', hr ? 'Restaurant, group, law and access' : 'Restaurant settings') : null,
+      canSeeLog() ? t('/log', 'Change log', 'clock', 'Who changed what, and when') : null,
     ]),
     g('Me', [
       me.person_id ? t('/me', 'Me', 'me', 'Hours, days off, payslips and your details') : null,
@@ -720,8 +721,8 @@ function moreGroups() {
 // Who works with which page. Nothing is taken away: a page this role rarely needs is folded at the end of All pages.
 // Owners follow results, decisions and serious risks; the daily work belongs to the GM and group HR.
 const MENU_FOR = {
-  owner: ['/audits', '/hr/surveys', '/hr/payroll', '/exports', '/settings', '/me'],
-  hr: ['/hr/leave', '/hr/checks', '/doc-dates', '/hr/forms', '/hr/surveys', '/academy', '/audits', '/audit-templates', '/inspect', '/exports', '/settings', '/me'],
+  owner: ['/audits', '/hr/surveys', '/hr/payroll', '/exports', '/settings', '/log', '/me'],
+  hr: ['/hr/leave', '/hr/checks', '/doc-dates', '/hr/forms', '/hr/surveys', '/academy', '/audits', '/audit-templates', '/inspect', '/exports', '/settings', '/log', '/me'],
   mgr: ['/end', '/weekhours', '/requests', '/checklists', '/audits', '/issues', '/borrow', '/academy', '/cc', '/exports', '/settings', '/me'],
   chef: ['/kitchen-lists', '/audit-templates', '/me', '/security', '/privacy'],
   staff: null,   // everything a team member can open is theirs
@@ -11282,6 +11283,79 @@ async function showCompanySettings(params, slot, restPage = false) {
 // ---- Exports: every HR file for any period
 // One Exports page for Reporting and HR (decision: one place for each file). Sections follow what you can see:
 // Reporting files for the restaurants you report on, HR files for the ones you do HR for, payroll on the Payroll tab.
+// ------------------------------------------------------------------ change log (Zsolt, 24 Dec): who changed what, and when.
+// Owners see the restaurants they own, group HR sees all. Nobody can change or remove a line.
+const canSeeLog = () => !!me?.strong && (isOwner() || !!me.is_group_hr);
+async function showChangeLog(params) {
+  if (!canSeeLog()) return noAccessPage('The change log is for owners and Group HR.');
+  view.className = 'narrowpage logpage';
+  const { TABLES, FIELDS, ACTIONS, VALUES } = await import(`./loglabels.js?v=${APP_V}`);
+  const L = srLang() ? 1 : 0, now = today(), okDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : null);
+  const to = okDay(params.get('to')) || now, from = okDay(params.get('from')) || addDays(to, -6);
+  const rid = params.get('r') || '', area = params.get('a') || '', find = params.get('q') || '', auto = params.get('auto') === '1';
+  const places = (me.restaurants || []).filter((r) => me.is_group_hr || isGroupOwner() || me.roles.some((x) => x.role === 'owner' && x.restaurant_id === r.id));
+  const areas = [...new Set(Object.values(TABLES).map((x) => x[0]))];
+  const ask = (before) => q(sb.rpc('change_log', { p_from: from, p_to: to, p_rid: rid || null, p_tables: area ? Object.keys(TABLES).filter((k) => TABLES[k][0] === area) : null, p_find: find || null, p_auto: auto, p_before: before }));
+  const isId = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(v);
+  const tName = (t) => (TABLES[t] ? TABLES[t][L + 1] : trText('Other'));
+  const say = (v, k, names) => {
+    if (v == null || v === '') return '–';
+    if (v === true || v === false) return trText(v ? 'Yes' : 'No');
+    if (typeof v === 'number') return srNums(v.toLocaleString('en-GB', { maximumFractionDigits: 4, useGrouping: k !== 'year' }));
+    if (Array.isArray(v) && v.length && v.every((x) => typeof x !== 'object')) return k === 'weekdays' || k === 'work_days' ? v.map((d) => trText(DOW[d - 1])).join(', ') : v.map((x) => say(x, k, names)).join(', ');
+    if (typeof v === 'object') return `${trText('Entries')}: ${Array.isArray(v) ? v.length : Object.keys(v).length}`;
+    v = String(v);
+    if (isId(v)) return names[v] || trText('Record');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return fullDate(v);
+    if (/^\d{4}-\d{2}-\d{2}T/.test(v)) { const x = /(Z|[+-]\d{2}:\d{2})$/.test(v) ? belgradeTime(v) : v; return `${fullDate(x.slice(0, 10))} ${x.slice(11, 16)}`; }
+    if (/^[a-z][a-z_]*$/.test(v)) { const c = (v[0].toUpperCase() + v.slice(1)).replace(/_/g, ' '); return VALUES[c] ? (L ? VALUES[c] : c) : ROLE_LABEL[v] ? trText(ROLE_LABEL[v]) : trText(c); }
+    return v.length > 300 ? `${v.slice(0, 300)}…` : v;
+  };
+  const line = (x, names) => {
+    const up = x.action === 'UPDATE', keys = Object.keys({ ...x.old, ...x.new }).filter((k) => FIELDS[k] && k !== 'person_id' && !(k === 'restaurant_id' && (!up || x.old?.[k] === x.new?.[k])));
+    const moved = up ? keys.filter((k) => JSON.stringify(x.old?.[k] ?? null) !== JSON.stringify(x.new?.[k] ?? null)) : keys.filter((k) => { const v = (x.new || x.old)[k]; return v != null && v !== '' && v !== false; });
+    const val = (k, side) => esc(say(x[side]?.[k], k, names));
+    const row = (k) => `<div class="kv"><span>${esc(FIELDS[k][L])}</span><b data-raw>${up ? `<s>${val(k, 'old')}</s> → ${val(k, 'new')}` : val(k, x.new ? 'new' : 'old')}</b></div>`;
+    // a list of answers or settings: only the ones that changed, by their question
+    const plain = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const inside = (k) => { const a = x.old?.[k], b = x.new?.[k]; if (!up || !(plain(a) || plain(b))) return '';
+      const ks = Object.keys({ ...a, ...b }).filter((i) => JSON.stringify(a?.[i] ?? null) !== JSON.stringify(b?.[i] ?? null));
+      return ks.slice(0, 40).map((i) => { const base = i.replace(/_note$/, ''), l = x.q?.[base] ? (L && x.q[base][1]) || x.q[base][0] : FIELDS[i]?.[L] || i;
+        return `<div class="kv"><span>${esc(l)}${i !== base ? ` (${trText('note')})` : ''}</span><b data-raw><s>${esc(say(a?.[i], i, names))}</s> → ${esc(say(b?.[i], i, names))}</b></div>`; }).join(''); };
+    const about = [x.person && names[x.person], (L && x.subject_sr) || (x.subject && x.subject !== names[x.person] ? say(x.subject, '', names) : ''), okDay(x.day) ? fullDate(x.day) : ''].filter(Boolean).join(' · ');
+    const act = ACTIONS[x.action] ? ACTIONS[x.action][L] : trText('Changed');
+    const body = x.private ? `<p class="muted">${trText('A health, injury or incident record: only Group HR sees what it says.')}</p>` : moved.map((k) => inside(k) || row(k)).join('') || `<p class="muted">${trText('Only a technical detail changed.')}</p>`;
+    const first = up && moved.length && !x.private ? `<span class="muted">${esc(FIELDS[moved[0]][L])}: <span data-raw>${val(moved[0], 'old')} → ${val(moved[0], 'new')}</span>${moved.length > 1 ? ` · ${trText('and {n} more').replace('{n}', moved.length - 1)}` : ''}</span>` : '';
+    return `<details class="logrow"><summary><time>${belgradeTime(x.at).slice(11, 16)}</time><span class="lg"><b>${esc(x.private ? trText('Private record') : tName(x.table))}: ${esc(act.toLowerCase().replace(/^pin /, 'PIN '))}</b>${about && !x.private ? `<span data-raw>${esc(about)}</span>` : ''}${first}<span class="muted" data-raw>${esc(trText('By {x}').replace('{x}', x.by ? names[x.by] || trText('Someone no longer in the app') : trText('The app')))}${x.rid && places.length > 1 && !rid ? ` · ${esc(places.find((r) => r.id === x.rid)?.name || '')}` : ''}</span></span></summary><div class="kvs">${body}</div></details>`;
+  };
+  view.innerHTML = `<h1>${trText('Change log')}</h1>
+    <p class="muted">${trText('Every change in the app: who, when, before and after. Nobody can edit or delete it here.')}</p>
+    <details class="card fold" id="lg-d"${rid || area || find || auto || params.get('from') || matchMedia('(min-width: 800px)').matches ? ' open' : ''}><summary>${trText('Search and filter')}</summary><form id="lg-f" class="logfilter"><label>${trText('Name of a person')}<input type="search" name="q" value="${esc(find)}" autocomplete="off"></label>
+      <label>${trText('What changed')}<select name="a"><option value="">${trText('Everything')}</option>${areas.map((a) => `<option value="${esc(a)}"${a === area ? ' selected' : ''}>${trText(a)}</option>`).join('')}</select></label>
+      ${places.length > 1 ? `<label>${trText('Restaurant')}<select name="r"><option value="">${trText('All')}</option>${places.map((r) => `<option value="${r.id}"${r.id === rid ? ' selected' : ''} data-raw>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
+      <label>${trText('From')}<input type="date" name="from" value="${from}" max="${now}"></label><label>${trText('To')}<input type="date" name="to" value="${to}" max="${now}"></label>
+      <label class="check"><input type="checkbox" name="auto"${auto ? ' checked' : ''}> ${trText('Also what the app did by itself')}</label>
+      <button class="primary">${trText('Show')}</button></form></details>
+    <div id="lg-l"></div><p id="lg-m" class="muted" role="status"></p><button type="button" id="lg-more" hidden>${trText('Show older')}</button>`;
+  $('#lg-f').onsubmit = (e) => { e.preventDefault(); const p = new URLSearchParams(); for (const [k, v] of new FormData(e.target)) if (v) p.set(k, k === 'auto' ? '1' : v);
+    const h = `#/log?${p}`; if (h === location.hash) render(); else go(h); };
+  let next = null, day = '', shown = 0;
+  const load = async () => {
+    const more = $('#lg-more'); more.disabled = true;
+    try {
+      const x = await ask(next); let h = '';
+      if (!$('#lg-l')) return;
+      for (const r of x.rows) { const d = belgradeTime(r.at).slice(0, 10); if (d !== day) { h += `<h2>${dayLabel(d)}</h2>`; day = d; } h += line(r, x.names); }
+      $('#lg-l').insertAdjacentHTML('beforeend', h); shown += x.rows.length; next = x.next;
+      $('#lg-m').textContent = shown ? '' : trText(next ? 'Nothing found yet, look further back.' : 'No changes recorded for this choice.');
+      more.hidden = !next;
+    } catch (err) { $('#lg-m').textContent = plainError(err); }
+    more.disabled = false;
+  };
+  $('#lg-more').onclick = load;
+  await load();
+}
+
 async function showExports(params) {
   const cc = ccRestaurants(), hr = hrRestaurants();
   const all = cc.concat(hr.filter((r) => !cc.some((x) => x.id === r.id)));
@@ -12322,7 +12396,7 @@ async function renderOnce() {
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     if (path === '/report') { go(ccRestaurants().length ? `#/cc${currentRestaurant() && !groupKind() ? '?r=' + currentRestaurant().id : ''}` : '#/'); return; }
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
-    const pages = { '/exports': showExports, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
+    const pages = { '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
       '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     const isMgr = me.roles.some((r) => r.role !== 'staff');
@@ -12695,7 +12769,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 191;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 192;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
