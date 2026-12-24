@@ -12,7 +12,7 @@ Two copies of everything:
 
 ## One-time setup (owner)
 
-1. Cloudflare > R2 > Create bucket `lafayette-backups` (location: European Union).
+1. Cloudflare > R2 > Create bucket `lafayette-backups` (jurisdiction: European Union).
 2. R2 > Manage API tokens > Create API token: Object Read & Write, this bucket only. Note the Access Key ID and the
    Secret Access Key. The Account ID is on the R2 overview page.
 3. Supabase > Connect > Session pooler: copy the connection string and put the database password in it.
