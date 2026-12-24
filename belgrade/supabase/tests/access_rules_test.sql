@@ -8719,5 +8719,40 @@ select pg_temp.check((select count(*) = 2 and bool_or(x ->> 'subject' = 'Task 33
 do $$ begin perform public.change_log(current_date - 1, current_date + 1, current_setting('t.r335')::uuid); raise exception 'FAIL 339: another restaurant''s log'; exception when insufficient_privilege then null; end $$;
 reset role;
 
+-- 340 (round 92): planned days of a sick person stay counted; copying leaves the kitchen's rota; the kitchen's changes stay in the record
+reset role; select set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true);
+set session_replication_role = replica;
+create temp table d340 on commit drop as select (date_trunc('week', greatest((now() at time zone 'Europe/Belgrade')::date - 7, date '2026-12-07'))::date) w;
+delete from public.shifts where person_id = '33800000-0000-0000-0000-000000000002';
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind)
+  select current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', '33700000-0000-0000-0000-0000000000d1', w + i, (w + i) + time '10:00', (w + i) + time '18:00', 'work' from d340, unnest(array[0, 1, 5, 6]) i;
+set session_replication_role = origin;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) select '34000000-0000-0000-0000-0000000000a1', current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', 'sick', w, w + 6, 'approved' from d340;
+select pg_temp.check((select array_agg(s - w order by s) from d340, app.sick_slots('33800000-0000-0000-0000-000000000002', w, w + 6) s) = '{0,1,5,6}', '340: sickness recorded later counts every planned day');
+delete from public.open_shifts where from_person = '33800000-0000-0000-0000-000000000002';
+select pg_temp.check((select count(*) from d340, app.sick_slots('33800000-0000-0000-0000-000000000002', w, w + 6) s) = 4, '340: No cover needed does not touch the days');
+update public.requests set status = 'cancelled' where id = '34000000-0000-0000-0000-0000000000a1';
+select pg_temp.check(not exists (select 1 from public.planned_days where person_id = '33800000-0000-0000-0000-000000000002' and day in (select w from d340)), '340: taken back, no longer kept');
+select pg_temp.u('0c'); set local role authenticated;
+do $$ begin perform * from public.planned_days; raise exception 'FAIL 340: planned days can be read'; exception when insufficient_privilege then null; end $$;
+reset role; set session_replication_role = replica;
+insert into public.rota_weeks (restaurant_id, week_start, status, kitchen_published_at) values (current_setting('t.r335')::uuid, '2033-11-07', 'draft', now() - interval '2 hours');
+insert into public.audit_log (at, actor, table_name, row_id, action, new_row) select now() - interval '1 hour', '33800000-0000-0000-0000-000000000001', 'shifts', gen_random_uuid()::text, 'INSERT',
+  jsonb_build_object('restaurant_id', current_setting('t.r335'), 'person_id', p, 'work_date', '2033-11-08', 'start_at', '2033-11-08T10:00:00', 'end_at', '2033-11-08T18:00:00') from unnest(array['33800000-0000-0000-0000-000000000001', '33800000-0000-0000-0000-000000000002']) p;
+set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check((select added from public.copy_shifts((select jsonb_agg(jsonb_build_object('restaurant_id', current_setting('t.r335'), 'person_id', p, 'department_id', null, 'work_date', '2033-11-09', 'start_at', '2033-11-09T10:00:00', 'end_at', '2033-11-09T18:00:00', 'break_min', 0))
+  from unnest(array['33800000-0000-0000-0000-000000000001', '33800000-0000-0000-0000-000000000002']) p))) = 1 and not exists (select 1 from public.shifts where person_id = '33800000-0000-0000-0000-000000000001' and work_date = '2033-11-09'), '340: copying leaves the published kitchen alone');
+select pg_temp.check((select count(*) from public.rota_changes(current_setting('t.r335')::uuid, '2033-11-07')) = 1, '340: a kitchen change after its publish shows');
+reset role; set session_replication_role = replica; update public.rota_weeks set status = 'published', published_at = now() where restaurant_id = current_setting('t.r335')::uuid and week_start = '2033-11-07'; set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check((select count(*) from public.rota_changes(current_setting('t.r335')::uuid, '2033-11-07')) = 1 and (select changes_after from public.raspored(current_setting('t.r335')::uuid, '2033-11-01') where week_start = '2033-11-07') = 1, '340: and still after the GM publishes the rest');
+reset role; update public.people set full_name = 'Đorđe Šešić 340' where id = '33800000-0000-0000-0000-000000000002';
+select pg_temp.as338('b1'); set local role authenticated;
+select pg_temp.check((select count(*) from jsonb_array_elements(public.change_log(current_date - 1, current_date + 1, p_find => 'kuvar') -> 'rows') x where (x ->> 'private')::boolean) = 0, '340: a name search tells nothing about health');
+select pg_temp.u('0a');
+select pg_temp.check(jsonb_array_length(public.change_log(current_date - 1, current_date + 1, p_find => 'djordje sesic 340', p_auto => true) -> 'rows') > 0, '340: found without Serbian letters');
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED

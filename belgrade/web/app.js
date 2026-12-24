@@ -2988,6 +2988,8 @@ async function showRota(params) {
     };
   }; });
   const copyLastWeek = async () => {
+    // the kitchen that published its own rota keeps it as it is (the server skips its shifts too)
+    const kitchenOut = !!wk?.kitchen_published_at && status === 'draft';
     const prev = await q(sb.from('shifts').select('person_id, department_id, work_date, kind, start_at, end_at, break_min, note, job_title')
       .eq('restaurant_id', rid).gte('work_date', addDays(week, -7)).lte('work_date', addDays(week, -1)));
     const plus7 = (ts) => ts && (addDays(ts.slice(0, 10), 7) + ts.slice(10));
@@ -3002,9 +3004,11 @@ async function showRota(params) {
       const [res] = await q(sb.rpc('copy_shifts', { rows: rowsToAdd.slice(i, i + 400) }));
       n += res?.added || 0; skipped = skipped.concat(res?.skipped || []);
     }
-    return { n, of: prev.filter((s) => s.kind === 'work').length, refused: skipped };
+    return { n, of: prev.filter((s) => s.kind === 'work').length, refused: skipped, kitchen: kitchenOut };
   };
-  const copyMsg = ({ n, of, refused = [] }) => {
+  const copyMsg = ({ n, of, refused = [], kitchen = false }) => {
+    if (kitchen) return `${trText(n ? `Copied ${n} ${n === 1 ? 'shift' : 'shifts'} from last week.` : 'Nothing copied.')} ${trText('The kitchen rota stays as the kitchen published it.')}`
+      + (refused.length ? ` ${trText('Not copied because of a rule:')} ${refused.slice(0, 6).map((x) => `${people.find((p) => p.id === x.person_id)?.full_name || x.person || '?'} (${dayLabel(x.date)}: ${trText(x.why)})`).join('; ')}${refused.length > 6 ? ` +${refused.length - 6}` : ''}.` : '');
     const why = refused.length ? ' ' + trText('Not copied because of a rule:') + ' ' + refused.slice(0, 6).map((x) => `${people.find((p) => p.id === x.person_id)?.full_name || x.person || '?'} (${dayLabel(x.date)}: ${trText(x.why)})`).join('; ') + (refused.length > 6 ? ` +${refused.length - 6}` : '') + '.' : '';
     const skipped = n && of > n + refused.length ? ' ' + trText(`${of - n - refused.length} skipped: the cell was already filled, the person has left or is on approved leave.`) : '';
     return trText(n ? `Copied ${n} ${n === 1 ? 'shift' : 'shifts'} from last week.`
@@ -8190,11 +8194,13 @@ async function showInspect(params) {
       <div class="signline">${trText('For the employer')}: ____________________ &nbsp; ${trText('Date')}: ____________</div>`;
   } else if (tab === 'rota') {
     const rows = (await q(sb.rpc('raspored', { rid, p_month: month + '-01' }))) || [];
+    const kOut = rows.length ? await q(sb.from('rota_weeks').select('week_start, kitchen_published_at').eq('restaurant_id', rid).not('kitchen_published_at', 'is', null).in('week_start', rows.map((x) => x.week_start))).catch(() => []) : [];
+    const kAt = (w) => (kOut || []).find((k) => k.week_start === w)?.kitchen_published_at;
     const ST = { draft: 'Draft', published: 'Published', locked: 'Locked' };
     body = `<div class="row noprint"><label for="in-m" class="sr">${trText('Month')}</label><input type="month" id="in-m" value="${month}" style="max-width:200px"></div>
       ${rows.length ? `<section class="evid"><div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Week')}</th><th>${trText('Status')}</th><th>${trText('Published')}</th><th>${trText('Warnings when published')}</th><th>${trText('Shift changes after publishing')}</th></tr></thead><tbody>
       ${rows.map((x) => `<tr><td><a href="#/rota?r=${rid}&w=${x.week_start}">${srDate(x.week_start)}–${srDate(addDays(x.week_start, 6))}</a></td><td>${trText(ST[x.status] || x.status)}</td>
-        <td>${x.published_at ? `${srStamp(x.published_at)}${x.published_by ? `<br><small class="muted" data-raw>${esc(x.published_by)}</small>` : ''}${x.late_publish ? `<br><span class="pill pending">${trText('Published less than 5 days before')}</span>` : ''}` : '–'}</td>
+        <td>${x.published_at ? `${srStamp(x.published_at)}${x.published_by ? `<br><small class="muted" data-raw>${esc(x.published_by)}</small>` : ''}${x.late_publish ? `<br><span class="pill pending">${trText('Published less than 5 days before')}</span>` : ''}` : kAt(x.week_start) ? '' : '–'}${kAt(x.week_start) ? `${x.published_at ? '<br>' : ''}<small>${trText('Kitchen')}: ${srStamp(kAt(x.week_start))}</small>` : ''}</td>
         <td>${Array.isArray(x.warnings) && x.warnings.length ? `<details><summary>${x.warnings.length}</summary><small>${x.warnings.map((w) => `<span data-raw>${esc(w.person)}</span>, ${srDate(w.day)}: ${esc(trText(w.warning))}`).join('<br>')}</small></details>` : x.warnings ? '0' : '–'}</td>
         <td>${x.changes_after ? `<details class="rc" data-w="${x.week_start}"><summary>${x.changes_after} · ${trText('last')} ${srStamp(x.last_change)}</summary><div class="rcl muted">…</div></details>` : '0'}</td></tr>`).join('')}</tbody></table></div></section>`
       : `<div class="card"><p style="margin:0">${trText('No rota weeks this month.')}</p></div>`}
@@ -8862,7 +8868,7 @@ async function showSopEdit(params) {
     </div>
     <p class="error" id="so-m" role="alert"></p>
     <div class="row end"><button type="submit" id="so-save">${trText('Save draft')}</button>${mayPublish ? `<button type="button" class="primary" id="so-pub">${trText('Save and publish')}</button>` : ''}</div>
-    ${mayPublish ? '' : `<p class="muted">${trText('Your GM or group HR publishes it.')}</p>`}
+    ${mayPublish ? '' : `<p class="muted">${trText(o.chef && o.depts.some((d) => d === 'kitchen' || d === 'stewarding') ? 'The corporate chef publishes it.' : 'Your GM or group HR publishes it.')}</p>`}
     </form>`;
   const touch_ = () => { dirty = true; };
   leaveGuard = () => dirty;
@@ -9134,7 +9140,7 @@ async function showCheckEdit(params) {
     <p><button type="button" id="ck-add">${trText('+ Add question')}</button></p>
     <p class="error" id="ck-em" role="alert"></p>
     <div class="row end"><button type="submit" id="ck-save">${trText('Save draft')}</button>${mayPublish ? `<button type="button" class="primary" id="ck-pubs">${trText('Save and publish')}</button>` : ''}</div>
-    ${mayPublish ? '' : `<p class="muted">${trText('Your GM or group HR publishes it.')}</p>`}</form>`;
+    ${mayPublish ? '' : `<p class="muted">${trText(o.chef && o.depts.some((d) => d === 'kitchen' || d === 'stewarding') ? 'The corporate chef publishes it.' : 'Your GM or group HR publishes it.')}</p>`}</form>`;
   leaveGuard = () => dirty;
   const touch_ = () => { dirty = true; };
   const draw = () => {
@@ -11289,7 +11295,7 @@ const canSeeLog = () => !!me?.strong && (isOwner() || !!me.is_group_hr);
 async function showChangeLog(params) {
   if (!canSeeLog()) return noAccessPage('The change log is for owners and Group HR.');
   view.className = 'narrowpage logpage';
-  const { TABLES, FIELDS, ACTIONS, VALUES } = await import(`./loglabels.js?v=${APP_V}`);
+  const { TABLES, FIELDS, ACTIONS, VALUES, PARTS } = await import(`./loglabels.js?v=${APP_V}`);
   const L = srLang() ? 1 : 0, now = today(), okDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : null);
   const to = okDay(params.get('to')) || now, from = okDay(params.get('from')) || addDays(to, -6);
   const rid = params.get('r') || '', area = params.get('a') || '', find = params.get('q') || '', auto = params.get('auto') === '1';
@@ -11298,12 +11304,19 @@ async function showChangeLog(params) {
   const ask = (before) => q(sb.rpc('change_log', { p_from: from, p_to: to, p_rid: rid || null, p_tables: area ? Object.keys(TABLES).filter((k) => TABLES[k][0] === area) : null, p_find: find || null, p_auto: auto, p_before: before }));
   const isId = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(v);
   const tName = (t) => (TABLES[t] ? TABLES[t][L + 1] : trText('Other'));
+  // one line of a list: its text in this language, with the amount or limits it carries
+  const itemName = (x, names) => {
+    if (x == null || typeof x !== 'object') return say(x, '', names);
+    const t = (L && (x.label_sr || x.sr || x.title_sr)) || x.label || x.title || x.en || x.name || x.sr || (x.id && names[x.id]) || trText('Line');
+    return x.amount != null ? `${t} ${say(x.amount, '', names)}` : t;
+  };
   const say = (v, k, names) => {
     if (v == null || v === '') return '–';
     if (v === true || v === false) return trText(v ? 'Yes' : 'No');
     if (typeof v === 'number') return srNums(v.toLocaleString('en-GB', { maximumFractionDigits: 4, useGrouping: k !== 'year' }));
     if (Array.isArray(v) && v.length && v.every((x) => typeof x !== 'object')) return k === 'weekdays' || k === 'work_days' ? v.map((d) => trText(DOW[d - 1])).join(', ') : v.map((x) => say(x, k, names)).join(', ');
-    if (typeof v === 'object') return `${trText('Entries')}: ${Array.isArray(v) ? v.length : Object.keys(v).length}`;
+    if (Array.isArray(v)) return v.length ? v.slice(0, 40).map((x) => itemName(x, names)).join('; ') : '–';
+    if (typeof v === 'object') return Object.keys(v).length ? Object.entries(v).slice(0, 40).map(([i, x]) => `${PARTS[i]?.[L] || FIELDS[i]?.[L] || i}: ${typeof x === 'object' && x ? '…' : say(x, i, names)}`).join('; ') : '–';
     v = String(v);
     if (isId(v)) return names[v] || trText('Record');
     if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return fullDate(v);
@@ -11318,14 +11331,35 @@ async function showChangeLog(params) {
     const row = (k) => `<div class="kv"><span>${esc(FIELDS[k][L])}</span><b data-raw>${up ? `<s>${val(k, 'old')}</s> → ${val(k, 'new')}` : val(k, x.new ? 'new' : 'old')}</b></div>`;
     // a list of answers or settings: only the ones that changed, by their question
     const plain = (v) => v && typeof v === 'object' && !Array.isArray(v);
-    const inside = (k) => { const a = x.old?.[k], b = x.new?.[k]; if (!up || !(plain(a) || plain(b))) return '';
+    const kv = (l, a, b) => `<div class="kv"><span>${esc(l)}</span><b data-raw>${a === undefined ? `${esc(trText('Added'))}: ${esc(b)}` : b === undefined ? `${esc(trText('Removed'))}: <s>${esc(a)}</s>` : `<s>${esc(a)}</s> → ${esc(b)}`}</b></div>`;
+    // two versions of a list: lines added, taken off, or changed, each with what changed in it
+    const lists = (k, a, b) => {
+      const same = (p, z) => JSON.stringify(p) === JSON.stringify(z), key = (it, i, all) => (all.every((y) => y?.id != null) ? it.id : all.every((y) => y?.name != null) ? it.name : null);
+      const A = a.map((it, i) => ({ it, i, id: key(it, i, a) })), B = b.map((it, i) => ({ it, i, id: key(it, i, b) }));
+      const left = A.filter((p) => !B.some((z) => same(p.it, z.it))), came = B.filter((z) => !A.some((p) => same(p.it, z.it)));
+      if (!left.length && !came.length) return `<div class="kv"><span>${esc(FIELDS[k][L])}</span><b>${trText('Order changed')}</b></div>`;
+      const out = [];
+      for (const p of left) {
+        const at = came.findIndex((z) => (p.id != null ? z.id === p.id : z.id == null && z.i === p.i));
+        if (at < 0) { out.push(kv(FIELDS[k][L], itemName(p.it, names), undefined)); continue; }
+        const z = came.splice(at, 1)[0], n = itemName(p.it, names);
+        for (const i of Object.keys({ ...p.it, ...z.it })) if (i !== 'id' && !same(p.it?.[i] ?? null, z.it?.[i] ?? null)) out.push(kv(`${n}: ${PARTS[i]?.[L] || FIELDS[i]?.[L] || i}`, say(p.it?.[i], i, names), say(z.it?.[i], i, names)));
+      }
+      for (const z of came) out.push(kv(FIELDS[k][L], undefined, itemName(z.it, names)));
+      return out.slice(0, 60).join('');
+    };
+    const inside = (k) => { const a = x.old?.[k], b = x.new?.[k]; if (!up) return '';
+      const rows = (v) => Array.isArray(v) && v.some((y) => y && typeof y === 'object');
+      if (rows(a) || rows(b)) return lists(k, Array.isArray(a) ? a : [], Array.isArray(b) ? b : []);
+      if (!(plain(a) || plain(b))) return '';
       const ks = Object.keys({ ...a, ...b }).filter((i) => JSON.stringify(a?.[i] ?? null) !== JSON.stringify(b?.[i] ?? null));
       return ks.slice(0, 40).map((i) => { const base = i.replace(/_note$/, ''), l = x.q?.[base] ? (L && x.q[base][1]) || x.q[base][0] : FIELDS[i]?.[L] || i;
         return `<div class="kv"><span>${esc(l)}${i !== base ? ` (${trText('note')})` : ''}</span><b data-raw><s>${esc(say(a?.[i], i, names))}</s> → ${esc(say(b?.[i], i, names))}</b></div>`; }).join(''); };
     const about = [x.person && names[x.person], (L && x.subject_sr) || (x.subject && x.subject !== names[x.person] ? say(x.subject, '', names) : ''), okDay(x.day) ? fullDate(x.day) : ''].filter(Boolean).join(' · ');
     const act = ACTIONS[x.action] ? ACTIONS[x.action][L] : trText('Changed');
     const body = x.private ? `<p class="muted">${trText('A health, injury or incident record: only Group HR sees what it says.')}</p>` : moved.map((k) => inside(k) || row(k)).join('') || `<p class="muted">${trText('Only a technical detail changed.')}</p>`;
-    const first = up && moved.length && !x.private ? `<span class="muted">${esc(FIELDS[moved[0]][L])}: <span data-raw>${val(moved[0], 'old')} → ${val(moved[0], 'new')}</span>${moved.length > 1 ? ` · ${trText('and {n} more').replace('{n}', moved.length - 1)}` : ''}</span>` : '';
+    const big = (k) => [x.old?.[k], x.new?.[k]].some((v) => plain(v) || (Array.isArray(v) && v.some((y) => y && typeof y === 'object')));
+    const first = up && moved.length && !x.private ? `<span class="muted">${esc(FIELDS[moved[0]][L])}${big(moved[0]) ? '' : `: <span data-raw>${val(moved[0], 'old')} → ${val(moved[0], 'new')}</span>`}${moved.length > 1 ? ` · ${trText('and {n} more').replace('{n}', moved.length - 1)}` : ''}</span>` : '';
     return `<details class="logrow"><summary><time>${belgradeTime(x.at).slice(11, 16)}</time><span class="lg"><b>${esc(x.private ? trText('Private record') : tName(x.table))}: ${esc(act.toLowerCase().replace(/^pin /, 'PIN '))}</b>${about && !x.private ? `<span data-raw>${esc(about)}</span>` : ''}${first}<span class="muted" data-raw>${esc(trText('By {x}').replace('{x}', x.by ? names[x.by] || trText('Someone no longer in the app') : trText('The app')))}${x.rid && places.length > 1 && !rid ? ` · ${esc(places.find((r) => r.id === x.rid)?.name || '')}` : ''}</span></span></summary><div class="kvs">${body}</div></details>`;
   };
   view.innerHTML = `<h1>${trText('Change log')}</h1>
@@ -12769,7 +12803,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 192;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 193;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
