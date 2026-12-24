@@ -655,8 +655,9 @@ select pg_temp.check(pg_temp.refused($$update public.hours set person_id = '1000
                                        where person_id = '10000000-0000-0000-0000-00000000000d'$$)
                      or not exists (select 1 from public.hours where person_id = '10000000-0000-0000-0000-00000000000d'),
                      'hours cannot be moved to someone else');
-select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000e', '482193')$$),
-                     'no PIN on someone who signs in with email');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- a manager without HR rights
+select pg_temp.check(pg_temp.refused_with($$select public.set_pin('10000000-0000-0000-0000-00000000000e', '482193')$$, 'Only HR'),
+                     'no PIN by a manager on someone who signs in with email (HR may, once they are back on the floor: 305)');
 reset role;
 select pg_temp.check(not has_function_privilege('anon', 'public.leave_left(uuid, int)', 'execute'), 'signed-out visitors cannot call leave_left');
 select pg_temp.check(not has_function_privilege('anon', 'public.rota_warnings(uuid, date)', 'execute'), 'signed-out visitors cannot call rota_warnings');
