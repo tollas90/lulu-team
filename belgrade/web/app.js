@@ -10552,7 +10552,8 @@ function owedAfter(i, m0) {
   if (i.kind !== 'advance' && i.kind !== 'loan') return 0;
   const months = (parseYmd(m0).getFullYear() - parseYmd(i.effective_date).getFullYear()) * 12 + parseYmd(m0).getMonth() - parseYmd(i.effective_date).getMonth();
   const amt = Number(i.amount) || 0, per = Number(i.monthly_installment) || 0, k = months - pausedTo(i, m0);
-  if (months < 0 || !per || per >= amt) return 0;
+  if (months < 0) return amt;   // it starts after this month: all of it is still open (round 97)
+  if (!per || per >= amt) return 0;
   return Math.max(0, amt - (k + 1) * per);
 }
 // The reason a sick day is paid as it is, in the words the accountant uses.
@@ -10586,10 +10587,10 @@ const orElse = (read, other) => { try { return read(); } catch (e) { console.err
 // and a restaurant that fails is put in `lost` and left out instead of failing the whole list.
 async function payrollRows(restaurants, m0, lost = null) {
   const m1 = monthEnd(m0);
-  // Loans and advances are read until they are paid off (no 3-year window).
+  // Loans and advances are read until they are paid off (no 3-year window), also one that starts later: a leaver owes it all.
   const [items, closes, month, extras, periods, notes, spells] = await Promise.all([
     allRows(() => sb.from('pay_changes').select('person_id, restaurant_id, kind, amount, monthly_installment, effective_date, decided_at, allowance_type').in('restaurant_id', (me.restaurants || []).map((r) => r.id))
-      .eq('status', 'approved').neq('kind', 'rate_change').lte('effective_date', m1).order('id')),
+      .eq('status', 'approved').neq('kind', 'rate_change').or(`effective_date.lte.${m1},kind.in.(advance,loan)`).order('id')),
     // No silent fallback: a file without its bonuses or deductions must not go out.
     q(sb.from('payroll_closes').select('restaurant_id, closed_at').eq('month', m0)),
     ...['month', 'extras', 'periods', 'notes', 'spells'].map((part) => (!lost || part === 'month' ? payMany(part, restaurants, m0) : () => [])),
@@ -12827,7 +12828,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 197;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 198;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
