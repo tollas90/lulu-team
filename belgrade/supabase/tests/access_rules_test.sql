@@ -1591,7 +1591,7 @@ set role authenticated; select set_config('request.jwt.claim.sub', '00000000-000
 select pg_temp.check(pg_temp.refused($$delete from public.people where is_system$$) or exists (select 1 from public.people where is_system), 'the system person cannot be deleted');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 -- ---------------------------------------------------------------- labour law switches (HR Settings tab)
-select pg_temp.check((select count(*) from public.law_switches) = 27 and (select bool_and(is_on) from public.law_switches), 'all 27 law switches start on');
+select pg_temp.check((select count(*) from public.law_switches) = 28 and (select bool_and(is_on) from public.law_switches), 'all 28 law switches start on');
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
 select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('day', false, 'test')$$, 'group HR'), 'a manager cannot switch a law rule');
 select pg_temp.check(pg_temp.refused($$update public.law_switches set is_on = false$$) or (select bool_and(is_on) from public.law_switches), 'nobody edits the switches table directly');
@@ -8029,5 +8029,38 @@ reset role;
 select pg_temp.check((select count(*) = 1 from public.tasks where source_key = 'checkdraft:' || current_setting('t.ck') and status = 'open' and owner_id is not null), 'the GM gets a task for a check draft (312)');
 update public.checks set draft = null where id = current_setting('t.ck')::uuid;
 select pg_temp.check((select status = 'done' from public.tasks where source_key = 'checkdraft:' || current_setting('t.ck')), 'and it closes when the draft is published (312)');
+-- 313: round 70
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days, week_hours) values
+  ('70000000-0000-0000-0000-000000000331', pg_temp.r(), 'Drugi Posao', date '2026-01-01', 'supplementary', 'casual', '{1,2,3,4,5}', 13);
+insert into public.person_homes (person_id, restaurant_id, valid_from) values ('70000000-0000-0000-0000-000000000331', pg_temp.r(), date '2026-01-01');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.refused_with($$update public.people set week_hours = 20 where id = '70000000-0000-0000-0000-000000000331'$$, 'A second job needs its hours'), 'a second job above a third of full time is refused (313)');
+select set_config('t.inj', public.hr_record_absence('70000000-0000-0000-0000-000000000331', 'work_injury', pg_temp.d(-2), pg_temp.d(-2), 'EB-313')::text, true);
+reset role;
+select pg_temp.check((select kind = 'sick' and at_work and status = 'approved' from public.requests where id = current_setting('t.inj')::uuid), 'an injury at work recorded late is a sickness at 100% (313)');
+update public.law_switches set is_on = false where key = 'second';
+set local role authenticated; select pg_temp.u('10');
+update public.people set week_hours = 20 where id = '70000000-0000-0000-0000-000000000331';
+reset role;
+select pg_temp.check((select week_hours = 20 from public.people where id = '70000000-0000-0000-0000-000000000331'), 'with the rule switched off it is allowed (313)');
+update public.law_switches set is_on = true where key = 'second';
+-- the first card terminal figures survive two corrections; the clock starts where today's shift is
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.daily_closes (id, restaurant_id, business_date, closed_by, net_sales, cash_expected, cash_counted, float_amount, card_payments, card_terminal, card_diff_reason, witness_id, report_file, terminal_file)
+  values ('20000000-0000-0000-0000-000000000331', pg_temp.r(), pg_temp.d(-1) + 400, pg_temp.p('0b'), 100000, 40000, 40000, 0, 60000, 50000, 'the slip is short tonight', pg_temp.p('0c'), 'z', 't');
+insert into public.rota_weeks (restaurant_id, week_start, status) select pg_temp.r(), date_trunc('week', d)::date, 'published' from (select (now() at time zone 'Europe/Belgrade') as d) x
+  on conflict (restaurant_id, week_start) do update set status = 'published';
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) select pg_temp.r(), pg_temp.p('0d'), d::date, 'work', d - interval '5 minutes', d + interval '6 hours' from (select (now() at time zone 'Europe/Belgrade') as d) x on conflict do nothing;
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+update public.daily_closes set card_terminal = 60000, edit_reason = 'the second slip was found', edit_approver_id = pg_temp.p('0a') where id = '20000000-0000-0000-0000-000000000331';
+update public.daily_closes set card_terminal = 59900, original_terminal = 1, edit_reason = 'typing mistake', edit_approver_id = pg_temp.p('0a') where id = '20000000-0000-0000-0000-000000000331';
+select pg_temp.check((select original_terminal = 50000 and original_card_diff = -10000 and card_terminal = 59900 and changed_after_close from public.daily_closes where id = '20000000-0000-0000-0000-000000000331'), 'a corrected card shortage keeps its first figures (313)');
+select pg_temp.u('0d');
+select pg_temp.check((public.clock_status() ->> 'shift_at')::uuid = pg_temp.r(), 'the clock names the restaurant of the shift now (313)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
