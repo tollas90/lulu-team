@@ -3257,6 +3257,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Worked at another restaurant of the group": "Rad u drugom restoranu grupe",
   "Closed all day: nothing to confirm, unless someone really worked. Add only those people.": "Zatvoreno ceo dan: nema šta da se potvrdi, osim ako je neko zaista radio. Dodajte samo te ljude.",
   "This day is closed all day. Add only the people who really worked": "Ovaj dan je zatvoreno ceo dan. Dodajte samo ljude koji su zaista radili",
   "Only HR can give a PIN to someone who was a manager": "Samo HR može da dodeli PIN nekome ko je bio menadžer",

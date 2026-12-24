@@ -3482,15 +3482,15 @@ values ((select id from public.restaurants where code = 'MIYA-GAL'), '10000000-0
        ((select id from public.restaurants where code = 'MIYA-GAL'), '10000000-0000-0000-0000-00000000000d', '2035-02-03', '2035-02-03 08:00', '2035-02-03 22:00', 0, 'rota');
 set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
-select pg_temp.check((select over_8 from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+select pg_temp.check((select over_8 from (select * from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01') where code <> 'RDR') evd
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-02') = 2, 'over 8 h counts hours at another restaurant (O3)');
-select pg_temp.check((select weekly_rest_short from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+select pg_temp.check((select weekly_rest_short from (select * from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01') where code <> 'RDR') evd
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-07'), 'seven days in a row flags weekly rest (O4)');
-select pg_temp.check(not coalesce((select weekly_rest_short from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+select pg_temp.check(not coalesce((select weekly_rest_short from (select * from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01') where code <> 'RDR') evd
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-03'), false), 'three days do not');
-select pg_temp.check((select week_over_40 from public.evidencija((select id from public.restaurants where code = 'MIYA-GAL'), '2035-02-01')
+select pg_temp.check((select week_over_40 from (select * from public.evidencija((select id from public.restaurants where code = 'MIYA-GAL'), '2035-02-01') where code <> 'RDR') evd
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-02-03') = 12, 'a week across two months and restaurants counts over 40 h (decision 4)');
-select pg_temp.check((select week_over_40 = 12 and week_hours = 52 and week_elsewhere = 42 from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01')
+select pg_temp.check((select week_over_40 = 12 and week_hours = 52 and week_elsewhere = 42 from (select * from public.evidencija((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2035-01-01') where code <> 'RDR') evd
                       where person_id = '10000000-0000-0000-0000-00000000000d' and work_date = '2035-01-29'), 'the home sheet has the week total when the week ended elsewhere (R5)');
 select pg_temp.check((select count(*) >= 0 from public.rota_changes((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-05-01')), 'rota changes load (O5)');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -7832,6 +7832,24 @@ insert into public.daily_closes (restaurant_id, business_date, closed_all_day, c
 set local session_replication_role = origin;
 set local role authenticated; select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused_with($q$select public.hours_from_rota(pg_temp.r(), date '2025-03-04')$q$, 'closed all day'), 'a closed day is not filled from the rota (305)');
+reset role;
+-- 306: round 63
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+select pg_temp.check(not app.holiday_paid(pg_temp.p('0d'), date '2027-01-01', 'temporary') and not app.holiday_paid(pg_temp.p('0d'), date '2027-01-01', 'student')
+  and not app.holiday_paid(pg_temp.p('0d'), date '2027-01-01', 'supplementary') and app.holiday_paid(pg_temp.p('0d'), date '2027-01-01', 'part_time')
+  and app.holiday_paid(pg_temp.p('0d'), date '2026-11-11', 'student'), 'a holiday not worked is paid to employees only, from December 2026 (306)');
+set local session_replication_role = replica;
+insert into public.payroll_snapshots (restaurant_id, month, rows_json) values (app.home_on(pg_temp.p('0d'), date '2049-05-01'), date '2049-05-01', jsonb_build_array(jsonb_build_object('person_id', pg_temp.p('0d'), 'contract_type', 'student')));
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, confirmed_by, confirmed_at, calc_hours, calc_night, calc_holiday)
+  values ((select id from public.restaurants where code = 'MIYA-GAL'), '70000000-0000-0000-0000-000000000341', date '2049-03-02', '2049-03-02 10:00', '2049-03-02 20:00', pg_temp.p('0a'), now(), 10, 0, 0);
+insert into public.person_homes (person_id, restaurant_id, valid_from) select '70000000-0000-0000-0000-000000000341', pg_temp.r(), date '2026-09-20' where not exists (select 1 from public.person_homes where person_id = '70000000-0000-0000-0000-000000000341');
+set local session_replication_role = origin;
+select pg_temp.check(not app.holiday_paid(pg_temp.p('0d'), date '2049-05-01', 'indefinite'), 'a closed month keeps the contract it was closed with (306)');
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check((select code = 'RDR' and hours = 10 and over_8 = 2 and note like 'Miya%' from public.evidencija(pg_temp.r(), date '2049-03-01') where person_id = '70000000-0000-0000-0000-000000000341' and work_date = date '2049-03-02'), 'a day lent out is in the home restaurant''s hours record (306)');
+select pg_temp.check(jsonb_typeof(public.evidencija_employers(pg_temp.r(), date '2049-03-01')) = 'object', 'the GM sees who has another employer (306)');
+select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000351', true);
+select pg_temp.check(pg_temp.refused_with($q$select public.evidencija_employers(pg_temp.r(), date '2049-03-01')$q$, 'Only a manager'), 'a waiter does not (306)');
 reset role;
 rollback;
 \echo ALL TESTS PASSED
