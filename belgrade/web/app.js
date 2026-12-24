@@ -1061,6 +1061,7 @@ async function showToday() {
       ${glance.html}
       ${todayCard ? `<details class="more myshift"${(st && st !== 'failed' && (st.open || st.stale)) || mine?.todayText.includes('class="shift"') ? ' open' : ''}><summary>${trText('My shift')}</summary>${todayCard}${myHoursLink()}</details>` : ''}`;
   }
+  onceOnly();
   bindDecisions(view, () => render());
   bindWaiting();
   if (st === 'failed') $('#clk-retry').onclick = () => render(); else if (st) bindClock(st);
@@ -1290,13 +1291,12 @@ async function managerGlance(managed) {
     return `<div class="card glance">${multi ? `<p class="label" style="margin-top:0">${esc(r.name)}</p>` : ''}
       <div class="gl-row">
         <div><span class="k">On today</span><b>${heads}</b><span class="muted">${byDept.join(' · ') || 'Nobody on the rota'}</span></div>
-        <div><span class="k">Clocked in now</span><b>${noClock ? '–' : inNow}</b><span class="muted">${noClock ? trText('could not load') : late.length ? '' : 'Nobody late'}</span></div>
+        <div><span class="k">Clocked in now</span><b>${noClock ? '–' : inNow}</b><span class="muted">${noClock ? trText('could not load') : late.length ? trText('Not clocked in yet: {n}').replace('{n}', late.length) : 'Nobody late'}</span></div>
         ${yr?.closed_all_day ? `<div><span class="k">Yesterday</span><b>${trText('Closed')}</b><span class="muted">${trText('Closed all day')}</span></div>` : yr ? `<div><span class="k">Yesterday</span><b>${rsd(yr.net_sales)}</b><span class="muted">RSD${Number(yr.budget_sales) ? ` · ${Number(yr.net_sales) >= Number(yr.budget_sales) ? trText('above budget') : trText('below budget')} ${rsd(yr.budget_sales)}` : ''}${yr.labour_pct != null ? ` · ${trText('labour')} ${pct(yr.labour_pct)}${Number(yr.unconfirmed_hours) > 0 ? ` (${trText('provisional')})` : ''}` : ''}</span></div>` : ''}
         ${fc && fc.forecast_sales != null ? `<div><span class="k">Forecast</span><b>${rsd(fc.forecast_sales)}</b><span class="muted">RSD · ${rsd(fc.forecast_covers)} covers</span></div>` : ''}
       </div>
-      ${late.length ? `<div class="notice"><b>Not clocked in yet:</b> ${late.join(', ')}</div>` : ''}
       ${dayNotes.length ? `<p class="label">Today's notes</p>${dayNotes.join('')}` : ''}
-      ${ck2.length ? `<p class="label">${trText('Checklists')}</p>${ck2.map((x) => `<div class="daynote"><a href="${checkHref(x)}"><b>${trText(CHECK_TITLE[x.which])}</b></a> <span class="muted">${checkState(x)}</span></div>`).join('')}` : ''}
+      ${ck2.length ? `<div class="glck"><p class="label">${trText('Checklists')}</p>${ck2.map((x) => `<div class="daynote"><a href="${checkHref(x)}"><b>${trText(CHECK_TITLE[x.which])}</b></a> <span class="muted">${checkState(x)}</span></div>`).join('')}</div>` : ''}
       <div class="daynote"><a href="#/issues?r=${r.id}"><b>${trText('Open incidents and repairs')}: ${ops0 ? nOpen : '–'}</b></a></div>
       ${lost ? loadFail('Part of this could not load.') : ''}
       ${handLines.length ? `<details class="more"${handLines.length <= 2 ? ' open' : ''}><summary>Last night's handover (${handLines.length})</summary>${handLines.join('')}</details>` : ''}
@@ -1308,13 +1308,19 @@ async function managerGlance(managed) {
     const free = (cands || []).filter((c) => !c.blocked && c.phone).slice(0, 3);
     return `<div class="card item"><div class="t"><b>${trText('Shift to cover')} ${hhmm(o.start_at)}–${hhmm(o.end_at)}</b><span class="muted">${multi ? `<span data-raw>${esc(managed.find((r) => r.id === o.restaurant_id)?.name || '')}</span> · ` : ''}<span data-raw>${esc(o.job_title || '')}</span></span>
       ${cands ? free.map((c) => `<a class="btn" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${trText('Call')} <span data-raw>${esc(c.full_name)}</span></a>`).join(' ') : loadFail('Who could cover did not load.')}</div>
-      <a class="btn golink" href="#/rota?r=${o.restaurant_id}&w=${monday(t)}&cover=1">${trText('Find cover')} ›</a></div>`;
+      <a class="btn golink" href="#/rota?r=${o.restaurant_id}&w=${monday(t)}&cover=${o.id}">${trText('Find cover')} ›</a></div>`;
   }));
   const lateHtml = noClock ? `<h2>${trText('Not clocked in yet')}</h2>${loadFail('Clock-ins could not load, so nobody is shown as late.')}` : lateCards.length ? `<section aria-labelledby="h-late"><h2 id="h-late">${trText('Not clocked in yet')}</h2><div class="list">${lateCards.join('')}</div><p class="error" id="lead-m" role="alert"></p></section>` : '';
   const openHtml = !openToday ? loadFail('Shifts to cover could not load.') : openCards.length ? `<section aria-labelledby="h-cover"><h2 id="h-cover">${trText('Shifts to cover today')}</h2><div class="list">${openCards.join('')}</div></section>` : '';
   return { lateItems, opsItems: opsItems(lists, ops.issues, ids), html: blocks ? `<h2>Today at a glance</h2>${blocks}` : '', late: lateHtml + openHtml };
 }
 
+// What stands in the task list on Today is not said again under "Today at a glance".
+function onceOnly() {
+  const said = new Set([...view.querySelectorAll('.todo-now .list a[href]')].map((a) => a.getAttribute('href')));
+  view.querySelectorAll('.glance .daynote a[href]').forEach((a) => { if (said.has(a.getAttribute('href'))) a.closest('.daynote').remove(); });
+  view.querySelectorAll('.glck').forEach((d) => { if (!d.querySelector('.daynote')) d.remove(); });
+}
 // A clock-in counts for a shift when they were in during it: still in, or out after it started.
 const clockedOn = (x, entries) => entries.some((c) => c.person_id === x.person_id && (!c.out_at || Date.parse(c.out_at) > tsMs(x.start_at)));
 // The shift lead's card on Today: who is on, who is in, who is late. Clock out and no-show in one tap each.
@@ -1721,7 +1727,7 @@ const sheetSubmit = (form, run) => { form.onsubmit = async (e) => {
   try { await run(); } catch (err) { const m = $('#ts-m', sheet); if (m) { m.textContent = plainError(err); b.disabled = false; } }
 }; };
 async function handSheet(ref, t, manage = false) {
-  const people = (await q(sb.rpc('task_people', { p_task: ref }))) || [];
+  const people = shiftFirst((await q(sb.rpc('task_people', { p_task: ref }))) || []);
   const title = t ? (srLang() && t.title_sr) || t.title : '';
   const initials = (n) => n.split(' ').map((w) => w[0]).slice(0, 2).join('');
   const form = openSheet(manage ? 'Give to…' : 'Hand over', !people.length ? `<p class="muted">${trText('There is nobody you can hand this to today.')}</p>` : `${title ? `<p class="muted" data-raw>${esc(title)}</p>` : ''}
@@ -1770,7 +1776,8 @@ async function taskPhoto(t) {
 const WHEN_FIELDS = () => `<label for="ts-date">${trText('Due date')}</label><input type="date" id="ts-date" min="${businessDay()}" value="${businessDay()}">
   <label for="ts-time">${trText('Time (optional)')}</label><input type="time" id="ts-time">`;
 const restSelect = (list, id) => (list.length > 1 ? `<label for="ts-rest">${trText('Restaurant')}</label><select id="ts-rest">${list.map((r) => `<option value="${r.id}"${r.id === id ? ' selected' : ''} data-raw>${esc(r.name)}</option>`).join('')}</select>` : '');
-const personOptions = (people) => people.map((p) => `<option value="${p.id}" data-raw>${esc(p.name)}${p.on_shift ? ` · ${esc(trText('On shift'))}` : ''}</option>`).join('');
+const shiftFirst = (people) => [...people].sort((a, b) => !!b.on_shift - !!a.on_shift);   // who is here now comes first
+const personOptions = (people) => shiftFirst(people).map((p) => `<option value="${p.id}" data-raw>${esc(p.name)}${p.on_shift ? ` · ${esc(trText('On shift'))}` : ''}</option>`).join('');
 async function newTaskSheet(managed) {
   const rests = managed.length ? managed : (me.restaurants || []).filter((r) => r.id === me.restaurant_id);
   let rid = rests.find((r) => r.id === currentRestaurant()?.id)?.id || rests[0]?.id;
@@ -2115,6 +2122,7 @@ async function showGroupToday() {
     ${topTasks(items)}
     ${recogCard(recog)}
     ${glance.html}`;
+  onceOnly();
   wireNews();
   bindWaiting();
   bindDecisions(view, () => render());
@@ -2721,6 +2729,12 @@ async function showRota(params) {
       ${yes.length ? `<div class="list">${yes.map(card).join('')}</div>` : `<p class="muted">${trText('Nobody free has the skill.')}</p>`}
       <details class="more"><summary>${trText('Without the skill')} (${no.length})</summary><div class="list">${no.map(card).join('')}</div></details>`;
   };
+  // Who can take it: the same department first, everyone else one tap away.
+  const coverList = (list, card) => {
+    const near = list.filter((c) => c.same_department && !c.blocked && !c.missing), rest = list.filter((c) => !near.includes(c));
+    if (!near.length || !rest.length) return skillSplit(list, card);
+    return `<div class="list">${near.map(card).join('')}</div><details class="more"><summary>${trText('Show {n} more').replace('{n}', rest.length)}</summary>${skillSplit(rest, card)}</details>`;
+  };
   const showOpen = () => openSheet('Shifts to cover', `<div class="list">${openShifts.map((o) => `<div class="card item"><div class="t">
       <b>${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}</b><span class="muted">${esc([deptName(o.department_id), o.job_title].filter(Boolean).join(' · '))}</span></div>
       <p class="muted" style="margin:4px 0">${o.from_person ? `<span data-raw>${esc(nameOfP(o.from_person))}</span> · ` : ''}<span>${esc(trText({ leave: 'Leave', sick: 'Sick', day_off: 'Day off', 'day off': 'Day off', no_show: 'No-show', left: 'No longer works here', loan: 'Loan ended', moved: 'Moved to another restaurant' }[o.reason] || o.reason || ''))}</span></p>
@@ -2729,18 +2743,20 @@ async function showRota(params) {
       b.disabled = true;
       try { await q(sb.from('open_shifts').delete().eq('id', b.dataset.odel)); sessionStorage.setItem('flash', 'Removed from the shifts to cover.'); sheet.hidden = true; sheet.innerHTML = ''; nav(week); }
       catch (e) { fail(e); b.disabled = false; } }; });
-    sheet.querySelectorAll('[data-ofind]').forEach((b) => { b.onclick = async () => {
-      const o = openShifts.find((x) => x.id === b.dataset.ofind);
-      b.disabled = true;
+    sheet.querySelectorAll('[data-ofind]').forEach((b) => { b.onclick = () => findCover(b.dataset.ofind, b); });
+  });
+  const findCover = async (oid, b) => {
+      const o = openShifts.find((x) => x.id === oid);
+      if (b) b.disabled = true;
       let cands;
-      try { cands = await q(sb.rpc('cover_candidates', { oid: o.id })); } catch (e) { fail(e); b.disabled = false; return; }
+      try { cands = await q(sb.rpc('cover_candidates', { oid: o.id })); } catch (e) { fail(e); if (b) b.disabled = false; return; }
       const candCard = (c) => `<div class="card item row">
             <div class="t" style="flex:1"><b data-raw>${esc(c.full_name)}</b><span class="muted">${esc([c.department, c.job_title].filter(Boolean).join(' · '))} · ${Number(c.week_hours).toFixed(1)} h this week</span>
             ${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${trText('Call')} <span data-raw>${esc(c.phone)}</span></a>` : ''}
             ${c.blocked ? `<span class="pill declined">${esc(c.blocked)}</span>` : ''}</div>
             ${missLine(c)}${c.blocked ? '' : c.missing ? (mayOverride ? `<button type="button" data-cover="${c.person_id}">${trText('Give with a reason')}</button>` : '') : `<button type="button" class="primary" data-cpick="${c.person_id}">Give the shift</button>`}</div>`;
       openSheet(`Who covers ${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}?`, (cands.length
-        ? `<p class="muted">Free at that time, not on leave. Same department first, then fewest hours this week.</p>${skillSplit(cands, candCard)}`
+        ? `<p class="muted">Free at that time, not on leave. Same department first, then fewest hours this week.</p>${coverList(cands, candCard)}`
         : '<p class="muted">Nobody here is free at that time. Ask another restaurant of the group, or change the shift.</p>') + `<div class="row end" style="margin-top:12px"><button type="button" id="c-else">${trText('Ask another restaurant')}</button></div>`, () => {
         sheet.querySelectorAll('[data-cover]').forEach((x) => { x.onclick = () => askReason('Give the shift without the skill', 'Why this person? The GM sees it.', async (why) => {
           await q(sb.rpc('fill_open_shift_anyway', { oid: o.id, pid: x.dataset.cover, p_reason: why })); sessionStorage.setItem('flash', trText('Shift covered. They see it on their rota.')); sheet.hidden = true; sheet.innerHTML = ''; nav(week); }); });
@@ -2774,10 +2790,11 @@ async function showRota(params) {
           });
         };
       });
-    }; });
-  });
+  };
   if ($('#show-open')) $('#show-open').onclick = showOpen;
-  if (params.get('cover') === '1' && openShifts.length) { history.replaceState(null, '', `#/rota?r=${rid}&w=${week}`); showOpen(); }
+  if (params.get('cover') && openShifts.length) {
+    const one = openShifts.find((x) => x.id === params.get('cover')) || (openShifts.length === 1 ? openShifts[0] : null);
+    history.replaceState(null, '', `#/rota?r=${rid}&w=${week}`); if (one) findCover(one.id); else showOpen(); }
   if ($('#show-warn')) $('#show-warn').onclick = () => openSheet('Labour rule warnings', `<ul class="warnlist">${warnings.map((w) =>
     `<li>${w.person_id && w.work_date && !readOnly ? `<button type="button" class="link wgo" data-p="${w.person_id}" data-d="${w.work_date}">` : ''}${w.full_name ? `<span data-raw>${esc(w.full_name)}</span>: ` : ''}${w.work_date && w.full_name ? `<span>${dayLabel(w.work_date)}</span>, ` : ''}<span>${esc(w.warning)}</span>${w.person_id && w.work_date && !readOnly ? ' ›</button>' : ''}${w.starter && canFinishStarter(rid) ? ` <a href="#/person?id=${w.person_id}">${trText('Open and press Done')}</a>` : ''}</li>`).join('')}</ul>`,
     () => sheet.querySelectorAll('.wgo').forEach((b) => { b.onclick = () => {
@@ -3004,7 +3021,10 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
       }
     }
   };
-  if (existing) $('#clear', sheet).onclick = () => run(() => q(sb.from('shifts').delete().eq('id', existing.id)));
+  // One quiet line after a save: whose day, and what it is now.
+  const told = (what) => sessionStorage.setItem('flash', `${trText('Saved')}: ${name}, ${trText(dayLabel(day))}${what}`);
+  const toldRow = (row, more = 0) => told(`${row.kind === 'work' ? ` ${hhmm(row.start_at)}–${hhmm(row.end_at)}` : ` · ${trText(KIND_LABEL[row.kind] || row.kind)}`}${more ? ` (+${more})` : ''}`);
+  if (existing) $('#clear', sheet).onclick = () => run(async () => { await q(sb.from('shifts').delete().eq('id', existing.id)); told(` · ${trText('no shift')}`); });
   const build = (d) => {
     const row = { restaurant_id: rid, person_id: pid, department_id: dept, work_date: d, kind, start_at: null, end_at: null, break_min: 0 };
     if (kind === 'work') {
@@ -3034,8 +3054,9 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
     const row = build(day);
     if (existing) await q(sb.from('shifts').update(row).eq('id', existing.id));
     else await q(sb.from('shifts').insert(row));
+    toldRow(row);
   });
-  if ($('#saveall', sheet)) $('#saveall', sheet).onclick = () => run(async () => { await q(sb.from('shifts').insert([day, ...restOfWeek].map(build))); });
+  if ($('#saveall', sheet)) $('#saveall', sheet).onclick = () => run(async () => { await q(sb.from('shifts').insert([day, ...restOfWeek].map(build))); toldRow(build(day), restOfWeek.length); });
   // A usual shift: one tap fills the times and saves.
   sheet.querySelectorAll('[data-pre]').forEach((b) => { b.onclick = () => {
     const x = presets[Number(b.dataset.pre)]; $('#s', sheet).value = x.s; $('#e', sheet).value = x.e; $('#b', sheet).value = String(x.b);
@@ -3860,7 +3881,9 @@ async function showEnd(params) {
     const need = [];
     await loadFirstCloses();
     for (let d = from; d < day; d = addDays(d, 1)) if ((done.length && d > done[0] && !done.includes(d) && !notYet(rid, d)) || mineUn.some((h) => h.work_date === d && h.edited_by !== me.person_id)) need.push(d);
-    if (need.length) { day = need[0]; olderNote = trText('Opened on {d}: the oldest day that still needs closing or hours confirmed.').replace('{d}', dayLabel(day)); }
+    // In the evening the page stays on today; an older open day is one line at the top.
+    if (need.length && day === businessDay()) olderNote = `${esc(trText('An earlier day still needs closing or hours confirmed'))}: <a href="#/end?r=${rid}&d=${need[0]}">${dayLabel(need[0])} ›</a>`;
+    else if (need.length) { day = need[0]; olderNote = trText('Opened on {d}: the oldest day that still needs closing or hours confirmed.').replace('{d}', dayLabel(day)); }
   }
   const [existing, people, hours, shifts, clocks, restRow, gs, wkRow] = await Promise.all([
     q(sb.from('daily_closes').select('*').eq('restaurant_id', rid).eq('business_date', day)),
@@ -3889,7 +3912,7 @@ async function showEnd(params) {
   const terms = restRow[0]?.card_terminals || [];
   // VAT that was worked out at 20% is worked out again when the sales are corrected (round 58)
   const autoVat = c?.vat_20 != null && !Number(c.vat_10) && Math.abs(Number(c.vat_20) - Number(c.net_sales) * 20 / 120) <= 1;
-  const stdFloat = restRow[0]?.standard_float != null ? Number(restRow[0].standard_float) : null;
+  let stdFloat = restRow[0]?.standard_float != null ? Number(restRow[0].standard_float) : null;
   const voidLimit = Number(gs[0]?.void_approval_limit ?? 5000);
   const paidLimit = Number(gs[0]?.paid_out_limit ?? 5000);
   const locked = wkRow[0]?.status === 'locked';
@@ -4028,7 +4051,9 @@ async function showEnd(params) {
         // Everything else stays folded until it is not 0 (decision 6): most nights it is the usual float and nothing else.
         const extra = c && (Number(c.gross_sales) || Number(c.other_payments) || Number(c.paid_outs) || Number(c.tips_paid_cash) || Number(c.cash_tips) || Number(c.card_tips)
           || (stdFloat != null && Math.abs(Number(c.float_amount) - stdFloat) >= 0.005) || Number(c.voids) || Number(c.comps) || Number(c.discounts) || Number(c.refunds));
-        return `<details class="more" id="c-more"${extra ? ' open' : ''}><summary>${trText('Float, paid-outs, tips, voids and other payments')} <span class="muted">${trText('only if not 0')}</span></summary>
+        // The usual float is asked once, on the first close without one, and kept for the restaurant.
+        const askFloat = stdFloat == null && !c && (me.is_group_hr || coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid));
+        return `${askFloat ? `<label for="c-stdf">${trText('Usual float in the till, RSD')}</label><p class="muted" style="font-size:13px;margin:0 0 4px">${trText('Asked once. The app fills it in every day from now on.')}</p><input id="c-stdf" type="text" inputmode="decimal">` : ''}<details class="more" id="c-more"${extra ? ' open' : ''}><summary>${trText('Float, paid-outs, tips, voids and other payments')} <span class="muted">${trText('only if not 0')}</span></summary>
         <div class="two">${num('c-float', stdFloat != null ? `Float left in the till (usually ${rsd(stdFloat)})` : 'Float left in the till', c ? c.float_amount : '', stdFloat != null ? `placeholder="${rsd(stdFloat)}"` : '')}${num('c-tpaid', 'Card tips paid from the till', c?.tips_paid_cash ?? 0)}</div>
         <div id="floatbox" hidden><label for="c-fwhy">Why is the float different from usual?</label><input id="c-fwhy" value="${esc(c?.float_reason || '')}" placeholder="e.g. change bought for the weekend"></div>
         <div class="two">${num('c-paid', 'Paid-outs', c?.paid_outs ?? 0)}<div><label for="c-pwhy">What were they for?</label><input id="c-pwhy" value="${esc(c?.paid_out_reason || '')}" placeholder="e.g. ice, taxi for staff"></div></div>
@@ -4109,7 +4134,7 @@ async function showEnd(params) {
   let sumRota = 0, sumClock = 0;
   // What still needs you comes first, then what waits for someone else, then the confirmed rows.
   const turn = (h) => (h.confirmed_by ? 2 : h.person_id === me.person_id || notMine.has(h.id) ? 1 : 0);
-  const hoursRows = [...rows].sort((a, b) => turn(a) - turn(b)).map((h) => {
+  const rowHtml = (h) => {
     const sft = shiftOf(h);
     const ck = clockOf(h);
     const rotaGross = sft ? (tsMs(sft.end_at) - tsMs(sft.start_at)) / 36e5 : null;
@@ -4139,7 +4164,10 @@ async function showEnd(params) {
       <td data-l="vs rota" class="n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
       <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? `<span class="pill">${trText(me.roles.some((r) => r.role === 'gm' && r.restaurant_id === rid) ? 'An owner confirms' : 'Another manager confirms')}</span>` : notMine.has(h.id) ? `<span class="pill">${trText(WAIT_PILL[notMine.get(h.id).why] || 'To check')}</span>` : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
         ${locked ? '' : `<button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button>`}</td></tr>`;
-  }).join('');
+  };
+  // Confirmed rows are done: folded under one line, one tap to see or change them.
+  const openRows = rows.filter((h) => turn(h) < 2).sort((a, b) => turn(a) - turn(b)).map(rowHtml).join(''), doneN = rows.filter((h) => turn(h) === 2).length;
+  const doneRows = rows.filter((h) => turn(h) === 2).map(rowHtml).join('');
   const stillIn = clocks.filter((x) => !x.out_at);
   // fresh board A: what the manager should look at before confirming: photos, a told clock-out, a location too exact to be real
   const clockNotes = clocks.filter((x) => x.in_photo || x.out_told || (x.in_distance_m != null && x.in_distance_m <= 1 && x.in_accuracy_m != null && x.in_accuracy_m <= 5));
@@ -4151,7 +4179,7 @@ async function showEnd(params) {
 
   view.className = '';
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
-    ${olderNote ? `<div class="notice" role="status">${esc(olderNote)}</div>` : ''}${notMine.lost ? loadFail('Who can confirm these hours could not load.') : ''}
+    ${olderNote ? `<div class="notice" role="status">${olderNote}</div>` : ''}${notMine.lost ? loadFail('Who can confirm these hours could not load.') : ''}
     <div class="row weekbar"><h1 style="margin:0">End of day</h1>${viewOnly && !(late && mayLate) ? viewOnlyPill() : ''}
       ${mine.length > 1 && !pickerCovers(mine.map((r) => r.id)) ? `<div style="min-width:200px"><select id="e-r" aria-label="Restaurant">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
       <span class="spacer"></span>
@@ -4177,7 +4205,7 @@ async function showEnd(params) {
       ${stillIn.length ? `<div class="notice">${trText('Still clocked in:')} ${stillIn.map((x) => `<span data-raw>${esc(nameOf(x.person_id))}</span> ${trText('since')} ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
       ${c?.closed_all_day ? `<div class="notice">${trText('Closed all day: nothing to confirm, unless someone really worked. Add only those people.')}</div>` : notIn.length ? `<div class="notice row">${trText(notInP.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notInP.length)} ${notIn.map((x) => `<span style="display:inline-block;margin-right:12px"><span data-raw>${esc(nameOf(x.person_id))} ${hhmm(x.start_at)}–${hhmm(x.end_at)}</span>${canMiss(x) ? ` <button type="button" class="link ns" data-miss="${x.person_id}" aria-label="${esc(`${trText('No-show')}: ${nameOf(x.person_id)}`)}">${trText('No-show')}</button>` : ''}</span>`).join(' ')}<span class="spacer"></span>${fillable && !locked ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Unpaid break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
-        <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
+        <tbody>${openRows}</tbody><tbody id="h-done"${doneN ? ' hidden' : ''}>${doneRows}</tbody></table></div>${doneN ? `<p style="margin:10px 0 0"><button type="button" class="link" id="h-more" aria-expanded="false" aria-controls="h-done">${trText('Confirmed hours ({n})').replace('{n}', doneN)}</button></p>` : ''}` : '<p class="muted">No hours for this day yet.</p>'}
       ${addable.length && !locked ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
       <p class="error" id="h-msg" role="alert"></p>
     </section></div>
@@ -4348,6 +4376,7 @@ async function showEnd(params) {
     $('#f-close').addEventListener('input', noteBoxes); $('#f-close').addEventListener('change', noteBoxes); noteBoxes();
     const val = (id) => parseMoney($(id).value);
     const has = (id) => $(id).value.trim() !== '';
+    if ($('#c-stdf')) { const set = () => { const v = val('#c-stdf'); stdFloat = has('#c-stdf') && Number.isFinite(v) && v >= 0 ? v : null; }; $('#c-stdf').oninput = set; set(); }
     // a float other than the usual one is counted with a witness too (fresh board A)
     const floatOff = () => stdFloat != null && has('#c-float') && Math.abs(val('#c-float') - stdFloat) >= 0.005;
     const termIds = terms.map((_, i) => `#t-${i}`);
@@ -4418,6 +4447,7 @@ async function showEnd(params) {
         }
         if (val('#c-v20') + val('#c-v10') > val('#c-sales')) flag('#c-v20', 'The VAT is more than the sales. Check the Z report.');
         else if (val('#c-v20') > val('#c-sales') * 20 / 120 + 1 || val('#c-v10') > val('#c-sales') * 10 / 110 + 1) flag('#c-v20', 'Enter the VAT amounts from the Z report, not the sales they are charged on: VAT 20% is at most a sixth of the sales.');
+        if ($('#c-stdf') && has('#c-stdf') && stdFloat == null) flag('#c-stdf', trText('The usual float is not an amount. Write it like 20000.'));
         const photo = $('#c-zf').files[0];
         if (!photo && !c?.report_file) flag('#c-zf', 'Add a photo of the Z report.');
         if (oldPhoto(photo, day)) flag('#c-zf', OLD_PHOTO);
@@ -4459,6 +4489,7 @@ async function showEnd(params) {
           const err = new Error(probs.length === 1 ? trText(probs[0].msg) : `${trText('{n} things to fix:').replace('{n}', probs.length)} ` + probs.map((x, i) => `${i + 1}. ${trText(x.msg)}`).join(' '));
           err.list = probs; throw err;
         }
+        if ($('#c-stdf') && stdFloat != null) await q(sb.rpc('set_standard_float', { rid, amount: stdFloat }));
         const report_file = photo ? await uploadZ(rid, day, photo) : c?.report_file || null;
         const terminal_file = slip ? await uploadZ(rid, `${day}-slip`, slip) : c?.terminal_file || null;
         const row = { restaurant_id: rid, business_date: day, net_sales: val('#c-sales'), covers: Math.round(val('#c-covers')),
@@ -4550,6 +4581,8 @@ async function showEnd(params) {
     if ($('#paytot-h')) $('#paytot-h').textContent = `${[...view.querySelectorAll('tr[data-id]')].reduce((a, r) => a + (rowHours(r) || 0), 0).toFixed(1)} h`;
   };
   const showSave = () => { if ($('#h-bar')) $('#h-bar').hidden = false; };
+  const showDone = (on) => { if (!$('#h-more')) return; $('#h-done').hidden = !on; $('#h-more').setAttribute('aria-expanded', String(on)); $('#h-done').closest('table').classList.toggle('alldone', !on && !openRows); };
+  if ($('#h-more')) { $('#h-more').onclick = () => showDone($('#h-done').hidden); showDone(false); }
   view.querySelectorAll('tr[data-id]').forEach((tr) => tr.querySelectorAll('.hs, .he, .hb').forEach((el) => { el.addEventListener('input', () => { refresh(tr); showSave(); stashHours(); }); el.addEventListener('change', () => { refresh(tr); showSave(); stashHours(); }); }));
   const useClock = (tr) => { tr.querySelector('.hs').value = tr.dataset.cin; tr.querySelector('.he').value = tr.dataset.cout; tr.classList.add('changed'); refresh(tr); showSave(); stashHours(); };
   { let kept2 = {}; try { kept2 = JSON.parse(sessionStorage.getItem(hKey) || '{}'); } catch (_) { sessionStorage.removeItem(hKey); }
@@ -4558,7 +4591,7 @@ async function showEnd(params) {
       const x = kept2[tr.dataset.id], els = hourInputs(tr);
       // only on top of the times they were typed over: if someone else saved the row since, theirs stay
       if (!x || !els.every((el, i) => el && !el.disabled && el.defaultValue === x.was[i])) return;
-      els.forEach((el, i) => { el.value = x.now[i]; }); refresh(tr); showSave(); back++;
+      els.forEach((el, i) => { el.value = x.now[i]; }); refresh(tr); showSave(); if (tr.closest('#h-done')) showDone(true); back++;
     });
     if (back) view.querySelector('table.board.hours')?.parentElement.insertAdjacentHTML('beforebegin', `<div class="notice" role="status">${esc(trText('Your hour changes are back. They are not saved yet.'))}</div>`); }
   // Decision 7: an early start is paid only once a manager approves it (rounded to 15 minutes).
@@ -4588,6 +4621,7 @@ async function showEnd(params) {
     };
   }; });
   if ($('#useall')) $('#useall').onclick = (e) => {
+    showDone(true);   // what changes is shown, not folded away
     if (!confirm(trText('Put the clock times on {n} rows? Changed times are then confirmed by someone else, not by you.').replace('{n}', useAll))) return;
     view.querySelectorAll('tr[data-cin]').forEach((tr) => { useClock(tr); tr.querySelector('.useclock')?.remove(); });
     e.target.textContent = trText('Clock times filled in. Check, then save.'); e.target.disabled = true;
@@ -6221,7 +6255,12 @@ async function showRequests(params) {
         if (k === 'paid_leave' && !$('#ab-r', sheet).value.trim()) throw new Error('Paid leave needs a reason');
         await q(sb.from('requests').insert({ restaurant_id: opt.dataset.r, person_id: opt.value, kind: k, start_date: $('#ab-s', sheet).value, end_date: $('#ab-e', sheet).value,
           status: 'approved', decided_by: me.person_id, reason: k === 'paid_leave' ? $('#ab-r', sheet).value.trim() : null, doctor_note: k === 'sick' && $('#ab-d', sheet).checked, at_work: k === 'sick' && $('#ab-w', sheet).checked }));
-        close(); sessionStorage.setItem('flash', `${REQ_LABEL[k]} recorded for ${opt.textContent}.`); go('#/requests?all=1');
+        // Their shifts are open now: who can take them comes next, without looking for it.
+        const from = $('#ab-s', sheet).value < businessDay() ? businessDay() : $('#ab-s', sheet).value, till = $('#ab-e', sheet).value;
+        const open = managedRestaurants().some((r) => r.id === opt.dataset.r) ? (await q(sb.from('open_shifts').select('id, work_date').eq('restaurant_id', opt.dataset.r).eq('from_person', opt.value)
+          .gte('work_date', from).lte('work_date', till).order('work_date')).catch((x) => { console.error(x); return []; })) || [] : [];
+        close(); sessionStorage.setItem('flash', `${REQ_LABEL[k]} recorded for ${opt.textContent}.`);
+        go(open.length ? `#/rota?r=${opt.dataset.r}&w=${monday(open[0].work_date)}&cover=${open[0].id}` : '#/requests?all=1');
       } catch (err) { $('#ab-m', sheet).textContent = plainError(err); e.submitter.disabled = false; }
     };
   };
@@ -6234,12 +6273,12 @@ async function showRequests(params) {
   }
   const decide = async (id, patch, b) => {
     b.disabled = true;
-    try { await decideRequest(id, patch); render(); }
+    try { await decideRequest(id, patch); sessionStorage.setItem('flash', 'Approved. The person can see it now.'); render(); }
     catch (err) { fail(err); b.disabled = false; }
   };
   view.querySelectorAll('[data-ok]').forEach((b) => { b.onclick = () => decide(b.dataset.ok, { status: 'approved' }, b); });
   view.querySelectorAll('[data-dec]').forEach((b) => { b.onclick = () => {
-    askDecline(async (why) => { await decideRequest(b.dataset.dec, { status: 'declined', decline_reason: why }); render(); });
+    askDecline(async (why) => { await decideRequest(b.dataset.dec, { status: 'declined', decline_reason: why }); sessionStorage.setItem('flash', 'Declined. The person sees your reason.'); render(); });
   }; });
 }
 
@@ -8123,12 +8162,12 @@ async function showMe() {
   const own = !!me.restaurant_id && !me.head_office;
   const left = own ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch((e) => { console.error(e); return undefined; }) : null;
   view.innerHTML = `<p class="eyebrow">${esc(p.job_title || '')}</p><h1>${trText('Me')}</h1>
-    <section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>
+    ${takesPart() ? `<section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>` : ''}
     ${own ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
     <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a>${left === undefined ? loadFail('Your leave balance could not load.') : ''}</section>` : ''}
     <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
-    <section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
-      <a class="card item linkcard" href="#/academy/passport"><div class="t"><b>${trText('My passport')}</b><span class="muted">${trText('What you have learned and what is next')}</span></div><span class="chev">›</span></a></section>
+    ${takesPart() ? `<section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
+      <a class="card item linkcard" href="#/academy/passport"><div class="t"><b>${trText('My passport')}</b><span class="muted">${trText('What you have learned and what is next')}</span></div><span class="chev">›</span></a></section>` : ''}
     <h2>${trText('My details')}</h2>
     <div class="card mephoto">
       <div class="ph">${photo ? `<img class="avatar big" src="${esc(photo)}" alt="Your photo">` : `<span class="avatar big empty" aria-hidden="true">${esc(p.full_name.split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span>`}</div>
@@ -8370,6 +8409,8 @@ function qrModules(text, forceMask) {
 }
 // ------------------------------------------------------------------ Academy: the SOP library (step 3)
 const SOP_DEPT = { kitchen: 'Kitchen', bar: 'Bar', floor: 'Floor', stewarding: 'Stewarding', management: 'Management', all: 'All departments' };
+// Owners and Group HR look at the Academy and the rewards, they take no part (the server says no as well).
+const takesPart = () => !!me?.person_id && !me.is_group_hr && !isOwner();
 const sopTitle = (s) => (srLang() ? s.title_sr || s.title : s.title);
 const sopText = (x) => (srLang() ? x.sr || x.en : x.en || x.sr);
 const sopList = () => q(sb.rpc('sop_list')).then((r) => ({ can_create: !!r?.can_create, sops: r?.sops || [] }));
@@ -8381,7 +8422,7 @@ const sopPill = (state, must) => (state === 'read' ? `<span class="pill approved
 function sopCard(s) {
   const bits = [trText(SOP_DEPT[s.dept]), s.version ? sopVersion(s.version) : '', sopWhere(s), s.due ? `${trText('Read by')} ${dayLabel(s.due)}` : '',
     s.read_of ? trText('Read by {a} of {b}').replace('{a}', s.read_n).replace('{b}', s.read_of) : ''].filter(Boolean);
-  const pills = [s.status === 'published' ? sopPill(s.state, s.must) : `<span class="pill pending">${trText('Draft')}</span>`,
+  const pills = [s.status === 'published' ? (takesPart() ? sopPill(s.state, s.must) : '') : `<span class="pill pending">${trText('Draft')}</span>`,
     s.has_draft && s.status === 'published' ? `<span class="pill pending">${trText('Changes waiting')}</span>` : '',
     s.can_edit && s.review_on && s.review_on <= today() ? `<span class="pill declined">${trText('Review due')}</span>` : ''].join('');
   return `<a class="card item linkcard sopcard" href="#/academy/sop?id=${s.id}" data-dept="${s.dept}" data-find="${esc(fold(`${s.title} ${s.title_sr || ''} ${s.text || ''}`))}">
@@ -8450,7 +8491,7 @@ async function showSop(params) {
     ${s.draft && published ? `<h2>${trText('What staff see now')}</h2>` : ''}
     ${s.pdf_path ? `<p><button type="button" data-soppdf="${esc(s.pdf_path)}">${trText('Open the PDF')}</button></p>` : ''}
     <ol class="sopsteps">${(s.steps || []).map(stepLi).join('')}</ol>
-    ${published ? `<section class="sopsign noprint">${need
+    ${published && takesPart() ? `<section class="sopsign noprint">${need
       ? `${s.state === 'old' ? `<p class="muted">${trText('It changed since you last read it.')}</p>` : ''}<p class="muted paidtime">${trText(PAID_TIME)}</p><button type="button" class="primary" id="sop-ok">${trText('I have read and understood')}</button>`
       : `<p class="ok">${esc(trText('You confirmed you read it on {d}.').replace('{d}', fullDate(isoBG(s.read_at))))}</p>`}</section>` : ''}
     ${published ? '<div id="sop-ck" class="noprint"></div>' : ''}
@@ -8484,7 +8525,7 @@ async function showSop(params) {
   // the short checks that belong to this procedure
   if (published) q(sb.rpc('check_list')).then((r) => {
     const list = (r?.checks || []).filter((c) => c.sop_id === s.id && (c.status === 'published' || c.can_edit && c.status === 'draft'));
-    if (list.length && $('#sop-ck')) $('#sop-ck').innerHTML = list.map((c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${trText('Check')}</span></div>${c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : ''}${c.status === 'draft' ? `<span class="pill">${trText('Draft')}</span>` : c.has_draft ? `<span class="pill pending">${trText('Changes waiting')}</span>` : ''}<span class="chev">›</span></a>`).join('');
+    if (list.length && $('#sop-ck')) $('#sop-ck').innerHTML = list.map((c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${trText('Check')}</span></div>${takesPart() && c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : ''}${c.status === 'draft' ? `<span class="pill">${trText('Draft')}</span>` : c.has_draft ? `<span class="pill pending">${trText('Changes waiting')}</span>` : ''}<span class="chev">›</span></a>`).join('');
   }).catch((e) => { console.error(e); if ($('#sop-ck')) $('#sop-ck').innerHTML = loadFail('The check for this procedure could not load.'); });
   if (boss) sopWho(s).catch((e) => { console.error(e); if ($('#sop-who')) $('#sop-who').innerHTML = `<p class="muted">${trText('Could not load this.')}</p>`; });
 }
@@ -8674,7 +8715,7 @@ function acTabs(on) {
   if (me.is_group_hr || isOwner() || isGmSomewhere()) t.push(['/paths', 'Paths']);
   if (teamPlaces().length) t.push(['/team', 'Team training']);
   if (registerPlaces().length) t.push(['/register', 'Training register']);
-  if (me.person_id) t.push(['/passport', 'My passport']);
+  if (takesPart()) t.push(['/passport', 'My passport']);
   return `<p class="subtabs actabs noprint">${t.map(([h, l]) => `<a href="#/academy${h}" class="${h === on ? 'on' : ''}">${trText(l)}</a>`).join(' · ')}</p>`;
 }
 const registerPlaces = () => (me.is_group_hr || isOwner() ? teamPlaces() : managedRestaurants());
@@ -8715,7 +8756,7 @@ async function showChecks() {
   view.className = 'narrowpage';
   const d = await q(sb.rpc('check_list'));
   const card = (c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${[trText(SOP_DEPT[c.dept]), trText('{n} questions').replace('{n}', c.n)].join(' · ')}</span>
-    <span class="row sopills">${c.status === 'published' ? (c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : c.my === 'failed' ? `<span class="pill declined">${trText('Not passed')}</span>` : `<span class="pill">${trText('Not taken')}</span>`) : `<span class="pill pending">${trText('Draft')}</span>`}
+    <span class="row sopills">${c.status === 'published' ? (!takesPart() ? '' : c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : c.my === 'failed' ? `<span class="pill declined">${trText('Not passed')}</span>` : `<span class="pill">${trText('Not taken')}</span>`) : `<span class="pill pending">${trText('Draft')}</span>`}
     ${c.has_draft && c.status === 'published' ? `<span class="pill pending">${trText('Changes waiting')}</span>` : ''}</span></div><span class="chev">›</span></a>`;
   view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/checks')}
     <p class="muted">${trText('Short checks: a few questions, scored at once.')}</p>
@@ -8727,7 +8768,8 @@ async function showCheck(params) {
   const c = await acGet('check_get', { p_id: params.get('id') });
   if (!c) return acGone();
   const published = c.status === 'published';
-  const open = published && !c.passed && c.tries_left > 0;
+  const look = published && !takesPart();   // the questions to read, nothing to send
+  const open = look || published && !c.passed && c.tries_left > 0;
   view.innerHTML = `${acBack('#/academy/checks', 'Checks')}<h1 data-raw>${esc(sopTitle(c))}</h1>
     <p class="muted">${[trText(SOP_DEPT[c.dept]), trText('{n} questions').replace('{n}', c.questions.length), trText('Pass mark {n}%').replace('{n}', c.pass_mark),
       c.sop ? `<a href="#/academy/sop?id=${c.sop_id}" data-raw>${esc(sopTitle(c.sop))}</a>` : ''].filter(Boolean).join(' · ')}</p>
@@ -8735,14 +8777,14 @@ async function showCheck(params) {
       ${c.can_publish && (c.status === 'draft' || c.has_draft) ? (c.can_edit ? `<a class="btn primary" href="#/academy/check-edit?id=${c.id}">${trText('Review and publish')}</a>` : `<button type="button" class="primary" id="ck-pub">${trText('Publish')}</button>`) : ''}
       ${c.can_publish && published && !c.sop_id ? `<button type="button" id="ck-give">${trText('Give it to the team')}</button>` : ''}</div>
     ${!published ? `<p class="notice">${trText('A draft: staff do not see it yet.')}</p>` : ''}
-    ${c.passed ? `<p class="ok">${esc(trText('Passed: {n}%').replace('{n}', c.last?.score ?? 100))}</p>` : published && !c.tries_left ? `<p class="notice">${trText('No tries left. Your lead will talk it through with you.')}</p>`
+    ${look ? '' : c.passed ? `<p class="ok">${esc(trText('Passed: {n}%').replace('{n}', c.last?.score ?? 100))}</p>` : published && !c.tries_left ? `<p class="notice">${trText('No tries left. Your lead will talk it through with you.')}</p>`
       : c.last ? `<p class="muted">${esc(trText('Last time: {n}%').replace('{n}', c.last.score))} · ${esc(trText('Tries left: {n}').replace('{n}', c.tries_left))}</p>` : ''}
     <div id="ck-result" role="status"></div>
-    ${open ? `<p class="muted paidtime">${trText(PAID_TIME)}</p><form id="ck-f" novalidate>${c.questions.map((x, i) => `<fieldset class="card ckq" data-q="${x.id}"><legend class="sr-only">${esc(trText('Question {n}').replace('{n}', i + 1))}</legend>
+    ${open ? `${look ? '' : `<p class="muted paidtime">${trText(PAID_TIME)}</p>`}<form id="ck-f" novalidate>${c.questions.map((x, i) => `<fieldset class="card ckq" data-q="${x.id}"><legend class="sr-only">${esc(trText('Question {n}').replace('{n}', i + 1))}</legend>
         <p class="ckh"><b>${i + 1}.</b> <span data-raw>${esc(sopText(x))}</span></p>${x.critical ? `<span class="pill declined">${trText('Must be right')}</span>` : ''}
         ${x.photo ? `<img data-sop-photo="${esc(x.photo)}" alt="">` : ''}
-        ${x.options.map((o) => `<label class="ckopt"><input type="radio" name="${x.id}" value="${o.id}"> <span data-raw>${esc(sopText(o))}</span></label>`).join('')}</fieldset>`).join('')}
-      <p class="error" id="ck-m" role="alert"></p><div class="sopsign"><button type="submit" class="primary">${trText('Send my answers')}</button></div></form>` : ''}
+        ${x.options.map((o) => `<label class="ckopt"><input type="radio" name="${x.id}" value="${o.id}"${look ? ' disabled' : ''}> <span data-raw>${esc(sopText(o))}</span></label>`).join('')}</fieldset>`).join('')}
+      ${look ? '' : `<p class="error" id="ck-m" role="alert"></p><div class="sopsign"><button type="submit" class="primary">${trText('Send my answers')}</button></div>`}</form>` : ''}
     ${c.can_publish && published ? `<p style="margin-top:28px"><button type="button" class="link danger" id="ck-rm">${trText('Remove this check')}</button></p>` : ''}`;
   view.querySelectorAll('[data-sop-photo]').forEach(async (img) => { const u = await sopFileUrl(img.dataset.sopPhoto).catch(() => null); if (u) img.src = u; else img.outerHTML = `<p class="muted">${trText('The photo could not be loaded.')}</p>`; });
   if ($('#ck-pub')) $('#ck-pub').onclick = () => publishCheckSheet(c.id, c.version, !c.sop_id, c.stamp);
@@ -8896,7 +8938,7 @@ async function showSkills() {
   view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/skills')}
     <p class="muted">${trText('Things a manager or department lead watches you do and signs off.')}</p>
     ${d.can_create ? `<p><a class="btn primary" href="#/academy/skill-edit">${trText('+ New skill')}</a></p>` : ''}
-    ${d.skills.length ? `<div class="list">${d.skills.map((s) => `<a class="card item linkcard" href="#/academy/skill?id=${s.id}"><div class="t">${acName(s)}<span class="muted">${trText(SOP_DEPT[s.dept])}</span><span class="row sopills">${skillPill(s.my)}</span></div><span class="chev">›</span></a>`).join('')}</div>`
+    ${d.skills.length ? `<div class="list">${d.skills.map((s) => `<a class="card item linkcard" href="#/academy/skill?id=${s.id}"><div class="t">${acName(s)}<span class="muted">${trText(SOP_DEPT[s.dept])}</span><span class="row sopills">${takesPart() ? skillPill(s.my) : ''}</span></div><span class="chev">›</span></a>`).join('')}</div>`
       : `<div class="notice">${trText('No skills yet.')}</div>`}`;
 }
 const skillPoints = (points) => `<ol class="sopsteps">${(points || []).map((x) => `<li class="card"><p data-raw>${esc(sopText(x))}</p></li>`).join('')}</ol>`;
@@ -8906,7 +8948,7 @@ async function showSkill(params) {
   if (!s) return acGone();
   view.innerHTML = `${acBack('#/academy/skills', 'Skills')}<h1 data-raw>${esc(sopTitle(s))}</h1>
     <p class="muted">${[trText(SOP_DEPT[s.dept]), sopWhere(s)].join(' · ')}</p>
-    <p>${skillPill(s.my)}</p>
+    ${takesPart() ? `<p>${skillPill(s.my)}</p>` : ''}
     <p class="muted paidtime">${trText(PAID_TIME)}</p>
     ${s.can_edit ? `<div class="row sopbar"><a class="btn" href="#/academy/skill-edit?id=${s.id}">${trText('Edit')}</a></div>` : ''}
     <h2>${trText('What is watched')}</h2>${skillPoints(s.points)}
@@ -9094,6 +9136,7 @@ async function showPassport(params) {
   view.className = 'narrowpage passpage';
   const pid = params.get('id') || me.person_id;
   if (!pid) return noAccess();
+  if (pid === me.person_id && !takesPart()) return go('#/academy');
   const d = await q(sb.rpc('passport', { p_person: pid })).catch((e) => { if (e?.code === '42501' || /invalid input|uuid/i.test(String(e?.message))) return null; throw e; });
   if (!d) return noAccess();
   const done = d.paths.filter((x) => x.done).length;
@@ -9184,6 +9227,7 @@ async function showJourney(params) {
   view.className = 'narrowpage';
   const pid = params.get('id') || me.person_id;
   if (!pid) return noAccess();
+  if (pid === me.person_id && !takesPart()) return go('#/team-wall');
   const d = await q(sb.rpc('my_journey', { p_person: pid })).catch(rcSoft);
   if (!d) return noAccess();
   const have = d.badges.filter((b) => b.at), locked = d.badges.filter((b) => !b.at);
@@ -9218,7 +9262,7 @@ async function showJourney(params) {
 
 async function showThanks(params) {
   view.className = 'narrowpage';
-  if (!me.person_id) return noAccess();
+  if (!takesPart()) return go('#/team-wall');
   const d = await q(sb.rpc('thanks_options'));
   const want = params.get('to');
   view.innerHTML = `${rcBack('#/journey', 'My journey')}<h1>${trText('Say thanks')}</h1>
@@ -9283,7 +9327,7 @@ async function showTeamWall(params) {
     return `<div class="card rcpost">${badgeSvg('ring', 'silver')}<div><b>${trText('Team challenge won')}</b><span data-raw>${esc([p.title, p.team].filter(Boolean).join(' · '))}</span>${when}</div></div>`;
   };
   view.innerHTML = `<h1>${trText('Team wall')}</h1>${placePick(places.map((r) => [r.id, r.name]), rid, (x) => `#/team-wall?r=${x}`)}
-    <div class="row rcacts"><a class="btn primary" href="#/thanks">${trText('Say thanks')}</a><a class="btn" href="#/challenges?r=${rid}">${trText('Challenges')}</a></div>
+    <div class="row rcacts">${takesPart() ? `<a class="btn primary" href="#/thanks">${trText('Say thanks')}</a>` : ''}<a class="btn" href="#/challenges?r=${rid}">${trText('Challenges')}</a>${takesPart() ? '' : `<a class="btn" href="#/rewards">${trText('Rewards')}</a>`}</div>
     ${d.posts.length ? `<div class="list">${d.posts.map(post).join('')}</div>` : `<div class="notice">${trText('Nothing on the wall yet.')}</div>`}
     ${c ? `<h2>${trText('Lafayette Cup')}</h2><p class="muted">${esc(quarterName(c.quarter))}</p>${podium(c)}<p><a href="#/cup">${trText('More about the cup')}</a></p>` : cupLost ? loadFail('The Lafayette Cup could not load.') : ''}`;
   view.querySelectorAll('[data-hide]').forEach((b) => { b.onclick = () => {
@@ -9294,6 +9338,7 @@ async function showTeamWall(params) {
 
 async function showShout(params) {
   view.className = 'narrowpage';
+  if (!takesPart()) return go('#/team-wall');
   const places = rcLeadPlaces().filter((r) => isManagerOf(r.id));
   if (!places.length) return noAccess();
   const rid = rcPlace(places, params.get('r'), 'Shout-out');
@@ -9373,12 +9418,13 @@ async function showRewards() {
       ${x.can_dispute ? `<button type="button" data-rc="dispute" data-id="${x.id}">${trText('I did not get it')}</button>` : ''}
       ${x.can_resolve ? `<button type="button" data-rc="refund" data-id="${x.id}">${trText('Give the points back')}</button><button type="button" class="primary" data-rc="was" data-id="${x.id}">${trText('It was received')}</button>` : ''}
       ${x.mine && x.status === 'handed' ? `<button type="button" class="primary" data-rc="got" data-id="${x.id}">${trText('I received it')}</button>` : ''}</div></div>`;
-  view.innerHTML = `${rcBack('#/journey', 'My journey')}<h1>${trText('Rewards')}</h1>
-    <div class="card rcpoints"><div><span class="muted">${trText('My points')}</span><b>${d.balance}</b></div>${d.can_edit ? `<a class="btn" href="#/rewards-admin">${trText('Rewards admin')}</a>` : ''}</div>
+  const part = takesPart();
+  view.innerHTML = `${part ? rcBack('#/journey', 'My journey') : rcBack('#/team-wall', 'Team wall')}<h1>${trText('Rewards')}</h1>
+    <div class="card rcpoints"${part || d.can_edit ? '' : ' hidden'}>${part ? `<div><span class="muted">${trText('My points')}</span><b>${d.balance}</b></div>` : ''}${d.can_edit ? `<a class="btn" href="#/rewards-admin">${trText('Rewards admin')}</a>` : ''}</div>
     ${d.team.length ? `<h2>${trText('Waiting at work')}</h2><div class="list">${d.team.map((x) => req(x, true)).join('')}</div>` : ''}
     <div class="rcshop">${d.rewards.map((w) => `<div class="card rcitem">${rcPhoto(w.photo)}<b data-raw>${esc(sopTitle(w))}</b><span>${w.cost} ${trText('points')}</span>
       ${w.stock == null ? '' : `<span class="muted">${esc(w.stock ? trText('{n} left').replace('{n}', w.stock) : trText('None left'))}</span>`}
-      <button type="button" class="${d.balance >= w.cost && w.stock !== 0 ? 'primary' : ''}" data-get="${w.id}"${d.balance >= w.cost && w.stock !== 0 ? '' : ' disabled'}>${trText('Get this')}</button></div>`).join('') || `<p class="muted">${trText('No rewards yet.')}</p>`}</div>
+      ${part ? `<button type="button" class="${d.balance >= w.cost && w.stock !== 0 ? 'primary' : ''}" data-get="${w.id}"${d.balance >= w.cost && w.stock !== 0 ? '' : ' disabled'}>${trText('Get this')}</button>` : ''}</div>`).join('') || `<p class="muted">${trText('No rewards yet.')}</p>`}</div>
     <p class="error" id="rw-m" role="alert"></p>
     ${d.mine.length ? `<h2>${trText('My requests')}</h2><div class="list">${d.mine.map((x) => req(x, false)).join('')}</div>` : ''}`;
   rcPhotos();
@@ -11906,7 +11952,7 @@ async function showStaffHelp() {
   const pin = (id) => pins.find((x) => x.person_id === id);
   const dn = (id) => depts.find((d) => d.id === id)?.name || '';
   view.innerHTML = `<p class="eyebrow" data-raw>${esc(r.name)}</p><h1>Team</h1>
-    ${me.person_id && isManagerOf(r.id) ? `<div class="row rcacts"><a class="btn" href="#/shout?r=${r.id}">${trText('Shout-out')}</a><a class="btn" href="#/challenges?r=${r.id}">${trText('Challenges')}</a></div>` : ''}
+    ${me.person_id && isManagerOf(r.id) ? `<div class="row rcacts">${takesPart() ? `<a class="btn" href="#/shout?r=${r.id}">${trText('Shout-out')}</a>` : ''}<a class="btn" href="#/challenges?r=${r.id}">${trText('Challenges')}</a></div>` : ''}
     <p class="lead">Help someone sign in or fix their clock times. Tap a name to open the person.</p>
     <div class="row" style="margin:12px 0 18px"><input id="find" type="search" aria-label="Search by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <a class="btn" href="#/end?at=hours">Fix clock times</a>${hr ? `<button id="addst">${trText('Add a starter')}</button><a class="btn" href="#/settings">Settings</a>` : ''}</div>
@@ -12388,7 +12434,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 185;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 186;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
