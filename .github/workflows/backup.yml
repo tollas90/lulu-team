@@ -45,13 +45,20 @@ jobs:
           RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           ENDPOINT: ${{ secrets.R2_ENDPOINT }}
         run: |
+          # The shape of the keys only, never the keys: Cloudflare's ID is 32 letters and digits, its secret 64
+          bad=0
+          K=$(tr -d '[:space:]' <<< "$RCLONE_CONFIG_R2_ACCESS_KEY_ID"); S=$(tr -d '[:space:]' <<< "$RCLONE_CONFIG_R2_SECRET_ACCESS_KEY")
+          grep -qxE '[0-9a-f]{32}' <<< "$K" || { echo "::error::R2_ACCESS_KEY_ID is not Cloudflare's Access Key ID: it should be 32 letters and digits, the box holds ${#K}"; bad=1; }
+          grep -qxE '[0-9a-f]{64}' <<< "$S" || { echo "::error::R2_SECRET_ACCESS_KEY is not Cloudflare's Secret Access Key: it should be 64 letters and digits, the box holds ${#S}"; bad=1; }
+          [ "$bad" = 0 ] || exit 1
           ACCOUNT=$(grep -oE '[0-9a-f]{32}' <<< "$ENDPOINT" | head -1); echo "::add-mask::$ACCOUNT"
           for host in "$ACCOUNT.eu.r2.cloudflarestorage.com" "$ACCOUNT.r2.cloudflarestorage.com"; do
-            if RCLONE_CONFIG_R2_ENDPOINT="https://$host" rclone lsf "r2:$BUCKET" --max-depth 1 --retries 1 --low-level-retries 2 >/dev/null 2>&1; then
+            if RCLONE_CONFIG_R2_ENDPOINT="https://$host" rclone lsf "r2:$BUCKET" --max-depth 1 --retries 1 --low-level-retries 2 >/dev/null 2>err.txt; then
               echo "RCLONE_CONFIG_R2_ENDPOINT=https://$host" >> "$GITHUB_ENV"; echo "Bucket found"; exit 0
             fi
+            WHY="$WHY $(grep -oE 'NoSuchBucket|AccessDenied|SignatureDoesNotMatch|InvalidAccessKeyId|Unauthorized|InvalidArgument|StatusCode: [0-9]+|no such host|handshake failure' err.txt | sort -u | tr '\n' ' ')/"
           done
-          echo "::error::The bucket $BUCKET does not open: check its name, R2_ENDPOINT and the two R2 keys"; exit 1
+          echo "::error::The bucket $BUCKET does not open: check its name, R2_ENDPOINT and the two R2 keys. Cloudflare said (EU / normal address):$WHY"; exit 1
       - name: Dump the database (pg_dump 17)
         env:
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
