@@ -8810,5 +8810,17 @@ update public.law_switches set is_on = false, why = 'proba 341' where key = 'res
 select pg_temp.check(exists (select 1 from public.audit_log where table_name = 'law_switches' and new_row ->> 'key' = 'rest12' and new_row ->> 'why' = 'proba 341'), '341: the log names the labour rule');
 select pg_temp.check(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('app', 'public') and p.prosrc ~ '\mGMs?\M'), '341: no GM in what the database says');
 
+-- 342: board round 94
+set session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values ('34200000-0000-0000-0000-0000000000c1', current_setting('t.r335')::uuid, '34100000-0000-0000-0000-000000000001', 'annual_leave', '2033-10-03', '2033-10-07', 'approved');
+set session_replication_role = origin;
+select pg_temp.m(2); set local role authenticated;
+select pg_temp.check(coalesce((select bool_and(labour_cost is null) from public.labour_by_department(current_date - 40, current_date, array[current_setting('t.r335')::uuid])), true), '342: a manager sees hours by department, no cost');
+select pg_temp.check(pg_temp.refused($$select public.labour_bridge(current_setting('t.r335')::uuid, current_date)$$), '342: nor the parts of labour cost');
+select pg_temp.check(pg_temp.refused_with($$select public.correct_request('34200000-0000-0000-0000-0000000000c1', null, null, true, 'greska')$$, 'Group HR or an owner'), '342: another manager''s leave stays with HR');
+select public.correct_request('34100000-0000-0000-0000-0000000000c1', null, null, true, 'upisano greskom');
+reset role;
+select pg_temp.check((select status::text from public.requests where id = '34100000-0000-0000-0000-0000000000c1') = 'cancelled', '342: a wrong sickness of another manager is taken back');
+
 rollback;
 \echo ALL TESTS PASSED

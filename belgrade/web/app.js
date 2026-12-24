@@ -964,6 +964,14 @@ async function markAbove(list) {
   for (const r of wait) if (ids.includes(r.id)) r.above = true;
   return list;
 }
+// Recorded leave of yourself or someone at your level is corrected by who is above; a manager corrects only the sickness of another manager.
+async function markNoFix(list) {
+  const done = list.filter((r) => r.status === 'approved' && r.kind !== 'swap' && canCorrectAt(r.restaurant_id));
+  if (!done.length || isGroupOwner()) return list;
+  const ids = (await q(sb.rpc('requests_not_mine', { ids: done.map((r) => r.id).slice(0, 500) })).catch((e) => { console.error(e); return []; })) || [];
+  for (const r of done) if (r.person_id === me.person_id || (ids.includes(r.id) && r.kind !== 'sick')) r.noFix = true;
+  return list;
+}
 // How many working days a leave request uses, and the planned days that would not count (round 86).
 const REQ_DAYS = ['annual_leave', 'paid_leave', 'unpaid_leave', 'sick'];
 const reqDays = (r) => (REQ_DAYS.includes(r.kind) && !noCome(r) && ['pending', 'approved', undefined].includes(r.status) ? `<span class="muted" data-rdays="${r.id}"></span>` : '');
@@ -3068,6 +3076,11 @@ async function showRota(params) {
 const POSITIONS = ['Waiter', 'Head waiter', 'Runner', 'Host', 'Bartender', 'Barista', 'Sommelier', 'Cashier', 'Restaurant manager',
   'Head chef', 'Sous chef', 'Chef de partie', 'Cook', 'Commis', 'Pastry chef', 'Pizza chef', 'Kitchen porter', 'Dishwasher', 'Cleaner'];
 const positionList = (id) => `<datalist id="${id}">${POSITIONS.map((x) => `<option value="${x}"></option>`).join('')}</datalist>`;
+// Someone else may have taken the shift off meanwhile: then nothing is saved, and the page says so.
+async function saveShift(id, row) {
+  const done = await q(sb.from('shifts').update(row).eq('id', id).select('id'));
+  if (!done?.length) throw new Error('This shift is no longer there: someone else changed the rota. Refresh the page');
+}
 function editCell({ rid, pid, day, dept, name, title = '', existing, after, canAdd = false, presets = [], restOfWeek = [], saved = false }) {
   let kind = existing?.kind || 'work';
   sheet.innerHTML = `<div class="card" role="dialog" aria-label="Edit shift">
@@ -3152,12 +3165,12 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
     const same = (row) => row.kind === existing.kind && ['start_at', 'end_at'].every((k) => String(row[k] || '').slice(0, 16) === String(existing[k] || '').replace(' ', 'T').slice(0, 16))
       && row.break_min === (existing.break_min || 0) && (row.job_title || '') === (existing.job_title || $('#pos', sheet).defaultValue.trim());
     let wrote = false;
-    run(async () => { const row = build(day); if (!same(row)) { await q(sb.from('shifts').update(row).eq('id', existing.id)); wrote = true; } },
+    run(async () => { const row = build(day); if (!same(row)) { await saveShift(existing.id, row); wrote = true; } },
       () => editCell({ rid, pid, day, dept, name, existing: null, after, presets, saved: wrote }));
   };
   $('#save', sheet).onclick = () => run(async () => {
     const row = build(day);
-    if (existing) await q(sb.from('shifts').update(row).eq('id', existing.id));
+    if (existing) await saveShift(existing.id, row);
     else await q(sb.from('shifts').insert(row));
     toldRow(row);
   });
@@ -5825,7 +5838,7 @@ async function showPerson(params) {
     e.preventDefault(); $('#rmsg').textContent = '';
     try {
       const role = $('#aw-l').value;
-      if (role !== 'staff' && !p.email) throw new Error('Add an email first: supervisors and managers sign in with email.');
+      if (role !== 'staff' && !p.email) throw new Error('Add an email first: managers sign in with email.');
       if ($('#aw-u').value && $('#aw-u').value < $('#aw-f').value) throw new Error('The last day is before the first day.');
       await giveRole(role, $('#aw-r').value, { valid_from: $('#aw-f').value || null, valid_until: $('#aw-u').value || null });
       sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} can now work at ${restName($('#aw-r').value)}.`); render();
@@ -5921,6 +5934,7 @@ const PSECTIONS = [['contract', 'Contract'], ['pay', 'Pay'], ['leave', 'Leave an
 // A section shows its content directly: a fold inside it becomes a plain block (the heading only when it adds something).
 function unfold(box) {
   box.querySelectorAll('.psec-b details.fold:not(#hist)').forEach((det) => {
+    if (det.hidden) return det.remove();
     const sum = det.querySelector(':scope > summary'), sec = det.closest('.psec');
     const own = [...sum.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
     const same = [sec.dataset.title, trText(sec.dataset.title)].includes(own);
@@ -5957,6 +5971,7 @@ function personSections(p, info) {
   const want = info.want === 'documents' ? 'docs' : info.want;
   const first = PSECTIONS.some(([k]) => k === want) ? want : kept[0] === p.id ? kept[1] : info.open;
   for (const [key, title] of PSECTIONS) {
+    if (key === 'pay' && parts.pay.every((el) => !el || el.hidden)) continue;   // managers do not see pay
     const d = document.createElement('details'); d.className = 'card fold psec'; d.dataset.sec = key; d.dataset.title = title;
     d.innerHTML = `<summary>${trText(title)}</summary><div class="psec-b"></div>`;
     d.lastElementChild.append(...parts[key].filter(Boolean));
@@ -6400,6 +6415,7 @@ async function showRequests(params) {
     const when = n < 0 ? (n === -1 ? 'Started yesterday' : `Started ${-n} days ago`) : n === 0 ? 'Starts today' : `Starts in ${n} ${n === 1 ? 'day' : 'days'}`;
     return `<b class="warn">${when}: the law asks for the decision ${LEAVE_NOTICE} days before.</b> `; };
   const left = await leaveLeftMany(pids);
+  await markNoFix(reqs);
   const rname = (id) => mine.length > 1 ? ` · ${esc(mine.find((r) => r.id === id)?.name || '')}` : '';
 
   view.innerHTML = `<p class="eyebrow"><a href="#/">Today</a></p><div class="row"><h1 style="margin:0">Days off requests</h1><span class="spacer"></span>
@@ -6411,7 +6427,7 @@ async function showRequests(params) {
         <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.above ? ABOVE_PILL() : r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${swapPast(r) || (r.kind === 'swap' && !r.swap_agreed_at) ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
-        : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}`}</div>`).join('')
+        : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && !r.noFix && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
 
   fillReqDays(view);
@@ -10322,6 +10338,7 @@ async function showHrLeave(params) {
   const pending = {}; reqs.filter((x) => x.status === 'pending').forEach((x) => { pending[x.person_id] = (pending[x.person_id] || 0) + 1; });
   const shown = people.filter((p) => tally[p.id] || pending[p.id]);
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || '';
+  await markNoFix(reqs);
   const list = reqs.filter((x) => st === 'all' || x.status === st);
   const tot = (k) => shown.reduce((a, p) => a + (tally[p.id]?.[k] || 0), 0);
   const yr = Number(per.to.slice(0, 4));
@@ -10340,7 +10357,7 @@ async function showHrLeave(params) {
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
       ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${trText(reqLabel(r))}${r.kind === 'sick' && lawOn('sicknote', r.restaurant_id) && r.doctor_note != null ? (r.doctor_note ? ` · ${trText('note in')}` : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ` · <span class="warn">${trText('no doctor\'s note')}</span>`) : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
-        <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isGroupOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && !r.noFix && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isGroupOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
     <div class="row" style="margin-top:20px"><button id="hl-csv1">Download totals by person (CSV)</button><button id="hl-csv2">Download requests (CSV)</button>
       ${reqs.some((x) => x.status === 'pending' && isManagerOf(x.restaurant_id)) ? '<a class="btn" href="#/requests">Answer waiting requests</a>' : ''}</div>`;
@@ -12807,7 +12824,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 194;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 195;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
