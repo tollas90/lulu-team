@@ -8339,5 +8339,21 @@ select pg_temp.u('0d');
 select pg_temp.check((select count(*) from public.lend_to()) = 0, '326: a team member does not');
 reset role;
 
+-- 327 (round 85): a day closed all day has nobody missing and no no-shows
+reset role; set session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
+values (pg_temp.r(), pg_temp.p('0d'), '2026-06-09', '2026-06-09 09:00', '2026-06-09 17:00', 'work');
+set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check((select count(*) from public.hours_missing(array[pg_temp.r()], '2026-06-09', '2026-06-09') where person_id = pg_temp.p('0d')) = 1, '327: a planned day without hours is asked about');
+reset role; set session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, card_payments, closed_all_day, closed_reason, closed_by)
+values (pg_temp.r(), '2026-06-09', 0, 0, 0, 0, 0, true, 'No electricity', pg_temp.p('0c'));
+set session_replication_role = origin;
+set local role authenticated;
+select pg_temp.check((select count(*) from public.hours_missing(array[pg_temp.r()], '2026-06-09', '2026-06-09')) = 0, '327: closed all day, nobody is asked about');
+select pg_temp.check(pg_temp.refused_with($$select public.mark_no_show('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-06-09', 'x')$$, 'closed all day'), '327: no no-show on a closed day');
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED

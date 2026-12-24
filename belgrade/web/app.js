@@ -1222,7 +1222,7 @@ async function managerGlance(managed) {
       pids.length ? inChunks(pids, (c) => sb.from('people').select('id, phone').in('id', c).order('id')).catch(() => []) : [],
     ]); });
   const openTodayP = q(sb.from('open_shifts').select('id, restaurant_id, start_at, end_at, job_title').in('restaurant_id', ids).eq('work_date', t).is('filled_at', null).order('start_at')).catch(soft);
-  const [shifts, clocks0, notes0, last0, plans, yrep0, depts, noShows0, lists0, ops0, [people, phones], openToday] = await Promise.all([
+  const [shifts, clocks0, notes0, last0, plans, yrep0, depts, noShows0, lists0, ops0, [people, phones], openToday, shut0] = await Promise.all([
     shiftsP,
     allRows(() => sb.from('clock_entries').select('restaurant_id, person_id, in_at, out_at').in('restaurant_id', ids).eq('work_date', t).order('id')).catch(soft),
     q(sb.from('rota_notes').select('restaurant_id, title, detail').in('restaurant_id', ids).eq('day', t).order('created_at')).catch(soft),
@@ -1233,9 +1233,11 @@ async function managerGlance(managed) {
     q(sb.from('departments').select('id, name, sort_order').in('restaurant_id', ids).order('sort_order')),
     q(sb.from('hours').select('person_id, start_at').in('restaurant_id', ids).eq('work_date', t).eq('no_show', true)).catch(soft),
     loadChecklists().catch(soft), loadIssues().catch(soft), whoP, openTodayP,
+    // closed all day: nobody is late there (round 85)
+    q(sb.from('daily_closes').select('restaurant_id').in('restaurant_id', ids).eq('business_date', t).eq('closed_all_day', true)).catch(soft),
   ]);
   // What did not load is said on the card and in the task list, never counted as nothing (round 33).
-  const lost = [clocks0, notes0, last0, yrep0, noShows0, lists0, ops0, openToday].some((x) => x == null) || (plans || []).includes(false);
+  const lost = [clocks0, notes0, last0, yrep0, noShows0, lists0, ops0, openToday, shut0].some((x) => x == null) || (plans || []).includes(false);
   if (lost) lostSrc('glance');
   const noClock = !clocks0 || !noShows0;
   const clocks = clocks0 || [], notes = notes0 || [], last = last0 || [], yrep = yrep0 || [], noShows = noShows0 || [], lists = lists0 || [], ops = ops0 || { issues: [] };
@@ -1254,7 +1256,7 @@ async function managerGlance(managed) {
       .map((d) => `${esc(trText(d.name))} ${new Set(sh.filter((x) => x.department_id === d.id).map((x) => x.person_id)).size}`);
     // Late: the shift that is on now started more than 10 minutes ago and nobody clocked in on it (a split day has two: round 57).
     const lateSh = (pid) => sh.find((x) => x.person_id === pid && tsMs(x.start_at) < nowMs - 10 * 60e3 && tsMs(x.end_at) > nowMs && !clockedOn(x, ck) && !noShows.some((h) => h.person_id === pid && (!h.start_at || h.start_at === x.start_at)));
-    const latePids = noClock ? [] : pids.filter((pid) => pid !== me.person_id && lateSh(pid));
+    const latePids = noClock || (shut0 || []).some((x) => x.restaurant_id === r.id) ? [] : pids.filter((pid) => pid !== me.person_id && lateSh(pid));
     const late = latePids.map((pid) => `${esc(nameOf(pid))} (${hhmm(lateSh(pid).start_at)})`);
     // Fresh board G: the late people go to the top of Today, with a call and a no-show button each.
     for (const pid of latePids) {
@@ -12324,7 +12326,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 174;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 175;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
