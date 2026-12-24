@@ -8119,5 +8119,30 @@ set local role authenticated; select pg_temp.u('0c');
 select pg_temp.check((select added from public.copy_shifts(x)) = 1 and (select added = 0 and skipped = '[]'::jsonb from public.copy_shifts(x)), 'the same week copied twice adds nobody twice (315)')
   from (select jsonb_build_array(jsonb_build_object('restaurant_id', pg_temp.r(), 'person_id', pg_temp.p('0d'), 'work_date', '2035-03-20', 'kind', 'work', 'start_at', '2035-03-20T10:00:00', 'end_at', '2035-03-20T18:00:00', 'break_min', 30)) as x) y;
 reset role;
+-- 316: round 73
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.daily_closes (id, restaurant_id, business_date, closed_by, net_sales, cash_expected, cash_counted, float_amount, witness_id, report_file, diff_reason)
+  values ('20000000-0000-0000-0000-000000000361', pg_temp.r(), pg_temp.d(-1) + 402, pg_temp.p('0b'), 100000, 100000, 110000, 50000, pg_temp.p('0c'), 'z', 'short tonight');
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-000000000991', pg_temp.r(), 'Raniji Početak', (date_trunc('month', app.business_day()) - interval '1 month')::date + 1, 'indefinite', 'employee', '{1,2,3,4,5}');
+insert into public.person_homes (person_id, restaurant_id, valid_from) select id, restaurant_id, start_date from public.people where id = '70000000-0000-0000-0000-000000000991';
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross, status) values (pg_temp.r(), '70000000-0000-0000-0000-000000000991', date_trunc('month', app.business_day())::date, 150000, 'approved');
+insert into public.payroll_closes (restaurant_id, month) values (pg_temp.r(), (date_trunc('month', app.business_day()) - interval '1 month')::date) on conflict do nothing;
+set local session_replication_role = origin;
+select pg_temp.check((app.payroll_warnings(pg_temp.r(), date_trunc('month', app.business_day())::date) -> 'unrated_closed')::text like '%Raniji Po%', 'unpaid days in a closed month are named (316)');
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross) values (pg_temp.r(), '70000000-0000-0000-0000-000000000991', (date_trunc('month', app.business_day()) - interval '1 month')::date, 150000)$$, 'already closed'), 'not before the first day (316)');
+insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross) values (pg_temp.r(), '70000000-0000-0000-0000-000000000991', (date_trunc('month', app.business_day()) - interval '1 month')::date + 1, 150000);
+select pg_temp.u('0a');
+update public.pay_rates set status = 'approved' where person_id = '70000000-0000-0000-0000-000000000991' and status = 'pending';
+select pg_temp.check(pg_temp.refused_with($$insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross) values (pg_temp.r(), '70000000-0000-0000-0000-000000000991', (date_trunc('month', app.business_day()) - interval '1 month')::date + 9, 170000)$$, 'closed'), 'a raise inside a closed month is still refused (316)');
+select pg_temp.u('0c');
+update public.daily_closes set float_amount = 10000, float_reason = 'counted wrong', edit_reason = 'float was counted wrong', edit_approver_id = pg_temp.p('0a') where id = '20000000-0000-0000-0000-000000000361';
+reset role;
+select pg_temp.check((select count(*) = 2 from public.pay_rates where person_id = '70000000-0000-0000-0000-000000000991' and status = 'approved'), 'a first rate back in a closed month is saved and approved (316)');
+select pg_temp.check((select detail like '%float 50,000 → 10,000 RSD%cash difference -40,000 → 0 RSD%' from public.close_signoffs where close_id = '20000000-0000-0000-0000-000000000361' and role = 'edit'), 'a changed float is named to the approver (316)');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'close_lowered' and url like '%' || (pg_temp.d(-1) + 402)), 'owners are told when a shortage goes away (316)');
+select pg_temp.check((select (first_figures ->> 'float_amount')::numeric = 50000 from public.daily_closes where id = '20000000-0000-0000-0000-000000000361'), 'and the first float stays on record (316)');
 rollback;
 \echo ALL TESTS PASSED

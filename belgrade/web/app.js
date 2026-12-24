@@ -5132,7 +5132,7 @@ async function showPerson(params) {
   const ratePending = rates.filter((r) => r.status === 'pending');
   // Days before the first rate are paid 0 (round 68): the first rate starts on the first day, unless that is long ago.
   const okRates = rates.filter((r) => (r.status || 'approved') === 'approved'), firstRate = okRates[okRates.length - 1];
-  const recent = !!p.start_date && p.start_date >= addMonths(monthStart(today()), -1);
+  const recent = !!p.start_date && p.start_date >= addMonths(monthStart(today()), -6);
   const lateRate = !!firstRate && recent && firstRate.effective_from > p.start_date;
   const rateFrom = recent && (!firstRate || lateRate) && !ratePending.some((r) => r.effective_from <= p.start_date) ? p.start_date : today();
   const approvedRates = rates.filter((r) => (r.status || 'approved') === 'approved');
@@ -10375,6 +10375,7 @@ async function showHrPayroll(params) {
   const ctLine = (p) => trText('{a} until {d}, then {b}').replace('{a}', trText(CONTRACT_LABEL[p.was] || p.was)).replace('{d}', fullDate(addDays(p.from, -1))).replace('{b}', trText(CONTRACT_LABEL[p.now] || p.now));
   // Worked, or on a salary, before the first pay rate: those days cost 0 (round 68).
   const unrated = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.unrated || []).map((p) => ({ ...p, rid: x.r.id })));
+  const unratedOld = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.unrated_closed || []);
   rows.forEach((x) => { x.unrated = unrated.some((u) => u.person_id === x.person_id); });
   const stops = (u) => Number(u.hours) > 0 || u.rate_from, noPay = unrated.filter((u) => !stops(u));
   const noRateLeft = noRate.filter((x) => !x.unrated);
@@ -10413,6 +10414,7 @@ async function showHrPayroll(params) {
     ${noSifra.length ? `<div class="notice warn" id="pm-nosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} ${noSifra.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>${x.closed && docsHr() ? ` <button type="button" class="link pm-addno" data-p="${x.person_id}" data-r="${x.restaurant_id}">${trText('Add šifra to the closed month')}</button>` : ''}`).join(', ')}</div>` : ''}
     ${rows.some((x) => x.notes_missing) ? `<div class="notice warn">${trText('Doctor\'s note missing for paid sick days:')} ${rows.filter((x) => x.notes_missing).map((x) => `<a href="#/person?id=${x.person_id}&section=leave" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
     ${rows.some((x) => x.owed) ? `<div class="notice warn">${trText('Leaving with an advance or loan not fully repaid:')} ${rows.filter((x) => x.owed).map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a> (${rsd(x.owed)} RSD)`).join(', ')}</div>` : ''}
+    ${unratedOld.length ? `<div class="notice warn" id="pm-unratedold">${trText('Days without a pay rate in a month already closed. Once a rate from that day is approved, the pay goes into the next file as a correction:')} ${unratedOld.map((u) => `<a href="#/person?id=${u.person_id}&section=pay" data-raw>${esc(u.name)}</a> (${unratedTxt(u)})`).join(', ')}</div>` : ''}
     ${unrated.filter(stops).length ? `<div class="notice warn" id="pm-unrated">${trText('Days without a pay rate, paid 0 until a rate from that day is approved. The month cannot be closed before that:')} ${unrated.filter(stops).map((u) => `<a href="#/person?id=${u.person_id}&section=pay" data-raw>${esc(u.name)}</a> (${unratedTxt(u)})`).join(', ')}</div>` : ''}
     ${noPay.length ? `<div class="notice warn" id="pm-nopay">${trText('On a contract without a pay rate, so nothing is paid to them this month. Add it before the close:')} ${noPay.map((u) => `<a href="#/person?id=${u.person_id}&section=pay" data-raw>${esc(u.name)}</a>`).join(', ')}</div>` : ''}
     ${noRateLeft.length ? `<div class="notice warn">No pay rate for ${noRateLeft.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
@@ -11367,7 +11369,7 @@ async function showCCForecast(params, slot) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, original_paid_outs, original_voids, voids, comps, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, original_paid_outs, original_voids, first_figures, float_amount, cash_expected, card_tips, voids, comps, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -11428,7 +11430,8 @@ async function showCCCash(params) {
     ${(() => { const ch = closes.filter((c) => c.changed_after_close).sort((a, b) => b.business_date.localeCompare(a.business_date));
       const fromTo = (was, is) => (was == null ? sgn(Number(is) || 0) : `${sgn(Number(was))} → ${sgn(Number(is) || 0)}`);
       const changed = (c) => [['Sales', c.original_sales, c.net_sales], ['Cash counted', c.original_cash, c.cash_counted], ['Cards', c.original_card, c.card_payments], ['Card terminals', c.original_terminal, c.card_terminal],
-        ['Paid-outs', c.original_paid_outs, c.paid_outs], ['Voids and comps', c.original_voids, Number(c.voids) + Number(c.comps)]].filter(([, was, is]) => was != null && Number(was) !== Number(is))
+        ['Paid-outs', c.original_paid_outs, c.paid_outs], ['Voids and comps', c.original_voids, Number(c.voids) + Number(c.comps)],
+        ...[['Cash (POS)', 'cash_expected'], ['Float', 'float_amount'], ['Card tips', 'card_tips'], ['Card tips paid from the till', 'tips_paid_cash'], ['Other payments', 'other_payments']].map(([k, f]) => [k, c.first_figures?.[f], c[f]])].filter(([, was, is]) => was != null && Number(was) !== Number(is))
         .map(([k, was, is]) => `<div>${trText(k)} <span class="nw">${rsd(was)} → ${is == null ? '–' : rsd(is)}</span></div>`).join('') || '–';
       return ch.length ? `<h2>${trText('Changed after the close')} <span class="muted" style="font-weight:300">${ch.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Figures changed after the day was saved. A second manager approved each change.')}</p>
@@ -12233,7 +12236,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 162;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 163;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
