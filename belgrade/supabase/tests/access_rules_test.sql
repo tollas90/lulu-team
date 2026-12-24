@@ -1591,7 +1591,7 @@ set role authenticated; select set_config('request.jwt.claim.sub', '00000000-000
 select pg_temp.check(pg_temp.refused($$delete from public.people where is_system$$) or exists (select 1 from public.people where is_system), 'the system person cannot be deleted');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 -- ---------------------------------------------------------------- labour law switches (HR Settings tab)
-select pg_temp.check((select count(*) from public.law_switches) = 28 and (select bool_and(is_on) from public.law_switches), 'all 28 law switches start on');
+select pg_temp.check((select count(*) from public.law_switches) = 29 and (select bool_and(is_on) from public.law_switches), 'all 29 law switches start on');
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
 select pg_temp.check(pg_temp.refused_with($$select public.set_law_switch('day', false, 'test')$$, 'group HR'), 'a manager cannot switch a law rule');
 select pg_temp.check(pg_temp.refused($$update public.law_switches set is_on = false$$) or (select bool_and(is_on) from public.law_switches), 'nobody edits the switches table directly');
@@ -4735,8 +4735,8 @@ insert into public.requests (restaurant_id, person_id, kind, start_date, end_dat
   select b, '10000000-0000-0000-0000-00000000000d', 'maternity', '2027-09-01', '2028-08-31', 'approved' from t15;
 set local session_replication_role = origin;
 select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2028) = 15, 'maternity: all unused days carry (R15; a Monday counts for Tuesday to Saturday too, 332)');
-select pg_temp.check(app.carry_until('10000000-0000-0000-0000-00000000000d', 2028) = '2028-12-31'
-  and app.carry_until('10000000-0000-0000-0000-00000000000d', 2027) = '2027-06-30', 'usable all year (R15)');
+select pg_temp.check(app.carry_until('10000000-0000-0000-0000-00000000000d', 2028) = '2028-06-30'
+  and app.carry_until('10000000-0000-0000-0000-00000000000d', 2027) = '2027-06-30', '336: only until 30 June, also after maternity');
 select pg_temp.check((select days_left from public.leave_left_many(array['10000000-0000-0000-0000-00000000000d'::uuid], 2028))
   = public.leave_left('10000000-0000-0000-0000-00000000000d', 2028), 'one and many agree (R15)');
 select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2028) = 35, '20 + 15 (R15)');
@@ -8557,6 +8557,30 @@ select pg_temp.check(public.chef_day() -> 'share' = 'null' and public.chef_day()
 do $$ begin perform public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c3'::uuid]); raise exception 'FAIL 335: the sous chef confirmed hours'; exception when insufficient_privilege then null; end $$;
 do $$ begin perform public.lead_decide('33400000-0000-0000-0000-0000000000a4', true); raise exception 'FAIL 335: the sous chef decided leave'; exception when insufficient_privilege then null; end $$;
 reset role;
+
+-- 336 (Tamara, 24 Dec): a closed day is paid 60% to hourly staff on the rota; not on a holiday, not when they work elsewhere, not casual
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, work_days, week_hours, employment_type, contract_type)
+  select ('33600000-0000-0000-0000-00000000000' || n)::uuid, current_setting('t.r335')::uuid, 'Zatvoren ' || n, '2020-01-01', '{1,2,3,4,5}', 40, 'employee', case n when 2 then 'student' else 'indefinite' end from generate_series(1, 5) n;
+insert into public.person_homes (person_id, restaurant_id, valid_from) select id, restaurant_id, '2020-01-01' from public.people where full_name like 'Zatvoren _' on conflict do nothing;
+insert into public.pay_rates (restaurant_id, person_id, hourly_rate, monthly_gross, effective_from, status) select restaurant_id, id, case right(full_name, 1) when '3' then null when '5' then 1 else 1000 end, case right(full_name, 1) when '3' then 100000 end, '2020-01-01', 'approved' from public.people where full_name like 'Zatvoren _';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) select restaurant_id, id, '2032-03-10', '2032-03-10 09:00', '2032-03-10 17:00', 'work' from public.people where full_name like 'Zatvoren _';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) select (select id from public.restaurants where kind = 'restaurant' and id <> current_setting('t.r335')::uuid limit 1), '33600000-0000-0000-0000-000000000004', '2032-03-10', '2032-03-10 18:00', '2032-03-10 22:00', 'work';
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, card_payments, closed_all_day, closed_reason, closed_by) values (current_setting('t.r335')::uuid, '2032-03-10', 0, 0, 0, 0, 0, true, 'Repairs', '33600000-0000-0000-0000-000000000003');
+create temp view v336 as select right(p.full_name, 1) as n, a.cost, app.seniority(p.start_date, a.day, app.rules_at(a.day)) as sen, (app.rules_at(a.day) ->> 'min_hourly_gross')::numeric as mn
+  from app.absence_cost(array[current_setting('t.r335')::uuid], '2032-03-01', '2032-03-31') a join public.people p on p.id = a.person_id where a.kind = 'closed' and p.full_name like 'Zatvoren _';
+select pg_temp.check((select string_agg(n, '' order by n) from v336) = '15', '336: hourly staff on the rota only: not the student, the salaried one or the one moved to another restaurant');
+select pg_temp.check((select round(cost, 2) = round(greatest(0.6 * 8 * 1000 * sen, 8 * coalesce(mn, 0)), 2) from v336 where n = '1'), '336: 60% of the day');
+select pg_temp.check((select round(cost, 2) = round(greatest(0.6 * 8 * 1 * sen, 8 * coalesce(mn, 0)), 2) from v336 where n = '5'), '336: never below the minimum wage');
+select pg_temp.u('0a');
+select pg_temp.check((select days from public.closed_pay_days(current_setting('t.r335')::uuid, '2032-03-01') where person_id = '33600000-0000-0000-0000-000000000001') = 1, '336: and the day is in the payroll file');
+insert into public.public_holidays (country, day, name) select country, '2032-03-10', 'Test' from public.restaurants where id = current_setting('t.r335')::uuid;
+select pg_temp.check((select count(*) from v336) = 0, '336: a public holiday has its own pay');
+delete from public.public_holidays where day = '2032-03-10';
+insert into public.law_overrides (restaurant_id, key, is_on) values (current_setting('t.r335')::uuid, 'closed60', false);
+insert into public.law_override_history (restaurant_id, key, is_on, valid_from) values (current_setting('t.r335')::uuid, 'closed60', false, '2032-01-01');
+select pg_temp.check((select count(*) from v336) = 0, '336: the rule can be switched off');
+set session_replication_role = origin;
 
 rollback;
 \echo ALL TESTS PASSED
