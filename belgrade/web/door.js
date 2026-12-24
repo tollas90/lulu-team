@@ -119,15 +119,19 @@ function doorNote() {
   const n = sessionStorage.getItem('door_note');
   return n ? `<p class="ndnote" role="status">${esc(n)}</p>` : '';
 }
-// Once the restaurant is chosen, the doors look the same for every restaurant: paper, ink text, the same buttons; only the logo differs (Zsolt, 24 Dec).
-// A logo made for a dark background is shown in black.
-function softTheme(r) {
+// Once the restaurant is chosen, doors 2 and 3 are one card with the same proportions for every restaurant (Zsolt, 24 Dec):
+// a slim tile in the restaurant's colour with its logo in white, and the buttons or the sign-in form on paper beside it.
+function brandCard(r, inner) {
   const t = { ...LAF, ...(r.theme || {}) };
-  return { ...t, header: '#fbfaf7', text: '#1f2421', tone: `light soft${t.tone === 'dark' ? ' inv' : ''}` };
+  const group = r.code === 'group';
+  const tile = group ? '#e3dacb' : t.tone === 'dark' ? '#2a2825' : readableOnWhite(t.accent);   // black is softened to a warm charcoal
+  return `<div class="bcard" style="--accent:${esc(group ? t.accent : tile)}"><div class="btile" style="background:${esc(tile)};color:${group ? '#1f2421' : '#fff'}">
+      <img src="${esc(t.logo)}" alt="${esc(r.name)}" class="${group ? 'grp' : t.tone === 'dark' ? '' : 'white'}"><span class="loc" data-raw>${esc(r.location || '')}</span></div>
+    <div class="bside si"><div class="in">${inner}</div></div></div>`;
 }
 // A restaurant's half: its own colour, logo and where it is.
 function restHalf(r, href = '') {
-  const t = href ? { ...LAF, ...(r.theme || {}) } : softTheme(r);
+  const t = { ...LAF, ...(r.theme || {}) };
   const inner = `<img src="${esc(t.logo)}" alt="${esc(r.name)}" class="hlogo ${t.tone}"><span class="loc" style="color:${esc(t.text)}" data-raw>${esc(r.location || '')}</span>`;
   return href ? `<a class="half rh ${t.tone}" href="${href}" style="background:${esc(t.header)}">${inner}</a>`
     : `<div class="half rh ${t.tone}" style="background:${esc(t.header)}">${inner}</div>`;
@@ -177,19 +181,14 @@ async function showDoor2(params) {
   let r = null;
   try { r = await doorRestaurant(code); } catch (e) { console.error(e); }
   if (!r || r.code === 'group') { sessionStorage.setItem('door_pick', '1'); go('#/'); return; }
-  const t = softTheme(r);
   const many = (doorList || []).length > 1;
-  doorFrame(`<div class="rdoor ${t.tone}" style="background:${esc(t.header)};color:${esc(t.text)}">
-      <img src="${esc(t.logo)}" alt="${esc(r.name)}" class="hlogo ${t.tone}"><span class="loc" data-raw>${esc(r.location || '')}</span>
-      <span class="spacer"></span>
-      <a class="rbig" href="#/login/staff?r=${encodeURIComponent(r.code)}">Sign in with PIN</a>
-      <a class="rsmall" href="#/login/manager?r=${encodeURIComponent(r.code)}">Manager</a></div>`,
+  doorFrame(brandCard(r, `<a class="rbig" href="#/login/staff?r=${encodeURIComponent(r.code)}">Sign in with PIN</a>
+      <a class="rsmall" href="#/login/manager?r=${encodeURIComponent(r.code)}">Manager</a>`),
     many ? { back: '#/pick', step: '2 / 3', backLabel: 'Other restaurant' } : { step: '2 / 3' });
 }
-// Door 3: the restaurant's half and the same sign-in half for every restaurant.
+// Door 3: the same card with the sign-in form.
 function door3(r, form) {
-  const t = { ...LAF, ...(r.theme || {}) };
-  doorFrame(`<div class="sp">${restHalf(r)}<div class="half si" style="--accent:${esc(readableOnWhite(t.accent))}"><div class="in">${form}</div></div></div>`,
+  doorFrame(brandCard(r, form),
     { back: r.code === 'group' ? '#/pick' : '#/in?r=' + encodeURIComponent(r.code), step: '3 / 3', backLabel: 'Back' });
 }
 
