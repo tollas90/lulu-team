@@ -8689,5 +8689,35 @@ select pg_temp.check(app.chef_watch() = 0, '338: each message once');
 select pg_temp.check((select count(*) from public.notifications where kind = 'chef_watch' and person_id = '10000000-0000-0000-0000-0000000009ba' and (ref ~ '^warm:' and body_en ~ 'Fridge 338' or ref = 'audit:33800000-0000-0000-0000-0000000000e1' or ref ~ '^fix:')) >= 3
   and not exists (select 1 from public.notifications where kind = 'chef_watch' and person_id <> '10000000-0000-0000-0000-0000000009ba'), '338: warm fridge, failed audit and late fix, to the corporate chef only');
 
+-- 339 (the change log): everything is recorded, owners read their own restaurants, nobody edits a line
+reset role; select set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true);
+select pg_temp.check((select count(*) from unnest(array['tasks','sops','skills','rewards','deliveries','open_shifts','task_templates','reward_requests','companies','positions','shifts','hours','pay_rates','people']) t
+  where exists (select 1 from pg_trigger g join pg_proc p on p.oid = g.tgfoid where g.tgrelid = ('public.' || t)::regclass and p.proname = 'audit')) = 14, '339: the tables are recorded');
+select pg_temp.check(not exists (select 1 from pg_trigger g join pg_proc p on p.oid = g.tgfoid where p.proname = 'audit' and g.tgrelid in ('public.survey_answers'::regclass, 'public.survey_done'::regclass)), '339: survey answers stay anonymous');
+set session_replication_role = replica;
+insert into public.restaurants (id, code, name, kind, active) values ('33900000-0000-0000-0000-0000000000aa', 'R339', 'Restoran 339', 'restaurant', true);
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000003b1') on conflict do nothing;
+insert into public.people (id, user_id, restaurant_id, full_name, start_date) values ('33900000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000003b1', '33900000-0000-0000-0000-0000000000aa', 'Vlasnik 339', '2020-01-01');
+insert into public.role_assignments (person_id, role, restaurant_id) values ('33900000-0000-0000-0000-000000000001', 'owner', '33900000-0000-0000-0000-0000000000aa');
+set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+update public.people set phone = '+381 60 339 339' where id = '33800000-0000-0000-0000-000000000001';
+do $$ begin perform public.change_log(current_date - 1, current_date + 1); raise exception 'FAIL 339: a GM opened the change log'; exception when insufficient_privilege then null; end $$;
+do $$ begin delete from public.audit_log; raise exception 'FAIL 339: a line can go'; exception when insufficient_privilege then null; end $$;
+do $$ begin update public.audit_log set new_row = '{}'; raise exception 'FAIL 339: a line can change'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('0a');
+select pg_temp.check((select x -> 'new' ->> 'phone' = '+381 60 339 339' and x ->> 'by' is not null and x ->> 'person' = '33800000-0000-0000-0000-000000000001' and x ->> 'rid' = current_setting('t.r335')
+  from jsonb_array_elements(public.change_log(current_date - 1, current_date + 1, p_find => 'kuvar 338') -> 'rows') x where x ->> 'table' = 'people' and x -> 'new' ? 'phone' limit 1), '339: the owner sees who changed the phone, before and after');
+select pg_temp.check((select count(*) from jsonb_array_elements(public.change_log(current_date - 1, current_date + 1, p_lim => 3) -> 'rows')) = 3 and (public.change_log(current_date - 1, current_date + 1, p_lim => 3) ->> 'next') is not null, '339: page by page');
+reset role;
+insert into public.audit_log (actor, table_name, row_id, action, new_row) values ('33800000-0000-0000-0000-000000000003', 'requests', gen_random_uuid()::text, 'INSERT', jsonb_build_object('restaurant_id', '33900000-0000-0000-0000-0000000000aa', 'person_id', '33800000-0000-0000-0000-000000000001', 'kind', 'sick')),
+  ('33800000-0000-0000-0000-000000000003', 'tasks', gen_random_uuid()::text, 'INSERT', jsonb_build_object('restaurant_id', '33900000-0000-0000-0000-0000000000aa', 'title', 'Task 339'));
+select pg_temp.as338('b1'); set local role authenticated;
+select pg_temp.check((select count(*) = 2 and bool_or(x ->> 'subject' = 'Task 339') and bool_and(x ->> 'rid' = '33900000-0000-0000-0000-0000000000aa')
+    and bool_and((x ->> 'private')::boolean = (x ->> 'table' = 'requests')) and bool_and(not (x ->> 'private')::boolean or (x ->> 'person' is null and x -> 'new' = 'null'::jsonb))
+  from jsonb_array_elements(public.change_log(current_date - 1, current_date + 1) -> 'rows') x), '339: the owner of one restaurant sees only that one, and nothing about health');
+do $$ begin perform public.change_log(current_date - 1, current_date + 1, current_setting('t.r335')::uuid); raise exception 'FAIL 339: another restaurant''s log'; exception when insufficient_privilege then null; end $$;
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED
