@@ -119,9 +119,14 @@ function doorNote() {
   const n = sessionStorage.getItem('door_note');
   return n ? `<p class="ndnote" role="status">${esc(n)}</p>` : '';
 }
+// Once the restaurant is chosen, a dark brand sits on paper with its logo in black: no large black tile (Zsolt, 24 Dec).
+function softTheme(r) {
+  const t = { ...LAF, ...(r.theme || {}) };
+  return t.tone === 'dark' ? { ...t, header: '#fbfaf7', text: '#1f2421', tone: 'light soft' } : t;
+}
 // A restaurant's half: its own colour, logo and where it is.
 function restHalf(r, href = '') {
-  const t = { ...LAF, ...(r.theme || {}) };
+  const t = href ? { ...LAF, ...(r.theme || {}) } : softTheme(r);
   const inner = `<img src="${esc(t.logo)}" alt="${esc(r.name)}" class="hlogo ${t.tone}"><span class="loc" style="color:${esc(t.text)}" data-raw>${esc(r.location || '')}</span>`;
   return href ? `<a class="half rh ${t.tone}" href="${href}" style="background:${esc(t.header)}">${inner}</a>`
     : `<div class="half rh ${t.tone}" style="background:${esc(t.header)}">${inner}</div>`;
@@ -171,7 +176,7 @@ async function showDoor2(params) {
   let r = null;
   try { r = await doorRestaurant(code); } catch (e) { console.error(e); }
   if (!r || r.code === 'group') { sessionStorage.setItem('door_pick', '1'); go('#/'); return; }
-  const t = { ...LAF, ...(r.theme || {}) };
+  const t = softTheme(r);
   const many = (doorList || []).length > 1;
   doorFrame(`<div class="rdoor ${t.tone}" style="background:${esc(t.header)};color:${esc(t.text)}">
       <img src="${esc(t.logo)}" alt="${esc(r.name)}" class="hlogo ${t.tone}"><span class="loc" data-raw>${esc(r.location || '')}</span>

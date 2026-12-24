@@ -4734,12 +4734,12 @@ set local session_replication_role = replica;
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
   select b, '10000000-0000-0000-0000-00000000000d', 'maternity', '2027-09-01', '2028-08-31', 'approved' from t15;
 set local session_replication_role = origin;
-select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2028) = 16, 'maternity: all unused days carry (R15)');
+select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2028) = 15, 'maternity: all unused days carry (R15; a Monday counts for Tuesday to Saturday too, 332)');
 select pg_temp.check(app.carry_until('10000000-0000-0000-0000-00000000000d', 2028) = '2028-12-31'
   and app.carry_until('10000000-0000-0000-0000-00000000000d', 2027) = '2027-06-30', 'usable all year (R15)');
 select pg_temp.check((select days_left from public.leave_left_many(array['10000000-0000-0000-0000-00000000000d'::uuid], 2028))
   = public.leave_left('10000000-0000-0000-0000-00000000000d', 2028), 'one and many agree (R15)');
-select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2028) = 36, '20 + 16 (R15)');
+select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2028) = 35, '20 + 15 (R15)');
 rollback;
 
 -- a reset PIN cannot confirm a close; owners are told
@@ -8361,10 +8361,11 @@ insert into public.people (id, restaurant_id, full_name, start_date, work_days) 
 insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
 select pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', d, d + time '09:00', d + time '17:00', 'work' from (values (date '2033-05-14'), (date '2033-05-15')) v(d);
 insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values
-  ('32800000-0000-0000-0000-0000000000a1', pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', 'sick', '2033-05-14', '2033-05-15', 'pending');
+  ('32800000-0000-0000-0000-0000000000a1', pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', 'sick', '2033-05-14', '2033-05-15', 'pending'),
+  ('32800000-0000-0000-0000-0000000000a2', pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', 'annual_leave', '2033-05-16', '2033-05-20', 'approved');
 set session_replication_role = origin;
 select pg_temp.u('0c'); set local role authenticated;
-select pg_temp.check((select days = 0 and planned = 2 from public.request_days(array['32800000-0000-0000-0000-0000000000a1'::uuid])), '328: the card knows two planned days, none counted');
+select pg_temp.check((select days = 2 and planned = 2 from public.request_days(array['32800000-0000-0000-0000-0000000000a1'::uuid])), '328, 332: the card knows two planned days, both counted');
 select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
   values ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-0000000009f1', 'annual_leave', '2033-05-21', '2033-05-22', 'pending')$$, 'None of these days counts as leave'), '328: leave of 0 days is refused');
 select pg_temp.u('0e');
@@ -8373,9 +8374,12 @@ reset role; set session_replication_role = replica;
 insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, from_person, reason)
 select restaurant_id, work_date, start_at, end_at, person_id, 'sick' from public.shifts where person_id = '10000000-0000-0000-0000-0000000009f1';
 update public.requests set status = 'approved' where id = '32800000-0000-0000-0000-0000000000a1';
+insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, from_person, reason)
+select pg_temp.r(), d::date, d::date + time '09:00', d::date + time '17:00', '10000000-0000-0000-0000-0000000009f1', 'leave' from generate_series(date '2033-05-16', date '2033-05-21', interval '1 day') d;
+update public.requests set end_date = '2033-05-22' where id = '32800000-0000-0000-0000-0000000000a2';
 insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) values (pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', '2026-06-09', '2026-06-09 09:00', '2026-06-09 17:00', 'work');
 set session_replication_role = origin;
-select pg_temp.check(app.uncounted_days(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2033-05-01', '2033-05-31') -> 0 @> '{"planned": 2, "days": 0}', '328: Payroll names the planned days that do not count');
+select pg_temp.check(app.uncounted_days(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2033-05-01', '2033-05-31') @> '[{"planned": 6, "days": 5}]' and jsonb_array_length(app.uncounted_days(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2033-05-01', '2033-05-31')) = 1, '328: Payroll names the planned days that do not count');
 select pg_temp.check(app.closed_gaps(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2026-06-01', '2026-06-30') -> 0 ->> 'reason' = 'No electricity', '328: Payroll names the closed day');
 
 -- 329 (round 87): single leave days of a two-day-a-week worker add up over the year; a five-day worker is as before
@@ -8412,6 +8416,34 @@ set session_replication_role = origin;
 select pg_temp.u('0c'); set local role authenticated;
 select public.hours_from_rota(pg_temp.r(), '2026-06-10');
 select pg_temp.check((select array_agg(person_id::text) from public.hours where work_date = '2026-06-10' and person_id::text like '%09a_') = '{10000000-0000-0000-0000-0000000009a6}', '331: the other person is filled, the double one is not');
+reset role;
+
+-- 332 (Zsolt, 24 Dec): any day can be a leave day, at most 5 in every 7; sick days are the days on the rota; November 2026 as before
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, work_days) select ('10000000-0000-0000-0000-0000000009' || x)::uuid, pg_temp.r(), 'Slobodni Dan ' || x, '2026-01-01', '{1,2,3,4,5}' from unnest(array['c1','c2','c3']) x;
+create function pg_temp.al(p text, a date, b date) returns int language sql as $$ select app.annual_leave_days(('10000000-0000-0000-0000-0000000009' || p)::uuid, a, b, extract(year from a)::int) $$;
+select pg_temp.check(pg_temp.al('c1', '2033-06-20', '2033-06-26') = 5 and pg_temp.al('c1', '2033-06-25', '2033-06-25') = 1 and pg_temp.al('c1', '2033-06-25', '2033-06-26') = 2
+  and pg_temp.al('c1', '2033-06-24', '2033-06-27') = 4 and pg_temp.al('c1', '2033-06-22', '2033-06-28') = 5 and pg_temp.al('c1', '2033-06-22', '2033-07-05') = 10, '332: any day counts, a week is 5');
+select pg_temp.check(pg_temp.al('c1', '2026-11-28', '2026-11-29') = 0 and pg_temp.al('c1', '2026-11-23', '2026-11-29') = 5 and pg_temp.al('c1', '2026-12-05', '2026-12-06') = 2, '332: the new count starts on 1 December 2026');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, reason) values
+  ('33200000-0000-0000-0000-0000000000a1', pg_temp.r(), '10000000-0000-0000-0000-0000000009c1', 'annual_leave', '2033-06-20', '2033-06-24', 'approved', null),
+  ('33200000-0000-0000-0000-0000000000a2', pg_temp.r(), '10000000-0000-0000-0000-0000000009c2', 'sick', '2033-06-22', '2033-06-26', 'approved', null),
+  ('33200000-0000-0000-0000-0000000000a3', pg_temp.r(), '10000000-0000-0000-0000-0000000009c3', 'sick', '2033-06-22', '2033-07-10', 'approved', null),
+  ('33200000-0000-0000-0000-0000000000a4', pg_temp.r(), '10000000-0000-0000-0000-0000000009c3', 'paid_leave', '2033-07-16', '2033-07-17', 'approved', 'Wedding');
+insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, from_person, reason)
+select pg_temp.r(), d, d + time '09:00', d + time '17:00', '10000000-0000-0000-0000-0000000009c2', 'sick' from (values (date '2033-06-25'), (date '2033-06-26')) v(d);
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
+select pg_temp.r(), '10000000-0000-0000-0000-0000000009c3', d, d + time '09:00', d + time '17:00', 'work' from (values (date '2033-06-20'), (date '2033-06-21'), (date '2033-06-26')) v(d);
+set session_replication_role = origin;
+select pg_temp.check(pg_temp.al('c1', '2033-06-25', '2033-06-26') = 0 and pg_temp.al('c1', '2033-06-25', '2033-06-28') = 2, '332: the free days after a week of leave stay free, also in a second request');
+select pg_temp.check((select days_left = public.leave_left('10000000-0000-0000-0000-0000000009c1', 2033) from public.leave_left_many(array['10000000-0000-0000-0000-0000000009c1'::uuid], 2033)), '332: the list and the person page show the same balance');
+select pg_temp.check((select array_agg(d order by d) from app.sick_slots('10000000-0000-0000-0000-0000000009c2', '2033-06-22', '2033-06-26') d) = '{2033-06-25,2033-06-26}', '332: sick days are the planned days, also at the weekend');
+select pg_temp.check((select count(*) from app.sick_slots('10000000-0000-0000-0000-0000000009c3', '2033-06-22', '2033-07-10') d) = 11, '332: a planned day in the first week, then the usual days while there is no rota');
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check((select array_agg(days order by id) from public.absence_counts(array['33200000-0000-0000-0000-0000000000a1', '33200000-0000-0000-0000-0000000000a2', '33200000-0000-0000-0000-0000000000a3', '33200000-0000-0000-0000-0000000000a4']::uuid[], '2033-06-01', '2033-07-31')) = '{5,2,11,2}', '332: the counts for the leave page');
+select pg_temp.check((select days from public.absence_counts(array['33200000-0000-0000-0000-0000000000a1'::uuid], '2033-06-23', '2033-06-30')) = 2, '332: the part of a leave inside a period');
+select pg_temp.u('0e');
+select pg_temp.check((select count(*) from public.absence_counts(array['33200000-0000-0000-0000-0000000000a1'::uuid], '2033-06-01', '2033-06-30')) = 0, '332: another person does not see the counts');
 reset role;
 
 rollback;

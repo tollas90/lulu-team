@@ -800,7 +800,7 @@ function clockHtml(st, rid) {
   const picker = !open && places.length > 1
     ? `<label for="c-r">Restaurant</label><select id="c-r">${places.map((r) => `<option value="${r.id}" ${r.id === place.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : '';
   const btn = place.located || place.anywhere
-    ? `<button class="primary clockbtn ${open ? 'out' : ''}" id="c-go">${open ? 'Clock out' : 'Clock in'}</button>`
+    ? `<button class="primary clockbtn ${open || (!st.shift_at && !st.today.length) ? 'out' : ''}" id="c-go">${open ? 'Clock out' : 'Clock in'}</button>`
     : `<p class="muted">Clocking in opens once your GM sets the restaurant's location.</p>`;
   const status = open ? `<p class="clockstate"><span class="dot"></span>Clocked in since <b>${timeBG(open.in_at)}</b>${places.length > 1 ? ` · <span data-raw>${esc(open.restaurant || '')}</span>` : ''}</p>`
     : st.today.length ? `<p class="clockstate muted">Today: ${st.today.map((t) => `${timeBG(t.in_at)}–${t.out_at ? timeBG(t.out_at) : 'now'}`).join(', ')}</p>` : '';
@@ -969,7 +969,7 @@ async function fillReqDays(root, own = false) {
   for (const el of els) {
     const x = rows.find((y) => y.id === el.dataset.rdays); if (!x) continue;
     el.textContent = trText('Working days counted: {n}').replace('{n}', x.days);
-    if (!own && x.planned > x.days) el.insertAdjacentHTML('afterend', `<span class="pill pending">${esc(trText('On the rota for {p} of these days, but only {n} count as their usual working days. Check the working days on their page first.').replace('{p}', x.planned).replace('{n}', x.days))}</span>`);
+    if (!own && x.planned > x.days) el.insertAdjacentHTML('afterend', `<span class="pill pending">${esc(trText('On the rota for {p} of these days, but {n} count: in every 7 days at most the working days of the contract count.').replace('{p}', x.planned).replace('{n}', x.days))}</span>`);
   }
 }
 const swapPast = (r) => r.kind === 'swap' && r.start_date < businessDay();   // only declined now: the database refuses it too
@@ -5252,7 +5252,7 @@ async function showPerson(params) {
       <fieldset class="wdays" ${ho ? 'hidden' : ''}><legend>Usual working days</legend>${WEEKDAY_SHORT.map(([n, l]) => `<label class="check"><input type="checkbox" name="wd" value="${n}" ${hrOnly} ${(p.work_days || [1, 2, 3, 4, 5]).includes(n) ? 'checked' : ''}> ${l}</label>`).join('')}</fieldset>
       <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="poff" ${hrOnly} ${p.off_rota ? 'checked' : ''}> Back office: never on a rota</label>
       <label class="check" ${ho ? 'hidden' : ''}><input type="checkbox" id="pag" ${hrOnly} ${p.agency ? 'checked' : ''}> Agency or student service: works here, employed by them (no contract checks, no HR documents or payslips here)</label>
-      <p class="muted" style="font-size:13px;margin:4px 0 0">${trText('Leave, sick and paid days count on these days.')} ${hrOnly ? trText('Contract, dates, leave days and working days are changed by HR or the GM.') : ''}</p>
+      <p class="muted" style="font-size:13px;margin:4px 0 0">${trText('Leave: any day counts, at most this many in 7 days. Sick days: the days on the rota.')} ${hrOnly ? trText('Contract, dates, leave days and working days are changed by HR or the GM.') : ''}</p>
       <label for="px">Last day (when someone leaves)</label><input ${hrOnly} id="px" type="date" value="${p.end_date || ''}">
       ${hrOnly ? '<p class="muted" style="font-size:13px;margin:4px 0 0">HR sets the last day. Tell HR when someone is leaving.</p>' : ''}
       <p class="error" id="msg"></p>
@@ -9693,23 +9693,11 @@ function hrGuard() {
 }
 const hrHead = (title, path, pick) => `<p class="eyebrow">${pick.rsel === 'all' ? trText('All restaurants') : pick.rsel ? esc(pick.rn(pick.rsel)) : ''}</p>
   <div class="row titlerow"><h1>${title}</h1><span class="spacer"></span>${['/hr/leave', '/hr/checks'].includes(path) || PAY_TABS.some(([h]) => h === path) ? exportsBtn(pick.rsel) : ''}</div>${PAY_TABS.some(([h]) => h === path) ? payTabs(path, pick.rsel) : ''}`;
-// Working days in a range (no weekends, no public holidays): how payroll counts leave and sickness.
-// Working days in a range on the person's own working days (ISO 1 = Monday … 7 = Sunday; Monday to Friday if not set),
-// leaving out public holidays. With week5 (annual leave, Art. 70) each week counts at most 5 days, scaled for a 6-day week.
-function workDays(a, b, from, to, hol, wd, week5 = false) {
-  const days = Array.isArray(wd) && wd.length ? wd.map(Number) : [1, 2, 3, 4, 5];
-  const perWeek = {};
-  for (let d = a < from ? from : a; d <= (b > to ? to : b); d = addDays(d, 1)) {
-    const iso = parseYmd(d).getDay() || 7;
-    if (days.includes(iso) && !hol.has(d)) { const wk = addDays(d, 1 - iso); perWeek[wk] = (perWeek[wk] || 0) + 1; }
-  }
-  return Object.values(perWeek).reduce((t, n) => t + (week5 ? Math.min(5, Math.round(n * 5 / days.length)) : n), 0);
-}
-async function holidaysFor(restaurants, from, to) {
-  const countries = [...new Set(restaurants.map((r) => r.country || 'RS'))];
-  const rows = await q(sb.from('public_holidays').select('country, day').in('country', countries).gte('day', from).lte('day', to));
-  const by = {}; for (const c of countries) by[c] = new Set(rows.filter((x) => x.country === c).map((x) => x.day));
-  return (rid) => by[restaurants.find((r) => r.id === rid)?.country || 'RS'] || new Set();
+// Days of absence in a period, counted on the server the way payroll counts them (332): request id -> days.
+async function absenceCounts(ids, from, to) {
+  const parts = []; for (let i = 0; i < ids.length; i += 500) parts.push(ids.slice(i, i + 500));
+  const rows = (await Promise.all(parts.map((reqs) => q(sb.rpc('absence_counts', { reqs, f: from, t: to }))))).flat();
+  return Object.fromEntries(rows.map((x) => [x.id, x.days]));
 }
 
 // ---- Access: presets per level (the Owner changes them) and extra access for one person at one restaurant
@@ -10004,18 +9992,18 @@ async function showHrLeave(params) {
   const pick = hrPick(params), per = hrPeriod(params);
   const st = ['all', 'pending', 'approved', 'declined'].includes(params.get('s')) ? params.get('s') : 'all';
   const ids = pick.chosen.map((r) => r.id);
-  const [people, reqs, holOf] = await Promise.all([
+  const [people, reqs] = await Promise.all([
     allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, annual_leave_days, work_days').in('restaurant_id', ids)
       .or(`end_date.is.null,end_date.gte.${per.from}`).order('full_name')),
     allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, note, reason, created_at').in('restaurant_id', ids)
       .neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date')).then(withHealth),
-    holidaysFor(pick.chosen, per.from, per.to),
   ]);
+  const cnt = await absenceCounts(reqs.filter((x) => x.status === 'approved' && x.kind !== 'day_off').map((x) => x.id), per.from, per.to);
   const KINDS = ['annual_leave', 'paid_leave', 'sick', 'unpaid_leave', 'maternity', 'day_off'];
   const tally = {};
   for (const r of reqs.filter((x) => x.status === 'approved')) {
     const n = r.kind === 'day_off' ? Math.round((parseYmd(r.end_date < per.to ? r.end_date : per.to) - parseYmd(r.start_date > per.from ? r.start_date : per.from)) / 864e5) + 1
-      : workDays(r.start_date, r.end_date, per.from, per.to, holOf(r.restaurant_id), people.find((p) => p.id === r.person_id)?.work_days, r.kind === 'annual_leave');
+      : cnt[r.id] || 0;
     tally[r.person_id] ??= {}; tally[r.person_id][r.kind] = (tally[r.person_id][r.kind] || 0) + n;
   }
   const pending = {}; reqs.filter((x) => x.status === 'pending').forEach((x) => { pending[x.person_id] = (pending[x.person_id] || 0) + 1; });
@@ -10028,7 +10016,7 @@ async function showHrLeave(params) {
     ${hrFilters('/hr/leave', pick, per)}
     <div class="kpis">${[['Annual leave days', tot('annual_leave')], ['Paid leave days', tot('paid_leave')], ['Sick days', tot('sick')], ['Unpaid or maternity days', tot('unpaid_leave') + tot('maternity')], ['Waiting for an answer', reqs.filter((x) => x.status === 'pending').length]]
       .map(([k, v]) => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>
-    <p class="muted" style="font-size:13px">Approved days in this period. Leave, paid leave, sickness and unpaid days are each person's working days (no public holidays; a week of annual leave is 5 days), the way payroll counts them; days off are calendar days.</p>
+    <p class="muted" style="font-size:13px">Approved days in this period, counted the way payroll counts them: any day of leave counts, at most 5 in every 7 days, without public holidays; sick days are the days on the rota; days off are calendar days.</p>
     <h2>By person <span class="muted" style="font-weight:300">${shown.length}</span></h2>
     ${shown.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th class="n">Leave</th><th class="n">Paid leave</th><th class="n">Sick</th><th class="n">Unpaid</th><th class="n">Maternity</th><th class="n">Days off</th><th class="n">Waiting</th><th class="n">Leave left ${yr}</th></tr></thead><tbody>
       ${shown.map((p) => { const t = tally[p.id] || {}; return `<tr data-pid="${p.id}"><td><a href="#/person?id=${p.id}" data-raw>${esc(p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(p.restaurant_id))}</td>` : ''}
@@ -10556,7 +10544,7 @@ async function showHrPayroll(params) {
     ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. The GM or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
     ${hourGaps.length ? `<div class="notice warn" id="pm-hourgaps">${trText('Paid by the hour, on the rota, but no hours and no absence. These days are not paid. The GM adds the hours, the absence or a no-show:')} ${hourGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${(g.days || []).map((d) => dayLabel(d)).join(', ')}</span>)`).join(', ')}</div>` : ''}
     ${shutDays.length ? `<div class="notice warn" id="pm-shut">${trText('The restaurant was closed all day. People paid by the hour who were on the rota get no pay for it. Decide with your accountant what they are owed and add it as a pay item. Do not use their leave or a no-show:')} ${shutDays.map((g) => `<div style="margin-top:6px"><b data-raw>${esc(g.rn)}, ${fullDate(g.day)}</b>${g.reason ? ` (<span data-raw>${esc(g.reason)}</span>)` : ''}: ${(g.people || []).map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a>`).join(', ')}</div>`).join('')}</div>` : ''}
-    ${offDays.length ? `<div class="notice warn" id="pm-offdays">${trText('Paid by the hour: leave or sickness covered planned shifts, but fewer days are paid, because the others are not their usual working days. Check the working days on their page:')} ${offDays.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${range({ start_date: g.from, end_date: g.to })}</span>: ${esc(trText('{p} planned, {n} counted').replace('{p}', g.planned).replace('{n}', g.days))})`).join(', ')}</div>` : ''}
+    ${offDays.length ? `<div class="notice warn" id="pm-offdays">${trText('Paid by the hour: leave covered more planned shifts than the days paid, because in every 7 days at most the working days of the contract count:')} ${offDays.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${range({ start_date: g.from, end_date: g.to })}</span>: ${esc(trText('{p} planned, {n} counted').replace('{p}', g.planned).replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${salGaps.length ? `<div class="notice warn" id="pm-salgaps">${trText('On a monthly salary, with planned days but no hours and no absence. They are paid in full. Record the hours or the absence for those days; if they did not come, choose “Did not come to work (unpaid)”:')} ${salGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (${esc(trText('days: {n}').replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
     ${pendingRaise.length ? `<div class="notice warn">${trText('Pay rates for this month still waiting for approval:')} ${pendingRaise.map((p) => `<span data-raw>${esc(p.name)}</span> (${rateTxt(p)}, ${trText('from')} ${dayLabel(p.from)})`).join(', ')}. <a href="#/hr/pay?r=${encodeURIComponent(pick.rsel || '')}">${trText('Approve or turn down')}</a></div>` : ''}
@@ -11657,12 +11645,12 @@ async function showCCTeam(params, slot) {
   }
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const headP = headcountSection(st.ids);
-  const [people, sick, hrs, holOf] = await Promise.all([
+  const [people, sick, hrs] = await Promise.all([
     ccPeople(st.ids),
-    allRows(() => sb.from('requests').select('restaurant_id, person_id, start_date, end_date').in('restaurant_id', st.ids).eq('kind', 'sick').eq('status', 'approved').lte('start_date', st.to).gte('end_date', st.from).order('start_date')),
+    allRows(() => sb.from('requests').select('id, restaurant_id, person_id, start_date, end_date').in('restaurant_id', st.ids).eq('kind', 'sick').eq('status', 'approved').lte('start_date', st.to).gte('end_date', st.from).order('start_date')),
     allRows(() => sb.from('hours').select('restaurant_id, person_id, no_show').in('restaurant_id', st.ids).gte('work_date', st.from).lte('work_date', st.to).order('id')),
-    holidaysFor(st.chosen, st.from, st.to),
   ]);
+  const cnt = await absenceCounts(sick.map((x) => x.id), st.from, st.to);
   const ok = (pid) => st.deptOk(people.find((p) => p.id === pid)?.department_id);
   const ps = people.filter((p) => st.deptOk(p.department_id));
   const len = Math.round((parseYmd(st.to) - parseYmd(st.from)) / 864e5) + 1;
@@ -11674,7 +11662,7 @@ async function showCCTeam(params, slot) {
     const leavers = mine.filter((p) => p.end_date && p.end_date >= st.from && p.end_date <= st.to);
     const early = leavers.filter((p) => p.start_date && (parseYmd(p.end_date) - parseYmd(p.start_date)) / 864e5 < 90).length;
     const avgHc = (atStart + atEnd) / 2;
-    const sd = sick.filter((s) => s.restaurant_id === r.id && ok(s.person_id)).reduce((a, s) => a + workDays(s.start_date, s.end_date, st.from, st.to, holOf(r.id), people.find((p) => p.id === s.person_id)?.work_days), 0);
+    const sd = sick.filter((s) => s.restaurant_id === r.id && ok(s.person_id)).reduce((a, s) => a + (cnt[s.id] || 0), 0);
     const hh = hrs.filter((h) => h.restaurant_id === r.id && ok(h.person_id)), worked = hh.filter((h) => !h.no_show).length, ns = hh.filter((h) => h.no_show).length;
     const turn = avgHc ? 100 * leavers.length / avgHc : null;
     return { r, atStart, atEnd, starters, leavers, early, turn, annual: turn == null ? null : turn * 365 / len, sd, worked, ns,
@@ -12400,7 +12388,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 180;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 181;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
