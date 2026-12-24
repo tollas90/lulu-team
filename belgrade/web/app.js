@@ -797,6 +797,8 @@ const chatFull = (iso) => `${dayBG(iso) === today() ? '' : chatDay(iso) + ' '}${
 // On a computer Messages also opens as a panel on the right: the page beside it stays usable. It opens from the side menu
 // and folds away with its own button, the menu or Esc. The full page and the panel are never open together.
 const dockWide = matchMedia('(min-width: 1024px)');
+// What went wrong in the panel is said there, not on the page beside it.
+const chatFail = (e) => { if (chatOn() === 'dock' && sheet.hidden) { console.error(e); calmToast(trText(plainError(e))); } else fail(e); };
 const dockEl = () => $('#chdock');
 const chatOn = () => (route().path === '/messages' ? 'page' : dockEl() ? 'dock' : '');
 const chatGo = (h) => { if (chatOn() !== 'dock') { go(h); return Promise.resolve(); } return showMessages(new URLSearchParams(h.split('?')[1] || ''), $('#chdock-in')).catch((e) => { console.error(e); const b = $('#chdock-in'); if (b) b.innerHTML = loadFail(); }); };
@@ -808,7 +810,9 @@ function dockOpen(h = '#/messages') {
     document.body.append(el); document.body.classList.add('docked');
     $('#chdock-x').onclick = () => dockClose(true);
     $('#chdock-w').onclick = () => go(chat.room ? `#/messages?c=${chat.room}` : chat.dm ? `#/messages?d=${chat.dm}` : '#/messages');
-    el.onkeydown = (e) => { if (e.key === 'Escape' && sheet.hidden) { e.stopPropagation(); dockClose(true); } };
+    el.onkeydown = (e) => { if (e.key !== 'Escape' || !sheet.hidden) return;
+      e.stopPropagation(); const more = el.querySelector('.chmore[open]'), s = $('#ch-q');   // first what is open inside, then the panel
+      if (more) { more.removeAttribute('open'); more.querySelector('summary').focus(); } else if (s?.value && e.target === s) { s.value = ''; s.oninput({ target: s }); } else dockClose(true); };
     sessionStorage.setItem('dock', '1'); dockMark();
   }
   return chatGo(h);
@@ -896,14 +900,18 @@ function chatMsg(m, d, replies = [], cont = false) {
 }
 function chatDrawRoom(jump) {
   const box = $('#ch-msgs'), d = chat.data; if (!box || !d) return;
-  const all = chat.older.flatMap((o) => o.messages).concat(d.messages), reps = chat.older.flatMap((o) => o.replies).concat(d.replies);
+  // An old message that got an answer now stands where the answer came, not far above.
+  const late = new Set((d.late || []).map((m) => m.id)), reps = [...new Map(chat.older.flatMap((o) => o.replies).concat(d.replies).map((m) => [m.id, m])).values()].sort((a, b) => a.at.localeCompare(b.at));
+  const stand = (m) => (late.has(m.id) ? reps.reduce((a, x) => (x.reply_to === m.id && x.at > a ? x.at : a), m.at) : m.at);
+  const all = chat.older.flatMap((o) => o.messages).filter((m) => !late.has(m.id)).concat(d.messages, d.late || []).sort((a, b) => stand(a).localeCompare(stand(b)));
+  const isNew = (m) => m.by !== me.person_id && m.at > chat.since;
   const more = chat.older.length ? chat.older[0].more : d.more;
   let day = null, fresh = false, prev = null;
-  const near = (m) => prev && prev.by === m.by && (prev.kind || 'msg') === 'msg' && !prev.gone && !m.gone && !m.urgent && !m.pinned && new Date(m.at) - new Date(prev.at) < 300000;
+  const near = (m) => prev && prev.by === m.by && (prev.kind || 'msg') === 'msg' && !prev.gone && !m.gone && !m.urgent && !m.pinned && !late.has(m.id) && new Date(m.at) - new Date(prev.at) < 300000;
   const rows = all.map((m) => {
-    const dd = dayBG(m.at); let h = '';
-    if (dd !== day) { day = dd; h += `<p class="chday" data-raw>${esc(dd === today() ? trText('Today') : chatDay(m.at))}</p>`; }
-    if (!fresh && chat.since && m.by !== me.person_id && m.at > chat.since) { fresh = true; h += `<p class="chnew">${trText('New')}</p>`; }
+    const at = stand(m), dd = dayBG(at); let h = '';
+    if (dd !== day) { day = dd; h += `<p class="chday" data-raw>${esc(dd === today() ? trText('Today') : chatDay(at))}</p>`; }
+    if (!fresh && chat.since && (isNew(m) || reps.some((x) => x.reply_to === m.id && isNew(x)))) { fresh = true; h += `<p class="chnew">${trText('New')}</p>`; }
     const mine = reps.filter((r) => r.reply_to === m.id), cont = !h && d.kind !== 'news' && near(m); prev = mine.length ? null : m;
     return h + chatMsg(m, d, mine, cont);
   }).join('');
@@ -942,16 +950,16 @@ function chatReplyBar() {
   el.innerHTML = chat.reply ? `<span class="muted" data-raw>${esc(trText('Reply to {x}').replace('{x}', () => chat.reply.name || '?'))}</span> <button type="button" class="link" id="ch-nore">${trText('Cancel')}</button>` : '';
   if (chat.reply) $('#ch-nore').onclick = () => { chat.reply = null; chatReplyBar(); };
 }
-const chatFind = (id) => { const d = chat.data; return d.messages.concat(d.replies, d.pins, ...chat.older.flatMap((o) => [o.messages, o.replies])).find((m) => m.id === id); };
+const chatFind = (id) => { const d = chat.data; return d.messages.concat(d.late || [], d.replies, d.pins, ...chat.older.flatMap((o) => [o.messages, o.replies])).find((m) => m.id === id); };
 function chatBindRoom() {
   const d = chat.data, id = d.id;
   $('#ch-back').onclick = () => chatGo('#/messages');
-  $('#ch-people').onclick = () => chatPeople(d).catch(fail);
+  $('#ch-people').onclick = () => chatPeople(d).catch(chatFail);
   if ($('#ch-news')) $('#ch-news').onclick = () => chatNews(d.rid);
   $('#ch-pins').onclick = (e) => { const b = e.target.closest('[data-goto]'); if (b) chatGoto(b.dataset.goto); };
   $('#ch-msgs').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'ch-old') { b.disabled = true; try { await chatOlder(); } catch (err) { fail(err); } return; }
+    if (b.id === 'ch-old') { b.disabled = true; try { await chatOlder(); } catch (err) { chatFail(err); } return; }
     const m = chatFind(b.closest('[data-m]')?.dataset.m); if (!m) return;
     b.closest('details')?.removeAttribute('open');
     try {
@@ -965,11 +973,11 @@ function chatBindRoom() {
         await newTaskSheet(managedRestaurants(), { title: long ? line.slice(0, 120).replace(/\s\S*$/, '') + '…' : line, note: long ? m.text.slice(0, 1000) : '', rid: d.rid, stay: chatOn() === 'dock' ? () => chatTick(true).catch(console.error) : null, done: (t) => q(sb.rpc('chat_task', { p_msg: m.id, p_task: t })).catch(console.error) }); return; }
       else return;
       chat.older = chat.older.length ? [] : chat.older; await chatTick(true);
-    } catch (err) { b.disabled = false; fail(err); }
+    } catch (err) { b.disabled = false; chatFail(err); }
   };
   const inp = $('#ch-in'); if (!inp) return;
   const size = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight + 2, 140) + 'px'; };
-  inp.value = chat.drafts.get(id) || ''; size();
+  inp.value = chat.drafts.get(id) || ''; size(); chatReplyBar();
   inp.oninput = () => { chat.drafts.set(id, inp.value); size(); chatAt(inp, id); };
   inp.onkeydown = (e) => {
     const sug = $('#ch-at'), first = !sug.hidden && sug.querySelector('button');
@@ -1037,7 +1045,11 @@ async function chatTick(force, jump) {
   if (pd) { dm.data = pd; if (dm.drawn !== dmState()) { dmDrawFrame(); jump ||= 'end'; } dmDrawRoom(jump); await dmSeen(); }
   if (d) {
     const was = chat.data; chat.data = d;
-    if (was && (was.write !== d.write || was.people !== d.people || was.name !== d.name)) chatDrawFrame();
+    if (was && was.id === d.id && (was.write !== d.write || was.name !== d.name)) {
+      const urg = !!$('#ch-urg')?.checked, inBox = document.activeElement?.id === 'ch-in', at = $('#ch-in')?.selectionStart;
+      chatDrawFrame(); if (urg && $('#ch-urg')) $('#ch-urg').checked = true; if (inBox && $('#ch-in')) { $('#ch-in').focus(); $('#ch-in').setSelectionRange(at, at); }
+    }
+    const n = $('#ch-people > span'); if (n && n.textContent !== String(d.people)) n.textContent = d.people;
     chatDrawRoom(jump); await chatSeen();
   }
   chatDrawList();
@@ -1055,12 +1067,13 @@ async function chatSeen() {
   const r = chat.list?.rooms.find((x) => x.id === d.id); if (r) r.unread = 0;
 }
 async function showMessages(params, el = view) {
+  const real = (x) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x || '');
   const want = params.get('c'), pair = want ? null : params.get('d');
   if (chat.room !== want) { chat.older = []; chat.reply = null; }
   if (chat.dm !== pair) { dm.older = []; dm.news = []; }
   chat.room = want; chat.dm = pair; const turn = ++chat.open; dm.data = null;
   if (dm.pid !== me.person_id) await dmReady().catch(console.error);
-  const [list, dms, pd, d] = await Promise.all([q(sb.rpc('chat_list')), q(sb.rpc('dm_list')), pair ? dmFetch(pair).catch((e) => { if (/not in this conversation/.test(e.message)) return null; throw e; }) : null, want ? q(sb.rpc('chat_open', { p_room: want })).catch((e) => { if (/not in this group/.test(e.message)) return null; throw e; }) : null, want ? chatMembers(want, true).catch(() => []) : null]);
+  const [list, dms, pd, d] = await Promise.all([q(sb.rpc('chat_list')), q(sb.rpc('dm_list')), pair && !real(pair) ? null : pair ? dmFetch(pair).catch((e) => { if (/not in this conversation/.test(e.message)) return null; throw e; }) : null, real(want) ? q(sb.rpc('chat_open', { p_room: want })).catch((e) => { if (/not in this group/.test(e.message)) return null; throw e; }) : null, real(want) ? chatMembers(want, true).catch(() => []) : null]);
   if (pd) await dmCheck(pd).catch(console.error);
   if (el !== view ? !el.isConnected || chat.room !== want || chat.dm !== pair || turn !== chat.open : route().path !== '/messages' || route().params.get('c') !== want || (!want && route().params.get('d') !== pair)) return;
   chat.list = list; chat.data = d; chat.since = (d || pd)?.since || null; chat.dms = dms || []; dm.data = pd;
@@ -1070,13 +1083,13 @@ async function showMessages(params, el = view) {
   el.innerHTML = `<div class="chtop">${el === view ? `<h1>${trText('Messages')}</h1>` : ''}<div class="row">${list.may_news.length ? `<button type="button" id="ch-new">${trText('Message to staff')}</button>` : ''}${list.may_group ? `<button type="button" id="ch-grp">${trText('New group')}</button>` : ''}</div></div>
     <div id="ch" class="ch"><div class="chside"><input type="search" id="ch-q" placeholder="${esc(trText('Search messages'))}" aria-label="${esc(trText('Search messages'))}" autocomplete="off"><div id="ch-hits" hidden></div><div id="ch-list"></div></div><section id="ch-room"></section></div>`;
   if ($('#ch-new')) $('#ch-new').onclick = () => chatNews(d?.rid);
-  if ($('#ch-grp')) $('#ch-grp').onclick = () => chatGroup(null).catch(fail);
+  if ($('#ch-grp')) $('#ch-grp').onclick = () => chatGroup(null).catch(chatFail);
   $('#ch-list').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'ch-ask') { b.disabled = true; try { chatGo(`#/messages?c=${await q(sb.rpc('chat_ask'))}`); } catch (x) { b.disabled = false; fail(x); } return; }
-    if (b.id === 'ch-dm') { b.disabled = true; try { await dmNew(); } catch (x) { fail(x); } b.disabled = false; return; }
+    if (b.id === 'ch-ask') { b.disabled = true; try { chatGo(`#/messages?c=${await q(sb.rpc('chat_ask'))}`); } catch (x) { b.disabled = false; chatFail(x); } return; }
+    if (b.id === 'ch-dm') { b.disabled = true; try { await dmNew(); } catch (x) { chatFail(x); } b.disabled = false; return; }
     if (b.dataset.dm) { chatGo(`#/messages?d=${b.dataset.dm}`); return; }
-    if (b.id === 'ch-come') { b.disabled = true; try { await q(sb.rpc('chat_back')); await chatTick(true); } catch (x) { b.disabled = false; fail(x); } return; }
+    if (b.id === 'ch-come') { b.disabled = true; try { await q(sb.rpc('chat_back')); await chatTick(true); } catch (x) { b.disabled = false; chatFail(x); } return; }
     chatGo(`#/messages?c=${b.dataset.room}`);
   };
   let find = null;
@@ -1270,13 +1283,13 @@ function dmDrawFrame() {
       : !ready ? `<p class="chfoot muted">${esc(trText('{x} has not opened the app on their own phone yet. You can write as soon as they do.').replace('{x}', () => d.who))}</p>`
       : `<form class="chfoot" id="ch-form"><div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a private message'))}" placeholder="${esc(trText('Write a private message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div><p class="error" id="ch-err" role="alert"></p></form>`}`;
   $('#ch-back').onclick = () => chatGo('#/messages');
-  if ($('#dm-safe')) $('#dm-safe').onclick = () => dmSafety().catch(fail);
+  if ($('#dm-safe')) $('#dm-safe').onclick = () => dmSafety().catch(chatFail);
   if ($('#dm-on')) $('#dm-on').onclick = async (e) => { e.target.disabled = true; try { if (!await dmReady(true)) throw new Error('This browser cannot keep private messages. Open the app outside private browsing.'); dm.text.clear(); await chatTick(true); } catch (x) { console.error(x); if ($('#ch-err')) $('#ch-err').textContent = trText(plainError(x)); e.target.disabled = false; } };
-  if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; fail(x); } };
-  if ($('#dm-ok')) $('#dm-ok').onclick = async () => { try { for (const x of dm.news) await dm.lib.save(x.key, x.all); await chatTick(true); } catch (x) { fail(x); } };
+  if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; chatFail(x); } };
+  if ($('#dm-ok')) $('#dm-ok').onclick = async () => { try { for (const x of dm.news) await dm.lib.save(x.key, x.all); await chatTick(true); } catch (x) { chatFail(x); } };
   $('#ch-msgs').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'ch-old') { b.disabled = true; try { const box = $('#ch-msgs'), h = box.scrollHeight; dm.older.unshift(await dmFetch(d.id, (dm.older[0] || dm.data).messages[0].at)); dmDrawRoom('stay'); box.scrollTop = box.scrollHeight - h; } catch (x) { fail(x); } return; }
+    if (b.id === 'ch-old') { b.disabled = true; try { const box = $('#ch-msgs'), h = box.scrollHeight; dm.older.unshift(await dmFetch(d.id, (dm.older[0] || dm.data).messages[0].at)); dmDrawRoom('stay'); box.scrollTop = box.scrollHeight - h; } catch (x) { chatFail(x); } return; }
     const id = b.closest('[data-m]')?.dataset.m, m = dm.data.messages.concat(...dm.older.map((o) => o.messages)).find((x) => x.id === id); if (!m) return;
     b.closest('details')?.removeAttribute('open');
     if ('gone' in b.dataset) { const form = openSheet('Take this message back?', `<p>${trText('The words go away for both of you.')}</p>`); $('#ts-ok', sheet).textContent = trText('Take back'); sheetSubmit(form, async () => { await q(sb.rpc('dm_gone', { p_msg: m.id })); closeSheet(); dm.older = []; await chatTick(true); }); }
@@ -13143,7 +13156,7 @@ function afterPage(path) {
 const personalPhone = () => ownPhone() || (hasManagerRole() && localStorage.getItem('my_phone') !== '0'
   && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600);
 async function signOut(reason = '') {
-  sessionStorage.removeItem('flash'); sessionStorage.removeItem('notice'); document.getElementById('toast')?.remove();
+  sessionStorage.removeItem('flash'); sessionStorage.removeItem('notice'); sessionStorage.removeItem('dock'); document.getElementById('toast')?.remove();
   if (!reason || !personalPhone()) await dropPush();
   localStorage.removeItem('last_staff_pid');
   // Signed out for being away: say why, and come back to the same page after signing in.
@@ -13188,7 +13201,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) idle
 let sheetReturn = null;
 new MutationObserver(() => {
   const open = !sheet.hidden && sheet.firstElementChild;
-  for (const el of [$('header.top'), view, $('#tabs'), $('footer.foot')]) if (el) el.inert = !!open;
+  for (const el of [$('header.top'), view, $('#tabs'), $('footer.foot'), $('#chdock')]) if (el) el.inert = !!open;
   if (open) {
     if (!sheet.contains(document.activeElement)) {
       sheetReturn = sheetReturn || document.activeElement;
@@ -13414,7 +13427,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 205;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 206;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
