@@ -37,7 +37,15 @@ jobs:
           exit $bad
       - name: Install rclone
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+      - name: Check the database password
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGCONNECT_TIMEOUT: "15"
+        run: |
+          docker run --rm -e PGPASSWORD -e PGCONNECT_TIMEOUT postgres:17 psql "host=aws-0-eu-central-1.pooler.supabase.com port=5432 user=postgres.ojdgaybgykunyxogmqoj dbname=postgres sslmode=require" -qtAc "select 'Database opens'" 2>db.txt \
+            || { echo "::error::Supabase refused the copy: $(grep -oE 'password authentication failed|SASL authentication failed|Tenant or user not found|timeout expired|could not translate host name|Connection refused|Circuit breaker open' db.txt | sort -u | tr '\n' ' ')check SUPABASE_DB_PASSWORD"; exit 1; }
       - name: Find the bucket (made with the EU jurisdiction or without)
+        if: ${{ !cancelled() }}
         env:
           RCLONE_CONFIG_R2_TYPE: s3
           RCLONE_CONFIG_R2_PROVIDER: Cloudflare
