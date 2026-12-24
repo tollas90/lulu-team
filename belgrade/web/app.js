@@ -499,6 +499,10 @@ const ICON = {
   audit: '<svg viewBox="0 0 24 24"><path d="M9 4.500H5.500v16h13v-16H15"/><path d="M9 3h6v3.500H9zM8.500 13.500l2.500 2.500 4.500-5"/></svg>',
   chat: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11.500h-8.500L7.500 20v-3.500H4z"/></svg>',
   ask: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11.500h-8.500L7.500 20v-3.500H4z"/><path d="M8 9.500h8M8 12.500h5"/></svg>',
+  horn: '<svg viewBox="0 0 24 24"><path d="M4 10v4h3l8 4.500v-13L7 10zM18 9.500a3.500 3.500 0 0 1 0 5M8 14.500l1.500 5"/></svg>',
+  hat: '<svg viewBox="0 0 24 24"><path d="M7 14a4 4 0 1 1 1.500-7.400 4 4 0 0 1 7 0A4 4 0 1 1 17 14v6H7zM7 17h10"/></svg>',
+  cloche: '<svg viewBox="0 0 24 24"><path d="M4 16.500a8 8 0 0 1 16 0zM3 19.500h18M12 8.500V6"/></svg>',
+  wide: '<svg viewBox="0 0 24 24"><path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M4 19.500h16"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/></svg>',
@@ -545,7 +549,7 @@ const SECTION_OF = { '/letter': '/me', '/security': '/me', '/privacy': '/me', '/
 
 function setChrome(signedIn) {
   $('#more-btn').hidden = !signedIn;
-  $('#tabs').hidden = !signedIn; if (!signedIn) $('#msg-btn').hidden = true;
+  $('#tabs').hidden = !signedIn; if (!signedIn) { $('#msg-btn').hidden = true; dockClose(); }
   document.body.classList.toggle('has-tabs', signedIn);
   if (!signedIn) { const p = $('#pickbar'); if (p) { p.hidden = true; p.innerHTML = ''; delete p.dataset.opts; } }
 }
@@ -576,7 +580,7 @@ function renderNav(path) {
       if (leaveGuard?.() && !b.dataset.sure) { b.dataset.sure = '1'; sp.textContent = trText('Not saved. Leave anyway?'); setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; sp.textContent = trText('Sign out'); } }, 5000); return; }
       b.disabled = true; leaveGuard = null; signOut();
     };
-    $('#side-fold').onclick = () => { const f = !document.body.classList.contains('sfold'); localStorage.setItem('side_fold', f ? '1' : '0'); sideFold(f); calmIndicator(); };
+    $('#side-fold').onclick = () => { const f = !document.body.classList.contains('sfold'); localStorage.setItem('side_fold', f ? '1' : '0'); if (!f && dockEl() && !matchMedia('(min-width: 1500px)').matches) dockClose(); sideFold(f); calmIndicator(); };
   }
   sideFold(localStorage.getItem('side_fold') === '1');
   const wide = matchMedia('(min-width: 1024px)').matches;
@@ -585,7 +589,8 @@ function renderNav(path) {
   calmIndicator();
   $('#more-btn').hidden = true; $('#msg-btn').hidden = !me?.person_id; $('#msg-btn').classList.toggle('on', path === '/messages'); $('#msg-btn').setAttribute('aria-label', trText('Messages'));
   if (chat.n) chatBadge(chat.n);
-  if (path !== '/messages') chatCount();
+  if (path === '/messages') dockClose(); else if (dockEl()) dockMark(); else if (dockWide.matches && sessionStorage.getItem('dock')) dockOpen()?.catch(console.error);
+  if (!chatOn()) chatCount();
   dmQuiet();
   $('header.top .logo')?.setAttribute('href', '#' + homePath());
   renderPicker();
@@ -780,12 +785,52 @@ const CHAT_ORDER = Object.keys(CHAT);
 const CHAT_FOR = { all: 'Everyone', shift: 'Only today’s shift', kitchen: 'Kitchen', service: 'Floor and bar' };
 const THUMB = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.500h3.500V20H4zM7.500 11.500L11.500 4c1.600 0 2.500 1 2.500 2.500L13.500 10H19c1 0 1.700.9 1.500 1.900l-1.300 6.500c-.2 1-1 1.600-1.900 1.600H7.500"/></svg>';
 const chat = { list: null, room: null, data: null, older: [], drafts: new Map(), reply: null, timer: null, members: new Map(), since: null, pend: null, urgent: false, open: 0 };
+const CHAT_ICON = { news: 'horn', shift: 'clock', menu: 'book', kitchen: 'hat', service: 'cloche', managers: 'people', team: 'chat', leaders: 'shield', office: 'grid', ask: 'ask', group: 'people' };
+const chatFace = (name) => `<span class="av chav" aria-hidden="true" data-raw>${esc((name || '?').split(/\s+/).map((w) => w.match(/\p{L}/u)?.[0] || '').filter(Boolean).slice(0, 2).join('').toUpperCase() || '?')}</span>`;
 const chatName = (r) => (r.kind === 'group' ? r.name : r.kind === 'ask' && r.who ? r.who : CHAT[r.kind]?.[srLang() ? 1 : 0] || '');
 const chatSub = (r) => (r.kind === 'group' ? (r.ends_on ? trText('Closes on {d}').replace('{d}', chatDay(r.ends_on + 'T12:00:00Z')) : trText('A group made by hand')) : r.kind === 'ask' && r.who ? trText('A question to HR. Only this person and group HR can read it.') : CHAT[r.kind]?.[srLang() ? 3 : 2] || '');
 const chatDay = (iso) => new Date(iso).toLocaleDateString(srLang() ? 'sr-Latn-RS' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Belgrade' });
 const dayBG = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Belgrade' });
 const chatWhen = (iso) => (dayBG(iso) === today() ? timeBG(iso) : chatDay(iso));
 const chatFull = (iso) => `${dayBG(iso) === today() ? '' : chatDay(iso) + ' '}${timeBG(iso)}`;
+
+// On a computer Messages also opens as a panel on the right: the page beside it stays usable. It opens from the side menu
+// and folds away with its own button, the menu or Esc. The full page and the panel are never open together.
+const dockWide = matchMedia('(min-width: 1024px)');
+const dockEl = () => $('#chdock');
+const chatOn = () => (route().path === '/messages' ? 'page' : dockEl() ? 'dock' : '');
+const chatGo = (h) => { if (chatOn() !== 'dock') { go(h); return Promise.resolve(); } return showMessages(new URLSearchParams(h.split('?')[1] || ''), $('#chdock-in')).catch((e) => { console.error(e); const b = $('#chdock-in'); if (b) b.innerHTML = loadFail(); }); };
+function dockOpen(h = '#/messages') {
+  if (!me?.person_id || route().path === '/messages') return;
+  if (!dockEl()) {
+    const el = document.createElement('aside'); el.id = 'chdock'; el.className = 'noprint'; el.setAttribute('aria-label', trText('Messages'));
+    el.innerHTML = `<header><h2>${trText('Messages')}</h2><button type="button" id="chdock-w" title="${esc(trText('Open as a full page'))}" aria-label="${esc(trText('Open as a full page'))}">${ICON.wide}</button><button type="button" id="chdock-x" title="${esc(trText('Fold away'))}" aria-label="${esc(trText('Fold away'))}">${ICON.fold}</button></header><div id="chdock-in"><p class="muted chempty">${trText('Loading…')}</p></div>`;
+    document.body.append(el); document.body.classList.add('docked');
+    $('#chdock-x').onclick = () => dockClose(true);
+    $('#chdock-w').onclick = () => go(chat.room ? `#/messages?c=${chat.room}` : chat.dm ? `#/messages?d=${chat.dm}` : '#/messages');
+    el.onkeydown = (e) => { if (e.key === 'Escape' && sheet.hidden) { e.stopPropagation(); dockClose(true); } };
+    sessionStorage.setItem('dock', '1'); dockMark();
+  }
+  return chatGo(h);
+}
+function dockClose(byHand) {
+  const el = dockEl(); if (!el) return;
+  el.remove(); document.body.classList.remove('docked'); clearInterval(chat.timer); chat.timer = null; chat.open++;
+  sessionStorage.removeItem('dock'); dockMark();
+  if (byHand) $('#tabs a[href="#/messages"]')?.focus();
+}
+// On a narrower computer the side menu folds while the panel is open, and comes back after it.
+function dockMark() {
+  const on = !!dockEl(), a = $('#tabs a[href="#/messages"]');
+  sideFold(localStorage.getItem('side_fold') === '1' || (on && !matchMedia('(min-width: 1500px)').matches));
+  if (a) { a.setAttribute('aria-expanded', String(on)); a.classList.toggle('docked', on); }
+}
+dockWide.addEventListener('change', () => { if (!dockWide.matches) dockClose(); });
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('#tabs a[href="#/messages"]');
+  if (!a || !dockWide.matches || e.metaKey || e.ctrlKey || e.shiftKey || route().path === '/messages') return;
+  e.preventDefault(); if (dockEl()) dockClose(); else dockOpen();
+});
 
 // The number beside Messages: asked when a page opens and every 45 seconds while the app is in front.
 let chatCountAt = 0;
@@ -804,11 +849,11 @@ async function chatCount(force) {
   const n = await q(sb.rpc('chat_count')).catch(() => null);
   if (typeof n === 'number') { chat.n = n; chatBadge(n); }
 }
-setInterval(() => { if (me && route().path !== '/messages') chatCount(); }, 45000);
+setInterval(() => { if (me && !chatOn()) chatCount(); }, 45000);
 
 const chatUnreadSum = () => (chat.list?.rooms || []).concat(chat.dms || []).reduce((n, r) => n + (r.muted ? 0 : r.unread), 0);
 const chatRow = (r) => `<button type="button" class="chrow${chat.room === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-room="${esc(r.id)}" data-raw>
-  <span class="t"><b>${esc(chatName(r))}</b><span class="muted">${r.last ? esc(r.last.text == null ? trText('Message taken back') : `${(r.last.by || '').split(' ')[0]}: ${r.last.text}`) : esc(chatSub(r))}</span></span>
+  ${r.kind === 'ask' && r.who ? chatFace(r.who) : `<span class="av chav" aria-hidden="true">${ICON[CHAT_ICON[r.kind]] || ICON.chat}</span>`}<span class="t"><b>${esc(chatName(r))}</b><span class="muted">${r.last ? esc(r.last.text == null ? trText('Message taken back') : `${(r.last.by || '').split(' ')[0]}: ${r.last.text}`) : esc(chatSub(r))}</span></span>
   <span class="w">${r.last ? `<span class="muted">${esc(chatWhen(r.last.at))}</span>` : ''}${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`;
 function chatDrawList() {
   const box = $('#ch-list'); if (!box) return;
@@ -821,7 +866,7 @@ function chatDrawList() {
     + sec(trText('Your groups'), rooms.filter((r) => r.kind === 'group').sort(last))
     + sec(trText('All restaurants'), by((r) => ['leaders', 'office'].includes(r.kind)))
     + sec(trText('Private messages'), [], dmRows())
-    + sec(trText('Group HR'), by((r) => r.kind === 'ask' && r.mine), l.ask && !rooms.some((r) => r.kind === 'ask' && r.mine) ? `<button type="button" class="chrow" id="ch-ask" data-raw><span class="t"><b>${esc(chatName({ kind: 'ask' }))}</b><span class="muted">${esc(chatSub({ kind: 'ask' }))}</span></span></button>` : '')
+    + sec(trText('Group HR'), by((r) => r.kind === 'ask' && r.mine), l.ask && !rooms.some((r) => r.kind === 'ask' && r.mine) ? `<button type="button" class="chrow" id="ch-ask" data-raw><span class="av chav" aria-hidden="true">${ICON.ask}</span><span class="t"><b>${esc(chatName({ kind: 'ask' }))}</b><span class="muted">${esc(chatSub({ kind: 'ask' }))}</span></span></button>` : '')
     + sec(trText('Questions to HR'), hr)
     + (l.team_left ? `<p><button type="button" class="link chcome" id="ch-come">${trText('Come back to the Team room')}</button></p>` : '');
   if (box.dataset.h !== html) { const y = box.scrollTop; box.innerHTML = html; box.dataset.h = html; box.scrollTop = y; }
@@ -834,30 +879,33 @@ const chatText = (m) => {
   return t.replace(/(^|\s)@(shift|smena)\b/gi, '$1<mark>@$2</mark>').replace(/\n/g, '<br>');
 };
 const chatSys = (m) => `<p class="chsys muted" data-raw>${esc(trText({ made: '{x} made the group', added: '{x} added {y}', removed: '{x} took out {y}', left: '{x} left' }[m.kind]).replace('{x}', () => m.name || '?').replace('{y}', () => m.about || '?'))} · ${esc(chatFull(m.at))}</p>`;
-function chatMsg(m, d, replies = []) {
+function chatMsg(m, d, replies = [], cont = false) {
   if (m.kind !== 'msg') return chatSys(m);
   const mine = m.by === me.person_id, canTask = !m.task && !m.gone && managedRestaurants().length && d.kind !== 'ask', canPin = !m.gone && d.boss && d.write && !m.reply_to, canGo = !m.gone && (mine || d.mod);
   const more = canTask || canPin || canGo;
-  return `<article class="chm${m.urgent ? ' urgent' : ''}" data-m="${esc(m.id)}">
+  const like = `<button type="button" class="chlike${m.liked ? ' on' : ''}" data-like aria-pressed="${!!m.liked}" aria-label="${esc(trText('Thumbs up'))}">${THUMB}${m.likes ? `<span data-raw>${m.likes}</span>` : ''}</button>`;
+  return `<article class="chm${m.urgent ? ' urgent' : ''}${mine ? ' me' : ''}${cont ? ' cont' : ''}" data-m="${esc(m.id)}">${mine || m.reply_to ? '' : chatFace(m.name)}
     <header><b data-raw>${esc(m.name || '?')}</b> <time class="muted" data-raw>${esc(timeBG(m.at))}</time>${m.urgent ? ` <span class="pill declined">${trText('Urgent')}</span>` : ''}${m.audience && m.audience !== 'all' ? ` <span class="pill">${trText(CHAT_FOR[m.audience])}</span>` : ''}${m.pinned ? ` <span class="pill">${trText('Pinned')}</span>` : ''}</header>
     ${m.gone ? `<p class="tx muted">${trText('Message taken back')}</p>` : `<p class="tx" data-raw>${chatText(m)}</p>`}
     ${m.gone ? '' : `<div class="acts">${m.ask_read && m.my_read === false ? `<button type="button" class="chack" data-ack>${trText('I’ve read it')}</button>` : m.ask_read && m.my_read ? `<span class="muted">${trText('You’ve read it')}</span>` : ''}
       ${m.reads ? `<button type="button" class="link" data-reads>${esc(trText('Read by {a} of {b}').replace('{a}', m.reads.n).replace('{b}', m.reads.of))}</button>` : ''}
-      <button type="button" class="chlike${m.liked ? ' on' : ''}" data-like aria-pressed="${!!m.liked}" aria-label="${esc(trText('Thumbs up'))}">${THUMB}${m.likes ? `<span data-raw>${m.likes}</span>` : ''}</button>
-      ${d.write && d.kind !== 'news' ? `<button type="button" class="link" data-reply>${trText('Reply')}</button>` : ''}${m.task ? `<span class="muted">${trText('Made into a task')}</span>` : ''}
-      ${more ? `<details class="chmore"><summary aria-label="${esc(trText('More'))}">···</summary><div>${canTask ? `<button type="button" data-task>${trText('Make it a task')}</button>` : ''}${canPin ? `<button type="button" data-pin="${m.pinned ? '' : '1'}">${trText(m.pinned ? 'Take the pin off' : 'Pin to the top')}</button>` : ''}${canGo ? `<button type="button" data-gone>${trText('Take back')}</button>` : ''}</div></details>` : ''}</div>`}
+      ${m.likes ? like : ''}${m.task ? `<span class="muted">${trText('Made into a task')}</span>` : ''}<span class="chdo">${m.likes ? '' : like}
+      ${d.write && d.kind !== 'news' ? `<button type="button" class="chrep" data-reply aria-label="${esc(trText('Reply'))}" title="${esc(trText('Reply'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l-5 5 5 5M4 11h10a6 6 0 0 1 6 6v1"/></svg></button>` : ''}
+      ${more ? `<details class="chmore"><summary aria-label="${esc(trText('More'))}">···</summary><div>${canTask ? `<button type="button" data-task>${trText('Make it a task')}</button>` : ''}${canPin ? `<button type="button" data-pin="${m.pinned ? '' : '1'}">${trText(m.pinned ? 'Take the pin off' : 'Pin to the top')}</button>` : ''}${canGo ? `<button type="button" data-gone>${trText('Take back')}</button>` : ''}</div></details>` : ''}</span></div>`}
     ${replies.length ? `<div class="chth">${replies.map((x) => chatMsg(x, d)).join('')}</div>` : ''}</article>`;
 }
 function chatDrawRoom(jump) {
   const box = $('#ch-msgs'), d = chat.data; if (!box || !d) return;
   const all = chat.older.flatMap((o) => o.messages).concat(d.messages), reps = chat.older.flatMap((o) => o.replies).concat(d.replies);
   const more = chat.older.length ? chat.older[0].more : d.more;
-  let day = null, fresh = false;
+  let day = null, fresh = false, prev = null;
+  const near = (m) => prev && prev.by === m.by && (prev.kind || 'msg') === 'msg' && !prev.gone && !m.gone && !m.urgent && !m.pinned && new Date(m.at) - new Date(prev.at) < 300000;
   const rows = all.map((m) => {
     const dd = dayBG(m.at); let h = '';
     if (dd !== day) { day = dd; h += `<p class="chday" data-raw>${esc(dd === today() ? trText('Today') : chatDay(m.at))}</p>`; }
     if (!fresh && chat.since && m.by !== me.person_id && m.at > chat.since) { fresh = true; h += `<p class="chnew">${trText('New')}</p>`; }
-    return h + chatMsg(m, d, reps.filter((r) => r.reply_to === m.id));
+    const mine = reps.filter((r) => r.reply_to === m.id), cont = !h && d.kind !== 'news' && near(m); prev = mine.length ? null : m;
+    return h + chatMsg(m, d, mine, cont);
   }).join('');
   const html = `${more ? `<p class="chold"><button type="button" class="link" id="ch-old">${trText('Earlier messages')}</button></p>` : ''}${rows || `<p class="muted chempty">${trText(d.kind === 'shift' ? 'Nothing yet today.' : d.kind === 'ask' && d.mine ? 'Write your question. Only group HR reads it, not your manager.' : 'Nothing here yet.')}</p>`}`;
   const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
@@ -875,7 +923,7 @@ function chatDrawRoom(jump) {
 function chatDrawFrame() {
   const pane = $('#ch-room'), d = chat.data; if (!pane) return;
   $('#ch').classList.toggle('open', !!d);
-  if (!d) { pane.innerHTML = `<p class="muted chempty">${trText('Pick a group on the left.')}</p>`; return; }
+  if (!d) { pane.innerHTML = `<p class="muted chempty">${trText('Pick a conversation on the left.')}</p>`; return; }
   const list = chat.list?.may_news || [];
   pane.innerHTML = `<header class="chhd"><button type="button" class="chback" id="ch-back" aria-label="${esc(trText('Back'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="t"><h2 data-raw>${esc(chatName(d))}</h2><span class="muted" data-raw>${esc(d.place && (chat.list?.rooms || []).some((r) => r.rid && r.rid !== d.rid) ? d.place + ' · ' : '')}${esc(chatSub(d))}</span></div>
@@ -883,7 +931,7 @@ function chatDrawFrame() {
     <div id="ch-pins"></div><div id="ch-msgs" tabindex="0" role="log" aria-label="${esc(chatName(d))}"></div>
     ${d.kind === 'news' ? (list.some((r) => r.id === d.rid) ? `<div class="chfoot"><button type="button" class="primary" id="ch-news">${trText('Message to staff')}</button></div>` : '')
       : d.write ? `<form class="chfoot" id="ch-form"><div id="ch-re" hidden></div><div id="ch-at" hidden></div>
-        <div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a message'))}" placeholder="${esc(trText('Write a message'))}"></textarea><button type="submit" class="primary" id="ch-send">${trText('Send')}</button></div>
+        <div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a message'))}" placeholder="${esc(trText('Write a message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
         ${d.boss ? `<label class="check chur"><input type="checkbox" id="ch-urg"> <span>${trText('Urgent: sounds also outside a shift')}</span></label>` : ''}<p class="error" id="ch-err" role="alert"></p></form>`
       : `<p class="chfoot muted">${trText(d.kind === 'ask' ? 'This person no longer works here.' : d.closed ? 'This group is closed. You can still read it.' : 'You can read here. The kitchen and the managers write.')}</p>`}`;
   chatBindRoom();
@@ -897,7 +945,7 @@ function chatReplyBar() {
 const chatFind = (id) => { const d = chat.data; return d.messages.concat(d.replies, d.pins, ...chat.older.flatMap((o) => [o.messages, o.replies])).find((m) => m.id === id); };
 function chatBindRoom() {
   const d = chat.data, id = d.id;
-  $('#ch-back').onclick = () => go('#/messages');
+  $('#ch-back').onclick = () => chatGo('#/messages');
   $('#ch-people').onclick = () => chatPeople(d).catch(fail);
   if ($('#ch-news')) $('#ch-news').onclick = () => chatNews(d.rid);
   $('#ch-pins').onclick = (e) => { const b = e.target.closest('[data-goto]'); if (b) chatGoto(b.dataset.goto); };
@@ -914,7 +962,7 @@ function chatBindRoom() {
       else if ('pin' in b.dataset) await q(sb.rpc('chat_pin', { p_msg: m.id, p_on: !!b.dataset.pin }));
       else if ('gone' in b.dataset) { chatGone(m); return; }
       else if ('task' in b.dataset) { const line = m.text.replace(/\s+/g, ' ').trim(), long = line.length > 160;   // a long message: its start is the title, all of it goes in the note
-        await newTaskSheet(managedRestaurants(), { title: long ? line.slice(0, 120).replace(/\s\S*$/, '') + '…' : line, note: long ? m.text.slice(0, 1000) : '', rid: d.rid, done: (t) => q(sb.rpc('chat_task', { p_msg: m.id, p_task: t })).catch(console.error) }); return; }
+        await newTaskSheet(managedRestaurants(), { title: long ? line.slice(0, 120).replace(/\s\S*$/, '') + '…' : line, note: long ? m.text.slice(0, 1000) : '', rid: d.rid, stay: chatOn() === 'dock' ? () => chatTick(true).catch(console.error) : null, done: (t) => q(sb.rpc('chat_task', { p_msg: m.id, p_task: t })).catch(console.error) }); return; }
       else return;
       chat.older = chat.older.length ? [] : chat.older; await chatTick(true);
     } catch (err) { b.disabled = false; fail(err); }
@@ -978,7 +1026,7 @@ async function chatGoto(id) {
 }
 // Every 7 seconds while the page is in front: the list, and the open group.
 async function chatTick(force, jump) {
-  if (route().path !== '/messages' || !$('#ch')) { clearInterval(chat.timer); chat.timer = null; return; }
+  if (!chatOn() || !$('#ch')) { clearInterval(chat.timer); chat.timer = null; return; }
   if (!force && (document.hidden || chat.busy > Date.now() - 30000)) return;   // on a slow line the look before this one still runs
   const id = chat.room, pair = chat.dm, run = ++chat.open;
   chat.busy = Date.now();
@@ -1006,29 +1054,30 @@ async function chatSeen() {
   await q(sb.rpc('chat_read', { p_room: d.id, p_at: last })).catch(console.error);
   const r = chat.list?.rooms.find((x) => x.id === d.id); if (r) r.unread = 0;
 }
-async function showMessages(params) {
+async function showMessages(params, el = view) {
   const want = params.get('c'), pair = want ? null : params.get('d');
   if (chat.room !== want) { chat.older = []; chat.reply = null; }
   if (chat.dm !== pair) { dm.older = []; dm.news = []; }
-  chat.room = want; chat.dm = pair; chat.open++; dm.data = null;
+  chat.room = want; chat.dm = pair; const turn = ++chat.open; dm.data = null;
   if (dm.pid !== me.person_id) await dmReady().catch(console.error);
   const [list, dms, pd, d] = await Promise.all([q(sb.rpc('chat_list')), q(sb.rpc('dm_list')), pair ? dmFetch(pair).catch((e) => { if (/not in this conversation/.test(e.message)) return null; throw e; }) : null, want ? q(sb.rpc('chat_open', { p_room: want })).catch((e) => { if (/not in this group/.test(e.message)) return null; throw e; }) : null, want ? chatMembers(want, true).catch(() => []) : null]);
   if (pd) await dmCheck(pd).catch(console.error);
-  if (route().path !== '/messages' || route().params.get('c') !== want || (!want && route().params.get('d') !== pair)) return;
+  if (el !== view ? !el.isConnected || chat.room !== want || chat.dm !== pair || turn !== chat.open : route().path !== '/messages' || route().params.get('c') !== want || (!want && route().params.get('d') !== pair)) return;
   chat.list = list; chat.data = d; chat.since = (d || pd)?.since || null; chat.dms = dms || []; dm.data = pd;
+  if (el !== view && ((want && !d) || (pair && !pd))) { calmToast(trText('It is closed, or you are no longer in it.')); chat.room = chat.dm = null; return showMessages(new URLSearchParams(), el); }
   if ((want && !d) || (pair && !pd)) { gonePage('This group is not here', 'It is closed, or you are no longer in it.', ['#/messages', 'Messages']); return; }
-  view.className = 'chatpage';
-  view.innerHTML = `<div class="chtop"><h1>${trText('Messages')}</h1><div class="row">${list.may_news.length ? `<button type="button" class="primary" id="ch-new">${trText('Message to staff')}</button>` : ''}${list.may_group ? `<button type="button" id="ch-grp">${trText('New group')}</button>` : ''}</div></div>
+  if (el === view) view.className = 'chatpage';
+  el.innerHTML = `<div class="chtop">${el === view ? `<h1>${trText('Messages')}</h1>` : ''}<div class="row">${list.may_news.length ? `<button type="button" id="ch-new">${trText('Message to staff')}</button>` : ''}${list.may_group ? `<button type="button" id="ch-grp">${trText('New group')}</button>` : ''}</div></div>
     <div id="ch" class="ch"><div class="chside"><input type="search" id="ch-q" placeholder="${esc(trText('Search messages'))}" aria-label="${esc(trText('Search messages'))}" autocomplete="off"><div id="ch-hits" hidden></div><div id="ch-list"></div></div><section id="ch-room"></section></div>`;
   if ($('#ch-new')) $('#ch-new').onclick = () => chatNews(d?.rid);
   if ($('#ch-grp')) $('#ch-grp').onclick = () => chatGroup(null).catch(fail);
   $('#ch-list').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'ch-ask') { b.disabled = true; try { go(`#/messages?c=${await q(sb.rpc('chat_ask'))}`); } catch (x) { b.disabled = false; fail(x); } return; }
+    if (b.id === 'ch-ask') { b.disabled = true; try { chatGo(`#/messages?c=${await q(sb.rpc('chat_ask'))}`); } catch (x) { b.disabled = false; fail(x); } return; }
     if (b.id === 'ch-dm') { b.disabled = true; try { await dmNew(); } catch (x) { fail(x); } b.disabled = false; return; }
-    if (b.dataset.dm) { go(`#/messages?d=${b.dataset.dm}`); return; }
+    if (b.dataset.dm) { chatGo(`#/messages?d=${b.dataset.dm}`); return; }
     if (b.id === 'ch-come') { b.disabled = true; try { await q(sb.rpc('chat_back')); await chatTick(true); } catch (x) { b.disabled = false; fail(x); } return; }
-    go(`#/messages?c=${b.dataset.room}`);
+    chatGo(`#/messages?c=${b.dataset.room}`);
   };
   let find = null;
   $('#ch-q').oninput = (e) => {
@@ -1041,7 +1090,7 @@ async function showMessages(params) {
       } catch (x) { console.error(x); hits.innerHTML = loadFail(); }
     }, 300);
   };
-  $('#ch-hits').onclick = (e) => { const b = e.target.closest('[data-room]'); if (!b) return; chat.go = b.dataset.id; go(`#/messages?c=${b.dataset.room}`); };
+  $('#ch-hits').onclick = (e) => { const b = e.target.closest('[data-room]'); if (!b) return; chat.go = b.dataset.id; chatGo(`#/messages?c=${b.dataset.room}`); };
   chatDrawList(); if (pd) { dmDrawFrame(); dmDrawRoom('new'); dmSeen().then(chatDrawList); } else chatDrawFrame();
   if (d) {
     chatDrawRoom('new');
@@ -1071,7 +1120,7 @@ function chatNews(rid) {
     const key = JSON.stringify([rs, text, $('#cn-for', sheet).value]); ids[key] ||= rs.map(() => crypto.randomUUID());
     const n = await q(sb.rpc('chat_announce', { p_ids: ids[key], p_rests: rs, p_audience: $('#cn-for', sheet).value, p_body: text, p_ask: $('#cn-ask', sheet).checked, p_urgent: $('#cn-urg', sheet).checked }));
     closeSheet(); calmToast(trText('Sent to {n} people.').replace('{n}', n));
-    const room = chat.list.rooms.find((r) => r.kind === 'news' && r.rid === rs[0]); if (room) go(`#/messages?c=${room.id}`); else render();
+    const room = chat.list.rooms.find((r) => r.kind === 'news' && r.rid === rs[0]); if (room) chatGo(`#/messages?c=${room.id}`); else chatTick(true).catch(console.error);
   });
 }
 async function chatReads(m) {
@@ -1093,7 +1142,7 @@ async function chatPeople(d) {
   const act = (id, f) => { const b = $(id, sheet); if (b) b.onclick = async () => { b.disabled = true; try { await f(); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; };
   act('#cp-mute', async () => { await q(sb.rpc('chat_mute', { p_room: d.id, p_on: !d.muted })); closeSheet(); calmToast(trText(d.muted ? 'Sound on.' : 'Sound off. Messages for you by name still sound.')); await chatTick(true); });
   act('#cp-edit', () => chatGroup(d));
-  act('#cp-leave', async () => { await q(sb.rpc('chat_leave', { p_room: d.id })); closeSheet(); calmToast(trText('You left the group.')); go('#/messages'); });
+  act('#cp-leave', async () => { await q(sb.rpc('chat_leave', { p_room: d.id })); closeSheet(); calmToast(trText('You left the group.')); chatGo('#/messages'); });
 }
 async function chatGroup(d) {
   const [all, now] = await Promise.all([q(sb.rpc('chat_pick')), d ? chatMembers(d.id, true) : []]);
@@ -1114,7 +1163,7 @@ async function chatGroup(d) {
   if (!d) $('#cg-n', sheet).focus();
   sheetSubmit(form, async () => {
     const id = await q(sb.rpc('chat_group_save', { p_room: d?.id || null, p_name: $('#cg-n', sheet).value, p_ends: $('#cg-d', sheet).value || null, p_people: boxes().filter((b) => b.checked).map((b) => b.value) }));
-    closeSheet(); go(`#/messages?c=${id}`);
+    closeSheet(); chatGo(`#/messages?c=${id}`);
   });
 }
 
@@ -1142,7 +1191,7 @@ async function dmReady(force) {
 const dmQuiet = () => { if (dm.tried === me?.person_id || !me?.person_id) return; dm.tried = me.person_id; dm.on = false; dm.devs = []; dm.text.clear(); setTimeout(() => dmReady().catch(console.error), 3000); };
 function dmRows() {
   const l = chat.dms || [];
-  return l.map((r) => `<button type="button" class="chrow${chat.dm === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-dm="${esc(r.id)}" data-raw><span class="t"><b>${esc(r.who)}</b><span class="muted">${LOCK}${esc(trText(r.blocked ? 'Blocked' : 'Only the two of you can read this'))}</span></span>
+  return l.map((r) => `<button type="button" class="chrow${chat.dm === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-dm="${esc(r.id)}" data-raw>${chatFace(r.who)}<span class="t"><b>${esc(r.who)}</b><span class="muted">${LOCK}${esc(trText(r.blocked ? 'Blocked' : 'Only the two of you can read this'))}</span></span>
     <span class="w"><span class="muted">${esc(chatWhen(r.at))}</span>${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`).join('')
     + `<p><button type="button" class="link chcome" id="ch-dm">${trText('New private message')}</button></p>`;
 }
@@ -1177,23 +1226,25 @@ async function dmSafety(title, wide) {
   act($('#dm-block', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: !d.blocked })));
   sheet.querySelectorAll('[data-off]').forEach((b) => act(b, async () => { await q(sb.rpc('dm_device_off', { p_id: b.dataset.off })); if (b.dataset.off === dm.devs[0]?.id) { dm.devs[0].off = true; await dm.lib.save('me:' + me.person_id, dm.devs); dm.on = false; } }));
 }
-function dmMsg(m) {
+function dmMsg(m, cont = false) {
   const mine = m.by === me.person_id, t = dm.text.get(m.id), d = dm.data;
   const body = m.gone ? 'Message taken back' : !t ? 'Private messages are off on this device.' : t.why === 'other' ? 'Locked for another phone. It can only be read there.' : t.why === 'bad' ? 'This message could not be checked, so it is not shown.' : null;
   const canReport = !mine && !m.gone && t?.text != null && !d.hr && !me.is_group_hr;
-  return `<article class="chm" data-m="${esc(m.id)}"><header><b data-raw>${esc(mine ? me.full_name : d.who)}</b> <time class="muted" data-raw>${esc(timeBG(m.at))}</time></header>
+  return `<article class="chm${mine ? ' me' : ''}${cont ? ' cont' : ''}" data-m="${esc(m.id)}">${mine ? '' : chatFace(d.who)}<header><b data-raw>${esc(mine ? me.full_name : d.who)}</b> <time class="muted" data-raw>${esc(timeBG(m.at))}</time></header>
     ${body ? `<p class="tx muted">${trText(body)}</p>` : `<p class="tx" data-raw>${chatText({ text: t.text })}</p>`}
-    ${(mine && !m.gone) || canReport ? `<div class="acts"><details class="chmore"><summary aria-label="${esc(trText('More'))}">···</summary><div>${mine ? `<button type="button" data-gone>${trText('Take back')}</button>` : `<button type="button" data-report>${trText('Report to group HR')}</button>`}</div></details></div>` : ''}</article>`;
+    ${(mine && !m.gone) || canReport ? `<div class="acts"><span class="chdo"><details class="chmore"><summary aria-label="${esc(trText('More'))}">···</summary><div>${mine ? `<button type="button" data-gone>${trText('Take back')}</button>` : `<button type="button" data-report>${trText('Report to group HR')}</button>`}</div></details></span></div>` : ''}</article>`;
 }
 function dmDrawRoom(jump) {
   const box = $('#ch-msgs'), d = dm.data; if (!box || !d) return;
   const all = dm.older.flatMap((o) => o.messages).concat(d.messages), more = (dm.older[0] || d).more;
-  let day = null, fresh = false;
+  let day = null, fresh = false, prev = null;
+  const near = (m) => prev && prev.by === m.by && (prev.kind || 'msg') === 'msg' && !prev.gone && !m.gone && !m.urgent && !m.pinned && new Date(m.at) - new Date(prev.at) < 300000;
   const rows = all.map((m) => {
     const dd = dayBG(m.at); let h = '';
     if (dd !== day) { day = dd; h += `<p class="chday" data-raw>${esc(dd === today() ? trText('Today') : chatDay(m.at))}</p>`; }
     if (!fresh && chat.since && m.by !== me.person_id && m.at > chat.since) { fresh = true; h += `<p class="chnew">${trText('New')}</p>`; }
-    return h + dmMsg(m);
+    const cont = !h && near(m); prev = m;
+    return h + dmMsg(m, cont);
   }).join('');
   const html = `${more ? `<p class="chold"><button type="button" class="link" id="ch-old">${trText('Earlier messages')}</button></p>` : ''}${rows || `<p class="muted chempty">${esc(trText('Only you and {x} can read what is written here.').replace('{x}', () => d.who))}</p>`}`;
   if (box.dataset.h !== html) {
@@ -1217,8 +1268,8 @@ function dmDrawFrame() {
       : d.blocked ? `<div class="chfoot"><p class="muted">${trText('You blocked this person. They cannot write to you.')}</p><button type="button" id="dm-unblock">${trText('Unblock')}</button></div>`
       : n ? `<div class="chfoot"><p><b>${n.who === d.me ? trText('Private messages were turned on on another phone of yours.') : esc(trText('{x} has a new phone.').replace('{x}', () => d.who))}</b> ${trText(n.who === d.me ? 'If that was not you, tap the lock, take that phone off and tell your manager.' : 'If you are not sure, ask in person or compare the safety code behind the lock.')}</p><button type="button" class="primary" id="dm-ok">${trText('All right, go on')}</button></div>`
       : !ready ? `<p class="chfoot muted">${esc(trText('{x} has not opened the app on their own phone yet. You can write as soon as they do.').replace('{x}', () => d.who))}</p>`
-      : `<form class="chfoot" id="ch-form"><div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a private message'))}" placeholder="${esc(trText('Write a private message'))}"></textarea><button type="submit" class="primary" id="ch-send">${trText('Send')}</button></div><p class="error" id="ch-err" role="alert"></p></form>`}`;
-  $('#ch-back').onclick = () => go('#/messages');
+      : `<form class="chfoot" id="ch-form"><div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a private message'))}" placeholder="${esc(trText('Write a private message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div><p class="error" id="ch-err" role="alert"></p></form>`}`;
+  $('#ch-back').onclick = () => chatGo('#/messages');
   if ($('#dm-safe')) $('#dm-safe').onclick = () => dmSafety().catch(fail);
   if ($('#dm-on')) $('#dm-on').onclick = async (e) => { e.target.disabled = true; try { if (!await dmReady(true)) throw new Error('This browser cannot keep private messages. Open the app outside private browsing.'); dm.text.clear(); await chatTick(true); } catch (x) { console.error(x); if ($('#ch-err')) $('#ch-err').textContent = trText(plainError(x)); e.target.disabled = false; } };
   if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; fail(x); } };
@@ -1266,7 +1317,9 @@ function dmReport(m) {
   const id = crypto.randomUUID();
   sheetSubmit(form, async () => {
     const w = $('#rp-w', sheet).value.trim(), room = await q(sb.rpc('chat_ask'));
-    await q(sb.rpc('chat_send', { p_id: id, p_room: room, p_body: `${trText('I report a private message from {x}, {d}:').replace('{x}', () => d.who).replace('{d}', chatDay(m.at) + ' ' + timeBG(m.at))}\n“${t.slice(0, 1200)}”${w ? '\n' + w : ''}` }));
+    const head = trText('I report a private message from {x}, {d}:').replace('{x}', () => d.who).replace('{d}', chatDay(m.at) + ' ' + timeBG(m.at));
+    const room4 = 1990 - head.length - w.length, copy = t.length > room4 ? t.slice(0, room4 - 30) + `… (${trText('shortened')})` : t;   // one message holds 2,000 characters
+    await q(sb.rpc('chat_send', { p_id: id, p_room: room, p_body: `${head}\n“${copy}”${w ? '\n' + w : ''}` }));
     closeSheet(); calmToast(trText('Sent to group HR. You can also block this person: tap the lock.'));
   });
 }
@@ -1276,7 +1329,7 @@ async function dmNew() {
     <div class="chpk">${l.map((p) => `<button type="button" class="chrow" data-p="${esc(p.id)}" data-f="${esc(fold(p.name))}"${p.ready ? '' : ' disabled'}><span class="t"><b data-raw>${esc(p.name)}</b><span class="muted">${trText(p.role)}${places.size > 1 ? `, <span data-raw>${esc(p.place.split(',')[0])}</span>` : ''}${p.ready ? '' : ` · ${trText('not in the app yet')}`}</span></span></button>`).join('')}</div>`);
   $('#ts-ok', sheet).hidden = true;
   $('#dn-q', sheet).oninput = (e) => { const w = fold(e.target.value); sheet.querySelectorAll('.chpk .chrow').forEach((b) => { b.hidden = !!w && !b.dataset.f.includes(w); }); };
-  sheet.querySelectorAll('[data-p]').forEach((b) => { b.onclick = async () => { b.disabled = true; try { const id = await q(sb.rpc('dm_start', { p_person: b.dataset.p })); closeSheet(); go(`#/messages?d=${id}`); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; });
+  sheet.querySelectorAll('[data-p]').forEach((b) => { b.onclick = async () => { b.disabled = true; try { const id = await q(sb.rpc('dm_start', { p_person: b.dataset.p })); closeSheet(); chatGo(`#/messages?d=${id}`); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; });
 }
 
 // ------------------------------------------------------------------ times typed as 24-hour hh:mm
@@ -2431,7 +2484,7 @@ async function newTaskSheet(managed, from = {}) {
     const made = await q(sb.rpc('create_task', { t: { restaurant_id: rid, owner_id: $('#ts-to', sheet).value, title, note: $('#ts-note', sheet).value.trim(), due_now: now,
       due_on: now ? null : $('#ts-date', sheet).value, due_time: now ? null : $('#ts-time', sheet).value, needs_photo: $('#ts-photo', sheet).checked, check: $('#ts-check', sheet).checked } }));
     if (from.done) await from.done(made);
-    closeSheet(); sessionStorage.setItem('flash', trText('Task given.')); render();
+    closeSheet(); if (from.stay) { calmToast(trText('Task given.')); from.stay(); } else { sessionStorage.setItem('flash', trText('Task given.')); render(); }
   });
 }
 // Recurring tasks: what repeats at a restaurant.
@@ -6050,7 +6103,7 @@ async function showPerson(params) {
       ${groupHr && p.id !== me.person_id ? '<div class="row" style="margin-top:14px"><button type="button" id="transfer">Transfer to another restaurant</button></div>' : ''}
       <p class="error" id="rmsg"></p></details>
     <details class="card fold" ${ho || !isPayOf(rid) ? 'hidden' : ''}><summary>Pay <span class="muted">${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month' : rsd(rate.hourly_rate) + ' RSD an hour'}` : 'No rate yet'}</span></summary>
-      <p>${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month gross, ' : ''}${rsd(rate.hourly_rate)} RSD an hour, from ${dayLabel(rate.effective_from)}.` : 'No pay rate yet.'}${nextRate ? ` <span class="muted">Changes on ${dayLabel(nextRate.effective_from)}.</span>` : ''}</p>
+      <p>${rate ? `${esc((rate.monthly_gross ? trText(rate.hourly_rate ? '{n} RSD a month gross, {h} RSD an hour, from {d}.' : '{n} RSD a month gross, from {d}.') : trText('{h} RSD an hour, from {d}.')).replace('{n}', rsd(rate.monthly_gross)).replace('{h}', rsd(rate.hourly_rate)).replace('{d}', fullDate(rate.effective_from)))}` : 'No pay rate yet.'}${nextRate ? ` <span class="muted">Changes on ${dayLabel(nextRate.effective_from)}.</span>` : ''}</p>
       ${ratePending.map((r) => `<div class="card item"><div class="t"><b>Waiting for group HR: ${r.monthly_gross ? rsd(r.monthly_gross) + ' RSD a month' : rsd(r.hourly_rate) + ' RSD an hour'}</b>
         <span class="muted">From ${dayLabel(r.effective_from)}</span></div>
         ${groupHr && r.set_by !== me.person_id && p.id !== me.person_id ? `<button type="button" data-rrej="${r.id}">Turn down</button><button type="button" class="primary" data-rok="${r.id}">Approve</button>` : '<span class="pill pending">Waiting</span>'}</div>`).join('')}
@@ -9278,7 +9331,7 @@ async function showSop(params) {
   const id = params.get('id');
   const s = await q(sb.rpc('sop_get', { p_id: id })).catch((e) => { if (/invalid input|uuid/i.test(String(e?.message))) return null; throw e; });
   if (!s) return sopGone();
-  const boss = s.status === 'published' && (groupKind() || managedRestaurants().length > 0);
+  const boss = s.status === 'published' && ((me.group_chef && s.can_publish) || groupKind() || managedRestaurants().length > 0);
   const published = s.status === 'published';
   const need = published && (s.due || s.state !== 'read');
   const stepLi = (x) => `<li class="card${x.critical ? ' crit' : ''}">${x.critical ? `<span class="pill declined">${trText('Critical')}</span>` : ''}
@@ -9340,7 +9393,7 @@ async function sopWho(s) {
   const all = (await q(sb.rpc('sop_read_status', { p_id: s.id }))) || [];
   const box = $('#sop-who'); if (!box) return;
   const read = all.filter((x) => x.state === 'read'), missing = all.filter((x) => x.state !== 'read');
-  const line = (x) => `<li><a href="#/person?id=${x.person_id}" data-raw>${esc(x.name)}</a> ${sopPill(x.state, true)}${x.at ? ` <span class="muted">${fullDate(isoBG(x.at))} · ${sopVersion(x.version)}</span>` : ''}</li>`;
+  const line = (x) => `<li>${me.group_chef ? `<span data-raw>${esc(x.name)}</span>` : `<a href="#/person?id=${x.person_id}" data-raw>${esc(x.name)}</a>`} ${sopPill(x.state, true)}${x.at ? ` <span class="muted">${fullDate(isoBG(x.at))} · ${sopVersion(x.version)}</span>` : ''}</li>`;
   const byPlace = (list) => [...new Set(list.map((x) => x.restaurant))].map((r) => `${new Set(all.map((x) => x.restaurant)).size > 1 ? `<h3 data-raw>${esc(r)}</h3>` : ''}<ul class="sopwho">${list.filter((x) => x.restaurant === r).map(line).join('')}</ul>`).join('');
   box.innerHTML = `<h2>${trText('Who has read it')}</h2><p><b>${esc(trText('Read by {a} of {b}').replace('{a}', read.length).replace('{b}', all.length))}</b></p>
     ${missing.length ? `<p class="muted">${trText('Still to read')}</p>${byPlace(missing)}` : ''}
@@ -13361,7 +13414,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 204;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 205;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
