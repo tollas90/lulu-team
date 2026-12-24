@@ -1757,3 +1757,5 @@ body .card.crit:not(.item):not(.todaycard):not(.day), body .card.ckq.bad:not(.it
 .taskrow .backline, .todo .backline { color: var(--ink); }
 /* A long pasted link breaks instead of leaving the card (round 67). */
 p > [data-raw], p[data-raw] { overflow-wrap: anywhere; }
+
+.nw { white-space: nowrap; }

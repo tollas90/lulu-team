@@ -134,10 +134,12 @@ let pageLoading = false;
 function fail(err, page = pageLoading) {
   console.error(err);
   if (!page && view.firstElementChild) {
-    view.querySelector(':scope > .fail-top')?.remove();
+    const over = !sheet.hidden && sheet.firstElementChild;   // an open sheet covers the page: the reason goes on the sheet
+    (over || view).querySelector(':scope > .fail-top')?.remove();
     const box = document.createElement('p'); box.className = 'error fail fail-top'; box.setAttribute('role', 'alert');
     box.innerHTML = `${esc(trText(plainError(err)))} <button type="button" class="link">OK</button>`;
     box.querySelector('button').onclick = () => box.remove();
+    if (over) { over.prepend(box); box.scrollIntoView({ block: 'nearest' }); return; }
     view.prepend(box); box.scrollIntoView({ block: 'nearest' }); window.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
@@ -6723,7 +6725,7 @@ function auditScore(fields, ans) {
     if (a === 'yes') s.earned += f.points; else if (a === 'partly') s.earned += f.points / 2;
     if ((a === 'no' || a === 'partly') && f.critical) s.crit = true;
   }
-  secs.forEach((s) => { s.low = s.na * 10 > s.items * 3; });
+  secs.forEach((s) => { s.low = s.na >= 2 && s.na * 10 > s.items * 3; });
   const e = secs.reduce((x, s) => x + s.earned, 0), m = secs.reduce((x, s) => x + s.max, 0);
   return { secs, failed: secs.some((s) => s.crit), low: secs.some((s) => s.low), score: m ? Math.round(1000 * e / m) / 10 : null,
     answered: secs.reduce((x, s) => x + s.answered, 0), items: secs.reduce((x, s) => x + s.items, 0) };
@@ -11365,7 +11367,7 @@ async function showCCForecast(params, slot) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, original_paid_outs, original_voids, voids, comps, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -11424,11 +11426,15 @@ async function showCCCash(params) {
       ${signs.map((x) => ({ x, c: closes.find((c) => c.id === x.close_id) })).filter((o) => o.c).sort((a, b) => b.c.business_date.localeCompare(a.c.business_date)).slice(0, 60).map(({ x, c }) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${esc(nm(x.person_id))}</td><td>${trText(SIGN_ROLE[x.role] || x.role)}</td>
         <td>${x.answer === 'no' ? `<span class="pill declined">${trText('not me')}</span> <span data-raw>${esc(x.note || '')}</span>` : `<span class="pill pending">${trText('Waiting')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(() => { const ch = closes.filter((c) => c.changed_after_close).sort((a, b) => b.business_date.localeCompare(a.business_date));
+      const fromTo = (was, is) => (was == null ? sgn(Number(is) || 0) : `${sgn(Number(was))} → ${sgn(Number(is) || 0)}`);
+      const changed = (c) => [['Sales', c.original_sales, c.net_sales], ['Cash counted', c.original_cash, c.cash_counted], ['Cards', c.original_card, c.card_payments], ['Card terminals', c.original_terminal, c.card_terminal],
+        ['Paid-outs', c.original_paid_outs, c.paid_outs], ['Voids and comps', c.original_voids, Number(c.voids) + Number(c.comps)]].filter(([, was, is]) => was != null && Number(was) !== Number(is))
+        .map(([k, was, is]) => `<div>${trText(k)} <span class="nw">${rsd(was)} → ${is == null ? '–' : rsd(is)}</span></div>`).join('') || '–';
       return ch.length ? `<h2>${trText('Changed after the close')} <span class="muted" style="font-weight:300">${ch.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Figures changed after the day was saved. A second manager approved each change.')}</p>
-      <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th class="n">${trText('Sales before')}</th><th class="n">${trText('Sales now')}</th><th class="n">${trText('Cash counted before')}</th><th class="n">${trText('Cash counted now')}</th><th class="n">${trText('Cards before and now')}</th><th class="n">${trText('Card terminals before and now')}</th><th class="n">${trText('First cash difference')}</th><th class="n">${trText('Cash difference now')}</th><th class="n">${trText('First card difference')}</th><th class="n">${trText('Card difference now')}</th><th>${trText('Why')}</th><th>${trText('Approved by')}</th></tr></thead><tbody>
+      <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('What changed, RSD')}</th><th class="n">${trText('Cash difference, first and now')}</th><th class="n">${trText('Card difference, first and now')}</th><th>${trText('Why')}</th><th>${trText('Approved by')}</th></tr></thead><tbody>
       ${ch.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}
-        <td class="n">${c.original_sales == null ? '–' : rsd(c.original_sales)}</td><td class="n">${rsd(c.net_sales)}</td><td class="n">${c.original_cash == null ? '–' : rsd(c.original_cash)}</td><td class="n">${rsd(c.cash_counted)}</td><td class="n">${c.original_card == null ? '–' : `${rsd(c.original_card)} → ${rsd(c.card_payments)}`}</td><td class="n">${c.original_terminal == null ? '–' : `${rsd(c.original_terminal)} → ${c.card_terminal == null ? '–' : rsd(c.card_terminal)}`}</td><td class="n">${c.original_cash_diff == null ? '–' : sgn(Number(c.original_cash_diff))}</td><td class="n">${sgn(Number(c.cash_diff) || 0)}</td><td class="n">${c.original_card_diff == null ? '–' : sgn(Number(c.original_card_diff))}</td><td class="n">${sgn(Number(c.card_diff) || 0)}</td><td class="wrap" data-raw>${esc(c.edit_reason || '')}</td><td data-raw>${esc(c.edit_approver_id ? nm(c.edit_approver_id) : '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
+        <td class="wrap">${changed(c)}</td><td class="n">${fromTo(c.original_cash_diff, c.cash_diff)}</td><td class="n">${fromTo(c.original_card_diff, c.card_diff)}</td><td class="wrap" data-raw>${esc(c.edit_reason || '')}</td><td data-raw>${esc(c.edit_approver_id ? nm(c.edit_approver_id) : '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
   bindCcBar('/cc/cash', st);
   view.querySelectorAll('[data-zx]').forEach((b) => { b.onclick = async () => {
     const [rid, d] = b.dataset.zx.split('|');
@@ -12227,7 +12233,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 161;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 162;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

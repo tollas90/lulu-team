@@ -8089,5 +8089,35 @@ set local role authenticated; select pg_temp.u('0a');
 -- worked instead of paid at home: 8 h more at the 110% premium only, the holiday pay itself goes away
 select pg_temp.check((select planned_cost - current_setting('t.off')::numeric between 8000 and 14500 from public.rota_plan(pg_temp.r(), date '2047-04-29') where day = '2047-05-01'), 'someone on the rota on a holiday is not also paid as at home (314): ' || (select planned_cost - current_setting('t.off')::numeric from public.rota_plan(pg_temp.r(), date '2047-04-29') where day = '2047-05-01'));
 reset role;
+-- 315: round 72
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.daily_closes (id, restaurant_id, business_date, closed_by, net_sales, cash_expected, cash_counted, float_amount, witness_id, report_file, paid_outs, paid_out_approver_id, paid_out_reason)
+  values ('20000000-0000-0000-0000-000000000351', pg_temp.r(), pg_temp.d(-1) + 401, pg_temp.p('0b'), 100000, 100000, 92000, 0, pg_temp.p('0c'), 'z', 8000, pg_temp.p('0a'), 'fridge');
+insert into public.close_signoffs (id, close_id, restaurant_id, business_date, role, person_id, detail, answer, answered_at) values
+  ('20000000-0000-0000-0000-000000000352', '20000000-0000-0000-0000-000000000351', pg_temp.r(), pg_temp.d(-1) + 401, 'paid_out', pg_temp.p('0a'), 'paid-outs 8,000 RSD', 'yes', now());
+insert into public.people (id, restaurant_id, full_name, phone, start_date, contract_type, employment_type, work_days, date_of_birth) values
+  ('70000000-0000-0000-0000-000000000981', pg_temp.r(), 'Aaa Maloletan', '+38160', date '2026-01-01', 'indefinite', 'employee', '{1,2,3,4,5,6,7}', app.business_day() - 6200);
+insert into public.person_homes (person_id, restaurant_id, valid_from) values ('70000000-0000-0000-0000-000000000981', pg_temp.r(), date '2026-01-01');
+insert into public.role_assignments (person_id, role, restaurant_id) values ('70000000-0000-0000-0000-000000000981', 'staff', pg_temp.r());
+insert into public.person_checks (person_id, item, done_on) select '70000000-0000-0000-0000-000000000981', i, date '2026-01-01' from unnest(array['parental_consent', 'medical_fitness', 'contract_signed', 'croso_registered']) i;
+insert into public.open_shifts (id, restaurant_id, work_date, start_at, end_at) values ('20000000-0000-0000-0000-000000000353', pg_temp.r(), app.business_day() + 2, app.business_day() + 2 + time '17:00', app.business_day() + 3 + time '01:00');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+update public.daily_closes set paid_outs = 18000, cash_counted = 82000, edit_reason = 'one more receipt', edit_approver_id = pg_temp.p('0a') where id = '20000000-0000-0000-0000-000000000351';
+reset role;
+select pg_temp.check((select original_paid_outs = 8000 and paid_outs = 18000 from public.daily_closes where id = '20000000-0000-0000-0000-000000000351'), 'the first paid-outs stay on record (315)');
+select pg_temp.check((select answer is null and detail = 'paid-outs 18,000 RSD (before: 8,000 RSD)' from public.close_signoffs where id = '20000000-0000-0000-0000-000000000352'), 'the approver of paid-outs is asked again about the new amount (315)');
+select pg_temp.check((select detail like '%paid-outs 8,000 → 18,000 RSD%' from public.close_signoffs where close_id = '20000000-0000-0000-0000-000000000351' and role = 'edit'), 'the second manager sees the amounts (315)');
+update public.close_signoffs set answer = 'no', note = 'not me' where id = '20000000-0000-0000-0000-000000000352';
+set local role authenticated; select pg_temp.u('0c');
+update public.daily_closes set paid_outs = 19000, cash_counted = 81000, edit_reason = 'again', edit_approver_id = pg_temp.p('0a') where id = '20000000-0000-0000-0000-000000000351';
+select pg_temp.check((select blocked like 'Under 18%' from public.cover_candidates('20000000-0000-0000-0000-000000000353') where person_id = '70000000-0000-0000-0000-000000000981'), 'a minor is not offered for a night shift (315)');
+reset role;
+select pg_temp.check((select answer = 'no' from public.close_signoffs where id = '20000000-0000-0000-0000-000000000352'), 'a "not me" is not wiped by another change (315)');
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check((select added from public.copy_shifts(x)) = 1 and (select added = 0 and skipped = '[]'::jsonb from public.copy_shifts(x)), 'the same week copied twice adds nobody twice (315)')
+  from (select jsonb_build_array(jsonb_build_object('restaurant_id', pg_temp.r(), 'person_id', pg_temp.p('0d'), 'work_date', '2035-03-20', 'kind', 'work', 'start_at', '2035-03-20T10:00:00', 'end_at', '2035-03-20T18:00:00', 'break_min', 30)) as x) y;
+reset role;
 rollback;
 \echo ALL TESTS PASSED
