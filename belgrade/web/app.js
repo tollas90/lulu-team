@@ -913,7 +913,8 @@ function chatBindRoom() {
       else if ('reads' in b.dataset) { await chatReads(m); return; }
       else if ('pin' in b.dataset) await q(sb.rpc('chat_pin', { p_msg: m.id, p_on: !!b.dataset.pin }));
       else if ('gone' in b.dataset) { chatGone(m); return; }
-      else if ('task' in b.dataset) { await newTaskSheet(managedRestaurants(), { title: m.text.replace(/\s+/g, ' ').slice(0, 160), rid: d.rid, done: (t) => q(sb.rpc('chat_task', { p_msg: m.id, p_task: t })).catch(console.error) }); return; }
+      else if ('task' in b.dataset) { const line = m.text.replace(/\s+/g, ' ').trim(), long = line.length > 160;   // a long message: its start is the title, all of it goes in the note
+        await newTaskSheet(managedRestaurants(), { title: long ? line.slice(0, 120).replace(/\s\S*$/, '') + '…' : line, note: long ? m.text.slice(0, 1000) : '', rid: d.rid, done: (t) => q(sb.rpc('chat_task', { p_msg: m.id, p_task: t })).catch(console.error) }); return; }
       else return;
       chat.older = chat.older.length ? [] : chat.older; await chatTick(true);
     } catch (err) { b.disabled = false; fail(err); }
@@ -2417,7 +2418,7 @@ async function newTaskSheet(managed, from = {}) {
     <label for="ts-to">${trText('Who does it')}</label><select id="ts-to">${personOptions(people)}</select><p class="error" id="ts-lost" role="alert"${peopleLost ? '' : ' hidden'}>${trText('The list of people could not load. Close this and try again.')}</p>
     <label for="ts-title">${trText('What needs doing')}</label><input id="ts-title" maxlength="160" value="${esc(from.title || '')}">
     <p class="muted" style="font-size:13px;margin:4px 0 8px">${trText('The title shows on the phone’s lock screen.')}</p>
-    <label for="ts-note">${trText('Note (optional)')}</label><input id="ts-note" maxlength="300">
+    <label for="ts-note">${trText('Note (optional)')}</label>${from.note ? `<textarea id="ts-note" rows="4" maxlength="1000">${esc(from.note)}</textarea>` : '<input id="ts-note" maxlength="1000">'}
     <label class="check"><input type="checkbox" id="ts-now"> <span>${trText('Now')}</span></label>
     <div id="ts-when">${WHEN_FIELDS()}</div>
     <label class="check"><input type="checkbox" id="ts-photo"> <span>${trText('Photo needed when done')}</span></label>
@@ -13360,7 +13361,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 203;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 204;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

@@ -4956,6 +4956,7 @@ const SR = {
   "Sickness: from": "Bolovanje: od",
   "Sickness: to": "Bolovanje: do",
   "Sickness: paid by employer, %": "Bolovanje: procenat na teret poslodavca",
+  "Restaurant closed, paid 60% (Art. 116): days": "Restoran zatvoren, plaćeno 60% (čl. 116): dani",
   "Advance or loan still owed by a leaver, RSD": "Preostali dug po akontaciji ili pozajmici (odlazi), RSD",
   "Period hours": "Sati u periodu",
   "Period night hours": "Noćni sati u periodu",
