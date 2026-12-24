@@ -8283,5 +8283,29 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaur
 select pg_temp.u('0b');
 select pg_temp.check(jsonb_array_length(public.my_earlier_hours('2031-01-01', '2031-01-31') -> 'hours') = 0, 'nobody else reads them this way (323)');
 reset role;
+-- 324: round 82
+set local session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values
+  ('20000000-0000-0000-0000-000000000441', pg_temp.r(), pg_temp.p('0b'), 'day_off', app.task_today() + 5, app.task_today() + 5, 'pending');
+insert into public.ops_issues (id, restaurant_id, kind, title, category, status, done_by, created_by) values
+  ('32400000-0000-0000-0000-0000000000a1', pg_temp.r(), 'maintenance', 'Zamrzivac', 'food_safety', 'open', pg_temp.p('0b'), pg_temp.p('0b'));
+insert into public.sops (id, title, dept, created_by) values ('32400000-0000-0000-0000-0000000000b1', 'Hladjenje', 'kitchen', pg_temp.p('10'));
+insert into public.sop_drafts (sop_id, content, saved_by) values ('32400000-0000-0000-0000-0000000000b1', '{"title":"Hladjenje"}', pg_temp.p('10'));
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, calc_hours, calc_night, calc_holiday) values
+  ('32400000-0000-0000-0000-0000000000c1', pg_temp.r(), pg_temp.p('0d'), '2031-08-05', '2031-08-05 10:00', '2031-08-05 18:00', 0, 8, 0, 0);
+set local session_replication_role = origin;
+select pg_temp.check((select pg_temp.p('0b') = any (not_ids) and dept is null and not staff_ok from app.key_info('issue:32400000-0000-0000-0000-0000000000a1')), 'who did the fix does not hold its second check (324)');
+set local role authenticated; select pg_temp.u('10');
+select set_config('t.n1', (select count(*)::text from public.requests_for_me() where id = '20000000-0000-0000-0000-000000000441'), true);
+reset role; set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  select distinct ra.restaurant_id, ra.person_id, 'annual_leave', app.task_today() - 1, app.task_today() + 6, 'approved' from public.role_assignments ra where ra.restaurant_id = pg_temp.r() and ra.role = 'gm';
+set local session_replication_role = origin; set local role authenticated; select pg_temp.u('10');
+select pg_temp.check((select count(*) from public.requests_for_me() where id = '20000000-0000-0000-0000-000000000441') = 1, 'a manager''s request goes above while the GM is on leave (324), before: ' || current_setting('t.n1'));
+select pg_temp.check(pg_temp.refused_with($$select public.publish_seen('sop', '32400000-0000-0000-0000-0000000000b1', false, md5('old'))$$, 'text changed'), 'a text changed meanwhile is not published (324)');
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($$select public.confirm_hours_v2('[{"id":"32400000-0000-0000-0000-0000000000c1","seen":{"s":"2031-08-05T10:00:00","e":"2031-08-05T17:00:00","b":0,"n":false}}]')$$, 'hours changed'), 'hours changed meanwhile are not confirmed (324)');
+select pg_temp.check((public.confirm_hours_v2('[{"id":"32400000-0000-0000-0000-0000000000c1","seen":{"s":"2031-08-05T10:00:00","e":"2031-08-05T18:00:00","b":0,"n":false}}]') ->> 'confirmed')::int = 1, 'the hours on the screen are (324)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
