@@ -200,10 +200,22 @@ reset role;
 select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2027) = 15,
                      'leave left: 20 days minus 5 approved = 15');
 
+-- 341: managers no longer see pay. The older checks below use the restaurant's top manager as someone with pay access, so they run with
+-- that old table; the real one comes back before the 341 block at the end.
+alter function app.access_default(text, text) rename to access_default_real;
+do $d$ begin execute regexp_replace(replace(pg_get_functiondef('app.access_default_real'::regproc), 'access_default_real', 'access_default'), '(when ''pay(roll)?''\s+then ''\{0,0,0,)0', '\12', 'g'); end $d$;
+-- an item asked for by a manager before 341 (their requests were never checked against pay, HR's approval is)
+create function pg_temp.asked(k text, amt numeric, inst numeric) returns void language plpgsql security definer as $$
+declare u text := current_setting('request.jwt.claim.sub', true); begin
+  perform set_config('request.jwt.claim.sub', '', false);
+  insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
+    select restaurant_id, id, k, amt, '2027-06-01', '10000000-0000-0000-0000-00000000000b', true, inst from public.people where id = '10000000-0000-0000-0000-00000000000d';
+  perform set_config('request.jwt.claim.sub', u, false); end $$;
 -- ---------------------------------------------------------------- pay changes: two people
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check((select count(*) from public.pay_rates) = 0, 'manager sees no pay rates');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 insert into public.pay_changes (id, restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
   select '30000000-0000-0000-0000-000000000001', id, '10000000-0000-0000-0000-00000000000d', 'advance', 10000, '2027-03-15', app.me(), true
   from public.restaurants where code = 'BOTTEGA-GAL';
@@ -778,7 +790,7 @@ select pg_temp.check((select count(*) from public.payroll_month((select id from 
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- a manager
 select pg_temp.check(pg_temp.refused($$insert into public.restaurant_budgets (restaurant_id, month, sales_budget)
                                        select id, '2027-04-01', 1 from public.restaurants where code = 'BOTTEGA-GAL'$$), 'a manager cannot set a budget');
-select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01')$$, 'Only the GM or HR'),
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_month((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01')$$, 'Only group HR'),
                      'a manager cannot export payroll');
 select pg_temp.check((select count(*) from public.adoption('2027-03-01', '2027-03-07')) = 1, 'adoption figures for the manager''s restaurant');
 -- absences: a manager records sickness; paid leave needs a reason; deciding cannot change the dates
@@ -830,7 +842,7 @@ select pg_temp.check((select round(sum(l.cost) / min(c0.cost), 3) from app.absen
 -- ---------------------------------------------------------------- batch 3: people and law (migration 17)
 set role authenticated;
 select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- a manager
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- a manager
 select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by)
   select restaurant_id, id, 'fine', 3000, '2027-06-01', app.me() from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'disciplinary deduction'), 'fines are no longer recorded as fines');
 select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by)
@@ -838,8 +850,7 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (rest
 select pg_temp.check(pg_temp.refused_with($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by)
   select restaurant_id, id, 'advance', 3000, '2027-06-01', app.me() from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'signed consent'), 'an advance needs signed consent');
 -- a manager's request is not checked against pay (that would show the pay); HR's approval is
-insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent)
-  select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.asked('loan', 200000, null);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR approves
 select pg_temp.check(pg_temp.refused_with($$update public.pay_changes set status = 'approved', decided_by = app.me() where kind = 'loan'$$, 'a third of net pay'),
                      'approving a loan paid back over a third of pay a month is refused');
@@ -852,8 +863,7 @@ select pg_temp.check(pg_temp.refused($$insert into public.pay_changes (restauran
 reset role; select set_config('request.jwt.claim.sub', '', false);
 delete from public.pay_changes where kind = 'loan';
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
-  select restaurant_id, id, 'loan', 200000, '2027-06-01', app.me(), true, 20000 from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.asked('loan', 200000, 20000);
 select pg_temp.check((select count(*) from public.pay_changes where kind = 'loan') = 1, 'a loan spread over months within a third of pay is saved');
 insert into public.person_checks (person_id, item, done_on, expires_on) values ('10000000-0000-0000-0000-00000000000d', 'health_check', current_date - 170, current_date + 10);
 select pg_temp.check((select set_by from public.person_checks where item = 'health_check') = '10000000-0000-0000-0000-00000000000b', 'a manager records the health certificate');
@@ -900,7 +910,7 @@ select public.cancel_request('20000000-0000-0000-0000-000000000099');
 select pg_temp.check((select status from public.requests where id = '20000000-0000-0000-0000-000000000099') = 'cancelled', 'staff can cancel their own pending request');
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date)
 select restaurant_id, id, 'day_off', '2027-11-02', '2027-11-02' from public.people where id = app.me();
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- manager
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
 select restaurant_id, id, 'paid_leave', '2027-10-04', '2027-10-06', 'approved', 'Your wedding' from public.people where id = '10000000-0000-0000-0000-00000000000e';
 select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
@@ -909,8 +919,7 @@ select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaur
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
 select restaurant_id, id, 'sick', '2027-11-02', '2027-11-02', 'approved' from public.people where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check(true, 'sickness can be recorded over a day off or annual leave');
-insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent, monthly_installment)
-  select restaurant_id, id, 'advance', 100000000, '2027-06-01', app.me(), true, 100000000 from public.people where id = '10000000-0000-0000-0000-00000000000d';
+select pg_temp.asked('advance', 100000000, 100000000);
 select pg_temp.check(exists (select 1 from public.pay_changes where amount = 100000000 and status = 'pending'),
   'a manager''s request over the cap waits for HR (trying amounts shows no pay)');
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, reason)
@@ -1536,7 +1545,7 @@ delete from public.daily_closes where business_date = '2029-05-01';
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status)
   select '50000000-0000-0000-0000-0000000000b6', id, '10000000-0000-0000-0000-00000000000d', 'sick', '2029-05-07', '2029-05-11', 'approved' from public.restaurants where code = 'BOTTEGA-GAL';
-select pg_temp.check(pg_temp.refused_with($$select public.correct_request('50000000-0000-0000-0000-0000000000b6', '2029-05-07', '2029-05-08', false, 'back early')$$, 'HR or the GM'),
+select pg_temp.check(pg_temp.refused_with($$select public.correct_request('50000000-0000-0000-0000-0000000000b6', '2029-05-07', '2029-05-08', false, 'back early')$$, 'HR or a manager'),
   'a manager cannot correct a recorded absence');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
 select pg_temp.check(pg_temp.refused_with($$select public.correct_request('50000000-0000-0000-0000-0000000000b6', '2029-05-07', '2029-05-08', false, '')$$, 'why'),
@@ -1916,7 +1925,7 @@ set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
 select pg_temp.check((select count(*) from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01') where person_id = '10000000-0000-0000-0000-00000000000d' and hours = -5) = 1, 'changes after a close show as next month''s adjustments');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000e', false);   -- staff
-select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01')$$, 'Only the GM or HR'), 'staff cannot see adjustments');
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_adjustments((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-02-01')$$, 'Only group HR'), 'staff cannot see adjustments');
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 -- package 2b: a correction is reported once; later months look back more than one month
 select pg_temp.check((select count(*) from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2020-04-01') where for_month = date '2020-01-01') = 1,
@@ -3209,7 +3218,7 @@ select pg_temp.check((select x.days_worked = 2 and x.holiday_off_days = 0
                       from public.payroll_extras((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01') x where x.person_id = '10000000-0000-0000-0000-00000000000d') is true,
   'the payroll extras show days worked and the public holiday not worked');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff
-select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_extras((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01')$$, 'Only the GM or HR'), 'staff cannot read the payroll extras');
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_extras((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-03-01')$$, 'Only group HR'), 'staff cannot read the payroll extras');
 -- leaving payouts and allowances are their own pay items and count in labour
 reset role;
 create temp table lb1 as select coalesce(sum(cost), 0) as c from app.labour(array(select id from public.restaurants where code = 'BOTTEGA-GAL'), '2034-05-01', '2034-05-31');
@@ -3365,7 +3374,7 @@ set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
 select pg_temp.check(pg_temp.refused_with($$update public.person_checks set expires_on = '2040-01-01' where item = 'work_permit'$$, 'Only group HR')
                      or not exists (select 1 from public.person_checks where item = 'work_permit'), 'a manager cannot move a work permit date');
-select pg_temp.check(pg_temp.refused_with($$insert into public.person_checks (person_id, item, done_on) values ('10000000-0000-0000-0000-00000000000d', 'parental_consent', current_date)$$, 'The GM or HR'),
+select pg_temp.check(pg_temp.refused_with($$insert into public.person_checks (person_id, item, done_on) values ('10000000-0000-0000-0000-00000000000d', 'parental_consent', current_date)$$, 'A manager or HR'),
   'a manager cannot tick the under-18 papers');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
 select pg_temp.check(not app.docs_hr(), 'owners do not open HR documents (owner decision 3)');
@@ -3436,7 +3445,7 @@ select pg_temp.check(exists (select 1 from public.hours_waiting_me() where id = 
 select pg_temp.check((public.confirm_hours_v2('[{"id":"40000000-0000-0000-0000-000000001543"}]') ->> 'confirmed')::int = 1, 'and confirms it');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, cash_expected, cash_counted, closed_all_day, closed_reason, closed_by)
-  select id, '2019-06-09', 0, 0, 0, true, 'Holiday', '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only the GM'), 'a manager cannot mark a closed day');
+  select id, '2019-06-09', 0, 0, 0, true, 'Holiday', '10000000-0000-0000-0000-00000000000c' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only a manager'), 'a manager cannot mark a closed day');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check(pg_temp.refused_with($$insert into public.daily_closes (restaurant_id, business_date, net_sales, cash_expected, cash_counted, closed_all_day, closed_reason)
   select id, '2019-06-09', 0, 0, 0, true, '' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Say why'), 'a closed day needs a reason');
@@ -3723,7 +3732,7 @@ insert into public.daily_closes (restaurant_id, business_date, net_sales, cash_e
 reset role;
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'closed_day' and person_id = '10000000-0000-0000-0000-00000000000a'), 'owners are told of a closed day (R3)');
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-select pg_temp.check(pg_temp.refused_with($$select public.undo_closed_day((select id from public.daily_closes where closed_all_day and business_date = app.business_day() and restaurant_id = (select b from t_r4)), 'mistake')$$, 'Only the GM'), 'a manager cannot undo it (R3)');
+select pg_temp.check(pg_temp.refused_with($$select public.undo_closed_day((select id from public.daily_closes where closed_all_day and business_date = app.business_day() and restaurant_id = (select b from t_r4)), 'mistake')$$, 'Only a manager'), 'a manager cannot undo it (R3)');
 reset role;
 select pg_temp.check(pg_temp.refused_with($$select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
   insert into public.clock_entries (restaurant_id, person_id, work_date, in_at, in_distance_m, in_accuracy_m) select b, '10000000-0000-0000-0000-00000000000d', app.business_day(), now(), 5, 10 from t_r4$$, 'closed all day'), 'no clock-in on a closed day (R3)');
@@ -3877,7 +3886,7 @@ select pg_temp.check(pg_temp.refused_with($$select public.start_audit('audit_cle
 select pg_temp.check(pg_temp.refused_with($$select public.set_auditor('10000000-0000-0000-0000-0000000000e2', true, 'reason here')$$, 'Only an owner'), 'a GM cannot give himself the flag');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);   -- owner
 select pg_temp.check(pg_temp.refused_with($$select public.set_auditor('10000000-0000-0000-0000-0000000000e2', true, '')$$, 'reason'), 'the flag needs a reason');
-select pg_temp.check(pg_temp.refused_with($$select public.set_auditor('10000000-0000-0000-0000-0000000000e4', true, 'why not')$$, 'for GMs'), 'only a GM can be an auditor');
+select pg_temp.check(pg_temp.refused_with($$select public.set_auditor('10000000-0000-0000-0000-0000000000e4', true, 'why not')$$, 'for managers'), 'only a GM can be an auditor');
 select public.set_auditor('10000000-0000-0000-0000-0000000000e2', true, 'Audits the sister restaurant');
 -- self-assessment at AUD1, then the auditor's independent audit: never the same form
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
@@ -4070,7 +4079,7 @@ insert into public.people (id, user_id, full_name, restaurant_id, department_id,
 insert into public.rota_weeks (restaurant_id, week_start, status) select r1, date_trunc('week', current_date + 14)::date, 'published' from t_aud;
 set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false); select set_config('request.jwt.claims', '{}', false);
-select pg_temp.check(pg_temp.refused_with($$select public.lead_save_shift('10000000-0000-0000-0000-0000000000e4', date_trunc('week', current_date + 14)::date, '10:00', '18:00')$$, 'changed by the GM'), 'a lead does not change their own published shift (R7)');
+select pg_temp.check(pg_temp.refused_with($$select public.lead_save_shift('10000000-0000-0000-0000-0000000000e4', date_trunc('week', current_date + 14)::date, '10:00', '18:00')$$, 'changed by another manager'), 'a lead does not change their own published shift (R7)');
 select public.lead_save_shift('10000000-0000-0000-0000-0000000007ee', date_trunc('week', current_date + 14)::date, '10:00', '18:00');
 reset role;
 select pg_temp.check(exists (select 1 from app.lead_stretch where person_id = '10000000-0000-0000-0000-0000000007ee'), 'a lengthened published shift is marked (R7)');
@@ -5129,7 +5138,7 @@ select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$,
 select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('X2', 'floor', array[pg_temp.k(90)])), 'own restaurant'), 'a head chef cannot write for the floor (182)');
 select pg_temp.check(pg_temp.refused_with(format($$select public.save_sop(%L)$$, pg_temp.sop('X3', 'kitchen', array[pg_temp.k(95)])), 'own restaurant'), 'a head chef cannot write for another restaurant (182)');
 select public.save_sop(pg_temp.sop('Fridge labels', 'kitchen', array[pg_temp.k(90)]));
-select pg_temp.check(pg_temp.refused_with(format($$select public.publish_sop('%s')$$, pg_temp.sid('Fridge labels')), 'GM publishes'), 'a head chef cannot publish (182)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.publish_sop('%s')$$, pg_temp.sid('Fridge labels')), 'manager publishes'), 'a head chef cannot publish (182)');
 select pg_temp.be(4);
 select pg_temp.check(not exists (select 1 from public.sops where title = 'Fridge labels') and public.sop_get(pg_temp.sid('Fridge labels')) is null, 'staff do not see a draft (182)');
 select pg_temp.check(pg_temp.refused_with($$insert into public.sops (title, dept) values ('zz', 'all')$$, 'permission denied'), 'no direct writes (182)');
@@ -5338,7 +5347,7 @@ select pg_temp.check(pg_temp.open(pg_temp.k(4)) = '', 'passing closes the check 
 
 -- skills and the practical check-off
 select pg_temp.be(3);
-select pg_temp.check(pg_temp.refused_with($$select public.save_skill('{"title":"Knife","dept":"kitchen","points":[{"en":"x"}]}')$$, 'GM sets up'), 'a lead does not set up skills (183)');
+select pg_temp.check(pg_temp.refused_with($$select public.save_skill('{"title":"Knife","dept":"kitchen","points":[{"en":"x"}]}')$$, 'Manager sets up'), 'a lead does not set up skills (183)');
 select pg_temp.be(1);
 insert into ids select 'knife', public.save_skill(jsonb_build_object('title', 'Knife skills', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'points', '[{"en":"Claw grip","sr":"Kandža"}]'::jsonb));
 insert into ids select 'tray', public.save_skill(jsonb_build_object('title', 'Tray service', 'dept', 'floor', 'restaurant_ids', jsonb_build_array(pg_temp.k(90)), 'points', '[{"en":"Level tray"}]'::jsonb));
@@ -5448,7 +5457,7 @@ values (pg_temp.k(70), pg_temp.k(90), pg_temp.k(91), app.task_today() + 3, app.t
 set local session_replication_role = origin;
 set local role authenticated; select pg_temp.be(2);
 select pg_temp.check((select bool_and(missing is null) from public.cover_candidates(pg_temp.k(70))), 'no needed skill set: cover as before (183)');
-select pg_temp.check(pg_temp.refused_with(format($$select public.set_skill_needs('%s', '%s', '{Cook}')$$, pg_temp.id('knife'), pg_temp.k(90)), 'GM or group HR'), 'a manager does not set needs (183)');
+select pg_temp.check(pg_temp.refused_with(format($$select public.set_skill_needs('%s', '%s', '{Cook}')$$, pg_temp.id('knife'), pg_temp.k(90)), 'manager or group HR'), 'a manager does not set needs (183)');
 select pg_temp.be(1);
 select public.set_skill_needs(pg_temp.id('knife'), pg_temp.k(90), '{Cook}');
 select pg_temp.be(2);
@@ -6414,7 +6423,7 @@ insert into public.requests (restaurant_id, person_id, kind, start_date, end_dat
   values (pg_temp.k(90), pg_temp.k(5), 'maternity', pg_temp.today_() - 500, pg_temp.today_() - 100, 'approved', pg_temp.today_() - 480);
 set local session_replication_role = origin;
 set local role authenticated; select pg_temp.be(2);
-select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, pg_temp.today_() - 300, false, pg_temp.today_() - 1)', pg_temp.k(4)), 'Only group HR or the GM'), 'a manager records no consent (188)');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_night_consent(%L, pg_temp.today_() - 300, false, pg_temp.today_() - 1)', pg_temp.k(4)), 'Only group HR or a manager'), 'a manager records no consent (188)');
 select pg_temp.check(pg_temp.refused_with(format('update public.people set night_consent_at = pg_temp.today_() where id = %L', pg_temp.k(4)), 'permission denied'), 'no direct write (188)');
 select pg_temp.be(7); select public.set_night_consent(pg_temp.k(4), pg_temp.today_() - 300, false, null);
 select public.set_night_consent(pg_temp.k(6), pg_temp.today_() - 5 * 365, true, null);
@@ -6837,7 +6846,7 @@ set local session_replication_role = origin;
 set local role authenticated; select pg_temp.be(2);
 create temp table r28 on commit drop as select public.confirm_hours_v2(jsonb_build_array(jsonb_build_object('id', pg_temp.k(81)), jsonb_build_object('id', pg_temp.k(82)), jsonb_build_object('id', pg_temp.k(84)))) as r;
 select pg_temp.check((select (r ->> 'confirmed')::int = 1 and jsonb_array_length(r -> 'waiting') = 2
-    and (select string_agg(x ->> 'why', ',' order by x ->> 'why') from jsonb_array_elements(r -> 'waiting') x) = 'rank_owner,self' from r28), 'the rest is confirmed (193)');
+    and (select string_agg(x ->> 'why', ',' order by x ->> 'why') from jsonb_array_elements(r -> 'waiting') x) = 'rank_gm,self' from r28), 'the rest is confirmed (193)');
 select pg_temp.check((select confirmed_by from public.hours where id = pg_temp.k(84)) = pg_temp.k(2)
   and (select confirmed_by from public.hours where id = pg_temp.k(81)) is null, 'only the allowed row (193)');
 select pg_temp.check(jsonb_array_length(public.hours_not_mine(array[pg_temp.k(81), pg_temp.k(84)])) = 1, 'the screen is told whose rows (193)');
@@ -7148,9 +7157,9 @@ update public.people set restaurant_id = (select id from public.restaurants wher
 set local session_replication_role = origin;
 
 set local role authenticated; select pg_temp.u('0c');   -- the GM closes
-select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0d'), 'manager, GM or owner'), 'a waiter cannot approve paid-outs (199)');
-select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0e'), 'manager, GM or owner'), 'a shift lead cannot approve paid-outs (199)');
-select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0f'), 'manager, GM or owner'), 'a manager of another restaurant cannot (199)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0d'), 'manager or owner'), 'a waiter cannot approve paid-outs (199)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0e'), 'manager or owner'), 'a shift lead cannot approve paid-outs (199)');
+select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0f'), 'manager or owner'), 'a manager of another restaurant cannot (199)');
 select pg_temp.check(pg_temp.refused_with(pg_temp.close((app.business_day() - 1), '0c'), 'second person'), 'nor the person closing (199)');
 select pg_temp.check((select array_agg(x.id) @> array[pg_temp.p('0a'), pg_temp.p('0b')] and not array_agg(x.id) && array[pg_temp.p('0c'), pg_temp.p('0d'), pg_temp.p('0e'), pg_temp.p('0f')] from public.close_approvers(pg_temp.r()) x), 'the list offers managers and owners only (199)');
 select pg_temp.check(not pg_temp.refused(pg_temp.close((app.business_day() - 1), '0b')), 'a manager here approves (199)');
@@ -7167,7 +7176,7 @@ set local role authenticated; select pg_temp.u('0c');
 select pg_temp.check((select count(*) > 0 and bool_and(app.person_rank(x.id) >= 4) from public.close_approvers(pg_temp.r()) x), 'with no manager there the owners are offered (199)');
 update public.daily_closes set cash_tips = 500, edit_reason = 'tips counted late', edit_approver_id = pg_temp.p('0a') where restaurant_id = pg_temp.r() and business_date = (app.business_day() - 1);
 select pg_temp.check((select cash_tips = 500 from public.daily_closes where restaurant_id = pg_temp.r() and business_date = app.business_day() - 1), 'an old close stays editable for other things (199)');
-select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set paid_outs = 8100, edit_reason = 'receipt found', edit_approver_id = '10000000-0000-0000-0000-00000000000a' where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') and business_date = app.business_day() - 1$$, 'manager, GM or owner'), 'changing its paid-outs asks for a proper approver (199)');
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set paid_outs = 8100, edit_reason = 'receipt found', edit_approver_id = '10000000-0000-0000-0000-00000000000a' where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') and business_date = app.business_day() - 1$$, 'manager or owner'), 'changing its paid-outs asks for a proper approver (199)');
 reset role;
 select pg_temp.check(position('press Done for you' in pg_get_functiondef('public.clock(uuid,text,numeric,numeric,numeric,text)'::regprocedure)) > 0, 'the clock-in refusal says who to ask (199)');
 rollback;
@@ -7377,7 +7386,7 @@ select pg_temp.check(pg_temp.refused_with(format('select public.set_last_day(%L,
 select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused_with($$select public.repeat_allowances(array['60000000-0000-0000-0000-000000000208']::uuid[], '2031-05-01')$$, 'Only group HR'), 'a GM does not repeat them for everyone (208)');
 select pg_temp.u('0d');
-select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_late_leavers((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2025-04-01')$$, 'Only the GM or HR'), 'staff cannot (208)');
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_late_leavers((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2025-04-01')$$, 'Only group HR'), 'staff cannot (208)');
 rollback;
 -- ---------------------------------------------------------------- person page rights, after the last day, cover goes back (209, 210, 291)
 begin;
@@ -7530,7 +7539,7 @@ select pg_temp.check(app.cover_back('70000000-0000-0000-0000-0000000002a1', pg_t
 set constraints all deferred;
 select set_config('app.t_loan', (select id::text from public.role_assignments where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff'), true);
 select pg_temp.u('0c'); set local role authenticated;
-select pg_temp.check(pg_temp.refused_with(format('select public.lend_more(%L, %L, %L)', current_setting('app.t_loan'), pg_temp.d(9), pg_temp.d(9)), 'Only the GM'), 'not by the borrowing GM (292)');
+select pg_temp.check(pg_temp.refused_with(format('select public.lend_more(%L, %L, %L)', current_setting('app.t_loan'), pg_temp.d(9), pg_temp.d(9)), 'Only a manager'), 'not by the borrowing GM (292)');
 select pg_temp.u('e1');
 select pg_temp.check(pg_temp.refused_with(format('select public.lend_more(%L, %L, %L)', current_setting('app.t_loan'), pg_temp.d(9), pg_temp.d(9)), 'already work there on these days'), 'an earlier end is not an extension (307)');
 update public.role_assignments set valid_from = pg_temp.d(-3), valid_until = pg_temp.d(-1) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
@@ -8219,7 +8228,7 @@ insert into public.checks (id, title, dept, restaurant_ids, status, version, req
   ('20000000-0000-0000-0000-000000000401', 'Knife safety', 'kitchen', array[pg_temp.r()], 'published', 1, 1);
 set local session_replication_role = origin;
 set local role authenticated; select pg_temp.u('0d');
-select pg_temp.check(pg_temp.refused_with($$select public.give_check('20000000-0000-0000-0000-000000000401')$$, 'A GM publishes'), 'staff do not give a check (320)');
+select pg_temp.check(pg_temp.refused_with($$select public.give_check('20000000-0000-0000-0000-000000000401')$$, 'A manager publishes'), 'staff do not give a check (320)');
 select pg_temp.u('0c');
 select pg_temp.check(public.give_check('20000000-0000-0000-0000-000000000401') >= 1 and public.give_check('20000000-0000-0000-0000-000000000401') = 0, 'a GM gives it, once (320)');
 reset role;
@@ -8732,7 +8741,7 @@ select pg_temp.check((select array_agg(s - w order by s) from d340, app.sick_slo
 delete from public.open_shifts where from_person = '33800000-0000-0000-0000-000000000002';
 select pg_temp.check((select count(*) from d340, app.sick_slots('33800000-0000-0000-0000-000000000002', w, w + 6) s) = 4, '340: No cover needed does not touch the days');
 update public.requests set status = 'cancelled' where id = '34000000-0000-0000-0000-0000000000a1';
-select pg_temp.check(not exists (select 1 from public.planned_days where person_id = '33800000-0000-0000-0000-000000000002' and day in (select w from d340)), '340: taken back, no longer kept');
+select pg_temp.check(not exists (select 1 from public.planned_days where person_id = '33800000-0000-0000-0000-000000000002' and day in (select generate_series(w, w + 6, interval '1 day')::date from d340) and day >= (now() at time zone 'Europe/Belgrade')::date), '340: taken back, days to come no longer kept');
 select pg_temp.u('0c'); set local role authenticated;
 do $$ begin perform * from public.planned_days; raise exception 'FAIL 340: planned days can be read'; exception when insufficient_privilege then null; end $$;
 reset role; set session_replication_role = replica;
@@ -8753,6 +8762,53 @@ select pg_temp.check((select count(*) from jsonb_array_elements(public.change_lo
 select pg_temp.u('0a');
 select pg_temp.check(jsonb_array_length(public.change_log(current_date - 1, current_date + 1, p_find => 'djordje sesic 340', p_auto => true) -> 'rows') > 0, '340: found without Serbian letters');
 reset role;
+
+-- 341: three equal managers, no GM; pay only for Group HR and owners; board round 93
+reset role; drop function app.access_default(text, text); alter function app.access_default_real(text, text) rename to access_default;
+select set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true);
+set session_replication_role = replica;
+insert into auth.users (id, email) values ('34100000-0000-0000-0000-0000000000a1', 'm341a@test.invalid'), ('34100000-0000-0000-0000-0000000000a2', 'm341b@test.invalid') on conflict do nothing;
+insert into public.people (id, user_id, restaurant_id, full_name, start_date, employment_type, email) select ('34100000-0000-0000-0000-00000000000' || n)::uuid, ('34100000-0000-0000-0000-0000000000a' || n)::uuid, current_setting('t.r335')::uuid, 'Menadzer 341 ' || n, '2020-01-01', 'employee', 'm341' || n || '@test.invalid' from generate_series(1, 2) n;
+insert into public.role_assignments (person_id, role, restaurant_id) select ('34100000-0000-0000-0000-00000000000' || n)::uuid, r::public.app_role, current_setting('t.r335')::uuid from generate_series(1, 2) n, unnest(array['staff', 'gm']) r;
+create temp table d341 on commit drop as select app.task_today() - 1 as d;
+delete from public.rota_weeks where restaurant_id = current_setting('t.r335')::uuid and week_start between (select d from d341) - 7 and (select d from d341);
+delete from public.payroll_closes where restaurant_id = current_setting('t.r335')::uuid;
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, hand_made, editors)
+  select '34100000-0000-0000-0000-0000000000b1'::uuid, current_setting('t.r335')::uuid, '34100000-0000-0000-0000-000000000001'::uuid, d, d + time '09:00', d + time '17:00', 30, 'rota', false, '{}'::uuid[] from d341
+  union all select '34100000-0000-0000-0000-0000000000b2', current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', d, d + time '09:00', d + time '17:00', 30, 'changed', true, array['34100000-0000-0000-0000-000000000001']::uuid[] from d341;
+set session_replication_role = origin;
+create function pg_temp.m(n int) returns void language sql as $f$ select set_config('request.jwt.claim.sub', '34100000-0000-0000-0000-0000000000a' || n, true), set_config('request.jwt.claims', '{"aal":"aal2"}', true) $f$;
+select pg_temp.m(1); set local role authenticated;
+select pg_temp.check((select count(*) from public.pay_rates) = 0 and (select count(*) from public.pay_changes) = 0, '341: a manager sees no pay');
+select pg_temp.check(pg_temp.refused_with($$select * from public.payroll_month(current_setting('t.r335')::uuid, '2026-12-01')$$, 'Only group HR'), '341: nor payroll');
+select pg_temp.check(pg_temp.refused($$insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate) values (current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', '2026-12-01', 500)$$), '341: and sets none');
+select pg_temp.check(pg_temp.refused($$insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, requested_by, consent) values (current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', 'advance', 500, '2026-12-20', app.me(), true)$$), '341: nor a pay item');
+select pg_temp.check((select public.set_standard_float(current_setting('t.r335')::uuid, 20000)) = 20000 and public.set_card_terminals(current_setting('t.r335')::uuid, array['Bar']) = array['Bar'], '341: the float and terminals stay with the managers');
+select pg_temp.check((public.confirm_hours_v2('[{"id":"34100000-0000-0000-0000-0000000000b1"},{"id":"34100000-0000-0000-0000-0000000000b2"}]') ->> 'confirmed')::int = 0, '341: neither their own hours nor what they typed');
+select pg_temp.as338('b1');
+select pg_temp.check(not exists (select 1 from public.hours_waiting_me() where id in ('34100000-0000-0000-0000-0000000000b1', '34100000-0000-0000-0000-0000000000b2')), '341: the owner is not asked while another manager can');
+select pg_temp.m(2);
+select pg_temp.check((public.confirm_hours_v2('[{"id":"34100000-0000-0000-0000-0000000000b1"},{"id":"34100000-0000-0000-0000-0000000000b2"}]') ->> 'confirmed')::int = 2, '341: another manager confirms both');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, decided_by) values ('34100000-0000-0000-0000-0000000000c1', current_setting('t.r335')::uuid, '34100000-0000-0000-0000-000000000001', 'sick', current_date, current_date + 1, 'approved', app.me());
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status, decided_by, reason) values (current_setting('t.r335')::uuid, '34100000-0000-0000-0000-000000000001', 'paid_leave', current_date + 5, current_date + 5, 'approved', app.me(), 'wedding')$$, 'ranked above'), '341: a sick manager is recorded by another; leave is not');
+reset role;
+select pg_temp.check(app.task_gm(current_setting('t.r335')::uuid, app.task_today(), array['34100000-0000-0000-0000-000000000002']::uuid[]) is distinct from '34100000-0000-0000-0000-000000000001', '341: a sick manager holds no tasks');
+-- a wrong absence taken back, then the sickness; and shifts taken off before the sickness was recorded
+set session_replication_role = replica;
+delete from public.requests where person_id = '33800000-0000-0000-0000-000000000002'; delete from public.planned_days where person_id = '33800000-0000-0000-0000-000000000002'; delete from public.open_shifts where from_person = '33800000-0000-0000-0000-000000000002'; delete from public.shifts where person_id = '33800000-0000-0000-0000-000000000002'; delete from public.hours where person_id = '33800000-0000-0000-0000-000000000002';
+insert into public.rota_weeks (restaurant_id, week_start, status, published_at) select distinct current_setting('t.r335')::uuid, date_trunc('week', d + i)::date, 'published', now() - interval '9 days' from d341, generate_series(-3, 4) i
+  on conflict (restaurant_id, week_start) do update set status = 'published';
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind)
+  select current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', '33700000-0000-0000-0000-0000000000d1', d + i, (d + i) + time '10:00', (d + i) + time '18:00', 'work' from d341, unnest(array[-2, -1, 2, 3]) i;
+set session_replication_role = origin;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, reason) select '34100000-0000-0000-0000-0000000000c2', current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', 'unpaid_leave', d - 2, d - 1, 'approved', 'did not come' from d341;
+update public.requests set status = 'cancelled' where id = '34100000-0000-0000-0000-0000000000c2';
+delete from public.shifts where person_id = '33800000-0000-0000-0000-000000000002' and work_date = (select d + 3 from d341);
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) select current_setting('t.r335')::uuid, '33800000-0000-0000-0000-000000000002', 'sick', d - 2, d + 3, 'approved' from d341;
+select pg_temp.check((select array_agg(s - d order by s) from d341, app.sick_slots('33800000-0000-0000-0000-000000000002', d - 2, d + 3) s) = '{-2,-1,2,3}', '341: every planned day counts, taken back or taken off before');
+update public.law_switches set is_on = false, why = 'proba 341' where key = 'rest12';
+select pg_temp.check(exists (select 1 from public.audit_log where table_name = 'law_switches' and new_row ->> 'key' = 'rest12' and new_row ->> 'why' = 'proba 341'), '341: the log names the labour rule');
+select pg_temp.check(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('app', 'public') and p.prosrc ~ '\mGMs?\M'), '341: no GM in what the database says');
 
 rollback;
 \echo ALL TESTS PASSED
