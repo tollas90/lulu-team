@@ -1805,3 +1805,98 @@ details.ckrow > summary { font-size: 15px; font-weight: 400; text-transform: non
 .logrow .lg b { font-weight: 500; }
 .logrow .kvs { margin: 0 0 14px 58px; }
 .logrow .kv b { white-space: normal; text-align: right; overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- Messages (v200) */
+.msgbtn { min-width: 44px; min-height: 44px; display: grid; place-items: center; color: var(--hd-fg); text-decoration: none; }
+.msgbtn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+@media (min-width: 1024px) { .top > .msgbtn { display: none; } }
+.top > .msgbtn { position: relative; grid-row: 1; grid-column: 4; justify-self: end; z-index: 1; }
+@media (max-width: 760px) { .top > .msgbtn { grid-column: 3; } }
+.top > .msgbtn[hidden] { display: none !important; }
+.top > .morebtn, .top > .logo, .top > .right { grid-row: 1; }
+.cnt { border-radius: 10px !important; font-style: normal; font-size: 12px; font-weight: 600; line-height: 20px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--em); color: #fff; text-align: center; display: inline-block; }
+.cnt.quiet { background: none; color: var(--muted); }
+.msgbtn .cnt { position: absolute; top: 2px; left: 24px; font-size: 11px; line-height: 17px; min-width: 17px; height: 17px; padding: 0 5px; background: var(--hd-fg); color: var(--hd); border-radius: 9px; }
+.tabs a .cnt { margin-left: auto; }
+.sro { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.chtop { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 20px; }
+.chtop h1 { margin: 0; }
+.chtop .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.chside h2, #ch-room h2 { margin: 0; }
+.chside section h2 { font-family: inherit; font-size: 13px; font-weight: 500; color: var(--muted); padding: 18px 14px 6px; }
+.chside input[type=search] { width: 100%; margin: 0; }
+.chrow { display: flex; width: 100%; gap: 10px; align-items: flex-start; text-align: left; background: none; border: 0; border-radius: 10px; padding: 10px 14px; min-height: 56px; color: var(--ink); cursor: pointer; }
+.chrow:hover:not(:disabled) { background: var(--soft); color: var(--ink); }
+.chrow.on { background: var(--hl); }
+.chrow .t { flex: 1; min-width: 0; display: block; }
+.chrow b { display: block; font-weight: 500; }
+.chrow.new b { font-weight: 600; }
+.chrow .t .muted { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chrow .w { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 13px; white-space: nowrap; }
+#ch-room { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.chhd { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+.chhd .t { flex: 1; min-width: 0; }
+.chhd h2 { font-size: 22px; line-height: 1.2; }
+.chhd .muted { font-size: 14px; }
+.chhd button { display: inline-flex; align-items: center; gap: 6px; }
+.chhd svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.chback { border: 0; background: none; padding: 10px; margin-left: -10px; }
+#ch-pins button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--soft); color: var(--ink); padding: 9px 20px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ch-msgs { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 20px 20px; }
+#ch-msgs:focus-visible { outline-offset: -2px; }
+.chempty { text-align: center; margin: 48px auto; max-width: 320px; }
+.chday { text-align: center; color: var(--muted); font-size: 13px; margin: 20px 0 6px; }
+.chsys { text-align: center; font-size: 13px; margin: 10px 0; }
+.chold { text-align: center; margin: 8px 0 0; }
+.chnew { display: flex; align-items: center; gap: 10px; color: var(--em); font-size: 13px; margin: 12px 0 0; }
+.chnew::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .4; }
+.chm { padding: 10px 0; max-width: 68ch; }
+.chm header { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.chm header time { font-size: 13px; }
+.chm .tx { margin: 2px 0 0; color: var(--ink); overflow-wrap: anywhere; }
+.chm .tx.muted { color: var(--muted); }
+.chm.urgent > .tx { border-left: 2px solid var(--bad); padding-left: 12px; }
+.chm.hit { background: var(--hl); border-radius: 10px; }
+.chm mark { background: var(--hl); color: inherit; padding: 0 3px; border-radius: 4px; }
+.chm .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: 14px; min-height: 36px; }
+.chm .acts button { font-size: 14px; }
+.chlike { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 8px 6px 8px 0; min-height: 36px; color: var(--muted); }
+.chlike svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.chlike.on { color: var(--em); } .chlike.on svg { fill: currentColor; fill-opacity: .18; }
+.chlike:hover:not(:disabled) { background: none; color: var(--ink); }
+.chack { padding: 6px 14px !important; min-height: 36px; }
+.chmore { position: relative; } .chmore summary { list-style: none; cursor: pointer; padding: 6px 10px; color: var(--muted); letter-spacing: 1px; }
+.chmore summary::-webkit-details-marker { display: none; }
+.chmore > div { position: absolute; left: 0; z-index: 4; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; min-width: 180px; box-shadow: 0 14px 40px -20px rgba(40,30,15,.4); }
+.chmore > div button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 10px 12px; color: var(--ink); }
+.chmore > div button:hover { background: var(--soft); color: var(--ink); }
+.chth { border-left: 1px solid var(--line2); padding-left: 14px; margin: 4px 0 0; }
+.chth .chm { padding: 6px 0; }
+.chfoot { border-top: 1px solid var(--line); padding: 12px 20px; margin: 0; }
+.chfoot > .row { display: flex; gap: 10px; align-items: flex-end; margin: 0; }
+.chfoot textarea { flex: 1; min-height: 46px; max-height: 140px; margin: 0; resize: none; font-size: 16px; }
+.chfoot .error { margin: 6px 0 0; } .chfoot .error:empty { display: none; }
+.chur { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+#ch-re { font-size: 14px; padding-bottom: 6px; }
+#ch-at { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 6px; margin-bottom: 8px; }
+#ch-at button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 8px 10px; color: var(--ink); }
+#ch-at button:hover { background: var(--soft); color: var(--ink); }
+.chppl { list-style: none; padding: 0; margin: 12px 0; max-height: 44vh; overflow-y: auto; } .chppl li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.chrd { display: flex; justify-content: space-between; gap: 12px; margin: 4px 0; }
+.chq { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; } .chq .chipbtn { font-size: 14px; padding: 7px 12px; } .chq .chipbtn.on { background: var(--hl); color: var(--ink); }
+.chpk { max-height: 32vh; overflow-y: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.chh { font-size: 14px; margin: 4px 0 12px; }
+@media (min-width: 1024px) {
+  .ch { display: grid; grid-template-columns: 320px minmax(0, 1fr); height: calc(100dvh - 176px); min-height: 460px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
+  .chside { border-right: 1px solid var(--line); overflow-y: auto; padding: 14px 8px; background: var(--paper); }
+  .chback { display: none !important; }
+}
+@media (max-width: 1023px) {
+  .chside section h2 { padding-left: 0; } .chrow { padding-left: 0; padding-right: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
+  .chrow:hover:not(:disabled) { background: none; }
+  .ch:not(.open) #ch-room { display: none; }
+  .ch.open #ch-room { position: fixed; left: 0; right: 0; top: calc(62px + env(safe-area-inset-top)); bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 9; background: var(--paper); }
+  body.kb .ch.open #ch-room { bottom: var(--kb); }
+  .chhd { padding: 8px 14px; } #ch-msgs { padding: 4px 14px 16px; } .chfoot { padding: 10px 14px; } #ch-pins button { padding: 9px 14px; }
+}
+.chcome { padding: 10px 14px; }
