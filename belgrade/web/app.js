@@ -8621,7 +8621,8 @@ async function showCheck(params) {
     <p class="muted">${[trText(SOP_DEPT[c.dept]), trText('{n} questions').replace('{n}', c.questions.length), trText('Pass mark {n}%').replace('{n}', c.pass_mark),
       c.sop ? `<a href="#/academy/sop?id=${c.sop_id}" data-raw>${esc(sopTitle(c.sop))}</a>` : ''].filter(Boolean).join(' · ')}</p>
     <div class="row noprint sopbar">${c.can_edit ? `<a class="btn" href="#/academy/check-edit?id=${c.id}">${trText('Edit')}</a>` : ''}
-      ${c.can_publish && (c.status === 'draft' || c.has_draft) ? `<button type="button" class="primary" id="ck-pub">${trText('Publish')}</button>` : ''}</div>
+      ${c.can_publish && (c.status === 'draft' || c.has_draft) ? `<button type="button" class="primary" id="ck-pub">${trText('Publish')}</button>` : ''}
+      ${c.can_publish && published && !c.sop_id ? `<button type="button" id="ck-give">${trText('Give it to the team')}</button>` : ''}</div>
     ${!published ? `<p class="notice">${trText('A draft: staff do not see it yet.')}</p>` : ''}
     ${c.passed ? `<p class="ok">${esc(trText('Passed: {n}%').replace('{n}', c.last?.score ?? 100))}</p>` : published && !c.tries_left ? `<p class="notice">${trText('No tries left. Your lead will talk it through with you.')}</p>`
       : c.last ? `<p class="muted">${esc(trText('Last time: {n}%').replace('{n}', c.last.score))} · ${esc(trText('Tries left: {n}').replace('{n}', c.tries_left))}</p>` : ''}
@@ -8633,7 +8634,11 @@ async function showCheck(params) {
       <p class="error" id="ck-m" role="alert"></p><div class="sopsign"><button type="submit" class="primary">${trText('Send my answers')}</button></div></form>` : ''}
     ${c.can_publish && published ? `<p style="margin-top:28px"><button type="button" class="link danger" id="ck-rm">${trText('Remove this check')}</button></p>` : ''}`;
   view.querySelectorAll('[data-sop-photo]').forEach(async (img) => { const u = await sopFileUrl(img.dataset.sopPhoto).catch(() => null); if (u) img.src = u; else img.outerHTML = `<p class="muted">${trText('The photo could not be loaded.')}</p>`; });
-  if ($('#ck-pub')) $('#ck-pub').onclick = () => publishCheckSheet(c.id, c.version);
+  if ($('#ck-pub')) $('#ck-pub').onclick = () => publishCheckSheet(c.id, c.version, !c.sop_id);
+  if ($('#ck-give')) $('#ck-give').onclick = async (e) => {
+    e.target.disabled = true;
+    try { await giveCheck(c.id); render(); } catch (err) { e.target.disabled = false; fail(err); }
+  };
   if ($('#ck-rm')) $('#ck-rm').onclick = async (e) => {
     if (!confirm(trText('Remove this check? Open tasks go with it. Results stay.'))) return;
     e.target.disabled = true;
@@ -8659,14 +8664,24 @@ async function showCheck(params) {
     if ($('#ck-again')) $('#ck-again').onclick = () => render();
   };
 }
-function publishCheckSheet(id, version) {
+// A check that belongs to no procedure is given to its restaurants and department here; one that does follows the reading.
+async function giveCheck(id, before = '') {
+  const n = await q(sb.rpc('give_check', { p_id: id }));
+  sessionStorage.setItem('flash', `${before}${trText(n ? 'Given as a task to {n} people, 7 days to take it.' : 'Nobody new to give it to: they have the task or passed.').replace('{n}', n)}`);
+}
+function publishCheckSheet(id, version, alone) {
   const form = openSheet('Publish', version ? `<label class="check"><input type="radio" name="rr" value="0" checked> <span>${trText('Small fix: earlier passes still count')}</span></label>
       <label class="check"><input type="radio" name="rr" value="1"> <span>${trText('Something changed: everyone takes it again')}</span></label>`
-    : `<p>${trText('People who need it get a task to take it within 7 days.')}</p>`);
+    : alone ? '' : `<p>${trText('People who need it get a task to take it within 7 days.')}</p>`);
+  if (alone) $('#ts-ok', sheet).closest('.row').insertAdjacentHTML('beforebegin', `<label class="check"><input type="checkbox" id="ck-all"${version ? '' : ' checked'}> <span>${trText('Give it now to everyone in its department, 7 days to take it')}</span></label>
+    <p class="muted" style="font-size:13px">${trText('Untick it if the check is only for a learning path.')}</p>`);
+  if (alone) form.querySelectorAll('[name=rr]').forEach((x) => { x.onchange = () => { $('#ck-all', sheet).checked = x.value === '1'; }; });
   $('#ts-ok', sheet).textContent = trText('Publish');
   sheetSubmit(form, async () => {
+    const give = !!$('#ck-all', sheet)?.checked;
     await q(sb.rpc('publish_check', { p_id: id, p_again: !!version && form.querySelector('[name=rr]:checked').value === '1' }));
     closeSheet(); acFlash('Published.');
+    if (give) await giveCheck(id, `${trText('Published.')} `).catch((e) => { console.error(e); acFlash('Published, but the tasks could not be given. Press Give it to the team.'); });
     if (route().path === '/academy/check') render(); else go(`#/academy/check?id=${id}`);
   });
 }
@@ -8761,7 +8776,7 @@ async function showCheckEdit(params) {
   };
   const run = async (btn, then) => { btn.disabled = true; $('#ck-em').textContent = ''; try { await save(); await then(); } catch (err) { $('#ck-em').textContent = trText(plainError(err)); } btn.disabled = false; };
   $('#ck-e').onsubmit = (e) => { e.preventDefault(); run($('#ck-save'), () => { acFlash('Draft saved.'); go(`#/academy/check?id=${cid}`); }); };
-  if ($('#ck-pubs')) $('#ck-pubs').onclick = () => run($('#ck-pubs'), () => publishCheckSheet(cid, got.version || 0));
+  if ($('#ck-pubs')) $('#ck-pubs').onclick = () => run($('#ck-pubs'), () => publishCheckSheet(cid, got.version || 0, !$('#ac-sop').value));
 }
 
 async function showSkills() {
@@ -12260,7 +12275,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 167;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 168;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

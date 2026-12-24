@@ -8206,5 +8206,21 @@ reset role;
 select pg_temp.check((select string_agg(right(person_id::text, 2) || ' ' || title_en || ' ' || body_en, ' | ' order by person_id) ~ '^a1 Shift changed: .* You no longer have a shift on .* [|] a3 Rota published '
     from public.notifications where person_id::text like '70000000-0000-0000-0000-0000000009a_'), 'who lost a shift is told, who got a first one too, who has the same one is not (319)');
 select pg_temp.check((select shifts is null from app.rota_before where week_id = '20000000-0000-0000-0000-000000000391'), 'and the kept copy is emptied (319)');
+-- 320: round 78: a check without a procedure is given to its people
+set local session_replication_role = replica;
+insert into public.departments (id, restaurant_id, name, section) values ('20000000-0000-0000-0000-000000000400', pg_temp.r(), 'Kitchen r78', 'BOH');
+insert into public.people (id, restaurant_id, department_id, full_name, start_date, end_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-0000000009b1', pg_temp.r(), '20000000-0000-0000-0000-000000000400', 'Kuvar Provera', date '2025-01-01', null, 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-0000000009b2', pg_temp.r(), null, 'Konobar Provera', date '2025-01-01', null, 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-0000000009b3', pg_temp.r(), '20000000-0000-0000-0000-000000000400', 'Bivši Kuvar', date '2025-01-01', date '2025-02-01', 'indefinite', 'employee', '{1,2,3,4,5}');
+insert into public.checks (id, title, dept, restaurant_ids, status, version, required_version) values
+  ('20000000-0000-0000-0000-000000000401', 'Knife safety', 'kitchen', array[pg_temp.r()], 'published', 1, 1);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with($$select public.give_check('20000000-0000-0000-0000-000000000401')$$, 'A GM publishes'), 'staff do not give a check (320)');
+select pg_temp.u('0c');
+select pg_temp.check(public.give_check('20000000-0000-0000-0000-000000000401') >= 1 and public.give_check('20000000-0000-0000-0000-000000000401') = 0, 'a GM gives it, once (320)');
+reset role;
+select pg_temp.check((select array_agg(right(owner_id::text, 2)) = '{b1}' from public.tasks where source_key like 'quiz:20000000-0000-0000-0000-000000000401:%' and owner_id::text like '70000000-0000-0000-0000-0000000009b_'), 'the kitchen gets the task, the floor and leavers do not (320)');
 rollback;
 \echo ALL TESTS PASSED
