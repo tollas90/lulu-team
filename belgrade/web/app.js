@@ -2289,7 +2289,7 @@ async function ownerAttention(managed) {
   if (isOwner() && Number(bd.slice(8, 10)) >= 20) {
     const nm = addMonths(bd.slice(0, 8) + '01', 1);
     const set = await q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget').eq('month', nm).in('restaurant_id', ids)).catch((e) => { lostSrc(e); return null; });
-    const no = set ? managed.filter((r) => r.kind !== 'head_office' && !set.some((x) => x.restaurant_id === r.id && x.sales_budget != null)) : [];
+    const no = set ? managed.filter((r) => r.kind !== 'head_office' && !notYet(r.id, addDays(addMonths(nm, 1), -1)) && !set.some((x) => x.restaurant_id === r.id && x.sales_budget != null)) : [];
     if (no.length) add('other', bd, `#/people?r=${no[0].id}&budget=1`, trText('Next month\'s sales budget is not set'), `<span data-raw>${no.map((r) => esc(r.name)).join(', ')}</span>`);
   }
   // Card slips nobody compared with the typed total for over two days (fresh board A).
@@ -5371,7 +5371,7 @@ async function showPerson(params) {
   // Decision 13: a new starter works only once the contract is signed and CROSO is done (or HR allowed it with a reason).
   const checksFrom = gset[0]?.starter_checks_from || '2026-12-01';
   const missingStart = !isNew && !ho && p.start_date && p.start_date >= checksFrom && !p.start_override
-    ? [['contract_signed', 'Contract not signed'], ['croso_registered', 'CROSO registration not done']].filter(([k]) => !checks.some((c) => c.item === k && c.done_on)).map(([, t]) => t) : [];
+    ? [['contract_signed', 'Contract not signed'], ['croso_registered', 'CROSO registration not done']].filter(([k]) => !checks.some((c) => c.item === k && c.done_on)).map(([, t]) => t).concat(p.date_of_birth || p.agency ? [] : ['Date of birth is missing']) : [];
   // The days a loan was agreed for, when they are not one stretch: [first day, last day] each (round 46).
   const loanDays = (r) => [...String(r.days || '').matchAll(/[[(]([\d-]*),([\d-]*)[\])]/g)].map(([, a, b]) => [a, b && addDays(b, -1)]);
   const loanTxt = (r) => {
@@ -5533,7 +5533,7 @@ async function showPerson(params) {
         <div><label for="rm">Or monthly salary, gross RSD</label><input id="rm" type="text" inputmode="decimal" data-num="1||1" value="${rate?.monthly_gross ?? ''}" placeholder="Hourly staff: leave empty"></div></div>
         ${lateRate ? `<p class="notice warn" id="rf-late">${trText('The days from {a} to {b} have no pay rate, so they are paid 0. Add a rate from the first day.').replace('{a}', dayLabel(p.start_date)).replace('{b}', dayLabel(addDays(firstRate.effective_from, -1)))}</p>` : ''}
         <label for="rf">From</label><input id="rf" type="date" value="${rateFrom}" required style="max-width:200px">
-        <p class="muted" style="font-size:13px">${groupHr ? 'A rate you set applies at once.' : 'Group HR approves the new rate before it counts.'} One rate per person: it applies wherever they work.</p>
+        <p class="muted" style="font-size:13px">${groupHr ? 'A second person (group HR or an owner) approves a rate you set.' : 'Group HR approves the new rate before it counts.'} One rate per person: it applies wherever they work.</p>
         <div class="row end" style="margin-top:12px"><button type="submit">${groupHr ? 'Save rate' : 'Ask for this rate'}</button></div></form>
       <p class="error" id="paymsg"></p></details>
     <details class="card fold" ${ho || !isPayOf(rid) ? 'hidden' : ''}><summary>Advances and deductions <span class="muted">${items.filter((i) => i.status === 'pending').length ? items.filter((i) => i.status === 'pending').length + ' waiting' : items.length ? items.length + ' recorded' : 'None'}</span></summary>
@@ -11798,11 +11798,12 @@ async function showCCLabour(params) {
 // set: sales typed by hand for a day (round 60); it wins over the average.
 // A day's estimate = average of the last 4 closed days of the same weekday; with fewer than 3, budget / days in the month.
 /* forecast:start */
-function monthForecast(rows, budget, bd, since = () => true, set = {}) {
+function monthForecast(rows, budget, bd, since = () => true, set = {}, opens = '') {   // opens: days before the opening day do not count
   const m = bd.slice(0, 7), y = Number(bd.slice(0, 4)), mo = Number(bd.slice(5, 7));
   const dim = new Date(Date.UTC(y, mo, 0)).getUTCDate(), bud = Number(budget) > 0 ? Number(budget) : null;
+  const openDays = opens > `${m}-01` ? Math.max(1, dim - Number(opens.slice(8, 10)) + 1) : dim;
   const wd = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
-  const past = rows.filter((r) => r.closed && r.business_date <= bd).sort((a, b) => b.business_date.localeCompare(a.business_date));
+  const past = rows.filter((r) => r.closed && r.business_date <= bd && r.business_date >= opens).sort((a, b) => b.business_date.localeCompare(a.business_date));
   const samples = [0, 1, 2, 3, 4, 5, 6].map((w) => {
     const days = past.filter((r) => wd(r.business_date) === w), traded = days.filter((r) => !r.closed_all_day);
     return (traded.length ? traded : days).slice(0, 4).map((r) => Number(r.net_sales) || 0);
@@ -11812,13 +11813,14 @@ function monthForecast(rows, budget, bd, since = () => true, set = {}) {
   let rest = 0, unknown = false, remaining = 0, elapsed = 0, gapEst = 0, gaps = 0;
   for (let i = 1; i <= dim; i++) {
     const d = `${m}-${String(i).padStart(2, '0')}`;
+    if (d < opens) continue;
     if (d < bd || closed.has(d)) elapsed++;
     if (closed.has(d)) continue;
     const s = samples[wd(d)], hand = set[d] != null ? Number(set[d]) : null;
     if (hand == null && s.length >= 3 && s.every((v) => v === 0)) continue;   // a weekday the restaurant does not trade
     if (d >= bd) remaining++;
     const avg = s.length ? s.reduce((a, v) => a + v, 0) / s.length : null;
-    const est = hand != null ? hand : s.length >= 3 ? avg : bud != null ? bud / dim : avg;
+    const est = hand != null ? hand : s.length >= 3 ? avg : bud != null ? bud / openDays : avg;
     if (est == null) unknown = true; else rest += est;
     if (d < bd) { gaps++; gapEst += est || 0; }
   }
@@ -11827,9 +11829,9 @@ function monthForecast(rows, budget, bd, since = () => true, set = {}) {
   // past days not closed yet are unknown, not zero: their estimate counts towards the budget (as in the forecast)
   const need = bud == null ? null : reached ? 0 : remaining && !(gaps && unknown) ? Math.max(0, bud - mtd - gapEst) / remaining : null;
   // labour: cost so far (every day since the first close) over closed sales, and the same daily cost for the whole month
-  const cr = rows.filter((r) => r.business_date.startsWith(m) && r.business_date < bd && r.labour_cost != null && since(r));
+  const cr = rows.filter((r) => r.business_date.startsWith(m) && r.business_date < bd && r.business_date >= opens && r.labour_cost != null && since(r));
   const cost = cr.length ? cr.reduce((a, r) => a + (Number(r.labour_cost) || 0), 0) : null;
-  const costMonth = cost == null ? null : (cost / cr.length) * dim;
+  const costMonth = cost == null ? null : (cost / cr.length) * openDays;
   return { mtd, budget: bud, forecast, pctBudget: bud != null && forecast != null ? (100 * forecast) / bud : null,
     reached, need, gaps, remaining, closedDays: closed.size, elapsed, cost, costMonth,
     labourPct: cost != null && mtd > 0 ? (100 * cost) / mtd : null,
@@ -11851,6 +11853,7 @@ function forecastTotal(list) {
 /* forecast:end */
 async function loadMonthForecast(rs, figures = null) {
   const bd = businessDay(), m0 = monthStart(bd);
+  const open = rs.filter((r) => !notYet(r.id, addDays(addMonths(m0, 1), -1))); if (open.length) rs = open;   // opens after this month: not in the forecast yet
   const [rows, budgets, sets] = await Promise.all([
     figures ? figures.then((x) => cutRows(x, addDays(m0, -56), bd)) : reportRows(addDays(m0, -56), bd, rs.map((r) => r.id)),
     q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget').eq('month', m0).in('restaurant_id', rs.map((r) => r.id))),
@@ -11858,7 +11861,7 @@ async function loadMonthForecast(rs, figures = null) {
   ]);
   const setOf = (id) => Object.fromEntries((sets || []).filter((x) => x.restaurant_id === id && x.sales != null).map((x) => [x.day, x.sales]));
   const list = rs.filter((r) => !(rows.failed || []).includes(r.name)).map((r) => ({ r,
-    ...monthForecast(rows.filter((x) => x.restaurant_id === r.id), (budgets || []).find((b) => b.restaurant_id === r.id)?.sales_budget, bd, sinceFirst, setOf(r.id)) }));
+    ...monthForecast(rows.filter((x) => x.restaurant_id === r.id), (budgets || []).find((b) => b.restaurant_id === r.id)?.sales_budget, bd, sinceFirst, setOf(r.id), OPENING[r.id] || '') }));
   return { list, total: forecastTotal(list), rows, m0 };
 }
 const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need) + (x.gaps ? ` (${trText('{n} days not closed yet').replace('{n}', x.gaps)})` : '');
@@ -12824,7 +12827,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 196;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 197;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
