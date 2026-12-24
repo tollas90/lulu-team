@@ -13,14 +13,15 @@ Two copies of everything:
 ## One-time setup (owner)
 
 1. Cloudflare > R2 > Create bucket `lafayette-backups` (jurisdiction: European Union).
-2. R2 > Manage API tokens > Create API token: Object Read & Write, this bucket only. Note the Access Key ID and the
-   Secret Access Key. The Account ID is on the R2 overview page.
-3. Supabase > Connect > Session pooler: copy the connection string and put the database password in it.
-4. Supabase > Storage > S3 > New access key.
-5. GitHub > lulu-team > Settings > Secrets and variables > Actions > New repository secret, one each:
-   `SUPABASE_DB_URL`, `BACKUP_PASSPHRASE` (long, random; also in the password manager: without it no backup opens),
-   `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `SUPABASE_S3_KEY_ID`, `SUPABASE_S3_SECRET`.
-6. GitHub > Actions > Nightly backup > Run workflow, and check that it goes green.
+2. R2 > Overview > API Tokens > Manage > Create Account API token: Object Read & Write, this bucket only. The page shows
+   the Access Key ID, the Secret Access Key and the endpoint address once.
+3. Supabase > Database > Settings > Reset password (the app does not use this password).
+4. GitHub > lulu-team > Settings > Secrets and variables > Actions > New repository secret, one each:
+   `SUPABASE_DB_PASSWORD`, `BACKUP_PASSPHRASE` (five words or more; also in the password manager: without it no backup opens),
+   `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`.
+5. GitHub > Actions > Nightly backup > Run workflow, and check that it goes green.
+6. **Before the first real payslip or document is uploaded:** Supabase > Storage > S3 > New access key, saved as
+   `SUPABASE_S3_KEY_ID` and `SUPABASE_S3_SECRET`. Until then the run warns that only the database is saved.
 
 ## Restore (test it into the staging project every quarter)
 
