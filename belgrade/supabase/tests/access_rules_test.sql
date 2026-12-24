@@ -655,8 +655,9 @@ select pg_temp.check(pg_temp.refused($$update public.hours set person_id = '1000
                                        where person_id = '10000000-0000-0000-0000-00000000000d'$$)
                      or not exists (select 1 from public.hours where person_id = '10000000-0000-0000-0000-00000000000d'),
                      'hours cannot be moved to someone else');
-select pg_temp.check(pg_temp.refused($$select public.set_pin('10000000-0000-0000-0000-00000000000e', '482193')$$),
-                     'no PIN on someone who signs in with email');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- a manager without HR rights
+select pg_temp.check(pg_temp.refused_with($$select public.set_pin('10000000-0000-0000-0000-00000000000e', '482193')$$, 'Only HR'),
+                     'no PIN by a manager on someone who signs in with email (HR may, once they are back on the floor: 305)');
 reset role;
 select pg_temp.check(not has_function_privilege('anon', 'public.leave_left(uuid, int)', 'execute'), 'signed-out visitors cannot call leave_left');
 select pg_temp.check(not has_function_privilege('anon', 'public.rota_warnings(uuid, date)', 'execute'), 'signed-out visitors cannot call rota_warnings');
@@ -7799,5 +7800,38 @@ set local session_replication_role = origin;
 select pg_temp.check((select sum(hours) between 140 and 160 from public.hours_detail where person_id = '70000000-0000-0000-0000-000000000341' and work_date between date '2026-11-01' and date '2026-11-30'), 'a full November (304)');
 select app.check_deduction_limits('70000000-0000-0000-0000-000000000341', pg_temp.r(), 'loan', 60000, 30000, date '2026-12-10', null, true);
 select pg_temp.check(pg_temp.refused_with($q$select app.check_deduction_limits('70000000-0000-0000-0000-000000000341', pg_temp.r(), 'loan', 60000, 40000, date '2026-12-10', null, true)$q$, 'a third of net pay'), 'a third is counted from the one full month, and still holds (304)');
+-- 305: round 62
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into auth.users (id, email) values ('70000000-0000-0000-0000-000000000351', 'staff-70000000-0000-0000-0000-000000000352@pin.lafayette.rs'), ('70000000-0000-0000-0000-000000000353', 'bivsi@primer.rs');
+insert into public.people (id, restaurant_id, full_name, job_title, start_date, contract_type, employment_type, user_id, email) values
+  ('70000000-0000-0000-0000-000000000352', pg_temp.r(), 'Kolega Jedan', 'Waiter', date '2025-01-01', 'indefinite', 'employee', '70000000-0000-0000-0000-000000000351', null),
+  ('70000000-0000-0000-0000-000000000354', pg_temp.r(), 'Bivsi Menadzer', 'Waiter', date '2025-01-01', 'indefinite', 'employee', '70000000-0000-0000-0000-000000000353', 'bivsi@primer.rs');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, swap_person_id, status, swap_agreed_at) values
+  ('70000000-0000-0000-0000-000000000355', pg_temp.r(), '70000000-0000-0000-0000-000000000354', 'swap', pg_temp.d(40), pg_temp.d(40), '70000000-0000-0000-0000-000000000352', 'pending', now());
+insert into public.notifications (person_id, kind, ref, title_en, body_en, title_sr, body_sr) values (pg_temp.p('0c'), 'swap_approve', '70000000-0000-0000-0000-000000000355', 'a', 'a', 'a', 'a');
+set local session_replication_role = origin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000353', true);
+update public.requests set status = 'approved' where id = '70000000-0000-0000-0000-000000000355';
+select pg_temp.check((select status = 'pending' from public.requests where id = '70000000-0000-0000-0000-000000000355'), 'the asker cannot approve it (305)');
+select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000351', true);
+select public.decline_swap('70000000-0000-0000-0000-000000000355', null);
+reset role;
+select pg_temp.check((select status = 'declined' from public.requests where id = '70000000-0000-0000-0000-000000000355'), 'an ordinary colleague can say no, also after agreeing (305)');
+select pg_temp.check((select read_at is not null from public.notifications where ref = '70000000-0000-0000-0000-000000000355' and kind = 'swap_approve'), 'and the managers have nothing to approve (305)');
+set local role authenticated; select pg_temp.u('10');
+update public.people set email = 'kolega@primer.rs' where id = '70000000-0000-0000-0000-000000000352';
+select pg_temp.check((select email = 'kolega@primer.rs' from public.people where id = '70000000-0000-0000-0000-000000000352'), 'HR gives a PIN person an email (305)');
+select pg_temp.check(pg_temp.refused_with($q$update public.people set email = 'drugi@primer.rs' where id = '70000000-0000-0000-0000-000000000354'$q$, 'cannot be changed here'), 'but not to one who signs in with it (305)');
+select public.set_pin('70000000-0000-0000-0000-000000000354', '482915');
+reset role;
+select pg_temp.check((select user_id is null from public.people where id = '70000000-0000-0000-0000-000000000354') and exists (select 1 from public.staff_pins where person_id = '70000000-0000-0000-0000-000000000354'), 'a manager back on the floor gets a PIN again (305)');
+set local session_replication_role = replica;
+insert into public.daily_closes (restaurant_id, business_date, closed_all_day, closed_reason, closed_by, net_sales, covers) values (pg_temp.r(), date '2025-03-04', true, 'works', pg_temp.p('0c'), 0, 0);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($q$select public.hours_from_rota(pg_temp.r(), date '2025-03-04')$q$, 'closed all day'), 'a closed day is not filled from the rota (305)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
