@@ -126,7 +126,7 @@ function plainError(err) {
   if (/violates not-null constraint|null value in column/i.test(m)) return 'Fill in all the required fields.';
   if (/invalid input syntax|out of range for type|numeric field overflow|value too long|date\/time field value/i.test(m)) return 'Check what you typed: a number or a date is not right, or the text is too long.';
   if (/(function|column|relation) .+ does not exist|schema cache|statement timeout|deadlock detected|^PGRST/i.test(m)) return 'Something went wrong. Reload the page and try again.';
-  return m;
+  return m.replace('HR can reopen it with a reason', 'The GM can reopen it until payroll day, then group HR');
 }
 // fail(err, true) is for a page that could not load: it replaces the page. Inside a page (a button that failed)
 // the message goes on top and what was typed stays.
@@ -1142,11 +1142,15 @@ async function showMyHours(params) {
   const from = month ? at.slice(0, 8) + '01' : monday(at);
   const nextFrom = month ? addDays(from, 32).slice(0, 8) + '01' : addDays(from, 7);
   const to = addDays(nextFrom, -1);
-  const [hours, clocks, asks] = await Promise.all([
+  const [hours0, clocks0, asks, before] = await Promise.all([
     q(sb.from('hours').select('id, restaurant_id, work_date, start_at, end_at, break_min, no_show, confirmed_by, hand_made, edited_by, editors, clock_in, clock_out').eq('person_id', me.person_id).gte('work_date', from).lte('work_date', to).order('work_date').order('start_at')),
     q(sb.from('clock_entries').select('restaurant_id, work_date, in_at, out_at, hours_id').eq('person_id', me.person_id).gte('work_date', from).lte('work_date', to).order('in_at')),
     q(sb.from('hour_fix_requests').select('id, restaurant_id, work_date, note, suggested_start, suggested_end, status, answer, created_at').eq('person_id', me.person_id).order('created_at', { ascending: false }).limit(20)).then((r) => r || []),
+    q(sb.rpc('my_earlier_hours', { p_from: from, p_to: to })).catch((e) => { console.error(e); return { lost: true }; }),
   ]);
+  // hours of an earlier record (before a new start or a move to the other company): shown, not changed from here
+  const hours = [...(hours0 || []), ...(before?.hours || []).map((h) => ({ ...h, old: true }))].sort((a, b) => a.work_date.localeCompare(b.work_date) || a.start_at.localeCompare(b.start_at));
+  const clocks = [...(clocks0 || []), ...(before?.clocks || []).map((c) => ({ ...c, old: true }))];
   const editorOf = (h) => h.edited_by || (h.editors || [])[(h.editors || []).length - 1] || null;
   const eids = [...new Set((hours || []).filter((h) => h.hand_made).map(editorOf).filter(Boolean))];
   const editors = eids.length ? await q(sb.from('colleagues').select('id, full_name').in('id', eids)).catch(() => []) : [];
@@ -1157,8 +1161,9 @@ async function showMyHours(params) {
   const canAsk = (d) => d >= addDays(today(), -35) && d <= today() && !openFor(d);
   const fixBtn = (d, rid) => (openFor(d) ? `<span class="muted">${trText('You asked to fix this day')}</span>`
     : canAsk(d) ? `<button type="button" class="link fixday" data-d="${d}" data-r="${rid}">${trText('Ask to fix')}</button>` : '');
-  const card = (d, rid, pill, lines, foot) => ({ d, html: `<div class="card myday"><div class="row"><b style="margin-right:auto">${dayLabel(d)}</b>${pill}</div>
-    <p class="muted" style="margin:4px 0" data-raw>${esc(rname(rid))}</p>${lines}<div class="row end">${foot}</div></div>` });
+  const card = (d, rid, pill, lines, foot, place) => ({ d, html: `<div class="card myday"><div class="row"><b style="margin-right:auto">${dayLabel(d)}</b>${pill}</div>
+    <p class="muted" style="margin:4px 0" data-raw>${esc(place || rname(rid))}</p>${lines}<div class="row end">${foot}</div></div>` });
+  const OLD = `<span class="muted">${trText('From your earlier record. Ask HR if something is wrong.')}</span>`;
   const days = (hours || []).map((h) => {
     const es = clocks.filter((c) => c.hours_id === h.id);
     const cin = h.clock_in ? hhmm(h.clock_in) : es[0] ? timeBG(es[0].in_at) : '';
@@ -1169,15 +1174,15 @@ async function showMyHours(params) {
     const lines = h.no_show ? `<p>${trText('No-show')} · 0 h</p>`
       : `<p style="margin:4px 0">${trText('Paid')}: <b>${hhmm(h.start_at)}–${hhmm(h.end_at)}</b> · ${trText('Break')} ${h.break_min || 0} min · <b>${n2(net(h))} h</b></p>
         <p class="muted" style="margin:4px 0">${trText('Clocked')} ${cin ? `${cin}–${cout}` : '–'}</p>${hand}`;
-    return card(h.work_date, h.restaurant_id, pill, lines, fixBtn(h.work_date, h.restaurant_id));
+    return card(h.work_date, h.restaurant_id, pill, lines, h.old ? OLD : fixBtn(h.work_date, h.restaurant_id), h.restaurant);
   });
   // a clock-in with no hours row yet (still working)
   clocks.filter((c) => !c.hours_id && !(hours || []).some((h) => h.work_date === c.work_date)).forEach((c) => days.push(card(c.work_date, c.restaurant_id,
     `<span class="pill pending">${trText(c.out_at ? 'Waiting for your manager' : 'Still clocked in')}</span>`,
-    `<p style="margin:4px 0">${trText('Clocked')}: ${timeBG(c.in_at)}–${c.out_at ? timeBG(c.out_at) : ''}</p>`, fixBtn(c.work_date, c.restaurant_id))));
+    `<p style="margin:4px 0">${trText('Clocked')}: ${timeBG(c.in_at)}–${c.out_at ? timeBG(c.out_at) : ''}</p>`, c.old ? OLD : fixBtn(c.work_date, c.restaurant_id), c.restaurant)));
   days.sort((a, b) => a.d.localeCompare(b.d));
   const link = (v, d) => `#/myhours?v=${v}&d=${d}`;
-  view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('My hours')}</h1>
+  view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('My hours')}</h1>${before?.lost ? loadFail('Hours from before your new start could not load.') : ''}
     <div class="seg" style="margin-top:0"><button type="button" id="mh-w" class="${month ? '' : 'on'}">${trText('Week')}</button><button type="button" id="mh-m" class="${month ? 'on' : ''}">${trText('Month')}</button></div>
     <div class="row weeknav" style="margin:12px 0"><button id="mh-prev" aria-label="${esc(trText(month ? 'Previous month' : 'Week before'))}">‹</button><b style="min-width:180px;text-align:center">${month ? monthName(from) : `${trText('Week of')} ${dayLabel(from)}`}</b>
       <button id="mh-next" aria-label="${esc(trText(month ? 'Next month' : 'Next week'))}" ${nextFrom > today() ? 'disabled' : ''}>›</button></div>
@@ -3892,7 +3897,7 @@ async function showEnd(params) {
   const money = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${rsd(v)}</b></div>`;
   const exVat = (x) => Number(x.sales_ex_vat ?? (Number(x.net_sales) - Number(x.vat_20 || 0) - Number(x.vat_10 || 0)));
   const whenBG = (iso) => new Date(iso).toLocaleString(srLang() ? 'sr-Latn-RS' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Belgrade' });
-  const step1 = !c && locked ? `<div class="card" id="lockedbox"><p style="margin:0">${trText('This week is locked, so no close can be added.')} ${trText(LOCK_RULE)}</p>${me.is_group_hr || isGroupOwner() ? `<p style="margin:10px 0 0"><a class="btn" href="#/rota?r=${rid}&w=${monday(day)}">${trText('Reopen week')}</a></p>` : ''}</div>`
+  const step1 = !c && locked ? `<div class="card" id="lockedbox"><p style="margin:0">${trText('This week is locked, so no close can be added.')} ${trText(LOCK_RULE)}</p>${me.is_group_hr || coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid) ? `<p style="margin:10px 0 0"><a class="btn" href="#/rota?r=${rid}&w=${monday(day)}">${trText('Reopen week')}</a></p>` : ''}</div>`
     : late && !mayLate ? `<div class="card" id="latebox"><p style="margin:0">${trText('This day is more than 7 days ago and is not closed. Ask group HR or an owner to close it. It stays on the list until then.')}</p></div>`
     : !editing ? `<div class="card done">
       <div class="row"><div class="t" style="flex:1"><b data-raw>${esc(trText('{x} RSD without VAT').replace('{x}', rsdL(exVat(c))))} · ${esc(trText(`${c.covers} covers`))}</b>
@@ -4070,16 +4075,16 @@ async function showEnd(params) {
     const clockH = ck?.out ? (tsMs(ck.out) - tsMs(ck.in)) / 36e5 : null;
     if (partsOf(h)[0] === h) sumRota += rotaGross || 0;
     sumClock += clockH || 0;
-    const who = esc(nameOf(h.person_id)), dis = h.no_show ? 'disabled' : '', own = h.person_id === me.person_id;
+    const who = esc(nameOf(h.person_id)), dis = h.no_show || locked ? 'disabled' : '', own = h.person_id === me.person_id;
     const parts = partsOf(h), end = parts[parts.length - 1] === h;
     // What this row should come to: the rota hours less the earlier parts of the shift.
     const due = rotaH != null && end ? rotaH - parts.reduce((a, x) => a + (x === h ? 0 : hrsOf(x)), 0) : null;
     const vs = due != null && !h.no_show ? hrsOf(h) - due : null;
-    const cin = clockIn(h, ck), canUse = canClock(h, ck);
+    const cin = clockIn(h, ck), canUse = !locked && canClock(h, ck);
     return `<tr data-id="${h.id}" data-rota="${due ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${cin}" data-cout="${hhmm(ck.out)}"` : ''}>
       <td class="who"><b data-raw>${who}</b>
         <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(noteTxt(h.note))}</span>` : flagsOf(h, sft, ck)}</span>
-        ${!h.no_show && h.clock_in && h.rota_start && h.clock_in < h.rota_start && !h.early_ok && !own
+        ${!h.no_show && h.clock_in && h.rota_start && h.clock_in < h.rota_start && !h.early_ok && !own && !locked
           ? `<span class="earlynote">Pay starts at the rota time ${hhmm(h.rota_start)}. <button class="link early" type="button" data-early="${h.id}">Pay from ${hhmm(h.clock_in)}</button></span>`
           : h.early_ok ? '<span class="pill approved">Early start approved</span>' : ''}${rows.find((x) => x.person_id === h.person_id) === h ? fixes.filter((f) => f.person_id === h.person_id).map(fixHtml).join('') : ''}</td>
       <td data-l="Rota" class="cmp">${sft ? `${hhmm(sft.start_at)}–${hhmm(sft.end_at)}` : '–'}</td>
@@ -4091,7 +4096,7 @@ async function showEnd(params) {
       <td data-l="To pay" class="n hrs-v ${hrsOf(h) > 12 ? 'warn' : ''}"><b>${hrsOf(h).toFixed(2)}</b>${hrsOf(h) > 12 ? `<br><small>${trText('Over 12 h: the legal limit for one day')}</small>` : ''}</td>
       <td data-l="vs rota" class="n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
       <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? `<span class="pill">${trText(me.roles.some((r) => r.role === 'gm' && r.restaurant_id === rid) ? 'An owner confirms' : 'Another manager confirms')}</span>` : notMine.has(h.id) ? `<span class="pill">${trText(WAIT_PILL[notMine.get(h.id).why] || 'To check')}</span>` : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
-        <button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button></td></tr>`;
+        ${locked ? '' : `<button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button>`}</td></tr>`;
   }).join('');
   const stillIn = clocks.filter((x) => !x.out_at);
   // fresh board A: what the manager should look at before confirming: photos, a told clock-out, a location too exact to be real
@@ -4100,7 +4105,7 @@ async function showEnd(params) {
     ${x.in_photo ? `<button class="link cphoto" type="button" data-f="${esc(x.in_photo)}" data-n="${esc(nameOf(x.person_id))}">${trText('Clock-in photo')}</button>` : ''}
     ${x.out_told ? `<span class="pill pending">${trText('Forgot to clock out: told the time afterwards')}</span>` : ''}
     ${x.in_distance_m != null && x.in_distance_m <= 1 && x.in_accuracy_m != null && x.in_accuracy_m <= 5 ? `<span class="pill pending">${trText('Location exactly on the spot: check it was really them')}</span>` : ''}</li>`).join('')}</ul></div>` : '';
-  const useAll = rows.filter((h) => h.person_id !== me.person_id && canClock(h, clockOf(h))).length;
+  const useAll = locked ? 0 : rows.filter((h) => h.person_id !== me.person_id && canClock(h, clockOf(h))).length;
 
   view.className = '';
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
@@ -4124,10 +4129,11 @@ async function showEnd(params) {
         <div class="kpi"><span class="k">To pay</span><span class="v" id="paytot-h">${total.toFixed(1)} h</span></div></div>` : ''}
       <p class="muted" style="margin-top:8px">${rows.length - rows.filter((h) => h.no_show).length} ${rows.length === 1 ? 'person' : 'people'}. ${unconfirmed ? `<b>${unconfirmed} to check.</b>` : notMine.size ? `<span data-raw>${esc(trText('Your part is done. Waiting for someone else: {x}').replace('{x}', waitNames([...notMine.values()])))}</span>` : rows.length ? 'All confirmed.' : ''}
         ${useAll ? ' <button class="link" id="useall" type="button">Use clock times for everyone</button>' : ''}</p>
+      ${locked && rows.length ? `<div class="notice" id="lockhours"><p style="margin:0">${trText('This week is locked, so these hours cannot be changed.')} ${trText(LOCK_RULE)}</p>${me.is_group_hr || coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid) ? `<p style="margin:10px 0 0"><a class="btn" href="#/rota?r=${rid}&w=${monday(day)}">${trText('Reopen week')}</a></p>` : ''}</div>` : ''}
       ${clockNotesHtml}
       ${fixesElsewhere.length ? `<div class="notice">${fixesElsewhere.map((f) => `<div><b data-raw>${esc(nameOf(f.person_id))}</b>${fixHtml(f)}</div>`).join('')}</div>` : ''}
       ${stillIn.length ? `<div class="notice">${trText('Still clocked in:')} ${stillIn.map((x) => `<span data-raw>${esc(nameOf(x.person_id))}</span> ${trText('since')} ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
-      ${c?.closed_all_day ? `<div class="notice">${trText('Closed all day: nothing to confirm, unless someone really worked. Add only those people.')}</div>` : notIn.length ? `<div class="notice row">${trText(notInP.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notInP.length)} <span data-raw>${notIn.map((x) => `${esc(nameOf(x.person_id))} ${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(', ')}</span><span class="spacer"></span>${fillable ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
+      ${c?.closed_all_day ? `<div class="notice">${trText('Closed all day: nothing to confirm, unless someone really worked. Add only those people.')}</div>` : notIn.length ? `<div class="notice row">${trText(notInP.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notInP.length)} <span data-raw>${notIn.map((x) => `${esc(nameOf(x.person_id))} ${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(', ')}</span><span class="spacer"></span>${fillable && !locked ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Unpaid break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
       ${addable.length && !locked ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
@@ -5514,8 +5520,8 @@ async function showPerson(params) {
     try {
       const rt = rates.find((x) => x.id === id);
       if (status === 'approved' && rt && !(await okMinimum(p.id, rt.effective_from, rt.hourly_rate, rt.monthly_gross))) { b.disabled = false; return; }
-      const done = await q(sb.from('pay_rates').update({ status }).eq('id', id).eq('status', 'pending').select('id'));
-      if (!done.length) throw new Error('This was already decided. Refresh to see it.');
+      const done = await answerRate(rt, status);
+      if (!done.length) throw new Error('This rate was changed or answered meanwhile. Open the page again to see it.');
       sessionStorage.setItem('flash', status === 'approved' ? 'Rate approved.' : 'Rate turned down.'); render();
     } catch (err) { fail(err); b.disabled = false; }
   };
@@ -7338,7 +7344,7 @@ function hrExtrasInto(slot, p) {
       w.hidden = !(co && pick && pick !== co);
       w.textContent = w.hidden ? '' : trText('This employer is not the company of the restaurant you picked. Check it is right: payroll and the recharge between companies follow the employer.');
     };
-    el.onchange = check; $('#rh-r').addEventListener('change', check); check();
+    el.onchange = check; $('#rh-r').addEventListener('change', () => { const co = coOf($('#rh-r').value); if (co && [...el.options].some((o) => o.value === co)) el.value = co; check(); }); check();
   }).catch((e) => { console.error(e); if ($('#rh-m')) $('#rh-m').textContent = trText('Could not load this.'); });
   if ($('#rh-c')) { const ends = () => { $('#rh-ceb').hidden = $('#rh-c').value === 'indefinite'; $('#rh-ce').required = ['fixed_term', 'temporary'].includes($('#rh-c').value); }; $('#rh-c').onchange = ends; ends(); }
   if ($('#f-rh')) $('#f-rh').onsubmit = async (ev) => {
@@ -7350,6 +7356,10 @@ function hrExtrasInto(slot, p) {
     } catch (err) { $('#rh-m').textContent = plainError(err); b.disabled = false; }
   };
 }
+// The answer to a waiting rate belongs to the figures shown: a rate changed meanwhile is not answered with it.
+const answerRate = (rate, status) => { let u = sb.from('pay_rates').update({ status }).eq('id', rate.id).eq('status', 'pending').eq('effective_from', rate.effective_from);
+  for (const k of ['hourly_rate', 'monthly_gross']) u = rate[k] == null ? u.is(k, null) : u.eq(k, rate[k]);
+  return q(u.select('id')); };
 async function personDocsInto(slot, p) {
   if (!docsHr() || !p?.id) { slot.remove(); return; }
   const unlockBtn = () => {
@@ -10081,8 +10091,8 @@ async function showHrPay(params) {
     try {
       const rate = rates.find((x) => x.id === id);
       if (status === 'approved' && rate && !(await okMinimum(rate.person_id, rate.effective_from, rate.hourly_rate, rate.monthly_gross))) { b.disabled = false; return; }
-      const done = await q(sb.from('pay_rates').update({ status }).eq('id', id).eq('status', 'pending').select('id'));
-      sessionStorage.setItem('flash', done.length ? (status === 'approved' ? 'Rate approved.' : 'Rate turned down.') : 'Someone already answered this one.'); render();
+      const done = await answerRate(rate, status);
+      sessionStorage.setItem('flash', done.length ? (status === 'approved' ? 'Rate approved.' : 'Rate turned down.') : 'This rate was changed or answered meanwhile. Check it in the list.'); render();
     } catch (err) { $('#hp-m').textContent = plainError(err); b.disabled = false; }
   };
   view.querySelectorAll('[data-rok]').forEach((b) => { b.onclick = () => decideRate(b, b.dataset.rok, 'approved'); });
@@ -12293,7 +12303,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 170;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 171;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
