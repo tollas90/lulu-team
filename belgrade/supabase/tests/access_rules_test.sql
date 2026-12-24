@@ -7939,5 +7939,63 @@ set local role authenticated; select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused_with((select format('select public.set_contract(%L, %L, %L, %L, %L, %L)', id, contract_type, contract_end, week_hours, work_days, pg_temp.d(1)) from public.people where id = pg_temp.p('0c')), 'only your contact details'), 'a GM cannot move the day of their own terms (310)');
 reset role;
 select pg_temp.check((select max(valid_until) = pg_temp.d(-10) from public.contract_terms where person_id = pg_temp.p('0c')), 'and nothing moved (310)');
+-- 311: round 68
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days, no_nights_until) values
+  ('70000000-0000-0000-0000-000000000311', pg_temp.r(), 'Satnica Kasni', date '2048-03-02', 'indefinite', 'employee', '{1,2,3,4,5}', null),
+  ('70000000-0000-0000-0000-000000000312', pg_temp.r(), 'Plata Kasni', date '2048-03-02', 'indefinite', 'employee', '{1,2,3,4,5}', null),
+  ('70000000-0000-0000-0000-000000000313', pg_temp.r(), 'Plata Uredna', date '2048-01-01', 'indefinite', 'employee', '{1,2,3,4,5}', null),
+  ('70000000-0000-0000-0000-000000000314', pg_temp.r(), 'Bez Noci', date '2026-01-01', 'indefinite', 'employee', '{1,2,3,4,5}', date '2050-01-01');
+insert into public.person_homes (person_id, restaurant_id, valid_from) select id, restaurant_id, start_date from public.people where id::text like '70000000-0000-0000-0000-00000000031_';
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, monthly_gross, status) values
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000311', date '2048-03-10', 800, null, 'approved'),
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000312', date '2048-03-09', null, 200000, 'approved'),
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000313', date '2048-01-01', null, 200000, 'approved');
+set local session_replication_role = origin;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, confirmed_at) select pg_temp.r(), id, date '2048-03-03', timestamp '2048-03-03 10:00', timestamp '2048-03-03 18:00', 0, pg_temp.p('0c'), now()
+  from public.people where id in ('70000000-0000-0000-0000-000000000311', '70000000-0000-0000-0000-000000000313');
+select pg_temp.check((select jsonb_agg(jsonb_build_array(name, first_day, hours, days) order by name) from app.unrated(pg_temp.r(), date '2048-03-01'))
+  = '[["Plata Kasni", "2048-03-02", 0, 5], ["Satnica Kasni", "2048-03-03", 8.00, 0]]'::jsonb, 'days before the first pay rate are named (311)');
+select pg_temp.check(jsonb_array_length(app.payroll_warnings(pg_temp.r(), date '2048-03-01') -> 'unrated') = 2, 'and warned on Payroll (311)');
+set local session_replication_role = replica;
+insert into public.rota_weeks (restaurant_id, week_start, status) values (pg_temp.r(), date '2048-03-02', 'locked') on conflict (restaurant_id, week_start) do update set status = 'locked';
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.r(), '70000000-0000-0000-0000-000000000314', date '2048-03-04', 'work', timestamp '2048-03-04 20:00', timestamp '2048-03-05 02:00');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.refused_with(format('insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate) values (%L, %L, %L, 900)', pg_temp.r(), '70000000-0000-0000-0000-000000000313', date '2048-03-03'), 'is locked with its week'), 'a second rate still cannot go into a locked week (311)');
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate) values (pg_temp.r(), '70000000-0000-0000-0000-000000000311', date '2048-03-02', 800);
+reset role;
+select pg_temp.check((select status = 'pending' from public.pay_rates where person_id = '70000000-0000-0000-0000-000000000311' and effective_from = date '2048-03-02'), 'the first rate can start in a locked week (311)');
+set local role authenticated; select pg_temp.u('0c');
+update public.rota_weeks set status = 'published', reopen_reason = 'hours to fix' where restaurant_id = pg_temp.r() and week_start = date '2048-03-02';
+reset role;
+select pg_temp.check((select status::text = 'published' from public.rota_weeks where restaurant_id = pg_temp.r() and week_start = date '2048-03-02'), 'a locked week with a shift against a newer rule can be reopened (311)');
+-- in, out by mistake, in again around the start of the shift
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+delete from public.rota_weeks where restaurant_id = pg_temp.r() and pg_temp.d(-1) between week_start and week_start + 6 and status = 'locked';
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, break_min) values (pg_temp.r(), '70000000-0000-0000-0000-000000000314', pg_temp.d(-1), 'work', pg_temp.d(-1) + time '08:00', pg_temp.d(-1) + time '16:00', 30);
+insert into public.clock_entries (id, restaurant_id, person_id, work_date, in_distance_m, in_accuracy_m, in_at) values
+  ('20000000-0000-0000-0000-000000000311', pg_temp.r(), '70000000-0000-0000-0000-000000000314', pg_temp.d(-1), 5, 10, (pg_temp.d(-1) + time '07:50') at time zone 'Europe/Belgrade'),
+  ('20000000-0000-0000-0000-000000000312', pg_temp.r(), '70000000-0000-0000-0000-000000000314', pg_temp.d(-1), 5, 10, (pg_temp.d(-1) + time '08:04') at time zone 'Europe/Belgrade'),
+  ('20000000-0000-0000-0000-000000000313', pg_temp.r(), '70000000-0000-0000-0000-000000000314', pg_temp.d(-1), 5, 10, (pg_temp.d(-1) + time '15:58') at time zone 'Europe/Belgrade');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select public.close_clock_entry('20000000-0000-0000-0000-000000000311', pg_temp.d(-1) + time '08:03');
+select public.close_clock_entry('20000000-0000-0000-0000-000000000312', pg_temp.d(-1) + time '15:57');
+select public.close_clock_entry('20000000-0000-0000-0000-000000000313', pg_temp.d(-1) + time '15:59');
+reset role;
+select pg_temp.check((select array_agg(to_char(start_at, 'HH24:MI') || '-' || to_char(end_at, 'HH24:MI') order by start_at) from public.hours where person_id = '70000000-0000-0000-0000-000000000314' and work_date = pg_temp.d(-1))
+  = '{08:00-08:15,08:15-16:00,16:00-16:15}'::text[], 'clocked in again right away: the rows follow each other (311)');
+-- the kitchen manager writes the kitchen's procedures, not the floor's
+set local session_replication_role = replica;
+insert into public.role_assignments (person_id, role, restaurant_id) select pg_temp.p('0b'), 'manager', restaurant_id from public.people where id = pg_temp.p('0b') on conflict do nothing;
+update public.people x set department_id = (select dp.id from public.departments dp where dp.restaurant_id = x.restaurant_id and dp.name ~* app.dept_re('kitchen') limit 1), lead_department = null where x.id = pg_temp.p('0b');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0b');
+select pg_temp.check(app.sop_editor() and app.sop_may_draft('kitchen', array[pg_temp.r()]) and not app.sop_may_draft('floor', array[pg_temp.r()]) and not app.sop_may_publish(array[pg_temp.r()])
+  and public.sop_editor_options() -> 'depts' = '["kitchen"]'::jsonb, 'a kitchen manager drafts kitchen procedures (311)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
