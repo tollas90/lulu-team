@@ -8355,5 +8355,28 @@ select pg_temp.check((select count(*) from public.hours_missing(array[pg_temp.r(
 select pg_temp.check(pg_temp.refused_with($$select public.mark_no_show('10000000-0000-0000-0000-00000000000d', (select id from public.restaurants where code = 'BOTTEGA-GAL'), '2026-06-09', 'x')$$, 'closed all day'), '327: no no-show on a closed day');
 reset role;
 
+-- 328 (round 86): leave of 0 days is refused, the days are shown, Payroll names planned days that do not count and closed days
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, work_days) values ('10000000-0000-0000-0000-0000000009f1', pg_temp.r(), 'Vikend Radnik', '2026-01-01', '{1,2,3,4,5}');
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind)
+select pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', d, d + time '09:00', d + time '17:00', 'work' from (values (date '2033-05-14'), (date '2033-05-15')) v(d);
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values
+  ('32800000-0000-0000-0000-0000000000a1', pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', 'sick', '2033-05-14', '2033-05-15', 'pending');
+set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check((select days = 0 and planned = 2 from public.request_days(array['32800000-0000-0000-0000-0000000000a1'::uuid])), '328: the card knows two planned days, none counted');
+select pg_temp.check(pg_temp.refused_with($$insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status)
+  values ((select id from public.restaurants where code = 'BOTTEGA-GAL'), '10000000-0000-0000-0000-0000000009f1', 'annual_leave', '2033-05-21', '2033-05-22', 'pending')$$, 'None of these days counts as leave'), '328: leave of 0 days is refused');
+select pg_temp.u('0e');
+select pg_temp.check((select count(*) from public.request_days(array['32800000-0000-0000-0000-0000000000a1'::uuid])) = 0, '328: another person does not see the days');
+reset role; set session_replication_role = replica;
+insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, from_person, reason)
+select restaurant_id, work_date, start_at, end_at, person_id, 'sick' from public.shifts where person_id = '10000000-0000-0000-0000-0000000009f1';
+update public.requests set status = 'approved' where id = '32800000-0000-0000-0000-0000000000a1';
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) values (pg_temp.r(), '10000000-0000-0000-0000-0000000009f1', '2026-06-09', '2026-06-09 09:00', '2026-06-09 17:00', 'work');
+set session_replication_role = origin;
+select pg_temp.check(app.uncounted_days(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2033-05-01', '2033-05-31') -> 0 @> '{"planned": 2, "days": 0}', '328: Payroll names the planned days that do not count');
+select pg_temp.check(app.closed_gaps(array['10000000-0000-0000-0000-0000000009f1'::uuid], '2026-06-01', '2026-06-30') -> 0 ->> 'reason' = 'No electricity', '328: Payroll names the closed day');
+
 rollback;
 \echo ALL TESTS PASSED
