@@ -124,6 +124,7 @@ function plainError(err) {
   if (/violates check constraint/i.test(m)) return 'Some of what you typed is not allowed. Check the fields and try again.';
   if (/violates foreign key constraint/i.test(m)) return 'This is still used somewhere else, so it cannot be changed.';
   if (/violates not-null constraint|null value in column/i.test(m)) return 'Fill in all the required fields.';
+  if (/invalid input syntax for type uuid/i.test(m)) return 'This link is not complete, or what it points to is no longer there.';
   if (/invalid input syntax|out of range for type|numeric field overflow|value too long|date\/time field value/i.test(m)) return 'Check what you typed: a number or a date is not right, or the text is too long.';
   if (/(function|column|relation) .+ does not exist|schema cache|statement timeout|deadlock detected|^PGRST/i.test(m)) return 'Something went wrong. Reload the page and try again.';
   return m.replace('HR can reopen it with a reason', 'The GM can reopen it until payroll day, then group HR');
@@ -1462,7 +1463,7 @@ async function groupInbox() {
     card: (it) => requestCard(r, `${rests.find((x) => x.id === r.restaurant_id)?.name || ''}: ${r.person}`, `${it.overdue ? overPill() + ' ' : ''}${it.age == null ? '' : `<span>${ageText(it.age)}</span>. `}`) }));
   for (const x of signs) items.push(inboxItem('signoff', dayOf(x.asked_at), { href: `#/signoff?id=${x.id}`, title: `${trText('Confirm the close')}: <span data-raw>${esc((me.restaurants || []).find((r) => r.id === x.restaurant_id)?.name || '')}</span>`, sub: `${trText(SIGN_ROLE[x.role] || x.role)} · ${dayLabel(x.business_date)}`, tag: trText('To confirm') }));
   for (const h of waitH) items.push(inboxItem('hours', addDays(h.work_date, 1), { rid: h.restaurant_id, card: (it) => `<div class="card item"><div class="t"><b data-raw>${esc(h.person)}</b><span class="muted"><span data-raw>${esc(h.restaurant)}</span> · ${dayLabel(h.work_date)} · ${hhmm(h.start_at)}–${hhmm(h.end_at)} · ${n2(h.hours)} h ${h.edited_by ? `· ${trText('typed by')} <span data-raw>${esc(h.edited_by)}</span> ` : ''}· <span>${ageText(it.age)}</span></span></div>
-    ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}">${trText('Confirm')}</button></div>` }));
+    ${it.overdue ? overPill() : ''}<a class="link" href="#/end?r=${h.restaurant_id}&d=${h.work_date}&at=hours">${trText('Open')}</a> <button type="button" class="wh-c" data-id="${h.id}" data-s="${h.start_at}" data-e="${h.end_at}">${trText('Confirm')}</button></div>` }));
   return items;
 }
 // A group list narrowed to the restaurant picked at the top: items that name another restaurant are left out.
@@ -1840,13 +1841,15 @@ const notMineOf = async (list) => {
   const got = list.length ? await q(sb.rpc('hours_not_mine', { ids: list.map((h) => h.id) })).catch((e) => { lost = true; return lostSrc(e); }) : [];
   return Object.assign(new Map((got || []).map((x) => [x.id, x])), { lost });
 };
+// The figures on the screen go with a confirmation, so hours changed meanwhile are looked at again.
+const seenOf = (h) => ({ s: h.start_at, e: h.end_at, ...(h.break_min == null ? {} : { b: h.break_min }), ...(h.no_show == null ? {} : { n: h.no_show }) });
 const waitNames = (list) => [...new Set(list.map((w) => `${w.person} (${trText(WAIT_WHY[w.why] || WAIT_WHY.gm)})`))].join(', ');
 const waitText = (list) => [[list.filter((w) => w.saved !== false), 'Left for someone else: {x}'], [list.filter((w) => w.saved === false), 'Not saved, only someone ranked above changes confirmed hours: {x}']]
   .filter(([l]) => l.length).map(([l, t]) => trText(t).replace('{x}', waitNames(l))).join(' · ');
 function bindWaiting() {
   view.querySelectorAll('.wh-c').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
-    try { const r = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: b.dataset.id }] })); if (Number(r?.confirmed)) { const c = b.closest('.card'); await calmLeave(c); c.remove(); } else { b.textContent = trText('Someone else must confirm'); } }
+    try { const r = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: b.dataset.id, seen: { s: b.dataset.s, e: b.dataset.e } }] })); if (Number(r?.confirmed)) { const c = b.closest('.card'); await calmLeave(c); c.remove(); } else { b.textContent = trText('Someone else must confirm'); } }
     catch (err) { b.textContent = plainError(err); }
   }; });
 }
@@ -3782,7 +3785,7 @@ async function showWeekHours(params) {
     try {
       let n = 0; const left = [];
       for (let i = 0; i < clean.length; i += 300) {
-        const res = await q(sb.rpc('confirm_hours_v2', { rows: clean.slice(i, i + 300).map((h) => ({ id: h.id })) }));
+        const res = await q(sb.rpc('confirm_hours_v2', { rows: clean.slice(i, i + 300).map((h) => ({ id: h.id, seen: seenOf(h) })) }));
         n += Number(res?.confirmed || 0); left.push(...(res?.waiting || []));
       }
       if (left.length) stayNote([trText('{n} rows confirmed.').replace('{n}', n), waitText(left)], 'notice');
@@ -4578,7 +4581,7 @@ async function showEnd(params) {
       if (changed) {
         const [start_at, end_at] = stamps(s1, e1, h?.start_at);
         if (h) {
-          const res = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: h.id, start_at, end_at, break_min: brk }] }));
+          const res = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: h.id, seen: seenOf(h), start_at, end_at, break_min: brk }] }));
           if ((res?.waiting || []).some((w) => w.saved === false)) throw new Error(waitText(res.waiting));
         }
         else await q(sb.from('hours').insert({ restaurant_id: rid, person_id: f.person_id, work_date: day, start_at, end_at, break_min: 0, source: 'changed' }));
@@ -4672,7 +4675,7 @@ async function showEnd(params) {
     if (!todo.length) { $('#h-msg').textContent = trText('Nothing was saved or confirmed. The rows you typed wait for someone else.'); e.target.disabled = false; return; }
     // One request for the whole day, all or nothing (fresh board F: one request per person was slow on mall wifi).
     try {
-      const res = todo.length ? await q(sb.rpc('confirm_hours_v2', { rows: todo.map(([, id, patch]) => ({ id, ...patch })) })) : null;
+      const res = todo.length ? await q(sb.rpc('confirm_hours_v2', { rows: todo.map(([, id, patch]) => ({ id, seen: seenOf(rows.find((h) => h.id === id)), ...patch })) })) : null;
       const wait = [...(res?.waiting || []), ...[...notMine.values()].filter((w) => !todo.some(([, id]) => id === w.id))];
       hoursSaved();
       // fresh board I: hours you typed or moved outside the clock wait for someone else (an owner when you are the GM)
@@ -8350,18 +8353,23 @@ async function showSop(params) {
   const boss = s.status === 'published' && (groupKind() || managedRestaurants().length > 0);
   const published = s.status === 'published';
   const need = published && (s.due || s.state !== 'read');
+  const stepLi = (x) => `<li class="card${x.critical ? ' crit' : ''}">${x.critical ? `<span class="pill declined">${trText('Critical')}</span>` : ''}
+      <p data-raw>${esc(sopText(x))}</p>${x.photo ? `<img data-sop-photo="${esc(x.photo)}" alt="">` : ''}</li>`;
   const draftCanPublish = s.draft ? s.draft.can_publish && s.can_publish : s.status === 'draft' && s.can_publish;
   view.innerHTML = `<p class="eyebrow"><a href="#/academy">${trText('Academy')}</a></p><h1 data-raw>${esc(sopTitle(s))}</h1>
     <p class="muted">${[trText(SOP_DEPT[s.dept]), s.version ? sopVersion(s.version) : trText('Draft'), sopWhere(s), s.owner ? `${trText('Kept by')} <span data-raw>${esc(s.owner)}</span>` : '',
       s.can_edit && s.review_on ? `${trText('Review on')} ${fullDate(s.review_on)}` : ''].filter(Boolean).join(' · ')}</p>
-    ${s.draft && published ? `<p class="notice">${trText('A newer text is waiting to be published.')} ${s.draft.saved_by ? `<span data-raw>${esc(s.draft.saved_by)}</span>` : ''}</p>` : ''}
+    ${s.draft && published ? `<p class="notice">${trText('A newer text is waiting to be published.')} ${s.draft.saved_by ? `<span data-raw>${esc(s.draft.saved_by)}</span>` : ''}</p>
+      <details class="card fold" id="sop-new" open><summary>${trText('The new text')}</summary><h2 data-raw>${esc(sopTitle(s.draft))}</h2>
+        ${s.draft.pdf_path ? `<p><button type="button" data-soppdf="${esc(s.draft.pdf_path)}">${trText('Open the PDF')}</button></p>` : ''}
+        <ol class="sopsteps">${(s.draft.steps || []).map(stepLi).join('')}</ol></details>` : ''}
     ${s.status === 'draft' ? `<p class="notice">${trText('A draft: staff do not see it yet.')}</p>` : ''}
     <div class="row noprint sopbar">${s.can_edit ? `<a class="btn" href="#/academy/edit?id=${s.id}">${trText('Edit')}</a>` : ''}
       ${(s.status === 'draft' || s.draft) && draftCanPublish ? `<button type="button" class="primary" id="sop-pub">${trText('Publish')}</button>` : ''}
       ${published ? `<a class="btn" href="#/academy/qr?id=${s.id}">${trText('QR code')}</a>` : ''}</div>
-    ${s.pdf_path ? `<p><button type="button" id="sop-pdf">${trText('Open the PDF')}</button></p>` : ''}
-    <ol class="sopsteps">${(s.steps || []).map((x) => `<li class="card${x.critical ? ' crit' : ''}">${x.critical ? `<span class="pill declined">${trText('Critical')}</span>` : ''}
-      <p data-raw>${esc(sopText(x))}</p>${x.photo ? `<img data-sop-photo="${esc(x.photo)}" alt="">` : ''}</li>`).join('')}</ol>
+    ${s.draft && published ? `<h2>${trText('What staff see now')}</h2>` : ''}
+    ${s.pdf_path ? `<p><button type="button" data-soppdf="${esc(s.pdf_path)}">${trText('Open the PDF')}</button></p>` : ''}
+    <ol class="sopsteps">${(s.steps || []).map(stepLi).join('')}</ol>
     ${published ? `<section class="sopsign noprint">${need
       ? `${s.state === 'old' ? `<p class="muted">${trText('It changed since you last read it.')}</p>` : ''}<p class="muted paidtime">${trText(PAID_TIME)}</p><button type="button" class="primary" id="sop-ok">${trText('I have read and understood')}</button>`
       : `<p class="ok">${esc(trText('You confirmed you read it on {d}.').replace('{d}', fullDate(isoBG(s.read_at))))}</p>`}</section>` : ''}
@@ -8372,22 +8380,22 @@ async function showSop(params) {
     const url = await sopFileUrl(img.dataset.sopPhoto).catch(() => null);
     if (url) img.src = url; else img.outerHTML = `<p class="muted">${trText('The photo could not be loaded.')}</p>`;
   });
-  if ($('#sop-pdf')) $('#sop-pdf').onclick = async (e) => {
+  view.querySelectorAll('[data-soppdf]').forEach((pb) => { pb.onclick = async (e) => {
     const b = e.target; b.disabled = true;
     try {
       // never send the app's own tab to the file (an installed app has no way back)
       const a = document.createElement('a');
-      a.href = await sopFileUrl(s.pdf_path); a.download = `${sopTitle(s).replace(/[^\p{L}\p{N} ._-]+/gu, '-').trim()}.pdf`; a.rel = 'noopener';
+      a.href = await sopFileUrl(pb.dataset.soppdf); a.download = `${sopTitle(s).replace(/[^\p{L}\p{N} ._-]+/gu, '-').trim()}.pdf`; a.rel = 'noopener';
       document.body.append(a); a.click(); a.remove();
     } catch (err) { fail(new Error(trText('The PDF could not be loaded.'))); }
     b.disabled = false;
-  };
+  }; });
   if ($('#sop-ok')) $('#sop-ok').onclick = () => askPinSign(trText('Confirm you have read it'), esc(trText('You confirm that you read this procedure and understood it.')), async (pin) => {
     const at = await q(sb.rpc('confirm_sop_read', { p_id: s.id, p_pin: pin, p_version: s.version }));
     if (!at) throw new Error(trText('Wrong PIN. Try again.'));
     sessionStorage.setItem('flash', trText('Thank you. It is recorded.')); render();
   });
-  if ($('#sop-pub')) $('#sop-pub').onclick = () => publishSheet(s.id, s.version);
+  if ($('#sop-pub')) $('#sop-pub').onclick = () => publishSheet(s.id, s.version, s.draft?.stamp);
   if ($('#sop-rm')) $('#sop-rm').onclick = async (e) => {
     if (!confirm(trText('Remove this procedure? Open reading tasks go with it. Receipts stay.'))) return;
     e.target.disabled = true;
@@ -8411,14 +8419,14 @@ async function sopWho(s) {
     ${read.length ? `<details class="more"><summary>${trText('Have read it')} (${read.length})</summary>${byPlace(read)}</details>` : ''}`;
 }
 // Publishing: the first time everyone it applies to is asked; later the publisher says whether they read it again.
-function publishSheet(id, version) {
+function publishSheet(id, version, stamp) {
   const form = openSheet('Publish', version ? `<p class="muted">${trText('Staff see the new text at once.')}</p>
       <label class="check"><input type="radio" name="rr" value="0" checked> <span>${trText('Small fix (a typo): earlier reading still counts')}</span></label>
       <label class="check"><input type="radio" name="rr" value="1"> <span>${trText('Something changed: everyone reads it again')}</span></label>`
     : `<p>${trText('Everyone it applies to gets a task to read it within 7 days.')}</p>`);
   $('#ts-ok', sheet).textContent = trText('Publish');
   sheetSubmit(form, async () => {
-    await q(sb.rpc('publish_sop', { p_id: id, p_reread: !!version && form.querySelector('[name=rr]:checked').value === '1' }));
+    await q(sb.rpc('publish_seen', { p_what: 'sop', p_id: id, p_stamp: stamp || null, p_again: !!version && form.querySelector('[name=rr]:checked').value === '1' }));
     closeSheet(); sessionStorage.setItem('flash', trText('Published.'));
     if (route().path === '/academy/sop') render(); else go(`#/academy/sop?id=${id}`);
   });
@@ -8534,7 +8542,7 @@ async function showSopEdit(params) {
     btn.disabled = false;
   };
   $('#sop-f').onsubmit = (e) => { e.preventDefault(); run($('#so-save'), () => { sessionStorage.setItem('flash', trText('Draft saved.')); go(`#/academy/sop?id=${sopId}`); }); };
-  if ($('#so-pub')) $('#so-pub').onclick = () => run($('#so-pub'), () => publishSheet(sopId, got?.version || 0));
+  if ($('#so-pub')) $('#so-pub').onclick = () => run($('#so-pub'), async () => publishSheet(sopId, got?.version || 0, (await q(sb.rpc('sop_get', { p_id: sopId })))?.draft?.stamp));
 }
 // The card to print and put up at the station.
 async function showSopQr(params) {
@@ -8644,7 +8652,7 @@ async function showCheck(params) {
     <p class="muted">${[trText(SOP_DEPT[c.dept]), trText('{n} questions').replace('{n}', c.questions.length), trText('Pass mark {n}%').replace('{n}', c.pass_mark),
       c.sop ? `<a href="#/academy/sop?id=${c.sop_id}" data-raw>${esc(sopTitle(c.sop))}</a>` : ''].filter(Boolean).join(' · ')}</p>
     <div class="row noprint sopbar">${c.can_edit ? `<a class="btn" href="#/academy/check-edit?id=${c.id}">${trText('Edit')}</a>` : ''}
-      ${c.can_publish && (c.status === 'draft' || c.has_draft) ? `<button type="button" class="primary" id="ck-pub">${trText('Publish')}</button>` : ''}
+      ${c.can_publish && (c.status === 'draft' || c.has_draft) ? (c.can_edit ? `<a class="btn primary" href="#/academy/check-edit?id=${c.id}">${trText('Review and publish')}</a>` : `<button type="button" class="primary" id="ck-pub">${trText('Publish')}</button>`) : ''}
       ${c.can_publish && published && !c.sop_id ? `<button type="button" id="ck-give">${trText('Give it to the team')}</button>` : ''}</div>
     ${!published ? `<p class="notice">${trText('A draft: staff do not see it yet.')}</p>` : ''}
     ${c.passed ? `<p class="ok">${esc(trText('Passed: {n}%').replace('{n}', c.last?.score ?? 100))}</p>` : published && !c.tries_left ? `<p class="notice">${trText('No tries left. Your lead will talk it through with you.')}</p>`
@@ -8657,7 +8665,7 @@ async function showCheck(params) {
       <p class="error" id="ck-m" role="alert"></p><div class="sopsign"><button type="submit" class="primary">${trText('Send my answers')}</button></div></form>` : ''}
     ${c.can_publish && published ? `<p style="margin-top:28px"><button type="button" class="link danger" id="ck-rm">${trText('Remove this check')}</button></p>` : ''}`;
   view.querySelectorAll('[data-sop-photo]').forEach(async (img) => { const u = await sopFileUrl(img.dataset.sopPhoto).catch(() => null); if (u) img.src = u; else img.outerHTML = `<p class="muted">${trText('The photo could not be loaded.')}</p>`; });
-  if ($('#ck-pub')) $('#ck-pub').onclick = () => publishCheckSheet(c.id, c.version, !c.sop_id);
+  if ($('#ck-pub')) $('#ck-pub').onclick = () => publishCheckSheet(c.id, c.version, !c.sop_id, c.stamp);
   if ($('#ck-give')) $('#ck-give').onclick = async (e) => {
     e.target.disabled = true;
     try { await giveCheck(c.id); render(); } catch (err) { e.target.disabled = false; fail(err); }
@@ -8692,7 +8700,7 @@ async function giveCheck(id, before = '') {
   const n = await q(sb.rpc('give_check', { p_id: id }));
   sessionStorage.setItem('flash', `${before}${trText(n ? 'Given as a task to {n} people, 7 days to take it.' : 'Nobody new to give it to: they have the task or passed.').replace('{n}', n)}`);
 }
-function publishCheckSheet(id, version, alone) {
+function publishCheckSheet(id, version, alone, stamp) {
   const form = openSheet('Publish', version ? `<label class="check"><input type="radio" name="rr" value="0" checked> <span>${trText('Small fix: earlier passes still count')}</span></label>
       <label class="check"><input type="radio" name="rr" value="1"> <span>${trText('Something changed: everyone takes it again')}</span></label>`
     : alone ? '' : `<p>${trText('People who need it get a task to take it within 7 days.')}</p>`);
@@ -8702,7 +8710,7 @@ function publishCheckSheet(id, version, alone) {
   $('#ts-ok', sheet).textContent = trText('Publish');
   sheetSubmit(form, async () => {
     const give = !!$('#ck-all', sheet)?.checked;
-    await q(sb.rpc('publish_check', { p_id: id, p_again: !!version && form.querySelector('[name=rr]:checked').value === '1' }));
+    await q(sb.rpc('publish_seen', { p_what: 'check', p_id: id, p_stamp: stamp || null, p_again: !!version && form.querySelector('[name=rr]:checked').value === '1' }));
     closeSheet(); acFlash('Published.');
     if (give) await giveCheck(id, `${trText('Published.')} `).catch((e) => { console.error(e); acFlash('Published, but the tasks could not be given. Press Give it to the team.'); });
     if (route().path === '/academy/check') render(); else go(`#/academy/check?id=${id}`);
@@ -8799,7 +8807,7 @@ async function showCheckEdit(params) {
   };
   const run = async (btn, then) => { btn.disabled = true; $('#ck-em').textContent = ''; try { await save(); await then(); } catch (err) { $('#ck-em').textContent = trText(plainError(err)); } btn.disabled = false; };
   $('#ck-e').onsubmit = (e) => { e.preventDefault(); run($('#ck-save'), () => { acFlash('Draft saved.'); go(`#/academy/check?id=${cid}`); }); };
-  if ($('#ck-pubs')) $('#ck-pubs').onclick = () => run($('#ck-pubs'), () => publishCheckSheet(cid, got.version || 0, !$('#ac-sop').value));
+  if ($('#ck-pubs')) $('#ck-pubs').onclick = () => run($('#ck-pubs'), async () => { const alone = !$('#ac-sop').value; publishCheckSheet(cid, got.version || 0, alone, (await acGet('check_get', { p_id: cid }))?.stamp); });
 }
 
 async function showSkills() {
@@ -9948,7 +9956,7 @@ async function showHrLeave(params) {
     <h2>Requests in this period <span class="muted" style="font-weight:300">${list.length}</span></h2>
     <div class="seg" role="group" aria-label="Status">${[['all', 'All'], ['pending', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']].map(([k, l]) => `<button type="button" data-s="${k}" class="${st === k ? 'on' : ''}" aria-pressed="${st === k}">${l}</button>`).join('')}</div>
     ${list.length ? `<div class="grid-wrap" style="margin-top:12px"><table class="board"><thead><tr><th>Name</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>
-      ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${trText(reqLabel(r))}${r.kind === 'sick' && lawOn('sicknote', r.restaurant_id) && r.doctor_note != null ? (r.doctor_note ? ' · note in' : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ' · <span class="warn">no doctor\'s note</span>') : ''}</td>
+      ${list.map((r) => `<tr><td data-raw><a href="#/person?id=${r.person_id}">${esc(nameOf(r.person_id))}</a></td><td>${trText(reqLabel(r))}${r.kind === 'sick' && lawOn('sicknote', r.restaurant_id) && r.doctor_note != null ? (r.doctor_note ? ` · ${trText('note in')}` : r.note_waiting ? ` · <span class="warn">${trText('note to check')}</span>` : ` · <span class="warn">${trText('no doctor\'s note')}</span>`) : ''}</td>
         <td>${fullDate(r.start_date)}</td><td>${fullDate(r.end_date)}</td><td><span class="pill ${r.status}">${({ pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Cancelled' })[r.status] || esc(r.status)}</span></td><td class="wrap" data-raw>${esc(r.note || '')}</td>
         <td>${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : r.status === 'pending' && r.kind !== 'swap' && me.strong && (me.is_group_hr || isGroupOwner()) ? `<a href="#/person?id=${r.person_id}&section=leave">${trText('Approve late')}</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None.</p>'}
@@ -11498,7 +11506,8 @@ async function showCCCash(params) {
       const fromTo = (was, is) => (was == null ? sgn(Number(is) || 0) : `${sgn(Number(was))} → ${sgn(Number(is) || 0)}`);
       const changed = (c) => [['Sales', c.original_sales, c.net_sales], ['Cash counted', c.original_cash, c.cash_counted], ['Cards', c.original_card, c.card_payments], ['Card terminals', c.original_terminal, c.card_terminal],
         ['Paid-outs', c.original_paid_outs, c.paid_outs], ['Voids and comps', c.original_voids, Number(c.voids) + Number(c.comps)],
-        ...[['Cash (POS)', 'cash_expected'], ['Float', 'float_amount'], ['Card tips', 'card_tips'], ['Card tips paid from the till', 'tips_paid_cash'], ['Other payments', 'other_payments']].map(([k, f]) => [k, c.first_figures?.[f], c[f]])].filter(([, was, is]) => was != null && Number(was) !== Number(is))
+        ...[['Cash (POS)', 'cash_expected'], ['Float', 'float_amount'], ['Card tips', 'card_tips'], ['Card tips paid from the till', 'tips_paid_cash'], ['Other payments', 'other_payments'], ['Refunds', 'refunds'], ['Discounts', 'discounts'], ['VAT 20%', 'vat_20'], ['VAT 10%', 'vat_10']].map(([k, f]) => [k, c.first_figures?.[f], c[f]])].filter(([k, was, is]) => was != null && Number(was) !== Number(is)
+        && (!/^VAT/.test(k) || c.original_sales == null || Number(c.original_sales) === Number(c.net_sales)))   // VAT follows the sales
         .map(([k, was, is]) => `<div>${trText(k)} <span class="nw">${rsd(was)} → ${is == null ? '–' : rsd(is)}</span></div>`).join('') || '–';
       return ch.length ? `<h2>${trText('Changed after the close')} <span class="muted" style="font-weight:300">${ch.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Figures changed after the day was saved. A second manager approved each change.')}</p>
@@ -12303,7 +12312,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 171;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 172;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
