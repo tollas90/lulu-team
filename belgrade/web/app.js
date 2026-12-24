@@ -957,9 +957,10 @@ async function markAbove(list) {
   for (const r of wait) if (ids.includes(r.id)) r.above = true;
   return list;
 }
+const swapPast = (r) => r.kind === 'swap' && r.start_date < businessDay();   // only declined now: the database refuses it too
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
   <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${leaveWhy(r)}${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
-  <div class="row">${r.above ? ABOVE_PILL() : readOnly ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
+  <div class="row">${r.above ? ABOVE_PILL() : readOnly ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>` : `<button data-dec="${r.id}">Decline</button>${swapPast(r) ? `<span class="pill pending">${trText('The day has passed')}</span>` : r.kind === 'swap' && !r.swap_agreed_at ? '<span class="pill pending">Colleague has not agreed</span>' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`}</div></div>`;
 
 // Owners and group HR who also work shifts: their own clock-in and shifts, nothing about a restaurant.
 async function showMyShift() {
@@ -1392,7 +1393,7 @@ function topTasks(all) {
 // What waits for this person themselves: one reader per source, all drawn the same way. Step 2 adds sources here.
 const TASK_SOURCES = {
   swap: async () => {
-    const rs = await q(sb.from('requests').select('id, person_id, kind, start_date, end_date, note, swap_agreed_at, created_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').order('start_date'));
+    const rs = await q(sb.from('requests').select('id, person_id, kind, start_date, end_date, note, swap_agreed_at, created_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').gte('start_date', businessDay()).order('start_date'));
     const open = (rs || []).filter((r) => !r.swap_agreed_at);
     if (!open.length) return [];
     const ps = await q(sb.from('colleagues').select('id, full_name').in('id', open.map((r) => r.person_id))).catch(() => []);
@@ -2332,7 +2333,7 @@ async function managerTodo(managed, hrOnly = false) {
       f.due_on < bd ? trText('Late') : trText('To fill in'), `form:${f.id}`);
   }
   // Fixes that wait for my check (the server says whose turn it is).
-  for (const f of await verifyP) if (ids.includes(f.restaurant_id)) line('approve', null, `#/audits?r=${f.restaurant_id}`, `${rn(f.restaurant_id)}${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, trText(AUD_SEV[f.severity] || 'Minor'), trText('To check'), `auditfix:${f.id}`);
+  for (const f of await verifyP) line('approve', null, `#/audits?r=${f.restaurant_id}`, `${ids.includes(f.restaurant_id) ? rn(f.restaurant_id) : f.restaurant ? `${esc(f.restaurant)}: ` : ''}${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, trText(AUD_SEV[f.severity] || 'Minor'), trText('To check'), `auditfix:${f.id}`);
   // HR phase 4: audits started and not finished, fixes waiting, and checklists not done for a week.
   if (audP) {
     const [aOpen, aFix, aSc] = await audP;
@@ -5948,7 +5949,7 @@ async function showLeave(params) {
     q(sb.rpc('leave_left', { pid: me.person_id, yr })).catch((e) => { console.error(e); return undefined; }),
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, status, decline_reason, swap_person_id, swap_agreed_at, created_at')
       .eq('person_id', me.person_id).order('start_date', { ascending: false }).limit(30)).then(withFaith),
-    q(sb.from('requests').select('id, person_id, start_date, end_date, note, swap_agreed_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').order('start_date')),
+    q(sb.from('requests').select('id, person_id, start_date, end_date, note, swap_agreed_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').gte('start_date', businessDay()).order('start_date')),
     me.restaurant_id ? q(sb.from('shifts').select('work_date, start_at, end_at').eq('person_id', me.person_id).eq('restaurant_id', me.restaurant_id).eq('kind', 'work').gt('work_date', t).lte('work_date', addDays(t, 27)).order('work_date').order('start_at')) : [],
     me.restaurant_id ? q(sb.from('colleagues').select('id, full_name, department_id').eq('restaurant_id', me.restaurant_id).order('full_name')) : [],
     nextToo ? q(sb.rpc('leave_left', { pid: me.person_id, yr: yr + 1 })).catch((e) => { console.error(e); return undefined; }) : null,
@@ -5969,23 +5970,23 @@ async function showLeave(params) {
   const mateName = (id) => mates.find((m) => m.id === id)?.full_name || 'a colleague';
   view.innerHTML = `<p class="eyebrow">${esc(me.restaurants.find((r) => r.id === me.restaurant_id)?.name || '')}</p><h1>Days off</h1>
     <p class="lead">Your manager sees your request the next time they open the app, and the answer shows here.</p>
-    <div class="card stat"><span class="n">${left === undefined ? '…' : left ?? '–'}</span><span>${left === undefined ? `${trText('Your leave balance could not load.')} <button type="button" class="link" onclick="location.reload()">${trText('Try again')}</button>` : `${trText('annual leave days left in')} ${yr}`}</span></div>
+    ${me.agency ? `<div class="notice">${trText('Your agency gives you your leave. Here you ask for a day off, so the rota is right.')}</div>` : `<div class="card stat"><span class="n">${left === undefined ? '…' : left ?? '–'}</span><span>${left === undefined ? `${trText('Your leave balance could not load.')} <button type="button" class="link" onclick="location.reload()">${trText('Try again')}</button>` : `${trText('annual leave days left in')} ${yr}`}</span></div>
     ${leftNext === undefined ? loadFail('Next year\'s leave balance could not load.') : ''}
-    ${leftNext != null ? `<div class="card stat"><span class="n">${leftNext}</span><span>${trText('annual leave days for')} ${yr + 1}</span></div>` : ''}
+    ${leftNext != null ? `<div class="card stat"><span class="n">${leftNext}</span><span>${trText('annual leave days for')} ${yr + 1}</span></div>` : ''}`}
     ${askedOfMe.length ? `<h2>Swaps asked of you</h2><div class="list">${askedOfMe.map((r) => swapCard(r, mateName(r.person_id))).join('')}</div>` : ''}
     <h2>New request</h2>
     <form id="f-req" class="card">
       <div class="kinds" id="rk">
         <button type="button" data-k="day_off" class="on">Day off</button>
-        <button type="button" data-k="annual_leave">Annual leave</button>
+        ${me.agency ? '' : `<button type="button" data-k="annual_leave">Annual leave</button>
         <button type="button" data-k="paid_leave">Paid leave</button>
-        <button type="button" data-k="unpaid_leave">Unpaid leave</button>
+        <button type="button" data-k="unpaid_leave">Unpaid leave</button>`}
         ${myShiftsAhead.length && mates.length ? '<button type="button" data-k="swap">Ask someone to take my shift</button>' : ''}
       </div>
       <p class="muted" id="rk-help" style="font-size:13px"></p>
       <p class="muted" style="font-size:13px">Ill? Call your manager. They record your sick days, and you bring the doctor's note (doznaka).</p>
       <div id="pl-box" hidden><label for="pl-r">Reason</label><select id="pl-r"><option value="">Choose…</option>
-        ${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select></div>
+        ${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Called to court or a state body', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select></div>
       <div id="sw-box" hidden><div class="two"><div><label for="sw-d">Your shift</label><select id="sw-d">${[...new Set(myShiftsAhead.map((x) => x.work_date))].map((d) => `<option value="${d}">${dayLabel(d)}, ${myShiftsAhead.filter((x) => x.work_date === d).map((x) => `${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(' + ')}</option>`).join('')}</select></div>
         <div><label for="sw-p">Who takes it</label><select id="sw-p">${mateOptions(myShiftsAhead[0]?.work_date)}</select></div></div></div>
       <div class="two" id="dates-box"><div><label for="rs">From</label><input id="rs" type="date" min="${t}" value="${addDays(t, 7)}" required></div>
@@ -5998,7 +5999,7 @@ async function showLeave(params) {
     <div class="list">${mine.length ? mine.map((r) => `<div class="card item">
       <div class="t"><b>${trText(reqLabel(r))}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(mateName(r.swap_person_id))}</span>` : ''} · ${range(r)}</b>
         <span class="muted">${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? 'Your colleague agreed. Waiting for the manager. ' : 'Waiting for your colleague to agree. ') : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
-      ${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${unsigned.has(r.id) ? trText('Decision: confirm you received it') : 'Decision'}</a>` : ''}
+      ${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) && !me.agency ? `<a class="link" href="#/letter?id=${r.id}">${unsigned.has(r.id) ? trText('Decision: confirm you received it') : 'Decision'}</a>` : ''}
       ${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}
       ${sickNoteHtml(r)}${r.status === 'pending' ? `<button class="link" data-cancel="${r.id}">Cancel</button>` : ''}</div>`).join('')
       : '<p class="muted">No requests yet.</p>'}</div>`;
@@ -6118,7 +6119,7 @@ async function showRequests(params) {
         <span>${trText(reqLabel(r))}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(nameOf(r.swap_person_id))}</span>` : ''} · ${range(r)}</span>
         <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.above ? ABOVE_PILL() : r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>`
-        : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${r.kind === 'swap' && !r.swap_agreed_at ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
+        : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${swapPast(r) || (r.kind === 'swap' && !r.swap_agreed_at) ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
         : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}`}</div>`).join('')
       : `<div class="ok">${showAll ? 'No requests yet.' : 'Nothing waiting. All requests are decided.'}</div>`}</div>`;
 
@@ -6133,8 +6134,8 @@ async function showRequests(params) {
       <label for="ab-k">Type</label><select id="ab-k"><option value="sick">Sick</option><option value="paid_leave">Paid leave</option><option value="unpaid_leave">Unpaid leave</option></select>
       <p class="muted" style="font-size:13px;margin:4px 0 0">${esc(trText('Maternity leave: group HR records it, with the birth date.'))} ${esc(trText('Annual leave: the person asks for it in the app. When it starts too soon for that, group HR or an owner of the whole group records it.'))}</p>
       <div class="two" style="align-items:start"><div><label for="ab-s">From</label><input id="ab-s" type="date" value="${t}" required></div><div><label for="ab-e">To</label><input id="ab-e" type="date" value="${t}" required></div></div>
-      <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select>
-        <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family and blood donation don't count towards the 5 paid days a year.</p></div>
+      <div id="ab-rb" hidden><label for="ab-r">Reason</label><select id="ab-r"><option value="">Choose…</option>${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Called to court or a state body', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select>
+        <p class="muted" style="font-size:13px;margin:4px 0 0">Death in the family, blood donation and a call to court or a state body don't count towards the 5 paid days a year.</p></div>
       <div id="ab-db"><label class="check" for="ab-d"${me.hr_role ? '' : ' hidden'}><input type="checkbox" id="ab-d"> <span>Doctor's note (doznaka) received</span></label>
       <label class="check" for="ab-w"><input type="checkbox" id="ab-w"> <span>Injury at work or work-related illness (paid at 100%)</span></label></div>
       <p class="muted" style="font-size:13px">Sick days are paid at 65% for the first 30 days (100% for an injury at work). From day 31 the employer pays and claims it back from RFZO. Recorded absences are approved straight away.</p>
@@ -6206,7 +6207,7 @@ function askPinSign(title, text, done) {
 const srLang = () => (localStorage.getItem('lang') || 'sr') === 'sr';
 const noteTxt = (n) => (SERVER_NOTE.test(n || '') ? trText(n) : n || '');
 // The stored paid-leave reason (a form option) in the screen language; anything typed stays as it is.
-const REASON_SR = { 'Your wedding': 'Venčanje', 'Birth of your child': 'Rođenje deteta', 'Death in the family': 'Smrt u porodici', 'Moving house': 'Selidba', 'Blood donation': 'Davanje krvi', [NO_COME]: 'Nedolazak na posao', Other: 'Drugo' };
+const REASON_SR = { 'Your wedding': 'Venčanje', 'Birth of your child': 'Rođenje deteta', 'Death in the family': 'Smrt u porodici', 'Moving house': 'Selidba', 'Blood donation': 'Davanje krvi', 'Called to court or a state body': 'Poziv suda ili državnog organa', [NO_COME]: 'Nedolazak na posao', Other: 'Drugo' };
 const reasonTxt = (r) => (srLang() && REASON_SR[r]) || r;
 // The name of a religious holiday shows a faith, so it is kept apart: the database gives it to the person, to whoever
 // decides the request and to group HR. Everyone else sees "Religious holiday".
@@ -7312,7 +7313,7 @@ function hrExtrasInto(slot, p) {
       catch (err) { $('#hra-m', box).textContent = plainError(err); b.disabled = false; }
     }; });
   }).catch(intoFail($('#hrx-more')));
-  loadHolidays().then((l) => { const d = $('#hx-rl'); if (d && !l) d.insertAdjacentHTML('afterend', loadFail('Religious holidays could not load.')); if (d) d.innerHTML = [...new Set((l || []).map((h) => (srLang() ? `Verski praznik: ${h.name_sr}` : `Religious holiday: ${h.name_en}`)))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
+  loadHolidays().then((l) => { const d = $('#hx-rl'); if (d && !l) d.insertAdjacentHTML('afterend', loadFail('Religious holidays could not load.')); if (d) d.innerHTML = [srLang() ? 'Poziv suda ili državnog organa' : 'Called to court or a state body', ...new Set((l || []).map((h) => (srLang() ? `Verski praznik: ${h.name_sr}` : `Religious holiday: ${h.name_en}`)))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
   $('#hx-k').onchange = (e) => { $('#hx-wb').hidden = e.target.value !== 'sick'; $('#hx-rb').hidden = e.target.value !== 'paid_leave'; $('#hx-bb').hidden = e.target.value !== 'maternity';
     for (const x of ['#hx-s', '#hx-e']) $(x).max = e.target.value === 'absent' ? today() : ''; };
   $('#hx-s').onchange = () => { if (!$('#hx-e').value || $('#hx-e').value < $('#hx-s').value) $('#hx-e').value = $('#hx-s').value; };
@@ -7516,7 +7517,10 @@ async function showSignoff(params) {
          <div class="row end" style="margin-top:8px"><button class="primary" id="sg-send">${trText('Send to the owners')}</button></div></div>`}`;
   if (x.answer) return;
   const answer = (yes, note) => askPinSign(trText('Confirm the close'), yes ? trText('Enter your PIN to confirm it was you.') : trText('Enter your PIN. The owners and the person who closed will see your answer.'), async (pin) => {
-    if (!(await q(sb.rpc('answer_close_signoff', { sid: x.id, yes, pin, note_text: note || null })))) throw new Error(trText('Wrong PIN.'));
+    let ok;
+    try { ok = await q(sb.rpc('answer_close_seen', { sid: x.id, yes, seen: x.detail || '', pin, note_text: note || null })); }
+    catch (err) { if (!/figures changed/.test(err.message || '')) throw err; sessionStorage.setItem('flash', trText('The figures changed after you opened this. Read them again')); render(); return; }
+    if (!ok) throw new Error(trText('Wrong PIN.'));
     sessionStorage.setItem('flash', yes ? trText('Thank you. Confirmed.') : trText('Sent. The owners will look into it.')); render();
   });
   $('#sg-yes').onclick = () => answer(true);
@@ -7891,7 +7895,7 @@ async function showLetter(params) {
   const duzan = gf('dužan', 'dužna', 'dužan/na'), podneo = gf('podneo', 'podnela', 'podneo/la'), primio = gf('primio', 'primila', 'primio/la');
   const zIns = gf('zaposlenim', 'zaposlenom', 'zaposlenim/om'), zDatL = zDat.toLowerCase();
   const kind = d.kind || 'annual_leave', paid = kind === 'paid_leave';
-  const LETTER_WHY = { 'Your wedding': 'zaključenja braka', 'Birth of your child': 'rođenja deteta', 'Death in the family': 'smrti člana uže porodice', 'Moving house': 'selidbe', 'Blood donation': 'dobrovoljnog davanja krvi', Other: 'drugih ličnih razloga' };
+  const LETTER_WHY = { 'Your wedding': 'zaključenja braka', 'Birth of your child': 'rođenja deteta', 'Death in the family': 'smrti člana uže porodice', 'Moving house': 'selidbe', 'Blood donation': 'dobrovoljnog davanja krvi', 'Called to court or a state body': 'odazivanja na poziv suda ili drugog državnog organa', Other: 'drugih ličnih razloga' };
   const relig = /^Religious holiday/.test(d.reason || '');
   if (relig) {
     // the name is printed for those who may read it (round 13); it is kept with its Serbian form, also if the list changed
@@ -7899,14 +7903,15 @@ async function showLetter(params) {
     d.reason = w.reason;
     LETTER_WHY[d.reason] = `praznovanja verskog praznika${d.reason.includes(':') ? ` (${REASON_SR[d.reason].replace(/^[^:]*: /, '')})` : ''}`;
   }
+  const summons = /^(called to court|poziv suda)/i.test(d.reason || '');   // paid under Art. 114, outside the 5 days of Art. 77
   const why = d.reason ? `, radi${LETTER_WHY[d.reason] ? '' : ':'} <b>${esc(LETTER_WHY[d.reason] || srLabel(d.reason))}</b>` : '';
   const other = kind === 'annual_leave' ? null : {
-    law: relig ? 'člana 192. a u vezi sa članom 114.' : paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
+    law: relig || summons ? 'člana 192. a u vezi sa članom 114.' : paid ? 'člana 192. a u vezi sa članom 77.' : 'člana 192. a u vezi sa članom 78.',
     title: paid ? 'REŠENJE<br>o korišćenju plaćenog odsustva' : 'REŠENJE<br>o neplaćenom odsustvu',
     body: `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} odobrava se ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'} u trajanju od <b>${d.days}</b> ${paid ? daysSr(d.days) : calDaysSr(Number(d.days))}, u periodu od <b>${srDate(d.start)}</b> do <b>${srDate(d.end)}</b>${why}, a na rad je ${duzan} da se vrati dana <b>${srDate(d.back)}</b></p>
       <p>2. ${paid ? `Za vreme plaćenog odsustva ${zNomL} ima pravo na naknadu zarade u skladu sa članom 114. Zakona o radu, opštim aktom i ugovorom o radu.` : `Za vreme neplaćenog odsustva ${zDatL} miruju prava i obaveze iz radnog odnosa, ako za pojedina prava i obaveze zakonom, opštim aktom ili ugovorom o radu nije drugačije određeno (član 78. stav 2. Zakona o radu).`}</p>
       <h3>Obrazloženje</h3>
-      <p>${d.asked_on === null ? `Poslodavac je evidentirao ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why} i odobrio ga` : `${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio`} u skladu sa ${relig ? 'Zakonom o državnim i drugim praznicima u Republici Srbiji i članom 114. Zakona o radu' : `članom ${paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca`}. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
+      <p>${d.asked_on === null ? `Poslodavac je evidentirao ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why} i odobrio ga` : `${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio`} u skladu sa ${relig ? 'Zakonom o državnim i drugim praznicima u Republici Srbiji i članom 114. Zakona o radu' : `članom ${summons ? '114.' : paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca`}. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
     en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} ${Number(d.days) === 1 ? 'day' : 'days'}, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)} 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText(kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</h1>
@@ -11185,13 +11190,18 @@ async function showCCLabour(params) {
   const deptOfShift = (s) => s.department_id || pers(s.person_id).department_id;
   const dName = (id) => st.depts.find((d) => d.id === id)?.name || 'No department';
   const sh = shifts.filter((s) => st.deptOk(deptOfShift(s))), hdF = hd.filter((h) => st.deptOk(pers(h.person_id).department_id)), hrF = hrs.filter((h) => st.deptOk(pers(h.person_id).department_id));
+  // worked hours sit where the shift was that day (split by planned time when a day had two), at home only without a shift
+  const plan = {}, len = (s) => Math.max(0, hoursBetween(s.start_at, s.end_at) - (Number(s.break_min) || 0) / 60);
+  for (const s of shifts) { const k = `${s.restaurant_id}|${s.person_id}|${s.work_date}`, d = deptOfShift(s); (plan[k] ||= {})[d || ''] = (plan[k][d || ''] || 0) + len(s); }
+  const worksIn = (h) => { const e = Object.entries(plan[`${h.restaurant_id}|${h.person_id}|${h.work_date}`] || {}).sort((a, b) => b[1] - a[1]), t = e.reduce((a, x) => a + x[1], 0);
+    return (e.length ? e.map(([d, n]) => [d || null, t ? n / t : 1 / e.length]) : [[pers(h.person_id).department_id, 1]]); };
   // 1 rota against actual, per restaurant and department
   const key = (rid, did) => `${rid}|${did || ''}`, grp = {};
   const g = (rid, did) => (grp[key(rid, did)] ||= { rid, did, planned: 0, actual: 0, noShow: 0, unplanned: 0 });
-  for (const s of sh) g(s.restaurant_id, deptOfShift(s)).planned += Math.max(0, hoursBetween(s.start_at, s.end_at) - (Number(s.break_min) || 0) / 60);
-  for (const h of hdF) g(h.restaurant_id, pers(h.person_id).department_id).actual += Number(h.hours) || 0;
-  const planned = new Set(sh.map((s) => `${s.person_id}|${s.work_date}`));
-  for (const h of hrF) { const x = g(h.restaurant_id, pers(h.person_id).department_id); if (h.no_show) x.noShow++; else if (!planned.has(`${h.person_id}|${h.work_date}`)) x.unplanned++; }
+  for (const s of sh) g(s.restaurant_id, deptOfShift(s)).planned += len(s);
+  for (const h of hd) for (const [d, part] of worksIn(h)) if (st.deptOk(d)) g(h.restaurant_id, d).actual += part * (Number(h.hours) || 0);
+  const planned = new Set(shifts.map((s) => `${s.person_id}|${s.work_date}`));
+  for (const h of hrs) { const d = worksIn(h)[0][0]; if (!st.deptOk(d)) continue; const x = g(h.restaurant_id, d); if (h.no_show) x.noShow++; else if (!planned.has(`${h.person_id}|${h.work_date}`)) x.unplanned++; }
   const rva = Object.values(grp).map((x) => ({ ...x, diff: x.actual - x.planned, dp: x.planned ? 100 * (x.actual - x.planned) / x.planned : null }))
     .sort((a, b) => st.rn(a.rid).localeCompare(st.rn(b.rid)) || dName(a.did).localeCompare(dName(b.did)));
   const rvaBad = (x) => (x.dp != null && Math.abs(x.dp) > 10) || x.noShow > 0;
@@ -12283,7 +12293,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 169;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 170;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
