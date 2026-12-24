@@ -8307,5 +8307,20 @@ select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused_with($$select public.confirm_hours_v2('[{"id":"32400000-0000-0000-0000-0000000000c1","seen":{"s":"2031-08-05T10:00:00","e":"2031-08-05T17:00:00","b":0,"n":false}}]')$$, 'hours changed'), 'hours changed meanwhile are not confirmed (324)');
 select pg_temp.check((public.confirm_hours_v2('[{"id":"32400000-0000-0000-0000-0000000000c1","seen":{"s":"2031-08-05T10:00:00","e":"2031-08-05T18:00:00","b":0,"n":false}}]') ->> 'confirmed')::int = 1, 'the hours on the screen are (324)');
 reset role;
+-- 325 (round 83): a no-show on a day already past pays nothing and leaves nothing to cover; on a split day the half without hours is marked
+reset role; set session_replication_role = replica;
+insert into public.shifts (restaurant_id, department_id, person_id, work_date, start_at, end_at, kind)
+select pg_temp.r(), (select id from public.departments where restaurant_id = pg_temp.r() order by id limit 1), pg_temp.p('0d'), '2026-06-03', a, b, 'work'
+  from (values (timestamp '2026-06-03 09:00', timestamp '2026-06-03 13:00'), (timestamp '2026-06-03 17:00', timestamp '2026-06-03 21:00')) v(a, b);
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, no_show)
+values (pg_temp.r(), pg_temp.p('0d'), '2026-06-03', '2026-06-03 09:00', '2026-06-03 13:00', 0, false);
+set session_replication_role = origin;
+select pg_temp.u('0c');
+select public.mark_no_show(pg_temp.p('0d'), pg_temp.r(), '2026-06-03', 'did not come');
+reset role;
+select pg_temp.check((select count(*) from public.hours where person_id = pg_temp.p('0d') and work_date = '2026-06-03' and not no_show)::text = '1', '325: the half already worked keeps its hours');
+select pg_temp.check((select start_at::text from public.hours where person_id = pg_temp.p('0d') and work_date = '2026-06-03' and no_show) = '2026-06-03 17:00:00', '325: the missed half is the no-show');
+select pg_temp.check((select count(*) from public.open_shifts where from_person = pg_temp.p('0d') and work_date = '2026-06-03')::text = '0', '325: a shift that is over needs no cover');
+
 rollback;
 \echo ALL TESTS PASSED

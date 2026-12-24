@@ -3876,6 +3876,8 @@ async function showEnd(params) {
   const notIn = planned.filter((s) => countOf(hours, s.person_id) < countOf(planned, s.person_id) && !hours.some((h) => h.person_id === s.person_id && cuts(h, s)));
   const notInP = [...new Set(notIn.map((s) => s.person_id))];
   // Only shifts that have ended, and nobody with a clock-in: their real times come from the clock.
+  // round 83: absent on a day already past. Without this the only button there paid them.
+  const canMiss = (s) => !locked && s.person_id !== me.person_id && tsMs(s.start_at) < tsMs(nowBG().replace(' ', 'T')) - 10 * 60e3 && !clocks.some((x) => x.person_id === s.person_id);
   const fillable = new Set(notIn.filter((s) => tsMs(s.end_at) <= tsMs(nowBG().replace(' ', 'T')) && !clocks.some((x) => x.person_id === s.person_id)).map((s) => s.person_id)).size;
   const notMine = viewOnly ? new Map() : await notMineOf(rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id));
   // Round 29: only what this person may confirm is counted; the rest is shown with who confirms it.
@@ -4136,7 +4138,7 @@ async function showEnd(params) {
       ${clockNotesHtml}
       ${fixesElsewhere.length ? `<div class="notice">${fixesElsewhere.map((f) => `<div><b data-raw>${esc(nameOf(f.person_id))}</b>${fixHtml(f)}</div>`).join('')}</div>` : ''}
       ${stillIn.length ? `<div class="notice">${trText('Still clocked in:')} ${stillIn.map((x) => `<span data-raw>${esc(nameOf(x.person_id))}</span> ${trText('since')} ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
-      ${c?.closed_all_day ? `<div class="notice">${trText('Closed all day: nothing to confirm, unless someone really worked. Add only those people.')}</div>` : notIn.length ? `<div class="notice row">${trText(notInP.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notInP.length)} <span data-raw>${notIn.map((x) => `${esc(nameOf(x.person_id))} ${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(', ')}</span><span class="spacer"></span>${fillable && !locked ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
+      ${c?.closed_all_day ? `<div class="notice">${trText('Closed all day: nothing to confirm, unless someone really worked. Add only those people.')}</div>` : notIn.length ? `<div class="notice row">${trText(notInP.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notInP.length)} ${notIn.map((x) => `<span style="display:inline-block;margin-right:12px"><span data-raw>${esc(nameOf(x.person_id))} ${hhmm(x.start_at)}–${hhmm(x.end_at)}</span>${canMiss(x) ? ` <button type="button" class="link ns" data-miss="${x.person_id}" aria-label="${esc(`${trText('No-show')}: ${nameOf(x.person_id)}`)}">${trText('No-show')}</button>` : ''}</span>`).join(' ')}<span class="spacer"></span>${fillable && !locked ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
       ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Unpaid break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
       ${addable.length && !locked ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
@@ -4639,6 +4641,12 @@ async function showEnd(params) {
       } catch (err) { $('#a-m', sheet).textContent = plainError(err); e.submitter.disabled = false; }
     };
   };
+  view.querySelectorAll('[data-miss]').forEach((b) => { b.onclick = () => { if (!okToLeave()) return;
+    askReason(`${trText('No-show')}: ${nameOf(b.dataset.miss)}`, trText('What happened'), async (why) => {
+      await q(sb.rpc('mark_no_show', { pid: b.dataset.miss, rid, day, why }));
+      sessionStorage.setItem('flash', trText('Marked as a no-show. Nothing is paid for this shift.')); nav(day, rid, '&at=hours');
+      if (day === businessDay()) setTimeout(() => offerCover(rid, day), 300);
+    }); }; });
   if ($('#fill')) $('#fill').onclick = async (e) => { if (!okToLeave()) return;
     if (!confirm(trText('Fill {n} people with their rota times? Only shifts that have ended, for people who did not clock in.').replace('{n}', fillable))) return;
     e.target.disabled = true; try { await q(sb.rpc('hours_from_rota', { rid, d: day })); nav(day, rid, '&at=hours'); } catch (err) { fail(err); } finally { e.target.disabled = false; } };
@@ -12312,7 +12320,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 172;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 173;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
