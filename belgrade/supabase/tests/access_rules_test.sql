@@ -2052,6 +2052,7 @@ select pg_temp.check((select signoffs_refused from public.report(date '2030-02-0
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 select pg_temp.check((select count(distinct person_id) from public.notifications where kind = 'close_signoff_no') >= 2,
   'a refused confirmation shows on the report and warns the owners and the closer');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'close_signoff_no' and body_en like '%did not confirm it (witness to the cash count). I was off that night'), 'a no is told as not confirmed (321)');
 -- round 1 money M1: a salaried part-timer covering at the other restaurant costs the group the same as working at home
 reset role; select set_config('request.jwt.claim.sub', '', false); select set_config('request.jwt.claims', '{}', false);
 insert into public.pay_rates (restaurant_id, person_id, effective_from, monthly_gross)
@@ -8222,5 +8223,24 @@ select pg_temp.u('0c');
 select pg_temp.check(public.give_check('20000000-0000-0000-0000-000000000401') >= 1 and public.give_check('20000000-0000-0000-0000-000000000401') = 0, 'a GM gives it, once (320)');
 reset role;
 select pg_temp.check((select array_agg(right(owner_id::text, 2)) = '{b1}' from public.tasks where source_key like 'quiz:20000000-0000-0000-0000-000000000401:%' and owner_id::text like '70000000-0000-0000-0000-0000000009b_'), 'the kitchen gets the task, the floor and leavers do not (320)');
+-- 321: round 79
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_end, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-0000000009c1', pg_temp.r(), 'Ostaje Stalno', date '2025-01-01', date '2031-04-30', 'fixed_term', 'employee', '{1,2,3,4,5}');
+insert into public.rota_weeks (restaurant_id, week_start, status) values (pg_temp.r(), '2031-03-10', 'published');
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) values
+  (pg_temp.r(), pg_temp.p('0d'), '2031-03-11', '2031-03-11 10:00', '2031-03-11 14:00', 'work'),
+  (pg_temp.r(), pg_temp.p('0d'), '2031-03-11', '2031-03-11 18:00', '2031-03-11 23:00', 'work');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, swap_person_id, status) values
+  ('20000000-0000-0000-0000-000000000411', pg_temp.r(), pg_temp.p('0d'), 'swap', '2031-03-11', '2031-03-11', pg_temp.p('0b'), 'pending');
+set local session_replication_role = origin;
+update public.people set contract_type = 'indefinite' where id = '70000000-0000-0000-0000-0000000009c1';
+select pg_temp.check((select contract_end is null from public.people where id = '70000000-0000-0000-0000-0000000009c1'), 'a permanent contract keeps no end date (321)');
+set local role authenticated; select pg_temp.u('0b');
+select pg_temp.check((select times from public.swap_times(array['20000000-0000-0000-0000-000000000411']::uuid[])) = '10:00–14:00 + 18:00–23:00', 'the colleague asked sees both halves (321)');
+select pg_temp.u('0c');
+select pg_temp.check((select count(*) = 0 from public.swap_times(array['20000000-0000-0000-0000-000000000411']::uuid[])), 'nobody else does through this call (321)');
+reset role;
+select pg_temp.check(exists (select 1 from public.close_signoffs where business_date = '2030-02-03' and role = 'witness' and detail like 'counted 55,000 RSD · %'), 'the witness sees what was counted (321)');
 rollback;
 \echo ALL TESTS PASSED

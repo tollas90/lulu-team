@@ -1961,7 +1961,7 @@ async function ownerBrief(rests, mode = 'today', figures = null) {
       const sd = Math.sqrt(hist.reduce((a, b) => a + (b - mean) ** 2, 0) / (hist.length || 1));
       const why = [];
       let c = 'green';
-      if (Number(x.signoffs_refused)) { c = 'red'; why.push(trText('close refused')); }
+      if (Number(x.signoffs_refused)) { c = 'red'; why.push(trText('close not confirmed by the witness or approver')); }
       for (const k of cashChecks(x, tol)) { if (k.c === 'red' || c === 'green') c = k.c; why.push(k.t); }
       if (now != null && hist.length >= 10 && now - mean > 0.01 && now > mean + 2 * sd) {
         if (c !== 'red') c = now > mean + 3 * sd ? 'red' : 'amber';
@@ -2132,7 +2132,7 @@ async function ownerAttention(managed) {
     if (r.kind === 'head_office' || !salesIds.has(r.id) || notYet(r.id, y)) continue;
     const x = (yrep || []).find((z) => z.restaurant_id === r.id && z.business_date === y);
     if (!x || !x.closed) { add('close', bd, `#/close?r=${r.id}&d=${y}`, `${rname(r.id)}: ${trText('yesterday is not closed')}`, trText('No end-of-day close for yesterday')); continue; }
-    if (Number(x.signoffs_refused)) add('cash', bd, `#/cc/cash?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${trText('a close was refused by the witness or approver')}`, trText('Check the cash with the GM'));
+    if (Number(x.signoffs_refused)) add('cash', bd, `#/cc/cash?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${trText('the witness or approver did not confirm the close')}`, trText('Check the cash with the GM'));
     for (const k of cashChecks(x, tol)) add('cash', bd, `#/cc/cash?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${esc(k.t)}`, trText('Check the cash with the GM'));
     const b = Number(x.budget_sales);
     if (b && Number(x.net_sales) < b * 0.9) add('other', bd, `#/cc?r=${r.id}&p=y&once=1`, `${rname(r.id)}: ${trText('sales {p}% below budget').replace('{p}', Math.round((1 - Number(x.net_sales) / b) * 100))}`, `${rsd(x.net_sales)} / ${rsd(b)} RSD`);
@@ -3904,7 +3904,7 @@ async function showEnd(params) {
         ${c.card_terminal == null ? '<span class="pill">Card terminal not checked</span>' : Math.round(Number(c.card_diff)) ? `<span class="pill declined">${c.card_diff > 0 ? 'Cards over' : 'Cards short'} ${rsd(Math.abs(c.card_diff))} RSD</span>` : '<span class="pill approved">Cards OK</span>'}
         ${Math.abs(Number(c.pay_gap) || 0) > cashTol ? `<span class="pill declined">${trText('Payments vs sales')} ${Number(c.pay_gap) > 0 ? '−' : '+'}${rsd(Math.abs(c.pay_gap))} RSD</span>` : ''}
         ${signs.filter((x) => !x.answer).length ? `<span class="pill pending">${trText('Waiting for {n} to confirm').replace('{n}', esc(signs.filter((x) => !x.answer).map((x) => nameOf(x.person_id) || trText('someone')).join(', ')))}</span>` : ''}
-        ${signs.filter((x) => x.answer === 'no').map((x) => `<span class="pill declined">${esc(nameOf(x.person_id) || trText('Someone'))}: ${trText('not me')}${x.note ? ` · ${esc(x.note)}` : ''}</span>`).join('')}
+        ${signs.filter((x) => x.answer === 'no').map((x) => `<span class="pill declined">${esc(nameOf(x.person_id) || trText('Someone'))}: ${trText('did not confirm')}${x.note ? ` · ${esc(x.note)}` : ''}</span>`).join('')}
         ${filled.length ? `<span class="pill" data-raw>${esc(trText(`${filled.length} ${filled.length === 1 ? 'note' : 'notes'}`))}</span>` : ''}
         ${c.terminal_file ? `<button class="link" id="tphoto" type="button">${trText('Card slip photo')}</button> ` : ''}
         ${!c.closed_all_day && day >= '2026-12-17' && (Number(c.card_payments) > 0 || Number(c.net_sales) > 0) ? (c.slip_checked_at ? (c.slip_ok ? `<span class="pill approved">${trText(Number(c.card_payments) > 0 ? 'Slip checked' : 'Z report checked')}</span>` : `<span class="pill declined">${trText(Number(c.card_payments) > 0 ? 'Slip does not match' : 'Z report does not match')}${c.slip_note ? ` · ${esc(c.slip_note)}` : ''}</span>`)
@@ -5316,6 +5316,7 @@ async function showPerson(params) {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
     const ct = $('#pt').value;
+    if (ct === 'indefinite' && $('#pce')) $('#pce').value = '';   // a permanent contract has no end date
     const row = { full_name: $('#pn').value.trim().replace(/\s+/g, ' '), department_id: $('#pd').value || null, job_title: $('#pj').value.trim() || null, gender: $('#pg')?.value || null,
       email: $('#pe').value.trim() || null, phone: $('#pp').value.trim() || null };
     const newEnd = hrOnly ? undefined : ($('#px').value || null);
@@ -5948,7 +5949,7 @@ async function showLeave(params) {
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, status, decline_reason, swap_person_id, swap_agreed_at, created_at')
       .eq('person_id', me.person_id).order('start_date', { ascending: false }).limit(30)).then(withFaith),
     q(sb.from('requests').select('id, person_id, start_date, end_date, note, swap_agreed_at').eq('kind', 'swap').eq('swap_person_id', me.person_id).eq('status', 'pending').order('start_date')),
-    me.restaurant_id ? q(sb.from('shifts').select('work_date, start_at, end_at').eq('person_id', me.person_id).eq('kind', 'work').gt('work_date', t).lte('work_date', addDays(t, 27)).order('work_date')) : [],
+    me.restaurant_id ? q(sb.from('shifts').select('work_date, start_at, end_at').eq('person_id', me.person_id).eq('restaurant_id', me.restaurant_id).eq('kind', 'work').gt('work_date', t).lte('work_date', addDays(t, 27)).order('work_date').order('start_at')) : [],
     me.restaurant_id ? q(sb.from('colleagues').select('id, full_name, department_id').eq('restaurant_id', me.restaurant_id).order('full_name')) : [],
     nextToo ? q(sb.rpc('leave_left', { pid: me.person_id, yr: yr + 1 })).catch((e) => { console.error(e); return undefined; }) : null,
   ]);
@@ -5985,7 +5986,7 @@ async function showLeave(params) {
       <p class="muted" style="font-size:13px">Ill? Call your manager. They record your sick days, and you bring the doctor's note (doznaka).</p>
       <div id="pl-box" hidden><label for="pl-r">Reason</label><select id="pl-r"><option value="">Choose…</option>
         ${['Your wedding', 'Birth of your child', 'Death in the family', 'Moving house', 'Blood donation', 'Other'].map((x) => `<option value="${x}">${x}</option>`).join('')}${holidayOptions(await loadHolidays())}</select></div>
-      <div id="sw-box" hidden><div class="two"><div><label for="sw-d">Your shift</label><select id="sw-d">${myShiftsAhead.map((x) => `<option value="${x.work_date}">${dayLabel(x.work_date)}, ${hhmm(x.start_at)}–${hhmm(x.end_at)}</option>`).join('')}</select></div>
+      <div id="sw-box" hidden><div class="two"><div><label for="sw-d">Your shift</label><select id="sw-d">${[...new Set(myShiftsAhead.map((x) => x.work_date))].map((d) => `<option value="${d}">${dayLabel(d)}, ${myShiftsAhead.filter((x) => x.work_date === d).map((x) => `${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(' + ')}</option>`).join('')}</select></div>
         <div><label for="sw-p">Who takes it</label><select id="sw-p">${mateOptions(myShiftsAhead[0]?.work_date)}</select></div></div></div>
       <div class="two" id="dates-box"><div><label for="rs">From</label><input id="rs" type="date" min="${t}" value="${addDays(t, 7)}" required></div>
       <div><label for="re">To</label><input id="re" type="date" min="${t}" value="${addDays(t, 7)}" required></div></div>
@@ -6062,9 +6063,13 @@ async function showLeave(params) {
 
 // Swap asked of you: "I agree" / "I can't", on Today and in Days off.
 const swapCard = (r, who) => `<div class="card item swapask"><div class="t"><b>${esc(trText('{x} asks you to take their shift').replace('{x}', who))}</b>
-  <span>${range(r)}</span>${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}</div>
+  <span>${range(r)}<b style="display:inline" data-raw data-swt="${r.id}"></b></span>${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}</div>
   ${r.swap_agreed_at ? `<div class="row"><span class="pill pending">${trText('You agreed. Waiting for the manager')}</span><button data-nope="${r.id}">I can't any more</button></div>` : `<div class="row"><button data-nope="${r.id}">I can't</button><button class="primary" data-agree="${r.id}">I agree</button></div>`}</div>`;
 function bindSwapAnswers(view) {
+  // which hours: every shift of that day moves, so all of them are named before "I agree"
+  const cards = [...view.querySelectorAll('[data-swt]')];
+  if (cards.length) q(sb.rpc('swap_times', { reqs: cards.map((c) => c.dataset.swt) })).then((ts) => cards.forEach((c) => { const x = ts.find((y) => y.id === c.dataset.swt); if (x) c.textContent = `, ${x.times}`; }))
+    .catch((e) => { console.error(e); cards.forEach((c) => { c.textContent = ` · ${trText('Times could not load. See the rota.')}`; }); });
   view.querySelectorAll('[data-agree]').forEach((b) => { b.onclick = async () => {
     b.disabled = true;
     try { await q(sb.rpc('agree_swap', { req: b.dataset.agree })); sessionStorage.setItem('flash', trText('Thanks. Your manager approves the swap next; you get a message when the shift is yours.')); render(); } catch (err) { fail(err); b.disabled = false; }
@@ -7493,6 +7498,9 @@ async function myPayslipConsentInto(slot) {
 // The GM's "valid until" list for printing: names, kind and dates, never the files.
 // A witness or approver named in a close confirms it was them, or says it was not (panel round 1).
 const SIGN_ROLE = { witness: 'Witness to the cash count', void: 'Approved voids and comps', paid_out: 'Approved paid-outs', edit: 'Approved a change to the figures' };
+// The database writes what was named in English: the same words as in its Serbian messages.
+const signDetail = (t) => (srLang() ? [['payments vs sales', 'plaćanja prema prometu'], ['other payments', 'ostala plaćanja'], ['voids and comps', 'storna i gratis'], ['paid-outs', 'isplate iz kase'], ['counted ', 'izbrojano '], ['cards ', 'kartice '], ['cash ', 'kasa '], ['(before:', '(pre:']]
+  .reduce((a, [en, sr]) => a.split(en).join(sr), srNums(t)) : t);
 async function showSignoff(params) {
   view.className = 'narrowpage';
   const x = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, detail, answer, answered_at, note, person_id').eq('id', params.get('id') || '00000000-0000-0000-0000-000000000000')).catch(noSuchId).then((r) => r?.[0]);
@@ -7501,9 +7509,9 @@ async function showSignoff(params) {
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Confirm the close')}</h1>
     <div class="card"><p style="margin:0 0 6px" data-raw><b>${esc(place)}</b> · ${fullDate(x.business_date)}</p>
       <p style="margin:0 0 6px">${trText('You were named as')}: <b>${trText(SIGN_ROLE[x.role] || x.role)}</b></p>
-      ${x.detail ? `<p class="muted" style="margin:0" data-raw>${esc(x.detail)}</p>` : ''}</div>
-    ${x.answer ? `<div class="${x.answer === 'yes' ? 'ok' : 'notice'}">${x.answer === 'yes' ? trText('You confirmed it was you.') : `${trText('You said it was not you.')}${x.note ? ` <span data-raw>${esc(x.note)}</span>` : ''}`}</div>`
-      : `<div class="row" style="gap:8px;margin-top:12px"><button class="primary" id="sg-yes">${trText('Yes, it was me')}</button><button id="sg-no2">${trText('No, it was not me')}</button></div>
+      ${x.detail ? `<p class="muted" style="margin:0" data-raw>${esc(x.role === 'edit' ? x.detail : signDetail(x.detail))}</p>` : ''}</div>
+    ${x.answer ? `<div class="${x.answer === 'yes' ? 'ok' : 'notice'}">${x.answer === 'yes' ? trText('You confirmed it was you.') : `${trText('You did not confirm it.')}${x.note ? ` <span data-raw>${esc(x.note)}</span>` : ''}`}</div>`
+      : `<div class="row" style="gap:8px;margin-top:12px"><button class="primary" id="sg-yes">${trText('Yes, I confirm')}</button><button id="sg-no2">${trText('No, something is not right')}</button></div>
          <div id="sg-nobox" hidden><label for="sg-note">${trText('What is wrong')}</label><textarea id="sg-note" rows="3" maxlength="300"></textarea>
          <div class="row end" style="margin-top:8px"><button class="primary" id="sg-send">${trText('Send to the owners')}</button></div></div>`}`;
   if (x.answer) return;
@@ -9845,7 +9853,7 @@ async function showHrChecks(params) {
   for (const p of people) {
     const current = !p.end_date || p.end_date >= t;
     const ck = (k) => checks.find((c) => c.person_id === p.id && c.item === k), sees = seesHealth(p.restaurant_id);
-    if (current && p.contract_end && p.contract_end <= until) add(p, 'Contracts', p.contract_end < t ? 'Fixed-term contract has ended, still on the team' : 'Fixed-term contract ends', p.contract_end);
+    if (current && p.contract_type !== 'indefinite' && p.contract_end && p.contract_end <= until) add(p, 'Contracts', p.contract_end < t ? 'Fixed-term contract has ended, still on the team' : 'Fixed-term contract ends', p.contract_end);
     if (current && p.probation_end && p.probation_end >= addDays(t, -7) && p.probation_end <= until) add(p, 'Contracts', 'Probation ends', p.probation_end);
     // Certificates and permits (HR phase 2): expired ones stay on the list until renewed.
     for (const [k, name, ahead] of [['health_check', 'Health certificate', 0], ['hygiene_minimum', 'Hygiene minimum', 0], ['work_permit', 'Work permit', 30]]) {
@@ -11462,10 +11470,10 @@ async function showCCCash(params) {
       <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th class="n">RSD</th><th>${trText('What and reference')}</th></tr></thead><tbody>
       ${op.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td class="n">${rsd(c.other_payments)}</td><td class="wrap" data-raw>${c.other_payments_note ? esc(c.other_payments_note) : `<span class="warn">${trText('No note')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}
     ${signs.length ? `<h2>${trText('Not confirmed by the people named')} <span class="muted" style="font-weight:300">${signs.length}</span></h2>
-      <p class="muted" style="margin-top:-8px">${trText('Witnesses and approvers confirm a close with their own PIN. These are waiting, or the person said it was not them.')}</p>
+      <p class="muted" style="margin-top:-8px">${trText('Witnesses and approvers confirm a close with their own PIN. These are waiting, or the person did not confirm the figures.')}</p>
       <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Closed by')}</th><th>${trText('Named')}</th><th>${trText('As')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
       ${signs.map((x) => ({ x, c: closes.find((c) => c.id === x.close_id) })).filter((o) => o.c).sort((a, b) => b.c.business_date.localeCompare(a.c.business_date)).slice(0, 60).map(({ x, c }) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}<td data-raw>${esc(nm(c.closed_by))}</td><td data-raw>${esc(nm(x.person_id))}</td><td>${trText(SIGN_ROLE[x.role] || x.role)}</td>
-        <td>${x.answer === 'no' ? `<span class="pill declined">${trText('not me')}</span> <span data-raw>${esc(x.note || '')}</span>` : `<span class="pill pending">${trText('Waiting')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        <td>${x.answer === 'no' ? `<span class="pill declined">${trText('did not confirm')}</span> <span data-raw>${esc(x.note || '')}</span>` : `<span class="pill pending">${trText('Waiting')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${(() => { const ch = closes.filter((c) => c.changed_after_close).sort((a, b) => b.business_date.localeCompare(a.business_date));
       const fromTo = (was, is) => (was == null ? sgn(Number(is) || 0) : `${sgn(Number(was))} → ${sgn(Number(is) || 0)}`);
       const changed = (c) => [['Sales', c.original_sales, c.net_sales], ['Cash counted', c.original_cash, c.cash_counted], ['Cards', c.original_card, c.card_payments], ['Card terminals', c.original_terminal, c.card_terminal],
@@ -12275,7 +12283,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 168;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 169;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
