@@ -8582,5 +8582,44 @@ insert into public.law_override_history (restaurant_id, key, is_on, valid_from) 
 select pg_temp.check((select count(*) from v336) = 0, '336: the rule can be switched off');
 set session_replication_role = origin;
 
+-- 337 (the waiter's day): the manager to call; "I can take it" on open shifts of the own department; the manager decides
+reset role; set session_replication_role = replica;
+insert into public.departments (id, restaurant_id, name, section) values ('33700000-0000-0000-0000-0000000000d1', current_setting('t.r335')::uuid, 'Sala 337', 'FOH'), ('33700000-0000-0000-0000-0000000000d2', current_setting('t.r335')::uuid, 'Šank 337', 'FOH');
+insert into auth.users (id) select ('33700000-0000-0000-0000-00000000000' || n)::uuid from generate_series(1, 4) n;
+insert into public.people (id, user_id, restaurant_id, department_id, full_name, start_date, work_days, week_hours, employment_type, contract_type, phone, start_override)
+  select ('33700000-0000-0000-0000-00000000000' || n)::uuid, ('33700000-0000-0000-0000-00000000000' || n)::uuid, current_setting('t.r335')::uuid,
+         case n when 3 then '33700000-0000-0000-0000-0000000000d2' else '33700000-0000-0000-0000-0000000000d1' end::uuid, 'Ponuda ' || n, '2020-01-01', '{1,2,3,4,5}', 40, 'employee', 'indefinite', '+381 1 ' || n, 'test' from generate_series(1, 5) n;
+insert into public.rota_weeks (restaurant_id, week_start, status) select current_setting('t.r335')::uuid, date_trunc('week', app.business_day() + 14)::date, 'published' on conflict (restaurant_id, week_start) do update set status = 'published';
+insert into public.open_shifts (id, restaurant_id, department_id, work_date, start_at, end_at, break_min, job_title, from_person, reason)
+  select '33700000-0000-0000-0000-0000000000a1', current_setting('t.r335')::uuid, '33700000-0000-0000-0000-0000000000d1', d, d + time '10:00', d + time '18:00', 30, null, '33700000-0000-0000-0000-000000000005', 'sick' from (select date_trunc('week', app.business_day() + 14)::date + 2 as d) x;
+-- person 4 finishes late the night before: no 11 hours of rest
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) select restaurant_id, '33700000-0000-0000-0000-000000000004', work_date - 1, start_at - interval '18 hours', start_at - interval '9 hours', 'work' from public.open_shifts where id = '33700000-0000-0000-0000-0000000000a1';
+insert into public.role_assignments (person_id, role, restaurant_id) values ('33700000-0000-0000-0000-000000000005', 'gm', current_setting('t.r335')::uuid);
+set session_replication_role = origin;
+create function pg_temp.as337(n int) returns void language sql as $$ select set_config('request.jwt.claims', json_build_object('sub', '33700000-0000-0000-0000-00000000000' || n, 'role', 'authenticated')::text, true), set_config('request.jwt.claim.sub', '33700000-0000-0000-0000-00000000000' || n, true) $$;
+create function pg_temp.sees337() returns boolean language sql as $$ select public.shifts_to_take()::text like '%33700000-0000-0000-0000-0000000000a1%' $$;
+select pg_temp.as337(1); set local role authenticated;
+select pg_temp.check(pg_temp.sees337() and public.shifts_to_take()::text !~ 'sick|Ponuda', '337: a free colleague of the department sees the shift, not who is away or why');
+select pg_temp.check((public.duty_manager() ->> 'phone') is not null and (select count(*) from jsonb_object_keys(public.duty_manager())) = 4, '337: the manager to call: name and phone, nothing else');
+select pg_temp.check((select count(*) from public.open_shifts) = 0, '337: staff do not read the open shifts themselves');
+select public.offer_shift('33700000-0000-0000-0000-0000000000a1', true); select public.offer_shift('33700000-0000-0000-0000-0000000000a1', true);
+select pg_temp.as337(2); select public.offer_shift('33700000-0000-0000-0000-0000000000a1', true);
+select pg_temp.as337(3); select pg_temp.check(not pg_temp.sees337(), '337: another department does not see it');
+do $$ begin perform public.offer_shift('33700000-0000-0000-0000-0000000000a1', true); raise exception 'FAIL 337: another department offered'; exception when check_violation then null; end $$;
+select pg_temp.as337(4); select pg_temp.check(not pg_temp.sees337(), '337: not without 11 hours of rest');
+do $$ begin perform public.fill_open_shift('33700000-0000-0000-0000-0000000000a1', '33700000-0000-0000-0000-000000000004'); raise exception 'FAIL 337: staff gave the shift'; exception when insufficient_privilege then null; end $$;
+reset role;
+select pg_temp.check((select offered_by from public.open_shifts where id = '33700000-0000-0000-0000-0000000000a1') = array['33700000-0000-0000-0000-000000000001', '33700000-0000-0000-0000-000000000002']::uuid[], '337: two offers, once each');
+select pg_temp.check((select count(*) from public.notifications where person_id = '33700000-0000-0000-0000-000000000005' and kind = 'cover_offer') = 2 and not exists (select 1 from public.notifications where kind = 'cover_offer' and (body_en ~ '\.\.' or body_sr ~ '\.\.')), '337: the GM hears each offer once');
+update public.open_shifts set filled_by = '33700000-0000-0000-0000-000000000002', filled_at = now() where id = '33700000-0000-0000-0000-0000000000a1';
+select pg_temp.check((select string_agg(right(person_id::text, 1), '') from public.notifications where kind = 'offer_done') = '1', '337: only the one who did not get it is thanked');
+update public.open_shifts set filled_by = null, filled_at = null where id = '33700000-0000-0000-0000-0000000000a1';
+set session_replication_role = replica; update public.rota_weeks set status = 'draft' where restaurant_id = current_setting('t.r335')::uuid and week_start = date_trunc('week', app.business_day() + 14)::date; set session_replication_role = origin;
+select pg_temp.as337(1); set local role authenticated;
+select pg_temp.check(not pg_temp.sees337(), '337: nothing from a week that is not published');
+select public.offer_shift('33700000-0000-0000-0000-0000000000a1', false);
+reset role;
+select pg_temp.check((select cardinality(offered_by) from public.open_shifts where id = '33700000-0000-0000-0000-0000000000a1') = 1, '337: an offer can be taken back');
+
 rollback;
 \echo ALL TESTS PASSED

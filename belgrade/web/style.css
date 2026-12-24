@@ -1002,7 +1002,9 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 /* Board r19 */
 .ccphone { display: none; }
 .ccphone .card { margin-bottom: 10px; }
-.swapbtn { flex-basis: 100%; justify-content: center; min-height: 44px; display: inline-flex; align-items: center; }
+.swapday { color: inherit; text-decoration: none; min-height: 44px; align-items: center; } .swapday > span:first-child { flex: 1; } .swapday .chev { color: var(--muted); }
+.illline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 12px 0 0; color: var(--muted); }
+.withme { margin: 8px 0 0; font-size: 14px; }
 .psec .psec-b > .psec-part, .psec .psec-b > div > .psec-part { margin-top: 12px; border-width: 0; border-top-width: 1px; border-radius: 0; padding-left: 0; padding-right: 0; box-shadow: none; }
 .psec .psec-part > h3 { margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .1em; display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
 .psec .psec-part > h3 .muted { font-weight: 300; text-transform: none; letter-spacing: .02em; font-size: 13px; }
