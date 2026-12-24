@@ -8465,5 +8465,52 @@ do $$ begin perform public.request_reward(gen_random_uuid()); raise exception 'F
 exception when insufficient_privilege then null; end $$;
 reset role;
 
+-- 334 (Zsolt, 24 Dec): the head chef: kitchen and stewarding only; rota, days off and clocked hours are theirs
+reset role; set session_replication_role = replica;
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000fc'), ('00000000-0000-0000-0000-0000000000fd') on conflict do nothing;
+insert into public.departments (id, restaurant_id, name, section, sort_order) values ('33400000-0000-0000-0000-0000000000d1', pg_temp.r(), 'Kitchen', 'BOH', 91), ('33400000-0000-0000-0000-0000000000d2', pg_temp.r(), 'Stewarding', 'BOH', 92), ('33400000-0000-0000-0000-0000000000d3', pg_temp.r(), 'Zal', 'FOH', 93)
+  on conflict do nothing;
+create temp table dd on commit drop as select (select id from public.departments where restaurant_id = pg_temp.r() and name = 'Kitchen') k, (select id from public.departments where restaurant_id = pg_temp.r() and name = 'Stewarding') s, (select id from public.departments where restaurant_id = pg_temp.r() and name = 'Zal') z;
+grant select on dd to authenticated;
+insert into public.people (id, restaurant_id, full_name, start_date, job_title, department_id, user_id, lead_department) select ('10000000-0000-0000-0000-0000000009' || x)::uuid, pg_temp.r(), 'Kuvar ' || x, '2020-01-01', 'Cook 334', d, u, l from dd,
+  lateral (values ('e1', dd.k, '00000000-0000-0000-0000-0000000000fc'::uuid, dd.k), ('e2', dd.z, '00000000-0000-0000-0000-0000000000fd'::uuid, dd.z), ('e3', dd.k, null, null), ('e4', dd.s, null, null), ('e5', dd.z, null, null)) v(x, d, u, l);
+insert into public.role_assignments (person_id, role, restaurant_id) select ('10000000-0000-0000-0000-0000000009' || x)::uuid, 'staff', pg_temp.r() from unnest(array['e1','e2','e3','e4','e5']) x;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) select ('33400000-0000-0000-0000-0000000000' || i)::uuid, pg_temp.r(), ('10000000-0000-0000-0000-0000000009' || x)::uuid, k, d, d, 'pending'
+  from (values ('a1', 'e3', 'day_off', date '2033-08-02'), ('a2', 'e4', 'day_off', '2033-08-03'), ('a3', 'e5', 'day_off', '2033-08-02'), ('a4', 'e3', 'unpaid_leave', '2033-08-04'), ('a5', 'e1', 'day_off', '2033-08-04')) v(i, x, k, d);
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind) select pg_temp.r(), ('10000000-0000-0000-0000-0000000009' || x)::uuid, d, date '2033-08-15', timestamp '2033-08-15 09:00', timestamp '2033-08-15 17:00', 'work'
+  from dd, lateral (values ('e3', dd.k), ('e4', dd.s), ('e5', dd.z)) v(x, d);
+insert into public.open_shifts (id, restaurant_id, department_id, work_date, start_at, end_at, reason) select ('33400000-0000-0000-0000-0000000000' || i)::uuid, pg_temp.r(), d, date '2033-08-10', timestamp '2033-08-10 09:00', timestamp '2033-08-10 17:00', 'sick'
+  from dd, lateral (values ('b1', dd.k), ('b2', dd.z)) v(i, d);
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind) select pg_temp.r(), ('10000000-0000-0000-0000-0000000009' || x)::uuid, d, current_date - 1, (current_date - 1) + time '09:00', (current_date - 1) + time '17:00', 'work'
+  from dd, lateral (values ('e1', dd.k), ('e3', dd.k), ('e5', dd.z)) v(x, d);
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, clock_in, clock_out, break_min) select ('33400000-0000-0000-0000-0000000000' || i)::uuid, pg_temp.r(), ('10000000-0000-0000-0000-0000000009' || x)::uuid, current_date - 1, (current_date - 1) + time '09:00', (current_date - 1) + time '17:00', (current_date - 1) + time '09:00', (current_date - 1) + time '17:00', 0
+  from (values ('c1', 'e1'), ('c3', 'e3'), ('c5', 'e5')) v(i, x);
+set session_replication_role = origin;
+select pg_temp.u('fc'); set local role authenticated;
+do $$ begin perform public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c3'::uuid]); raise exception 'FAIL 334: a department lead confirmed hours';
+exception when insufficient_privilege then null; end $$;
+do $$ begin update public.people set head_chef = true where id = '10000000-0000-0000-0000-0000000009e1'; if (select head_chef from public.people where id = '10000000-0000-0000-0000-0000000009e1') then raise exception 'FAIL 334: ticked themselves'; end if;
+exception when insufficient_privilege then null; end $$;
+select pg_temp.u('0c');
+update public.people set head_chef = true where id in ('10000000-0000-0000-0000-0000000009e1', '10000000-0000-0000-0000-0000000009e2');
+select pg_temp.check((select array_agg(right(id::text, 2)) from public.people where head_chef and id::text like '10000000-%09e_') = '{e1}', '334: the GM ticks the head chef; only a kitchen has one');
+select pg_temp.u('fc');
+select pg_temp.check((public.whoami() ->> 'head_chef')::boolean, '334: the app knows the head chef');
+select pg_temp.check((select array_agg(right(x ->> 'id', 2) order by x ->> 'id') from jsonb_array_elements(public.lead_week('2033-08-15') -> 'people') x where x ->> 'id' like '10000000-%09e_') = '{e1,e3,e4}', '334: kitchen and stewarding, nobody else');
+select pg_temp.check((select array_agg(right(x ->> 'id', 2) order by x ->> 'id') from jsonb_array_elements(public.chef_day() -> 'requests') x where x ->> 'id' like '33400000-%') = '{a1,a2}', '334: days off of the kitchen; not unpaid leave, not their own, not the floor');
+select pg_temp.check(public.lead_decide('33400000-0000-0000-0000-0000000000a1', true) = 'approved' and public.lead_decide('33400000-0000-0000-0000-0000000000a2', false, 'Full house') = 'declined', '334: the head chef decides');
+do $$ declare i text; begin foreach i in array array['a3','a4','a5'] loop begin perform public.lead_decide(('33400000-0000-0000-0000-0000000000' || i)::uuid, true); raise exception 'FAIL 334: decided %', i;
+exception when insufficient_privilege then null; end; end loop; end $$;
+select pg_temp.check(public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c1', '33400000-0000-0000-0000-0000000000c3', '33400000-0000-0000-0000-0000000000c5']::uuid[]) = 1, '334: confirms the kitchen hours, never their own or the floor');
+do $$ begin perform public.lead_cover('33400000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000009e3'); raise exception 'FAIL 334: covered a floor shift'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.lead_cover('33400000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-0000000009e5'); raise exception 'FAIL 334: gave a kitchen shift to the floor'; exception when check_violation then null; end $$;
+select public.lead_cover('33400000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-0000000009e3');
+select pg_temp.check((public.lead_copy_week('2033-08-22') ->> 'copied')::int = 2, '334: copies the kitchen week only');
+select pg_temp.check((select count(*) from public.pay_rates where person_id <> (select id from public.people where user_id = auth.uid())) = 0 and (select count(*) from public.daily_closes) = 0, '334: no pay and no cash');
+select pg_temp.u('fd');
+do $$ begin perform public.chef_day(); raise exception 'FAIL 334: another lead opened the kitchen'; exception when insufficient_privilege then null; end $$;
+reset role;
+select pg_temp.check((select count(*) from public.shifts where person_id = '10000000-0000-0000-0000-0000000009e3' and work_date in ('2033-08-10', '2033-08-22')) = 2, '334: the cover and the copied shift are on the rota');
+
 rollback;
 \echo ALL TESTS PASSED

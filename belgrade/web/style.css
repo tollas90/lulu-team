@@ -1772,3 +1772,8 @@ p > [data-raw], p[data-raw] { overflow-wrap: anywhere; }
 }
 
 table.hours.alldone { display: none; }
+/* The head chef's week: one line a person, a tap on a day opens it below. */
+table.ldweek td { font-size: 13px; line-height: 1.35; white-space: nowrap; }
+table.ldweek td[data-d] { cursor: pointer; }
+table.ldweek td.on { background: rgba(0,0,0,.04); }
+table.ldweek td:first-child { position: sticky; left: 0; background: var(--paper); z-index: 1; max-width: 130px; white-space: normal; }
