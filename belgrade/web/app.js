@@ -4291,7 +4291,8 @@ async function showEnd(params) {
     try {
       const dr = JSON.parse(localStorage.getItem(dKey) || 'null');
       if (dr && dr.v && !!dr.ed === !!c && (!c || params.get('edit') === '1')) {
-        fields().forEach((el) => { if (dr.v[el.id] != null && dr.v[el.id] !== '') el.value = dr.v[el.id]; });
+        fields().forEach((el) => { const was = dr.v[el.id];
+          if (el.type === 'checkbox') { if (was === 'yes' || was === 'no') el.checked = was === 'yes'; } else if (was != null && was !== '') el.value = was; });
         typed = true;
         $('#f-close').insertAdjacentHTML('afterbegin', `<div class="notice" role="status">${esc(trText('Your draft from {t} is back.').replace('{t}', dr.at))} <button type="button" class="link" id="dr-x">${esc(trText('Start again'))}</button></div>`);
         $('#dr-x').onclick = () => { localStorage.removeItem(dKey); typed = false; render(); };
@@ -4300,7 +4301,7 @@ async function showEnd(params) {
     let dTimer = null;
     $('#f-close').addEventListener('input', () => { clearTimeout(dTimer); dTimer = setTimeout(() => {
       if (!$('#f-close')) return;   // saved or left meanwhile: keep no draft of it
-      const v = {}; fields().forEach((el) => { v[el.id] = el.value; });
+      const v = {}; fields().forEach((el) => { v[el.id] = el.type === 'checkbox' ? (el.checked ? 'yes' : 'no') : el.value; });
       try { localStorage.setItem(dKey, JSON.stringify({ at: nowBG().slice(11, 16), ed: !!c, v })); } catch (e) { /* full: skip */ }
     }, 400); });
     $('#f-close').addEventListener('input', () => { typed = true; });
@@ -5098,7 +5099,7 @@ async function showPerson(params) {
   // health data: drawn and saved only for those who may see it (round 27); not loaded = not touched
   const seeFam = isNew ? isOwner() || canAt(rid, 'hr_records', 2) : !!kid && 'no_nights_until' in kid;
   const yr = Number(today().slice(0, 4));
-  const [depts, roles, pins, rates, checks, items, carry, left, companies, gset] = await Promise.all([
+  const [depts, roles, pins, rates, checks, items, carry, left, companies, gset, lendTo] = await Promise.all([
     q(sb.from('departments').select('id, name').eq('restaurant_id', rid).order('sort_order')),
     !isNew && hr ? q(sb.from('role_assignments').select('id, role, restaurant_id, valid_from, valid_until, days').eq('person_id', p.id)) : Promise.resolve([]),
     !isNew ? q(sb.rpc('pin_status', { rid })) : Promise.resolve([]),
@@ -5110,6 +5111,8 @@ async function showPerson(params) {
     !isNew ? q(sb.rpc('leave_left', { pid: p.id, yr })).catch((e) => { console.error(e); return undefined; }) : Promise.resolve(null),
     hr ? q(sb.from('companies').select('id, name, pib').order('name')) : Promise.resolve([]),
     q(sb.from('group_settings').select('starter_checks_from')),
+    // a GM reads only their own restaurant, but may lend a person to any of the group (round 84)
+    !isNew && hr ? q(sb.rpc('lend_to')).catch((e) => { console.error(e); return []; }) : Promise.resolve([]),
   ]);
   const pin = pins.find((x) => x.person_id === p.id);
   const groupHr = !!me.is_group_hr || isGroupOwner();
@@ -5169,7 +5172,8 @@ async function showPerson(params) {
   const isGmHere = myRank >= ORDER.indexOf('gm');
   const acting = roles.find((r) => r.role === 'manager' && r.restaurant_id === rid && r.valid_until && r.valid_until >= today());
   const topRole = above.filter((r) => r.restaurant_id === null || r.restaurant_id === rid).map((r) => r.role).sort((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0] || 'staff';
-  const restName = (id) => (me.restaurants || []).find((r) => r.id === id)?.name || 'another restaurant';
+  const rests = [...(me.restaurants || []), ...(lendTo || []).filter((x) => !(me.restaurants || []).some((r) => r.id === x.id))];
+  const restName = (id) => rests.find((r) => r.id === id)?.name || 'another restaurant';
   const ratePending = rates.filter((r) => r.status === 'pending');
   // Days before the first rate are paid 0 (round 68): the first rate starts on the first day, unless that is long ago.
   const okRates = rates.filter((r) => (r.status || 'approved') === 'approved'), firstRate = okRates[okRates.length - 1];
@@ -5252,7 +5256,7 @@ async function showPerson(params) {
         <span class="muted"><span>${ROLE_LABEL[r.role] || esc(r.role)}</span>${loanTxt(r)}</span></div>
         ${grantable.length || isGroupOwner() || (isGmHere && r.valid_until) ? `<button type="button" data-rmrole="${r.id}">Remove</button>` : ''}</div>`).join('')}</div>` : '<p class="muted" style="margin:0">Only here.</p>'}
       ${grantable.length || isGroupOwner() || isGmHere ? `<form id="f-also" class="row" style="margin-top:10px;flex-wrap:wrap;align-items:flex-end">
-        <div><label for="aw-r">Restaurant</label><select id="aw-r">${(me.restaurants || []).filter((r) => r.id !== rid && r.kind !== 'head_office').map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
+        <div><label for="aw-r">Restaurant</label><select id="aw-r">${rests.filter((r) => r.id !== rid && r.kind !== 'head_office').map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
         <div><label for="aw-l">As</label><select id="aw-l">${['staff', ...grantable.filter((r) => ['manager', 'gm'].includes(r))].map((r) => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
         <div><label for="aw-f">From</label><input id="aw-f" type="date" value="${today()}"></div>
         <div><label for="aw-u">Until</label><input id="aw-u" type="date"${grantable.length || isGroupOwner() ? '' : ` required max="${addDays(today(), 92)}"`}></div>
@@ -11452,7 +11456,7 @@ async function showCCForecast(params, slot) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, original_paid_outs, original_voids, first_figures, float_amount, cash_expected, card_tips, voids, comps, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, original_paid_outs, original_voids, first_figures, float_amount, cash_expected, card_tips, voids, comps, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day, refunds, discounts, vat_20, vat_10').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -12320,7 +12324,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 173;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 174;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

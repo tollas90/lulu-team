@@ -8322,5 +8322,22 @@ select pg_temp.check((select count(*) from public.hours where person_id = pg_tem
 select pg_temp.check((select start_at::text from public.hours where person_id = pg_temp.p('0d') and work_date = '2026-06-03' and no_show) = '2026-06-03 17:00:00', '325: the missed half is the no-show');
 select pg_temp.check((select count(*) from public.open_shifts where from_person = pg_temp.p('0d') and work_date = '2026-06-03')::text = '0', '325: a shift that is over needs no cover');
 
+-- 326 (round 84): a GM sees the names of the restaurants to lend to; a food report a person wrote is for a manager
+reset role; set session_replication_role = replica;
+insert into public.ops_issues (id, restaurant_id, kind, title, status, created_by, category, check_item) values
+  ('32600000-0000-0000-0000-0000000000a1', pg_temp.r(), 'incident', 'Glass in the soup', 'open', pg_temp.p('0d'), 'food_safety', null),
+  ('32600000-0000-0000-0000-0000000000a2', pg_temp.r(), 'incident', 'Out of range: fridge', 'open', pg_temp.p('0d'), 'food_safety', '{"type":"number","kitchen":true}');
+set session_replication_role = origin;
+select pg_temp.check((select dept from app.key_info('issue:32600000-0000-0000-0000-0000000000a1')) = 'floor', '326: what a person wrote goes to a manager');
+select pg_temp.check((select dept from app.key_info('issue:32600000-0000-0000-0000-0000000000a2')) = 'kitchen', '326: a checklist reading stays with the kitchen lead');
+create temp table t326 on commit drop as select (select ra.person_id from public.role_assignments ra join public.people p on p.id = ra.person_id where ra.role = 'gm' and ra.valid_until is null and p.user_id is not null limit 1) as gm;
+grant select on t326 to public;
+select set_config('request.jwt.claim.sub', (select user_id::text from public.people where id = (select gm from t326)), true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+set local role authenticated;
+select pg_temp.check((select count(*) from public.lend_to()) >= 2, '326: a GM sees the restaurants to lend to');
+select pg_temp.u('0d');
+select pg_temp.check((select count(*) from public.lend_to()) = 0, '326: a team member does not');
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED
