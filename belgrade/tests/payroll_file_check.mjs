@@ -5,7 +5,7 @@ import assert from 'node:assert';
 const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
 const take = (name) => { const a = app.indexOf(`function ${name}(`); assert(a >= 0, name); return app.slice(a, app.indexOf('\n}', a) + 2); };
 const parseYmd = (s) => new Date(`${s}T00:00:00`);
-const { itemOnRow, owedAfter } = new Function('parseYmd', `${take('itemOnRow')}\n${take('owedAfter')}\nreturn { itemOnRow, owedAfter };`)(parseYmd);
+const { itemOnRow, owedAfter } = new Function('parseYmd', `${take('pausedTo')}\n${take('itemOnRow')}\n${take('owedAfter')}\nreturn { itemOnRow, owedAfter };`)(parseYmd);
 const homes = { restaurants: ['a', 'b'], home: 'b' };
 const items = [{ restaurant_id: 'a', amount: 20000 }, { restaurant_id: 'b', amount: 6000 }, { restaurant_id: 'elsewhere', amount: 10000 }];
 const paid = (rid) => items.filter((i) => itemOnRow(i, homes, rid)).reduce((t, i) => t + i.amount, 0);
@@ -16,6 +16,7 @@ assert(itemOnRow(items[0], { restaurants: ['b'], home: 'b' }, 'b'), 'one row: ev
 assert.equal(owedAfter({ kind: 'loan', amount: 30000, monthly_installment: 10000, effective_date: '2026-11-01' }, '2026-12-01'), 10000);
 assert.equal(owedAfter({ kind: 'advance', amount: 5000, effective_date: '2026-12-01' }, '2026-12-01'), 0);
 assert.equal(owedAfter({ kind: 'bonus', amount: 5000, monthly_installment: 100, effective_date: '2026-12-01' }, '2026-12-01'), 0);
+assert.equal(owedAfter({ kind: 'loan', amount: 30000, monthly_installment: 10000, effective_date: '2026-11-01', pauses: ['2026-12-01'] }, '2026-12-01'), 20000, 'no instalment in a month without pay');
 console.log('payroll file: moved people are paid once; leaver balances worked out.');
 
 // "Download this table": only a real number becomes a number; a Serbian date stays as it is shown (board r24).

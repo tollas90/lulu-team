@@ -10029,8 +10029,14 @@ const lastDayTxt = (x, plain) => {
 // How much of a pay item falls in a month: bonuses once, the rest spread by the monthly amount from its first month.
 // Money added to pay, paid once in the month it is dated (fresh board D: severance, unused leave and allowances apart).
 const PLUS_KINDS = ['bonus', 'settlement', 'severance', 'unused_leave', 'allowance'];
+// Instalments wait in a month without pay (maternity, unpaid leave, sickness from day 31): `pauses` lists those months (round 66).
+function pausedTo(i, m0) {
+  return (i.pauses || []).filter((m) => m >= i.effective_date.slice(0, 7) + '-01' && m <= m0).length;
+}
 function itemInMonth(i, m0) {
-  const k = (parseYmd(m0).getFullYear() - parseYmd(i.effective_date).getFullYear()) * 12 + parseYmd(m0).getMonth() - parseYmd(i.effective_date).getMonth();
+  const spread = !PLUS_KINDS.includes(i.kind) && Number(i.monthly_installment) > 0 && Number(i.monthly_installment) < Number(i.amount);
+  if (spread && (i.pauses || []).includes(m0)) return 0;
+  const k = (parseYmd(m0).getFullYear() - parseYmd(i.effective_date).getFullYear()) * 12 + parseYmd(m0).getMonth() - parseYmd(i.effective_date).getMonth() - (spread ? pausedTo(i, m0) : 0);
   const amt = Number(i.amount) || 0, per = Number(i.monthly_installment) || 0;
   if (k < 0) return 0;
   if (PLUS_KINDS.includes(i.kind) || !per || per >= amt) return k === 0 ? amt : 0;
@@ -10045,9 +10051,9 @@ function itemOnRow(item, homes, rid) {
 // What is left of an advance or loan after this month's part.
 function owedAfter(i, m0) {
   if (i.kind !== 'advance' && i.kind !== 'loan') return 0;
-  const k = (parseYmd(m0).getFullYear() - parseYmd(i.effective_date).getFullYear()) * 12 + parseYmd(m0).getMonth() - parseYmd(i.effective_date).getMonth();
-  const amt = Number(i.amount) || 0, per = Number(i.monthly_installment) || 0;
-  if (k < 0 || !per || per >= amt) return 0;
+  const months = (parseYmd(m0).getFullYear() - parseYmd(i.effective_date).getFullYear()) * 12 + parseYmd(m0).getMonth() - parseYmd(i.effective_date).getMonth();
+  const amt = Number(i.amount) || 0, per = Number(i.monthly_installment) || 0, k = months - pausedTo(i, m0);
+  if (months < 0 || !per || per >= amt) return 0;
   return Math.max(0, amt - (k + 1) * per);
 }
 // The reason a sick day is paid as it is, in the words the accountant uses.
@@ -10114,6 +10120,8 @@ async function payrollRows(restaurants, m0, lost = null) {
   const noCame = ids.length && !lost ? await noComeOf(ids, m0, m1) : [];
   const calDays = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000) + 1;
   // No silent fallback: without this a moved person's bonus would be paid twice.
+  const waits = ids.length && items.some((i) => i.monthly_installment) ? await inChunks(ids, (c) => sb.rpc('pay_pauses', { p_people: c, p_upto: m0 })) : [];
+  for (const i of items) i.pauses = waits.find((w) => w.person_id === i.person_id)?.months || [];
   const homes = {};
   if (ids.length) (await rpcAll('payroll_homes', { p_month: m0, p_people: ids }, 'person_id')).forEach((h) => { homes[h.person_id] = h; });
   return per.flat().filter((x) => !lost?.has(x.restaurant_id)).map((x) => {
@@ -10146,7 +10154,10 @@ async function payrollRows(restaurants, m0, lost = null) {
     const parts = { advance: of('advance'), loan: of('loan'), fine: of('fine'), deduction: of('deduction'), meal: allowOf('meal'), transport: allowOf('transport'), allowOther: allowOf('other') };
     // Maternity work days come from the database; the rest of "unpaid or maternity" is unpaid leave.
     const matWork = Number(x.maternity_work_days) || 0, unpaidOnly = Math.max(0, (Number(x.unpaid_days) || 0) - matWork);
-    return { ...x, ...parts, owed, bonus, settle, severance, unusedPay, allowance, minus, matWork, unpaidOnly, gross: (Number(x.cost) || 0) + bonus };
+    // An instalment that waits this month, and deductions above the pay: said on the page and in the file.
+    const waiting = mine.some((i) => !PLUS_KINDS.includes(i.kind) && (i.pauses || []).includes(m0) && pausedTo(i, m0) && Number(i.monthly_installment) < Number(i.amount) && owedAfter({ ...i, kind: 'loan' }, m0) > 0);
+    const over = minus > (Number(x.cost) || 0) + bonus + settle + severance + unusedPay + allowance + 0.5;
+    return { ...x, ...parts, waiting, over, owed, bonus, settle, severance, unusedPay, allowance, minus, matWork, unpaidOnly, gross: (Number(x.cost) || 0) + bonus };
   });
 }
 // Payroll accountant's file (fresh board D): units in every header, the parts of hours as "of which", unpaid apart from
@@ -10165,7 +10176,7 @@ const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employ
   x.unpaidOnly, x.matWork, x.maternity_days || 0, x.child_birth_date || '', x.long_days || 0, x.long_weeks || 0,
   Math.round(x.bonus), Math.round(x.meal || 0), Math.round(x.transport || 0), Math.round(x.allowOther || 0), Math.round(x.settle), Math.round(x.severance), Math.round(x.unusedPay), x.end_date ? (x.unused_leave_days ?? '') : '',
   Math.round(x.advance || 0), Math.round(x.loan || 0), Math.round(x.fine || 0), Math.round(x.deduction || 0), Math.round(x.gross), x.hours_elsewhere || 0, x.periods?.length > 1 ? trText('whole month') : '', x.notes_missing || 0, '', '', '', '', '', '',
-  '', '', '', '', x.owed ? Math.round(x.owed) : '', x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.no_come || ''];
+  '', '', '', '', x.owed ? Math.round(x.owed) : '', [x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.over ? trText('deductions are above the pay') : '', x.waiting ? trText('no pay this month: the instalment waits') : ''].filter(Boolean).join('; '), x.no_come || ''];
 // fresh board P2 (decision 3): a rate change mid-month adds one line per rate period after the person's month line,
 // with the period's rate and hours in their own columns, so a column total never counts them twice; money stays on the month line.
 const payrollCsvRows = (m0, rn, x) => {
@@ -10328,6 +10339,8 @@ async function showHrPayroll(params) {
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
   const someItems = (l) => `${l.slice(0, 8).map(itemTxt).join(', ')}${l.length > 8 ? ` +${l.length - 8}` : ''}`;
   const belowMin = warns.flatMap((x) => (x.w?.below_min || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
+  const overPay = rows.filter((x) => x.over), waitPay = rows.filter((x) => x.waiting);
+  const payLink = (x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>`;
   const newCt = warns.flatMap((x) => (x.w?.contract_changed || []).map((p) => ({ ...p, rid: x.r.id })));
   const ctLine = (p) => trText('{a} until {d}, then {b}').replace('{a}', trText(CONTRACT_LABEL[p.was] || p.was)).replace('{d}', fullDate(addDays(p.from, -1))).replace('{b}', trText(CONTRACT_LABEL[p.now] || p.now));
   const noHours = warns.flatMap((x) => (x.w?.part_no_hours || []).map((p) => ({ ...p, rid: x.r.id })));
@@ -10346,6 +10359,8 @@ async function showHrPayroll(params) {
     ${warnGone.length ? loadFail(trText('The payroll warnings for {x} could not load.').replace('{x}', warnGone.join(', '))) : ''}
     ${warnLost.length && groupHr && m0 < monthStart(today()) ? `<div class="notice warn" id="pm-warnfail" role="alert"><span data-raw>${esc(trText('The payroll warnings for {x} could not load, so the month cannot be closed yet.').replace('{x}', warnLost.join(', ')))}</span> <button type="button" class="link" id="pm-warnretry">${trText('Try again')}</button></div>` : ''}
     ${belowMin.length ? `<div class="notice warn">${trText('Pay below the minimum hourly wage:')} ${belowMin.map((p) => `<a href="#/person?id=${p.person_id}&section=pay" data-raw>${esc(p.name)}</a> (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}</div>` : ''}
+    ${overPay.length ? `<div class="notice warn" id="pm-over">${trText('Deductions are above the pay of this month. Take only what the law allows and stop or spread the rest:')} ${overPay.map(payLink).join(', ')}</div>` : ''}
+    ${waitPay.length ? `<div class="notice" id="pm-wait">${trText('No pay this month, so the instalment waits and the plan moves on by a month:')} ${waitPay.map(payLink).join(', ')}</div>` : ''}
     ${newCt.length ? `<div class="notice warn" id="pm-newct">${trText('Contract changed inside this month. The file shows the last one, so tell the payroll provider:')} ${newCt.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> <span data-raw>(${esc(ctLine(p))})</span>`).join(', ')}</div>` : ''}
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. The GM or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
@@ -10402,6 +10417,7 @@ async function showHrPayroll(params) {
     const notes = [pendingRaise.filter(here).length ? `${trText('Still waiting for approval, not in this pay:')} ${pendingRaise.filter(here).map((p) => `${p.name} (${rateTxt(p)})`).join(', ')}. ${trText('It can be approved later as a correction.')}` : '',
       waitItems.filter(here).length ? `${trText('Pay items still waiting for approval ({n}). Approved after the month closes, they are paid a month later:').replace('{n}', waitItems.filter(here).length)} ${someItems(waitItems.filter(here))}.` : '',
       belowMin.filter(here).length ? `${trText('Pay below the minimum hourly wage:')} ${belowMin.filter(here).map((p) => `${p.name} (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}` : '',
+      overPay.filter((x) => openHere.some((r) => r.id === x.restaurant_id)).length ? `${trText('Deductions are above the pay of this month. Take only what the law allows and stop or spread the rest:')} ${overPay.map((x) => x.full_name).join(', ')}` : '',
       newCt.filter(here).length ? `${trText('Contract changed inside this month. The file shows the last one, so tell the payroll provider:')} ${newCt.filter(here).map((p) => `${p.name} (${ctLine(p)})`).join(', ')}` : '',
       noHours.filter(here).length ? `${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.filter(here).map((p) => p.name).join(', ')}` : '',
       ended.filter(here).length ? `${trText('Ended fixed-term contract, no decision:')} ${ended.filter(here).map((p) => `${p.name} (${fullDate(p.ended)})`).join(', ')}` : ''].filter(Boolean).join('\n');
@@ -10457,6 +10473,7 @@ async function showHrPayroll(params) {
     if (adjIds.length) adjNoCome = await noComeOf(adjIds, addMonths(m0, -7), today());
     if (late.length) lateOwed = await inChunks([...new Set(late.map((x) => x.person_id))], (c) => sb.from('pay_changes').select('id, person_id, kind, amount, monthly_installment, effective_date').in('person_id', c)
       .in('kind', ['advance', 'loan']).eq('status', 'approved').order('id'));
+    if (lateOwed.length) { const w = await inChunks([...new Set(lateOwed.map((i) => i.person_id))], (c) => sb.rpc('pay_pauses', { p_people: c, p_upto: today() })); for (const i of lateOwed) i.pauses = w.find((x) => x.person_id === i.person_id)?.months || []; }
   } catch (e) { console.error(e); adjLost = true; }
   const endOf = (a) => ymd(new Date(parseYmd(a).getFullYear(), parseYmd(a).getMonth() + 1, 0));
   const matOf = (x) => {
@@ -12173,7 +12190,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 155;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 156;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

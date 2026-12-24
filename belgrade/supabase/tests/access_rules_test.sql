@@ -7905,5 +7905,28 @@ select pg_temp.check((select count(*) = 0 from public.contract_terms where perso
 select pg_temp.check(exists (select 1 from public.audit_log where table_name = 'contract_terms' and coalesce(new_row ->> 'person_id', old_row ->> 'person_id') = '70000000-0000-0000-0000-000000000382'), 'and the change is in the log (308)');
 select pg_temp.check(app.action_url(pg_temp.p('0b'), pg_temp.r()) like '#/audits%' and app.action_url('70000000-0000-0000-0000-000000000382', pg_temp.r()) = '#/', 'a manager opens Audits from the notice, staff Today (308)');
 reset role;
+-- 309: round 66
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days) values ('70000000-0000-0000-0000-000000000391', pg_temp.r(), 'Kredit Osoba', date '2048-01-01', 'indefinite', 'employee', '{1,2,3,4,5}');
+insert into public.person_homes (person_id, restaurant_id, valid_from) values ('70000000-0000-0000-0000-000000000391', pg_temp.r(), date '2026-01-01');
+insert into public.requests (restaurant_id, person_id, kind, status, start_date, end_date) values
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000391', 'maternity', 'approved', date '2049-01-20', date '2049-03-31'),
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000391', 'annual_leave', 'approved', date '2049-05-01', date '2049-05-31');
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values
+  ((select id from public.restaurants where code = 'MIYA-GAL'), '70000000-0000-0000-0000-000000000391', pg_temp.d(20), 'work', pg_temp.d(20) + time '10:00', pg_temp.d(20) + time '18:00');
+insert into public.role_assignments (person_id, role, restaurant_id) values (pg_temp.p('0b'), 'manager', (select id from public.restaurants where code = 'MIYA-GAL')) on conflict do nothing;
+set local session_replication_role = origin;
+select pg_temp.check(app.pay_pauses('70000000-0000-0000-0000-000000000391', date '2049-01-05', date '2049-06-30') = '["2049-02-01", "2049-03-01"]'::jsonb, 'an instalment waits in months without pay only (309)');
+insert into public.requests (restaurant_id, person_id, kind, status, start_date, end_date) values (pg_temp.r(), '70000000-0000-0000-0000-000000000391', 'sick', 'approved', pg_temp.d(19), pg_temp.d(21));
+select pg_temp.check((select body_en like 'Kredit Osoba cannot come%' and body_en not ilike '%sick%' from public.notifications where person_id = pg_temp.p('0b') and kind = 'borrow_away'), 'the borrowing restaurant is told, without the reason (309)');
+select pg_temp.check(app.has_gm_role(pg_temp.p('0c'), null), 'a GM is a GM (309)');
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with(format('select public.set_contract(%L, %L, null, 10, null, %L)', pg_temp.p('0c'), (select contract_type from public.people where id = pg_temp.p('0c')), pg_temp.d(0)), 'only your contact details'), 'nobody lowers their own contracted hours (309)');
+reset role;
+set local session_replication_role = replica;
+update public.people set end_date = pg_temp.d(-1) where id = pg_temp.p('0c');
+set local session_replication_role = origin;
+select pg_temp.check(not app.has_gm_role(pg_temp.p('0c'), null), 'a GM who has left is not (309)');
 rollback;
 \echo ALL TESTS PASSED
