@@ -136,7 +136,7 @@ table.rota { border-collapse: collapse; width: 100%; min-width: 760px; font-size
 /* ---------------------------------------------------------------- bottom sheet editor */
 .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
 .sheet[hidden] { display: none; }
-.sheet .card { width: 100%; max-width: 480px; padding: 24px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.sheet > .card { width: 100%; max-width: 480px; padding: 24px; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 @media (min-width: 700px) { .sheet { align-items: center; } }
 .kinds { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .kinds button.on { background: var(--black); color: #fff; }
@@ -416,7 +416,7 @@ h1:focus { outline: 0; }
 /* Draft looks the same on every screen. */
 .pill.draft, .pill.none { color: var(--warn); border-color: var(--warn); }
 /* Pop-up sheets scroll on short screens and with the keyboard up. */
-.sheet .card { max-height: 100vh; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+.sheet > .card { max-height: 100vh; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
 /* Fingers, not mouse pointers: 44 px targets. */
 button.link { min-height: 44px; padding: 10px 2px; }
 details.fold > summary { min-height: 44px; align-items: center; }
@@ -1413,8 +1413,8 @@ body.hd-light .top { box-shadow: inset 0 -1px 0 var(--line); }
   .kpi .v { font-size: 32px; }
   .kpis:not(.mini) .kpi .v { font-size: 30px; }
   .gl-row b { font-size: 30px; }
-  .sheet .card { border-radius: 26px 26px 0 0; padding: 12px 22px calc(28px + env(safe-area-inset-bottom)); }
-  .sheet .card::before { content: ""; display: block; width: 40px; height: 5px; border-radius: 3px; background: #d6ccbb; margin: 0 auto 14px; }
+  .sheet > .card { border-radius: 26px 26px 0 0; padding: 12px 22px calc(28px + env(safe-area-inset-bottom)); }
+  .sheet > .card::before { content: ""; display: block; width: 40px; height: 5px; border-radius: 3px; background: #d6ccbb; margin: 0 auto 14px; }
 }
 /* tablets: the bar under the header */
 @media (min-width: 761px) and (max-width: 1023px) {
@@ -1460,7 +1460,7 @@ body.hd-light .top { box-shadow: inset 0 -1px 0 var(--line); }
 
 /* ---- sheets: paper, slide up over a soft scrim (motion in app.js) */
 .sheet { background: rgba(29,27,24,.32); }
-.sheet .card { background: var(--paper); border-radius: 20px; box-shadow: 0 30px 80px -30px rgba(40,30,15,.45); }
+.sheet > .card { background: var(--paper); border-radius: 20px; box-shadow: 0 30px 80px -30px rgba(40,30,15,.45); }
 .sheet .card h2:first-child, .sheet .card > h2 { font-size: 28px; }
 .sheet .row.end { gap: 10px; }
 .sheet.ghost { pointer-events: none; z-index: 19; }
@@ -1640,7 +1640,7 @@ a.tile:hover b { text-decoration: underline; text-underline-offset: 4px; text-de
 .pgfind { max-width: 460px; margin-bottom: 8px; } .pgrest, .gmwork { margin-top: 34px; } .gmwork > summary, .pgrest > summary { font-size: 16.5px; padding: 12px 0; cursor: pointer; }
 #pg-all[hidden], #pg-hits[hidden] { display: none; }
 .sheet .card h2:first-child, .sheet .card > h2 { font-family: var(--serif); font-weight: 400; font-size: 26px; }
-.sheet .card { box-shadow: 0 24px 70px -30px rgba(40,30,15,.4); }
+.sheet > .card { box-shadow: 0 24px 70px -30px rgba(40,30,15,.4); }
 .tiergroup > summary { font-family: var(--sans); font-size: 17px; font-weight: 600; }
 
 /* menu */
@@ -1770,3 +1770,5 @@ p > [data-raw], p[data-raw] { overflow-wrap: anywhere; }
   .btile { padding: 30px 20px 26px; gap: 12px; } .btile img { height: 104px; }
   .bside { padding: 32px 22px; }
 }
+
+table.hours.alldone { display: none; }

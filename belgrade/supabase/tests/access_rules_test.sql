@@ -8446,5 +8446,24 @@ select pg_temp.u('0e');
 select pg_temp.check((select count(*) from public.absence_counts(array['33200000-0000-0000-0000-0000000000a1'::uuid], '2033-06-01', '2033-06-30')) = 0, '332: another person does not see the counts');
 reset role;
 
+-- 333 (Zsolt, 24 Dec): owners and group HR see the Academy and rewards, and take no part in them
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, job_title) select ('10000000-0000-0000-0000-0000000009' || x)::uuid, pg_temp.r(), 'Gleda ' || x, '2020-01-01', 'Waiter' from unnest(array['d1','d2','d3','d4']) x;
+insert into public.role_assignments (person_id, role, restaurant_id, valid_until) values ('10000000-0000-0000-0000-0000000009d1', 'owner', null, null), ('10000000-0000-0000-0000-0000000009d2', 'group_hr', null, null),
+  ('10000000-0000-0000-0000-0000000009d4', 'owner', null, '2020-12-31');
+insert into public.sops (id, title, dept, status, version, required_version, steps, published_at) values ('33300000-0000-0000-0000-000000000001', 'See only', 'all', 'published', 1, 1, '[{"en": "x"}]', now());
+set session_replication_role = origin;
+select pg_temp.check((select array_agg(right(person_id::text, 2) order by person_id) from app.sop_audience((select s from public.sops s where id = '33300000-0000-0000-0000-000000000001')) where person_id::text like '10000000-%09d_') = '{d3,d4}', '333: a procedure is given to staff, and to a former owner, not to an owner or group HR');
+select pg_temp.check(not app.xp_give('10000000-0000-0000-0000-0000000009d1', 'sop', 'x333', 10) and app.xp_give('10000000-0000-0000-0000-0000000009d3', 'sop', 'x333', 10), '333: an owner earns nothing, a waiter does');
+select pg_temp.check(not app.may_thank('10000000-0000-0000-0000-0000000009d1', '10000000-0000-0000-0000-0000000009d3') and not app.may_thank('10000000-0000-0000-0000-0000000009d3', '10000000-0000-0000-0000-0000000009d2')
+  and app.may_thank('10000000-0000-0000-0000-0000000009d3', '10000000-0000-0000-0000-0000000009d4'), '333: thanks go between colleagues only');
+select pg_temp.u('0a'); set local role authenticated;
+select pg_temp.check(jsonb_array_length(public.sop_list() -> 'sops') > 0 and (public.reward_list() ->> 'can_edit')::boolean, '333: an owner still sees the procedures and runs the rewards');
+do $$ begin perform public.confirm_sop_read('33300000-0000-0000-0000-000000000001', null, 1); raise exception 'FAIL 333: an owner confirmed a reading';
+exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.request_reward(gen_random_uuid()); raise exception 'FAIL 333: an owner asked for a reward';
+exception when insufficient_privilege then null; end $$;
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED
