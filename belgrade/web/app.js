@@ -2325,8 +2325,11 @@ async function managerTodo(managed, hrOnly = false) {
       const gm = me.roles.some((r) => r.role === 'gm' && (r.restaurant_id === id || r.restaurant_id === null));
       const fx = aFix.filter((f) => f.restaurant_id === id && f.status === 'open');
       const late = fx.filter((f) => f.due_at && Date.parse(f.due_at) < Date.now() && (gm || f.assignee === me.person_id));
+      // One given to me is my own line from the start, not only once it is late (round 65).
+      const mineF = fx.filter((f) => f.assignee === me.person_id && !late.includes(f));
+      for (const f of mineF) line('fix', dayOf(f.created_at), `#/audits?r=${id}`, `${rn(id)}${trText('Corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, f.due_at ? `${trText('Deadline')} ${auditWhen(f.due_at)}` : '', trText('To fix'), `auditfix:${f.id}`);
       for (const f of late) line('fix', dayOf(f.due_at), `#/audits?r=${id}`, `${rn(id)}${trText('Overdue corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, `${trText('Deadline')} ${auditWhen(f.due_at)}`, trText('Overdue'), `auditfix:${f.id}`);
-      if (fx.length > late.length) line('audit', dayOf(fx[0].created_at), `#/audits?r=${id}`, `${rn(id)}${trText('Open corrective actions: {n}').replace('{n}', fx.length - late.length)}`, `${trText('Oldest')} ${dayLabel(belgradeTime(fx[0].created_at).slice(0, 10))}`, trText('To fix'), `auditfixes:${id}`);
+      if (fx.length > late.length + mineF.length) line('audit', dayOf(fx[0].created_at), `#/audits?r=${id}`, `${rn(id)}${trText('Open corrective actions: {n}').replace('{n}', fx.length - late.length - mineF.length)}`, `${trText('Oldest')} ${dayLabel(belgradeTime(fx[0].created_at).slice(0, 10))}`, trText('To fix'), `auditfixes:${id}`);
       for (const t of auditsFor(id)) {
         if (aOpen.some((a) => a.restaurant_id === id && a.form_templates?.key === t.key)) continue;
         const sc = aSc.filter((x) => x.restaurant_id === id && x.key === t.key).sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
@@ -5087,6 +5090,7 @@ async function showPerson(params) {
   // Fixed-term work is limited to 24 months in total (Art. 37).
   const over24 = lawOn('fixed', rid) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
   const leaving = !!p.end_date;
+  const termsPast = !isNew && hr ? await q(sb.from('contract_terms').select('valid_until, contract_type, week_hours, work_days').eq('person_id', p.id).order('valid_until', { ascending: false }).limit(3)).catch(soft) || [] : [];
   const showsCheck = ([k]) => !HEALTH_CHECKS.includes(k) || isNew || seesHealth(p.restaurant_id);
   const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])].filter(showsCheck);
   const extraItems = CHECKS.more.filter(showsCheck);
@@ -5129,7 +5133,7 @@ async function showPerson(params) {
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
         <div ${ho ? 'hidden' : ''}><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="number" inputmode="decimal" min="1" max="40" step="0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div ${ho || isNew ? 'hidden' : ''}><label for="pwf">Contract, hours and working days change from</label><input ${hrOnly} id="pwf" type="date" value="${today()}"></div></div>
-      ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract, hours or working days counts from this date. Days before it keep the old terms, so closed months do not change. To correct a mistake, put their first day.')}</p>` : ''}
+      ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract, hours or working days counts from this date. Days before it keep the old terms, so closed months do not change. To correct a mistake, put their first day.')}</p>${termsPast.length ? `<p class="muted" id="terms-past" style="font-size:13px;margin:4px 0 0" data-raw>${termsPast.map((t) => esc(trText('Until {d}: {t}').replace('{d}', fullDate(t.valid_until)).replace('{t}', [trText(CONTRACT_LABEL[t.contract_type || p.contract_type] || ''), `${srNums(String(t.week_hours ?? 40))} h`, trText('{n} days a week').replace('{n}', (t.work_days || p.work_days || []).length || 5)].join(', ')))).join('<br>')}</p>` : ''}` : ''}
       ${over24 ? '<div class="notice" role="status">This fixed-term contract runs past 24 months from the start date. Over 24 months it usually becomes permanent (Art. 37): check with HR or the lawyer.</div>' : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
         ${seeFam ? `<div ${ho ? 'hidden' : ''}><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${kid?.no_nights_until || ''}"></div>` : ''}</div>
@@ -5298,7 +5302,8 @@ async function showPerson(params) {
       } else {
         if (newEnd !== undefined && newEnd !== (p.end_date || null) && !(await confirmLastDay(p, newEnd))) { btn.disabled = false; return; }
         // The contract, its hours and working days are dated (fresh board J, round 64): saved from the chosen day, earlier days keep the old terms.
-        const terms = !hrOnly && !ho && (ct !== p.contract_type || (row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
+        // Only another first day: the day of the last change moves (round 65).
+        const terms = !hrOnly && !ho && (($('#pwf').value !== today() && termsPast.length) || ct !== p.contract_type || (row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
           || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())
           ? { pid: p.id, p_contract: ct, p_contract_end: row.contract_end, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value } : null;
         if (terms && !terms.p_from) throw new Error('Give the date the change starts');
@@ -5531,7 +5536,7 @@ async function showPerson(params) {
   // Board 3: the change history on the record, for group HR and owners (from the audit log; HR, pay and closes kept 5 years).
   if (!isNew && me.strong && (me.is_group_hr || isGroupOwner())) {
     view.insertAdjacentHTML('beforeend', `<details class="card fold" id="hist" style="margin-top:16px"><summary>${trText('History of changes')} <span class="muted">${trText('who changed what, and when')}</span></summary><div id="hist-b"><p class="muted">${trText('Loading…')}</p></div></details>`);
-    const HT = { people: 'Record', pay_rates: 'Pay rate', pay_changes: 'Pay item', requests: 'Leave or absence', role_assignments: 'Access', person_checks: 'Starter checks', hours: 'Hours' };
+    const HT = { people: 'Record', pay_rates: 'Pay rate', pay_changes: 'Pay item', requests: 'Leave or absence', role_assignments: 'Access', person_checks: 'Starter checks', hours: 'Hours', contract_terms: 'Contract' };
     const val = (v) => (v == null ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 60);
     $('#hist').addEventListener('toggle', async () => {
       if (!$('#hist').open || $('#hist').dataset.done) return; $('#hist').dataset.done = '1';
@@ -5543,6 +5548,7 @@ async function showPerson(params) {
         const payLine = (h) => { const x = h.new_row || h.old_row || {};
           if (h.table_name === 'pay_rates' && (x.monthly_gross || x.hourly_rate)) return `${x.monthly_gross ? `${rsdL(x.monthly_gross)} ${trText('RSD a month')}` : `${rsdL(x.hourly_rate)} ${trText('RSD an hour')}`}${x.effective_from ? `, ${trText('from {d}').replace('{d}', fullDate(x.effective_from))}` : ''}`;
           if (h.table_name === 'pay_changes' && x.amount != null) return `${trText(PAY_KIND[x.kind] || x.kind || '')} ${rsdL(x.amount)} RSD${x.effective_date ? `, ${fullDate(x.effective_date)}` : ''}`;
+          if (h.table_name === 'contract_terms' && x.valid_until) return trText('Until {d}: {t}').replace('{d}', fullDate(x.valid_until)).replace('{t}', x.contract_type ? `${trText(CONTRACT_LABEL[x.contract_type] || x.contract_type)}, ${srNums(String(x.week_hours ?? 40))} h` : '…');
           return ''; };
         const hv = (k, v) => (/(_by|_person)$/.test(k) && hn.find((n) => n.id === v)?.full_name) || val(v);
         $('#hist-b').innerHTML = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('When')}</th><th>${trText('What')}</th><th>${trText('Change')}</th><th>${trText('By')}</th></tr></thead><tbody>
@@ -12167,7 +12173,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 154;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 155;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
