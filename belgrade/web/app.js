@@ -4045,6 +4045,9 @@ async function showEnd(params) {
     ${f.suggested_start || f.suggested_end ? `<span class="muted">(${esc(String(f.suggested_start || '').slice(0, 5))}–${esc(String(f.suggested_end || '').slice(0, 5))})</span>` : ''}
     ${viewOnly || f.person_id === me.person_id ? '' : `<button type="button" class="link" data-fixok="${f.id}">${trText('Done')}</button> <button type="button" class="link" data-fixno="${f.id}">${trText('Decline')}</button>`}</span>`;
   const fixesElsewhere = fixes.filter((f) => !rows.some((h) => h.person_id === f.person_id));
+  // The clock times a row can take. An early clock-in is paid from the rota start until "Pay from" is pressed.
+  const clockIn = (h, ck) => (h.clock_in && h.rota_start && h.clock_in < h.rota_start && !h.early_ok && ck?.in && hhmm(ck.in) === hhmm(h.clock_in) ? hhmm(h.rota_start) : hhmm(ck?.in));
+  const canClock = (h, ck) => !!ck?.out && !ck.by && !ck.told && !h.no_show && (clockIn(h, ck) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
   let sumRota = 0, sumClock = 0;
   // What still needs you comes first, then what waits for someone else, then the confirmed rows.
   const turn = (h) => (h.confirmed_by ? 2 : h.person_id === me.person_id || notMine.has(h.id) ? 1 : 0);
@@ -4061,8 +4064,8 @@ async function showEnd(params) {
     // What this row should come to: the rota hours less the earlier parts of the shift.
     const due = rotaH != null && end ? rotaH - parts.reduce((a, x) => a + (x === h ? 0 : hrsOf(x)), 0) : null;
     const vs = due != null && !h.no_show ? hrsOf(h) - due : null;
-    const canUse = ck?.out && !ck.by && !ck.told && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
-    return `<tr data-id="${h.id}" data-rota="${due ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
+    const cin = clockIn(h, ck), canUse = canClock(h, ck);
+    return `<tr data-id="${h.id}" data-rota="${due ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${cin}" data-cout="${hhmm(ck.out)}"` : ''}>
       <td class="who"><b data-raw>${who}</b>
         <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(noteTxt(h.note))}</span>` : flagsOf(h, sft, ck)}</span>
         ${!h.no_show && h.clock_in && h.rota_start && h.clock_in < h.rota_start && !h.early_ok && !own
@@ -4086,7 +4089,7 @@ async function showEnd(params) {
     ${x.in_photo ? `<button class="link cphoto" type="button" data-f="${esc(x.in_photo)}" data-n="${esc(nameOf(x.person_id))}">${trText('Clock-in photo')}</button>` : ''}
     ${x.out_told ? `<span class="pill pending">${trText('Forgot to clock out: told the time afterwards')}</span>` : ''}
     ${x.in_distance_m != null && x.in_distance_m <= 1 && x.in_accuracy_m != null && x.in_accuracy_m <= 5 ? `<span class="pill pending">${trText('Location exactly on the spot: check it was really them')}</span>` : ''}</li>`).join('')}</ul></div>` : '';
-  const useAll = rows.some((h) => { const ck = clockOf(h); return ck?.out && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at)); });
+  const useAll = rows.filter((h) => h.person_id !== me.person_id && canClock(h, clockOf(h))).length;
 
   view.className = '';
   view.innerHTML = `<p class="eyebrow">${esc(mine.find((r) => r.id === rid)?.name || '')}</p>
@@ -4525,8 +4528,9 @@ async function showEnd(params) {
     };
   }; });
   if ($('#useall')) $('#useall').onclick = (e) => {
+    if (!confirm(trText('Put the clock times on {n} rows? Changed times are then confirmed by someone else, not by you.').replace('{n}', useAll))) return;
     view.querySelectorAll('tr[data-cin]').forEach((tr) => { useClock(tr); tr.querySelector('.useclock')?.remove(); });
-    e.target.textContent = 'Clock times filled in. Check, then confirm.'; e.target.disabled = true;
+    e.target.textContent = trText('Clock times filled in. Check, then save.'); e.target.disabled = true;
   };
 
   // Step 2: hours
@@ -5321,6 +5325,8 @@ async function showPerson(params) {
         if (ct === 'part_time' && row.week_hours == null) throw new Error('A part-time contract needs its hours a week, under 40');
         if (ct === 'supplementary' && (row.week_hours == null || row.week_hours > secondMax(p.restaurant_id))) throw new Error(SECOND_JOB);
       }
+      if (!isNew && p.start_date && row.start_date > p.start_date && p.start_date <= today()
+        && !confirm(trText('Move the start date later? Pay and leave before {d} are taken back.').replace('{d}', srDate(row.start_date)))) { btn.disabled = false; return; }
       if (isNew) {
         const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id, hr_pending'));
         // waiting for HR: the database did. The person is saved by now, so a failure here is said on their page, never
@@ -12245,7 +12251,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 165;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 166;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

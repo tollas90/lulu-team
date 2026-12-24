@@ -8166,5 +8166,20 @@ select pg_temp.check(public.check_task('20000000-0000-0000-0000-000000000371', t
 reset role;
 set local session_replication_role = replica;
 select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set cash_counted = 'NaN' where id = '20000000-0000-0000-0000-000000000361'$$, 'real_numbers'), 'a close does not take NaN (317)');
+-- 318: round 76: a start date is not moved past recorded hours or approved days off
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-000000000993', pg_temp.r(), 'Raniji Početak', date '2025-01-01', 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-000000000994', pg_temp.r(), 'Bez Sati', date '2025-01-01', 'indefinite', 'employee', '{1,2,3,4,5}');
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, source, calc_hours, calc_night, calc_holiday) values
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000993', '2025-02-03', '2025-02-03 10:00', '2025-02-03 18:00', 0, 'changed', 8, 0, 0);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.refused_with($$update public.people set start_date = '2025-02-04' where id = '70000000-0000-0000-0000-000000000993'$$, '8.00 h are recorded before this day, from 03.02.2025'), 'a start date does not move past recorded hours (318)');
+update public.people set start_date = '2025-02-03' where id = '70000000-0000-0000-0000-000000000993';
+update public.people set start_date = '2025-03-01' where id = '70000000-0000-0000-0000-000000000994';
+select pg_temp.check((select count(*) = 2 from public.people where (id, start_date) in (('70000000-0000-0000-0000-000000000993', date '2025-02-03'), ('70000000-0000-0000-0000-000000000994', date '2025-03-01'))), 'up to the first hours it does, and freely with none (318)');
+update public.people set start_date = '2024-12-01' where id = '70000000-0000-0000-0000-000000000993';
+reset role;
 rollback;
 \echo ALL TESTS PASSED
