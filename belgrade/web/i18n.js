@@ -3257,6 +3257,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Every change after the close": "Sve izmene posle zatvaranja",
+  "Who, when and why": "Ko, kada i zašto",
   "Working days counted: {n}": "Računa se radnih dana: {n}",
   "On the rota for {p} of these days, but only {n} count as their usual working days. Check the working days on their page first.": "U rasporedu je {p} od ovih dana, a kao uobičajeni radni dani računa se samo {n}. Prvo proveri radne dane na stranici zaposlenog.",
   "The restaurant was closed all day. People paid by the hour who were on the rota get no pay for it. Decide with your accountant what they are owed and add it as a pay item. Do not use their leave or a no-show:": "Restoran je bio zatvoren ceo dan. Zaposleni koji su plaćeni po satu, a bili su u rasporedu, za taj dan nemaju zaradu. Dogovori sa računovođom šta im pripada i dodaj to kao stavku plate. Ne koristi njihov odmor ni nedolazak:",

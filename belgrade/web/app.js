@@ -3864,7 +3864,7 @@ async function showEnd(params) {
     .concat(picked && !approvers.some((p) => p.id === picked) ? [{ id: picked, full_name: nameOf(picked) }] : [])
     .map((p) => `<option value="${p.id}" ${p.id === picked ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('');
   // Named witnesses and approvers confirm the close themselves (panel round 1).
-  const signs = c ? await q(sb.from('close_signoffs').select('role, person_id, answer, note').eq('close_id', c.id).order('asked_at')).then((r) => r || []) : [];
+  const signs = c ? await q(sb.from('close_signoffs').select('role, person_id, answer, note, named_by, asked_at, detail').eq('close_id', c.id).order('asked_at')).then((r) => r || []) : [];
   const cashTol = Number(gs[0]?.cash_tolerance ?? 300);
   const terms = restRow[0]?.card_terminals || [];
   // VAT that was worked out at 20% is worked out again when the sales are corrected (round 58)
@@ -3876,7 +3876,7 @@ async function showEnd(params) {
   // fresh board I: people from another restaurant (borrowed) and whoever typed or closed something have names too
   const known = new Set(people.map((p) => p.id));
   const others = [...new Set([...hours.map((h) => h.person_id), ...hours.map((h) => h.edited_by), ...hours.flatMap((h) => h.editors || []), ...fixes.map((f) => f.person_id), ...shifts.map((x) => x.person_id),
-    ...clocks.map((x) => x.person_id), ...clocks.map((x) => x.closed_by), c?.paid_out_approver_id, c?.void_approver_id].filter((id) => id && !known.has(id)))];
+    ...clocks.map((x) => x.person_id), ...clocks.map((x) => x.closed_by), c?.paid_out_approver_id, c?.void_approver_id, c?.closed_by, c?.edited_by, ...signs.flatMap((x) => [x.person_id, x.named_by])].filter((id) => id && !known.has(id)))];
   const extra = others.length ? await q(sb.rpc('day_names', { rid, d: day })) || [] : [];
   const nameOf = (id) => people.find((p) => p.id === id)?.full_name || extra.find((p) => p.id === id)?.full_name || '';
   const hrsOf = (h) => (h.no_show ? 0 : ((tsMs(h.end_at) - tsMs(h.start_at)) / 6e4 - h.break_min) / 60);
@@ -3917,14 +3917,14 @@ async function showEnd(params) {
   const pay = c ? Number(c.cash_expected) + Number(c.card_payments || 0) + Number(c.other_payments || 0) : 0;
   const money = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${rsd(v)}</b></div>`;
   const exVat = (x) => Number(x.sales_ex_vat ?? (Number(x.net_sales) - Number(x.vat_20 || 0) - Number(x.vat_10 || 0)));
-  const whenBG = (iso) => new Date(iso).toLocaleString(srLang() ? 'sr-Latn-RS' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Belgrade' });
   const step1 = !c && locked ? `<div class="card" id="lockedbox"><p style="margin:0">${trText('This week is locked, so no close can be added.')} ${trText(LOCK_RULE)}</p>${me.is_group_hr || coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid) ? `<p style="margin:10px 0 0"><a class="btn" href="#/rota?r=${rid}&w=${monday(day)}">${trText('Reopen week')}</a></p>` : ''}</div>`
     : late && !mayLate ? `<div class="card" id="latebox"><p style="margin:0">${trText('This day is more than 7 days ago and is not closed. Ask group HR or an owner to close it. It stays on the list until then.')}</p></div>`
     : !editing ? `<div class="card done">
       <div class="row"><div class="t" style="flex:1"><b data-raw>${esc(trText('{x} RSD without VAT').replace('{x}', rsdL(exVat(c))))} · ${esc(trText(`${c.covers} covers`))}</b>
         <span class="muted" style="display:block" data-raw>${[c.covers ? trText('{x} RSD a cover.').replace('{x}', rsdL(exVat(c) / c.covers)) : '', c.z_number ? trText('Z report {x}.').replace('{x}', c.z_number) : '',
           `${trText('Closed by {x}').replace('{x}', nameOf(c.closed_by) || trText('a manager'))}${c.witness_id ? trText(', counted with {x}').replace('{x}', nameOf(c.witness_id)) : ''}.`,
-          c.edited_at ? trText('Changed by {x}, {d}.').replace('{x}', nameOf(c.edited_by) || trText('a manager')).replace('{d}', whenBG(c.edited_at)) : ''].filter(Boolean).map(esc).join(' ')}</span></div>
+          c.edited_at ? trText('Changed by {x}, {d}.').replace('{x}', nameOf(c.edited_by) || trText('a manager')).replace('{d}', whenBG(c.edited_at)) : ''].filter(Boolean).map(esc).join(' ')}</span>
+        ${signs.some((x) => x.role === 'edit') ? `<details class="fold" style="margin-top:6px"><summary>${trText('Every change after the close')}</summary>${signs.filter((x) => x.role === 'edit').map((x) => editLine(x, (id) => nameOf(id) || '–')).join('')}</details>` : ''}</div>
         ${locked ? '<span class="pill">Locked with the week</span>' : !c.closed_all_day ? '<button class="link" id="edit">Correct</button>' : coversRole(['gm', 'area_manager', 'ceo', 'owner'], rid) ? `<button class="link" id="undoclosed">${trText('Undo closed all day')}</button>` : ''}</div>
       <div class="row" style="margin:12px 0 4px;gap:6px">
         ${Math.round(Number(c.cash_diff)) ? `<span class="pill declined">${c.cash_diff > 0 ? 'Cash over' : 'Cash short'} ${rsd(Math.abs(c.cash_diff))} RSD</span>` : '<span class="pill approved">Cash OK</span>'}
@@ -7543,6 +7543,13 @@ async function myPayslipConsentInto(slot) {
 // A witness or approver named in a close confirms it was them, or says it was not (panel round 1).
 const SIGN_ROLE = { witness: 'Witness to the cash count', void: 'Approved voids and comps', paid_out: 'Approved paid-outs', edit: 'Approved a change to the figures' };
 // The database writes what was named in English: the same words as in its Serbian messages.
+const whenBG = (iso) => new Date(iso).toLocaleString(srLang() ? 'sr-Latn-RS' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Belgrade' });
+// One line per correction of a close (round 87): the reason and the figures as saved then, named in Serbian too.
+const MONEY_SR = { sales: 'promet', cash: 'gotovina', 'expected cash': 'očekivana gotovina', cards: 'kartice', terminal: 'terminal', 'paid-outs': 'isplate iz kase', 'voids and comps': 'storna i gratis', float: 'depozit u kasi',
+  'card tips': 'bakšiš na karticama', 'card tips from the till': 'bakšiš isplaćen iz kase', 'other payments': 'ostala plaćanja', 'cash difference': 'razlika u gotovini', 'card difference': 'razlika na karticama',
+  refunds: 'povraćaji', discounts: 'popusti', 'VAT 20%': 'PDV 20%', 'VAT 10%': 'PDV 10%' };
+const editDetail = (t) => (srLang() ? String(t || '').split(' · ').map((x) => { const m = x.match(/^(.+?) (-?[\d,]+|–) → (-?[\d,]+|–) RSD$/); return m && MONEY_SR[m[1]] ? `${MONEY_SR[m[1]]} ${m[2].replace(/,/g, '.')} → ${m[3].replace(/,/g, '.')} RSD` : x; }).join(' · ') : String(t || ''));
+const editLine = (x, nm) => `<div style="margin-bottom:6px" data-raw><b style="display:inline">${esc(nm(x.named_by))}</b>, ${esc(whenBG(x.asked_at))}: ${esc(editDetail(x.detail))}. ${esc(trText('Approved by'))}: ${esc(nm(x.person_id))}${x.answer === 'no' ? ` (${esc(trText('did not confirm'))})` : x.answer ? '' : ` (${esc(trText('Waiting'))})`}</div>`;
 const signDetail = (t) => (srLang() ? [['payments vs sales', 'plaćanja prema prometu'], ['other payments', 'ostala plaćanja'], ['voids and comps', 'storna i gratis'], ['paid-outs', 'isplate iz kase'], ['counted ', 'izbrojano '], ['cards ', 'kartice '], ['cash ', 'kasa '], ['(before:', '(pre:']]
   .reduce((a, [en, sr]) => a.split(en).join(sr), srNums(t)) : t);
 async function showSignoff(params) {
@@ -7553,7 +7560,7 @@ async function showSignoff(params) {
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Confirm the close')}</h1>
     <div class="card"><p style="margin:0 0 6px" data-raw><b>${esc(place)}</b> · ${fullDate(x.business_date)}</p>
       <p style="margin:0 0 6px">${trText('You were named as')}: <b>${trText(SIGN_ROLE[x.role] || x.role)}</b></p>
-      ${x.detail ? `<p class="muted" style="margin:0" data-raw>${esc(x.role === 'edit' ? x.detail : signDetail(x.detail))}</p>` : ''}</div>
+      ${x.detail ? `<p class="muted" style="margin:0" data-raw>${esc(x.role === 'edit' ? editDetail(x.detail) : signDetail(x.detail))}</p>` : ''}</div>
     ${x.answer ? `<div class="${x.answer === 'yes' ? 'ok' : 'notice'}">${x.answer === 'yes' ? trText('You confirmed it was you.') : `${trText('You did not confirm it.')}${x.note ? ` <span data-raw>${esc(x.note)}</span>` : ''}`}</div>`
       : `<div class="row" style="gap:8px;margin-top:12px"><button class="primary" id="sg-yes">${trText('Yes, I confirm')}</button><button id="sg-no2">${trText('No, something is not right')}</button></div>
          <div id="sg-nobox" hidden><label for="sg-note">${trText('What is wrong')}</label><textarea id="sg-note" rows="3" maxlength="300"></textarea>
@@ -11478,7 +11485,7 @@ async function showCCForecast(params, slot) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, original_paid_outs, original_voids, first_figures, float_amount, cash_expected, card_tips, voids, comps, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day, refunds, discounts, vat_20, vat_10').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, original_paid_outs, original_voids, first_figures, float_amount, cash_expected, card_tips, voids, comps, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day, edited_by, edited_at, refunds, discounts, vat_20, vat_10').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -11486,7 +11493,9 @@ async function showCCCash(params) {
   const isGap = (c) => Math.abs(Number(c.pay_gap) || 0) > gapTol;
   // Witnesses and approvers who have not confirmed, or said it was not them (panel round 1).
   const signs = await inChunks(closes.map((c) => c.id), (ch) => sb.from('close_signoffs').select('close_id, role, person_id, answer, note').in('close_id', ch).or('answer.is.null,answer.eq.no'));
-  const who = await inChunks([...new Set(closes.flatMap((c) => [c.closed_by, c.paid_out_approver_id, c.edit_approver_id]).concat(signs.map((x) => x.person_id)).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c));
+  // every correction, not only the last (round 87)
+  const edits = await inChunks(closes.filter((c) => c.changed_after_close).map((c) => c.id), (ch) => sb.from('close_signoffs').select('close_id, person_id, named_by, asked_at, detail, answer').in('close_id', ch).eq('role', 'edit').order('asked_at'));
+  const who = await inChunks([...new Set(closes.flatMap((c) => [c.closed_by, c.paid_out_approver_id, c.edit_approver_id, c.edited_by]).concat(signs.map((x) => x.person_id), edits.flatMap((x) => [x.person_id, x.named_by])).filter(Boolean))], (c) => sb.from('people').select('id, full_name').in('id', c));
   const nm = (id) => who.find((p) => p.id === id)?.full_name || '–';
   const zOpen = (await zGaps(st.ids, Z_SINCE, today())).flatMap(([id, bad]) => (bad ? bad.map((x) => ({ ...x, rid: id })) : [null]));
   const zSaid = await q(sb.from('z_explained').select('restaurant_id, business_date, z_number, reason, explained_by').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to));
@@ -11545,9 +11554,10 @@ async function showCCCash(params) {
         .map(([k, was, is]) => `<div>${trText(k)} <span class="nw">${rsd(was)} → ${is == null ? '–' : rsd(is)}</span></div>`).join('') || '–';
       return ch.length ? `<h2>${trText('Changed after the close')} <span class="muted" style="font-weight:300">${ch.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Figures changed after the day was saved. A second manager approved each change.')}</p>
-      <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('What changed, RSD')}</th><th class="n">${trText('Cash difference, first and now')}</th><th class="n">${trText('Card difference, first and now')}</th><th>${trText('Why')}</th><th>${trText('Approved by')}</th></tr></thead><tbody>
+      <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('What changed, RSD')}</th><th class="n">${trText('Cash difference, first and now')}</th><th class="n">${trText('Card difference, first and now')}</th><th>${trText('Who, when and why')}</th></tr></thead><tbody>
       ${ch.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}
-        <td class="wrap">${changed(c)}</td><td class="n">${fromTo(c.original_cash_diff, c.cash_diff)}</td><td class="n">${fromTo(c.original_card_diff, c.card_diff)}</td><td class="wrap" data-raw>${esc(c.edit_reason || '')}</td><td data-raw>${esc(c.edit_approver_id ? nm(c.edit_approver_id) : '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
+        <td class="wrap">${changed(c)}</td><td class="n">${fromTo(c.original_cash_diff, c.cash_diff)}</td><td class="n">${fromTo(c.original_card_diff, c.card_diff)}</td><td class="wrap">${(() => { const l = edits.filter((x) => x.close_id === c.id);
+          return (l.length ? l : [{ named_by: c.edited_by, asked_at: c.edited_at, detail: c.edit_reason, person_id: c.edit_approver_id, answer: 'yes' }]).map((x) => editLine(x, nm)).join(''); })()}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
   bindCcBar('/cc/cash', st);
   view.querySelectorAll('[data-zx]').forEach((b) => { b.onclick = async () => {
     const [rid, d] = b.dataset.zx.split('|');
@@ -12346,7 +12356,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 176;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 177;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
