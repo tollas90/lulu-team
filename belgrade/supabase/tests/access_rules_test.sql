@@ -8621,5 +8621,73 @@ select public.offer_shift('33700000-0000-0000-0000-0000000000a1', false);
 reset role;
 select pg_temp.check((select cardinality(offered_by) from public.open_shifts where id = '33700000-0000-0000-0000-0000000000a1') = 1, '337: an offer can be taken back');
 
+-- 338 (the chefs' day): the kitchen publishes its own rota; it answers for its own lists, audits and training; the corporate chef hears what is serious
+reset role; set session_replication_role = replica;
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000003a1'), ('00000000-0000-0000-0000-0000000003a2'), ('00000000-0000-0000-0000-0000000003a3') on conflict do nothing;
+insert into public.people (id, user_id, restaurant_id, department_id, full_name, start_date) select '33800000-0000-0000-0000-000000000001'::uuid, '00000000-0000-0000-0000-0000000003a1'::uuid, current_setting('t.r335')::uuid, dd.k, 'Kuvar 338', '2020-01-01'::date from dd
+  union all select '33800000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-0000000003a2', current_setting('t.r335')::uuid, '33700000-0000-0000-0000-0000000000d1', 'Konobar 338', '2020-01-01'
+  union all select '33800000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-0000000003a3', current_setting('t.r335')::uuid, null, 'GM 338', '2020-01-01';
+insert into public.role_assignments (person_id, role, restaurant_id) values ('33800000-0000-0000-0000-000000000001', 'staff', current_setting('t.r335')::uuid), ('33800000-0000-0000-0000-000000000002', 'staff', current_setting('t.r335')::uuid), ('33800000-0000-0000-0000-000000000003', 'gm', current_setting('t.r335')::uuid);
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind) select restaurant_id, id, department_id, '2033-09-06', '2033-09-06 10:00', '2033-09-06 18:00', 'work' from public.people where id in ('33800000-0000-0000-0000-000000000001', '33800000-0000-0000-0000-000000000002');
+delete from public.rota_weeks where restaurant_id = current_setting('t.r335')::uuid and week_start = '2033-09-05';
+set session_replication_role = origin;
+create function pg_temp.as338(u text) returns void language sql as $$ select set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-0000-0000-0000000003' || u, 'role', 'authenticated', 'aal', 'aal2')::text, true), set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000003' || u, true) $$;
+create function pg_temp.sees338() returns text language sql as $$ select (select count(*) from public.shifts where work_date = '2033-09-06') || ':' || (select count(*) from public.team_rota(current_setting('t.r335')::uuid, '2033-09-05')) || ':' || (select count(*) from public.rota_weeks where week_start = '2033-09-05') $$;
+select pg_temp.as338('a1'); set local role authenticated;
+select pg_temp.check(pg_temp.sees338() = '0:0:0', '338: nothing before it is published');
+do $$ begin perform public.lead_publish_week('2033-09-05'); raise exception 'FAIL 338: a cook published'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('fb');
+do $$ begin perform public.lead_publish_week('2033-10-03'); raise exception 'FAIL 338: an empty week was published'; exception when check_violation then null; end $$;
+select pg_temp.check((public.lead_publish_week('2033-09-07') ->> 'people')::int = 1, '338: the sous chef publishes the kitchen');
+do $$ begin perform public.lead_publish_week('2033-09-05'); raise exception 'FAIL 338: published twice'; exception when check_violation then null; end $$;
+select pg_temp.check(public.lead_week('2033-09-05') ->> 'status' = 'published' and (public.lead_week('2033-09-05') ->> 'kitchen_only')::boolean, '338: the kitchen page says published');
+do $$ begin perform public.lead_copy_week('2033-09-05'); raise exception 'FAIL 338: copied over a published week'; exception when check_violation then null; end $$;
+select pg_temp.as338('a1'); select pg_temp.check(pg_temp.sees338() = '1:1:1', '338: the cook sees the kitchen, not the floor');
+select pg_temp.as338('a2'); select pg_temp.check(pg_temp.sees338() = '0:0:0', '338: the waiter sees nothing yet');
+reset role;
+select pg_temp.check((select status from public.rota_weeks where restaurant_id = current_setting('t.r335')::uuid and week_start = '2033-09-05') = 'draft', '338: the rest of the week is still a draft');
+select pg_temp.check((select count(*) from public.notifications where kind = 'kitchen_rota' and person_id = '33800000-0000-0000-0000-000000000003') = 1, '338: the GM is told');
+update public.notifications set push_state = 'sent' where kind = 'rota';
+select pg_temp.u('fb'); set local role authenticated;
+select public.lead_save_shift('33800000-0000-0000-0000-000000000001', '2033-09-06', '11:00', '18:00', 0);
+select pg_temp.u('0c');
+do $$ begin update public.rota_weeks set kitchen_published_at = now() - interval '1 day' where week_start = '2033-09-05'; raise exception 'FAIL 338: the mark can be written by hand'; exception when insufficient_privilege then null; end $$;
+update public.rota_weeks set status = 'published' where restaurant_id = current_setting('t.r335')::uuid and week_start = '2033-09-05';
+reset role;
+select pg_temp.check((select count(*) from public.notifications where kind = 'shift' and person_id = '33800000-0000-0000-0000-000000000001' and ref = '2033-09-06') = 1, '338: a change after it is told to the cook');
+select pg_temp.check((select count(*) from public.notifications where kind = 'rota' and person_id = '33800000-0000-0000-0000-000000000001') = 1
+  and (select count(*) from public.notifications where kind = 'rota' and person_id = '33800000-0000-0000-0000-000000000002') = 1, '338: the GM''s publish tells the floor, not the kitchen again');
+select pg_temp.as338('a2'); set local role authenticated; select pg_temp.check(pg_temp.sees338() = '1:2:1', '338: now everyone sees the week');
+-- the kitchen's own standards: the GM sees, the corporate chef changes
+select pg_temp.u('0c');
+select pg_temp.check(app.manages(current_setting('t.r335')::uuid) and (select count(*) from public.sops where dept = 'kitchen') > 0, '338: the GM sees kitchen procedures');
+do $$ begin perform public.save_sop(jsonb_build_object('title', 'GM kitchen', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(current_setting('t.r335')), 'steps', '[{"en": "x"}]'::jsonb)); raise exception 'FAIL 338: a GM wrote a kitchen procedure'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.save_skill(jsonb_build_object('title', 'GM kitchen', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(current_setting('t.r335')), 'points', '[{"en": "x"}]'::jsonb)); raise exception 'FAIL 338: a GM made a kitchen skill'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.set_checklist_items(current_setting('t.r335')::uuid, 'kitchen_closing', '[{"label": "Door"}]'::jsonb); raise exception 'FAIL 338: a GM changed a kitchen list'; exception when insufficient_privilege then null; end $$;
+select pg_temp.check(public.save_skill(jsonb_build_object('title', 'GM bar', 'dept', 'bar', 'restaurant_ids', jsonb_build_array(current_setting('t.r335')), 'points', '[{"en": "x"}]'::jsonb)) is not null, '338: the GM still makes bar skills');
+select pg_temp.u('fa');
+select pg_temp.check(public.save_skill('{"title": "Knife 338", "dept": "kitchen", "points": [{"en": "x"}]}'::jsonb) is not null, '338: the corporate chef makes kitchen skills');
+do $$ begin perform public.save_skill('{"title": "Floor 338", "dept": "floor", "points": [{"en": "x"}]}'::jsonb); raise exception 'FAIL 338: the corporate chef made a floor skill'; exception when insufficient_privilege then null; end $$;
+select pg_temp.check((select bool_or(x ->> 'name' = 'Kuvar 338') and not bool_or(x ->> 'name' = 'Konobar 338') from jsonb_array_elements(public.team_training(current_setting('t.r335')::uuid) -> 'people') x), '338: and sees the training of the kitchen only');
+reset role;
+select pg_temp.check(app.may_sign('33800000-0000-0000-0000-000000000001', 'kitchen') is not null and app.may_sign('33800000-0000-0000-0000-000000000002', 'floor') is null, '338: signs off cooks, not waiters');
+-- fixes of a kitchen audit go to the head chef; messages to the corporate chef once
+set session_replication_role = replica;
+insert into public.form_entries (id, template_id, template_version, fields, restaurant_id, stage, due_on, kind, status, filled_at, filled_by, started_by, score, crit_fail, answers)
+  select '33800000-0000-0000-0000-0000000000e1', t.id, t.version, t.fields, current_setting('t.r335')::uuid, 'x338', current_date, 'audit', 'done', now(), '33800000-0000-0000-0000-000000000003', '33800000-0000-0000-0000-000000000003', 60, true,
+         (select jsonb_build_object(f ->> 'id', 'no') from jsonb_array_elements(t.fields) f where f ->> 'type' = 'check' limit 1) from public.form_templates t where t.key = 'audit_kitchen';
+insert into public.ops_issues (restaurant_id, kind, title, title_sr, category, check_item, created_at) values (current_setting('t.r335')::uuid, 'incident', 'Out of range: Fridge 338', 'Van granica: Frižider 338', 'food_safety', '{"id": "k01", "type": "number", "kitchen": true, "label": "Fridge 338"}', now() - interval '3 hours');
+set session_replication_role = origin;
+select app.audit_make_actions('33800000-0000-0000-0000-0000000000e1');
+select pg_temp.check((select assignee from public.audit_fixes where entry_id = '33800000-0000-0000-0000-0000000000e1') = app.dept_lead(current_setting('t.r335')::uuid, 'kitchen', app.task_today(), null), '338: the fix goes to the head of the kitchen');
+select pg_temp.u('fa'); set local role authenticated;
+select pg_temp.check(public.my_audit_actions() is not null, '338: the corporate chef reads fixes to check'); reset role;
+select set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true);
+update public.audit_fixes set due_at = now() - interval '1 hour' where entry_id = '33800000-0000-0000-0000-0000000000e1';
+select app.chef_watch(); 
+select pg_temp.check(app.chef_watch() = 0, '338: each message once');
+select pg_temp.check((select count(*) from public.notifications where kind = 'chef_watch' and person_id = '10000000-0000-0000-0000-0000000009ba' and (ref ~ '^warm:' and body_en ~ 'Fridge 338' or ref = 'audit:33800000-0000-0000-0000-0000000000e1' or ref ~ '^fix:')) >= 3
+  and not exists (select 1 from public.notifications where kind = 'chef_watch' and person_id <> '10000000-0000-0000-0000-0000000009ba'), '338: warm fridge, failed audit and late fix, to the corporate chef only');
+
 rollback;
 \echo ALL TESTS PASSED
