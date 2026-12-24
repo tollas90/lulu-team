@@ -7675,6 +7675,8 @@ update public.shifts set start_at = work_date + time '19:00', end_at = work_date
 set local session_replication_role = origin;
 select pg_temp.check(not exists (select 1 from app.rota_warnings_base(pg_temp.r(), current_setting('t.mon')::date) w where w.person_id = current_setting('t.w')::uuid and w.warning like 'longest rest%'), 'a free Sunday after a late Saturday is enough (300)');
 set local session_replication_role = replica;
+-- at work today, whatever day the tests run on (a day off sends the task to the boss)
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind) values (pg_temp.r(), pg_temp.p('0d'), app.task_today(), app.task_today() + time '12:00', app.task_today() + time '18:00', 0, 'work');
 insert into public.ops_issues (id, restaurant_id, kind, title, injury, status, created_by) values ('70000000-0000-0000-0000-000000000302', pg_temp.r(), 'maintenance', 'Tap leaks', false, 'open', pg_temp.p('0c'));
 set local session_replication_role = origin;
 select pg_temp.u('0c');
@@ -8144,5 +8146,25 @@ select pg_temp.check((select count(*) = 2 from public.pay_rates where person_id 
 select pg_temp.check((select detail like '%float 50,000 → 10,000 RSD%cash difference -40,000 → 0 RSD%' from public.close_signoffs where close_id = '20000000-0000-0000-0000-000000000361' and role = 'edit'), 'a changed float is named to the approver (316)');
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'close_lowered' and url like '%' || (pg_temp.d(-1) + 402)), 'owners are told when a shortage goes away (316)');
 select pg_temp.check((select (first_figures ->> 'float_amount')::numeric = 50000 from public.daily_closes where id = '20000000-0000-0000-0000-000000000361'), 'and the first float stays on record (316)');
+-- 317: round 74
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, end_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-000000000992', pg_temp.r(), 'Bivši Šef', date '2026-01-01', app.task_today() - 1, 'indefinite', 'employee', '{1,2,3,4,5}');
+insert into public.tasks (id, restaurant_id, kind, title, owner_id, created_by, check_by, due_on, status, done_at, done_by) values
+  ('20000000-0000-0000-0000-000000000371', pg_temp.r(), 'manual', 'Deep clean', pg_temp.p('0d'), '70000000-0000-0000-0000-000000000992', '70000000-0000-0000-0000-000000000992', app.task_today(), 'waiting_check', now(), pg_temp.p('0d'));
+set local session_replication_role = origin;
+select set_config('t.chk', (select app.task_checker(t)::text from public.tasks t where id = '20000000-0000-0000-0000-000000000371'), true);
+select pg_temp.check(current_setting('t.chk') not in ('70000000-0000-0000-0000-000000000992', pg_temp.p('0d')::text), 'the check of someone who left goes to the GM or whoever stands in (317)');
+set local role authenticated; select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with($$select public.check_task('20000000-0000-0000-0000-000000000371', true)$$, 'not waiting for your check'), 'never to who did it (317)');
+reset role;
+select set_config('request.jwt.claim.sub', (select user_id::text from public.people where id = current_setting('t.chk')::uuid), true), set_config('request.jwt.claims', json_build_object('sub', (select user_id from public.people where id = current_setting('t.chk')::uuid), 'role', 'authenticated', 'aal', 'aal2')::text, true);
+set local role authenticated;
+select pg_temp.check(exists (select 1 from jsonb_array_elements(public.my_tasks()) x where x ->> 'id' = '20000000-0000-0000-0000-000000000371' and (x ->> 'to_check')::boolean), 'they see it to check (317)');
+select pg_temp.check(public.check_task('20000000-0000-0000-0000-000000000371', true) = 'done', 'and can check it (317)');
+reset role;
+set local session_replication_role = replica;
+select pg_temp.check(pg_temp.refused_with($$update public.daily_closes set cash_counted = 'NaN' where id = '20000000-0000-0000-0000-000000000361'$$, 'real_numbers'), 'a close does not take NaN (317)');
 rollback;
 \echo ALL TESTS PASSED

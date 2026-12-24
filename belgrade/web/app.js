@@ -1063,7 +1063,7 @@ async function myShifts(swap = false) {
   const here = currentRestaurant()?.id;
   const myRids = [...new Set([me.restaurant_id, here].filter(Boolean))];
   const [shifts, weeks, dayNotes, dept, left] = await Promise.all([
-    q(sb.from('shifts').select('restaurant_id, work_date, kind, start_at, end_at, break_min, note').eq('person_id', me.person_id).gte('work_date', start).lte('work_date', end).order('work_date')),
+    q(sb.from('shifts').select('restaurant_id, department_id, work_date, kind, start_at, end_at, break_min, note').eq('person_id', me.person_id).gte('work_date', start).lte('work_date', end).order('work_date')),
     q(sb.from('rota_weeks').select('restaurant_id, week_start, status').in('restaurant_id', myRids).gte('week_start', start).lte('week_start', end)),
     q(sb.from('rota_notes').select('restaurant_id, day, kind, title, detail, department_id').in('restaurant_id', myRids).gte('day', start).lte('day', end).order('created_at')).catch(soft),
     q(sb.from('people').select('department_id').eq('id', me.person_id)).then((r) => r[0]?.department_id).catch((e) => { console.error(e); return undefined; }),
@@ -1076,12 +1076,20 @@ async function myShifts(swap = false) {
   if (away.length) for (const x of (await q(sb.rpc('my_shift_places')).catch((e) => { console.error(e); return []; })) || []) names.set(x.id, x.name);
   for (const s of shifts) if (!myRids.includes(s.restaurant_id)) published.add(s.restaurant_id + monday(s.work_date));
   const where = new Map(shifts.map((s) => [s.work_date, s.restaurant_id]));
-  const notesFor = (d) => (!dayNotes || dept === undefined) ? loadFail('The notes for the day could not load.') : dayNotes.filter((n) => n.day === d && n.restaurant_id === (where.get(d) || here || me.restaurant_id) && (!n.department_id || n.department_id === dept))
+  // someone covering elsewhere reads the notes of the restaurant they work in that day (round 74)
+  const elsewhere = [...new Set(shifts.map((s) => s.restaurant_id))].filter((id) => !myRids.includes(id));
+  if (elsewhere.length && dayNotes) dayNotes.push(...((await q(sb.from('rota_notes').select('restaurant_id, day, kind, title, detail, department_id').in('restaurant_id', elsewhere).gte('day', start).lte('day', end).order('created_at')).catch((e) => { console.error(e); return []; })) || []));
+  const noteFor = (n, d) => { const mine = shifts.filter((s) => s.work_date === d);
+    return (mine.length ? mine.some((s) => s.restaurant_id === n.restaurant_id) : n.restaurant_id === (here || me.restaurant_id))
+      && (!n.department_id || n.department_id === dept || mine.some((s) => s.department_id === n.department_id)); };
+  const notesFor = (d) => (!dayNotes || dept === undefined) ? loadFail('The notes for the day could not load.') : dayNotes.filter((n) => n.day === d && noteFor(n, d))
     .map((n) => `<div class="daynote"><b>${esc(n.title)}</b>${n.detail ? ` <span class="muted">${esc(n.detail)}</span>` : ''}</div>`).join('');
   const on = (d) => shifts.filter((s) => s.work_date === d);
   const at = (x) => x.restaurant_id && x.restaurant_id !== me.restaurant_id ? ` <small class="pos" data-raw>· ${esc(names.get(x.restaurant_id) || '')}</small>` : '';
   const txt = (x) => shiftText(x) + at(x);
-  const isPub = (d) => published.has((where.get(d) || me.restaurant_id) + monday(d)) || (!where.has(d) && [...published].some((k) => k.endsWith(monday(d))));
+  // a day without a shift is "Off" only once the home restaurant has published that week
+  const noHome = !me.restaurant_id || (me.restaurants || []).find((r) => r.id === me.restaurant_id)?.kind === 'head_office';
+  const isPub = (d) => published.has((where.get(d) || me.restaurant_id) + monday(d)) || (!where.has(d) && noHome && [...published].some((k) => k.endsWith(monday(d))));
   const todayText = !isPub(t) ? '<span class="muted">Not published yet</span>'
     : on(t).length ? on(t).map(txt).join(' ') : '<span class="muted">No shift today</span>';
   let upcoming = '<div class="days compact">';
@@ -12236,7 +12244,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 163;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 164;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
