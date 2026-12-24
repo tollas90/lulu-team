@@ -5380,7 +5380,7 @@ const SR = {
   "Sick days and doctor's notes": "Bolovanja i doznake",
   "Only the person or group HR can upload or open the note.": "Doznaku može da pošalje ili otvori samo zaposleni ili HR grupe.",
   "incl. {h} h at another restaurant": "uklj. {h} h u drugom restoranu",
-  "{n} days not closed yet": "{n} dana još nije zatvoreno",
+  "{n} days not closed yet": "{n|dan|dana|dana} još nije zatvoreno",
   "Files waiting for deletion": "Fajlovi koji čekaju brisanje",
   "File deletion job (Storage API)": "Posao za brisanje fajlova (Storage API)",
   "Deleted photos and documents wait in a list until this job removes them from storage.": "Obrisane fotografije i dokumenti čekaju na listi dok ih ovaj posao ne ukloni iz skladišta.",

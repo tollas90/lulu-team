@@ -12475,7 +12475,7 @@ async function loadMonthForecast(rs, figures = null) {
     ...monthForecast(rows.filter((x) => x.restaurant_id === r.id), (budgets || []).find((b) => b.restaurant_id === r.id)?.sales_budget, bd, sinceFirst, setOf(r.id), OPENING[r.id] || '') }));
   return { list, total: forecastTotal(list), rows, m0 };
 }
-const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need) + (x.gaps ? ` (${x.gaps === 1 ? trText('1 day not closed yet') : trText('{n} days not closed yet').replace('{n}', x.gaps)})` : '');
+const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need) + (x.gaps ? ` (${x.gaps === 1 ? trText('1 day not closed yet') : trText(trText('{n} days not closed yet').replace('{n}', x.gaps))})` : '');
 const kpiBox = (k, v, d = '') => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`;
 function forecastKpis(t, pay) {
   return `<div class="kpis">${kpiBox(trText('Sales so far, RSD'), rsd(t.mtd), t.budget ? [trText('Budget {x} RSD').replace('{x}', rsd(t.budget)), budgetCount(t.withBudget, t.of)].filter(Boolean).join('<br>') : trText('No budget'))
@@ -13229,7 +13229,7 @@ new MutationObserver(() => {
 }).observe(sheet, { attributes: true, attributeFilter: ['hidden'], childList: true });
 $('#logo-img').onerror = () => { $('#logo-img').style.display = 'none'; const t = $('#logo-text'); t.hidden = false; t.style.cssText = 'display:flex;flex-direction:column;align-items:center'; };
 if ($('#logo-img').complete && !$('#logo-img').naturalWidth) $('#logo-img').onerror();
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!sheet.hidden) { sheet.hidden = true; sheet.innerHTML = ''; } } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!sheet.hidden) { sheet.hidden = true; sheet.innerHTML = ''; } else if (dockEl() && document.activeElement === document.body) dockClose(true); } });
 sb.auth.onAuthStateChange((event) => {
   // Starting the app with a saved sign-in also says SIGNED_IN: the page already being drawn is enough.
   if (event === 'SIGNED_IN' && !me) setTimeout(async () => { await Promise.resolve(rendering).catch(() => {}); if (!me) render(); }, 0);
@@ -13437,7 +13437,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 207;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 208;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
