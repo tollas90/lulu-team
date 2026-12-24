@@ -1,9 +1,9 @@
 # Nightly off-site backup: the whole database plus every uploaded file, both encrypted with our passphrase,
 # copied to a private Cloudflare R2 bucket. Runs at 02:30 Belgrade time, or by hand from the Actions tab.
 # Secrets (Settings > Secrets and variables > Actions), added by the owner, never committed:
-#   SUPABASE_DB_URL        Supabase > Connect > Session pooler connection string (with the DB password)
+#   SUPABASE_DB_PASSWORD   the database password (Supabase > Database > Settings > Reset password)
 #   BACKUP_PASSPHRASE      long random passphrase; keep a copy in the password manager, it is needed to restore
-#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY   Cloudflare R2 API token (Object Read & Write, this bucket only)
+#   R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY   the three values Cloudflare shows with the R2 API token (Object Read & Write, this bucket only)
 #   SUPABASE_S3_KEY_ID, SUPABASE_S3_SECRET  Supabase > Storage > S3 access keys, for the file copy (until then only the database is saved)
 # Restore steps: belgrade/BACKUP.md
 name: Nightly backup
@@ -22,18 +22,18 @@ jobs:
     steps:
       - name: Check that every key is there
         env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           bad=0
-          for k in SUPABASE_DB_URL BACKUP_PASSPHRASE R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+          for k in SUPABASE_DB_PASSWORD BACKUP_PASSPHRASE R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
             if [ -z "${!k}" ]; then echo "::error::The secret $k is missing"; bad=1; fi
           done
-          case "$SUPABASE_DB_URL" in *"[YOUR-PASSWORD]"*) echo "::error::SUPABASE_DB_URL still says [YOUR-PASSWORD]: put the database password there"; bad=1;; esac
-          case "$SUPABASE_DB_URL" in *:6543/*) echo "::error::SUPABASE_DB_URL is the Transaction pooler: copy the Session pooler (port 5432)"; bad=1;; esac
+          if [ -n "$BACKUP_PASSPHRASE" ] && [ "${#BACKUP_PASSPHRASE}" -lt 16 ]; then echo "::error::BACKUP_PASSPHRASE is too short: use at least five words"; bad=1; fi
+          if [ -n "$R2_ENDPOINT" ] && ! grep -qE '[0-9a-f]{32}' <<< "$R2_ENDPOINT"; then echo "::error::R2_ENDPOINT is not the address Cloudflare shows (https://...r2.cloudflarestorage.com)"; bad=1; fi
           exit $bad
       - name: Install rclone
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
@@ -43,20 +43,27 @@ jobs:
           RCLONE_CONFIG_R2_PROVIDER: Cloudflare
           RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          ACCOUNT: ${{ secrets.R2_ACCOUNT_ID }}
+          ENDPOINT: ${{ secrets.R2_ENDPOINT }}
         run: |
+          ACCOUNT=$(grep -oE '[0-9a-f]{32}' <<< "$ENDPOINT" | head -1); echo "::add-mask::$ACCOUNT"
           for host in "$ACCOUNT.eu.r2.cloudflarestorage.com" "$ACCOUNT.r2.cloudflarestorage.com"; do
             if RCLONE_CONFIG_R2_ENDPOINT="https://$host" rclone lsf "r2:$BUCKET" --max-depth 1 --retries 1 --low-level-retries 2 >/dev/null 2>&1; then
               echo "RCLONE_CONFIG_R2_ENDPOINT=https://$host" >> "$GITHUB_ENV"; echo "Bucket found"; exit 0
             fi
           done
-          echo "::error::The bucket $BUCKET does not open: check its name, R2_ACCOUNT_ID and the two R2 keys"; exit 1
+          echo "::error::The bucket $BUCKET does not open: check its name, R2_ENDPOINT and the two R2 keys"; exit 1
       - name: Dump the database (pg_dump 17)
         env:
-          DB: ${{ secrets.SUPABASE_DB_URL }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: aws-0-eu-central-1.pooler.supabase.com
+          PGPORT: "5432"
+          PGUSER: postgres.ojdgaybgykunyxogmqoj
+          PGDATABASE: postgres
+          PGSSLMODE: require
         run: |
-          docker run --rm -e DB -v "$PWD:/out" postgres:17 \
-            sh -c 'pg_dump "$DB" -Fc --no-owner --no-privileges -n public -n app -n auth -n storage -n supabase_migrations -f /out/db.dump'
+          docker run --rm -e PGPASSWORD -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -v "$PWD:/out" postgres:17 \
+            pg_dump -Fc --no-owner --no-privileges -n public -n app -n auth -n storage -n supabase_migrations -f /out/db.dump \
+            || { echo "::error::Supabase refused the copy: check SUPABASE_DB_PASSWORD"; exit 1; }
           test "$(stat -c %s db.dump)" -gt 100000 || { echo "::error::The dump looks too small"; exit 1; }
       - name: Restore it into an empty database, to know that it works
         run: |
