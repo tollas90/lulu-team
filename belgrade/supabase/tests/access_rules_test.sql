@@ -7773,8 +7773,9 @@ set local session_replication_role = replica;
 insert into public.people (id, restaurant_id, full_name, job_title, start_date, end_date, contract_type, employment_type) values ('70000000-0000-0000-0000-000000000324', pg_temp.r(), 'Sezonska Osoba', 'Waiter', pg_temp.d(-200), pg_temp.d(-1), 'temporary', 'casual');
 set local session_replication_role = origin;
 select pg_temp.check(pg_temp.refused_with($q$select public.new_start('70000000-0000-0000-0000-000000000324', pg_temp.r(), pg_temp.d(0), null, false, 'temporary', null)$q$, 'needs the date it ends'), 'a seasonal new start needs its end (302)');
-select public.new_start('70000000-0000-0000-0000-000000000324', pg_temp.r(), pg_temp.d(0), null, false, 'fixed_term', pg_temp.d(90));
+select public.new_start('70000000-0000-0000-0000-000000000324', pg_temp.r(), pg_temp.d(0), null, false, 'fixed_term', pg_temp.d(90), (select id from public.departments where restaurant_id = pg_temp.r() order by name limit 1));
 select pg_temp.check((select contract_end = pg_temp.d(90) and contract_type = 'fixed_term' and employment_type = 'employee' from public.people where previous_id = '70000000-0000-0000-0000-000000000324'), 'and keeps the contract and its end (302)');
+select pg_temp.check((select department_id is not null from public.people where previous_id = '70000000-0000-0000-0000-000000000324'), 'a new start joins its department (354)');
 -- 303: a manager with a new phone
 set local session_replication_role = replica;
 delete from public.role_assignments where person_id in (pg_temp.p('0b'), pg_temp.p('0c'), pg_temp.p('10'));

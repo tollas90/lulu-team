@@ -6003,7 +6003,16 @@ async function showPerson(params) {
   // Fixed-term work is limited to 24 months in total (Art. 37).
   const over24 = lawOn('fixed', rid) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24);
   const leaving = !!p.end_date;
-  const termsPast = !isNew && hr ? await q(sb.from('contract_terms').select('valid_until, contract_type, week_hours, work_days').eq('person_id', p.id).order('valid_until', { ascending: false }).limit(3)).catch(soft) || [] : [];
+  const termsAll = !isNew && hr ? await q(sb.from('contract_terms').select('valid_until, contract_type, week_hours, work_days').eq('person_id', p.id).order('valid_until', { ascending: false }).limit(12)).catch(soft) || [] : [];
+  // A change recorded for a later day (round 106): the page shows the terms of today and names what is planned. The record itself
+  // (saved) holds the newest terms.
+  const saved = p, later = termsAll.filter((t) => t.valid_until >= today()).reverse(), termsPast = termsAll.filter((t) => t.valid_until < today()).slice(0, 3);
+  const termsTxt = (t) => [trText(CONTRACT_LABEL[t.contract_type || saved.contract_type] || ''), `${srNums(String(t.week_hours ?? 40))} h`, trText('{n} days a week').replace('{n}', (t.work_days || saved.work_days || []).length || 5)].join(', ');
+  const planned = later.map((t, i) => ({ from: addDays(t.valid_until, 1), t: later[i + 1] || saved }));
+  if (later.length) {
+    const ct = later[0].contract_type || p.contract_type;
+    p = { ...p, contract_type: ct, employment_type: ['temporary', 'student', 'supplementary'].includes(ct) ? 'casual' : 'employee', week_hours: later[0].week_hours, work_days: later[0].work_days || p.work_days };
+  }
   const showsCheck = ([k]) => !HEALTH_CHECKS.includes(k) || isNew || seesHealth(p.restaurant_id);
   const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])].filter(showsCheck);
   const extraItems = CHECKS.more.filter(showsCheck);
@@ -6053,7 +6062,7 @@ async function showPerson(params) {
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pce">Contract ends</label><input ${hrOnly} id="pce" type="date" value="${p.contract_end || ''}"></div>
         <div ${ho ? 'hidden' : ''}><label for="ppe">Probation ends</label><input ${hrOnly} id="ppe" type="date" value="${p.probation_end || ''}"></div></div>
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pwh">Contracted hours a week</label><input ${hrOnly} id="pwh" type="text" inputmode="decimal" data-num="1|40|0.5" placeholder="40 (full time)" value="${p.week_hours ?? ''}"></div><div ${ho || isNew ? 'hidden' : ''}><label for="pwf">Contract, hours and working days change from</label><input ${hrOnly} id="pwf" type="date" value="${today()}"></div></div>
-      ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract, hours or working days counts from this date. Days before it keep the old terms, so closed months do not change. To correct a mistake, put their first day.')}</p>${termsPast.length ? `<p class="muted" id="terms-past" style="font-size:13px;margin:4px 0 0" data-raw>${termsPast.map((t) => esc(trText('Until {d}: {t}').replace('{d}', fullDate(t.valid_until)).replace('{t}', [trText(CONTRACT_LABEL[t.contract_type || p.contract_type] || ''), `${srNums(String(t.week_hours ?? 40))} h`, trText('{n} days a week').replace('{n}', (t.work_days || p.work_days || []).length || 5)].join(', ')))).join('<br>')}</p>` : ''}` : ''}
+      ${!isNew && !ho ? `<p class="muted" style="font-size:13px;margin:4px 0 0">${trText('A change of contract, hours or working days counts from this date. Days before it keep the old terms, so closed months do not change. To correct a mistake, put their first day.')}</p>${planned.length ? `<p class="notice" id="terms-next" style="font-size:13px;margin:6px 0 0" data-raw>${planned.map((x) => esc(trText('Planned from {d}: {t}').replace('{d}', fullDate(x.from)).replace('{t}', termsTxt(x.t)))).join('<br>')}</p>` : ''}${termsPast.length ? `<p class="muted" id="terms-past" style="font-size:13px;margin:4px 0 0" data-raw>${termsPast.map((t) => esc(trText('Until {d}: {t}').replace('{d}', fullDate(t.valid_until)).replace('{t}', termsTxt(t)))).join('<br>')}</p>` : ''}` : ''}
       ${over24 ? '<div class="notice" role="status">This fixed-term contract runs past 24 months from the start date. Over 24 months it usually becomes permanent (Art. 37): check with HR or the lawyer.</div>' : ''}
       <div class="two"><div ${ho ? 'hidden' : ''}><label for="pdob">Date of birth</label><input ${hrOnly} id="pdob" type="date" value="${p.date_of_birth || ''}"></div>
         ${seeFam ? `<div ${ho ? 'hidden' : ''}><label for="pnn">No nights or overtime until</label><input ${hrOnly} id="pnn" type="date" value="${kid?.no_nights_until || ''}"></div>` : ''}</div>
@@ -6208,7 +6217,7 @@ async function showPerson(params) {
       work_days: [...view.querySelectorAll('input[name=wd]:checked')].map((x) => Number(x.value)), off_rota: !!$('#poff')?.checked, agency: !!$('#pag')?.checked });
     try {
       if (!hrOnly && !ho) {
-        if (['fixed_term', 'temporary'].includes(ct) && !row.contract_end) throw new Error('A fixed-term or temporary contract needs the date it ends');
+        if (['fixed_term', 'temporary'].includes(ct) && !row.contract_end && !(planned.length && ct === p.contract_type)) throw new Error('A fixed-term or temporary contract needs the date it ends');
         if (row.annual_leave_days != null && row.annual_leave_days < 20) throw new Error('Annual leave is at least 20 working days a year (Art. 69)');
         if (row.probation_end && row.start_date && row.probation_end > plusMonths(row.start_date, 6)) throw new Error('Probation is at most 6 months (Art. 36)');
         if (!row.work_days.length) throw new Error('Tick at least one working day');
@@ -6230,17 +6239,20 @@ async function showPerson(params) {
         if (newEnd !== undefined && newEnd !== (p.end_date || null) && !(await confirmLastDay(p, newEnd))) { btn.disabled = false; return; }
         // The contract, its hours and working days are dated (fresh board J, round 64): saved from the chosen day, earlier days keep the old terms.
         // Only another first day: the day of the last change moves (round 65).
-        const terms = !hrOnly && !ho && (($('#pwf').value !== today() && termsPast.length) || ct !== p.contract_type || (row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
+        const terms = !hrOnly && !ho && (($('#pwf').value !== today() && termsAll.length) || ct !== p.contract_type || (row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
           || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())
           ? { pid: p.id, p_contract: ct, p_contract_end: row.contract_end, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value } : null;
         if (terms && !terms.p_from) throw new Error('Give the date the change starts');
+        const over = terms ? planned.filter((x) => x.from >= terms.p_from) : [];
+        if (over.length && !confirm(trText('A change is already planned: {t}. Saving this one from {d} takes its place. Go on?')
+          .replace('{t}', over.map((x) => `${fullDate(x.from)}, ${termsTxt(x.t)}`).join('; ')).replace('{d}', fullDate(terms.p_from)))) { btn.disabled = false; return; }
         delete row.week_hours; delete row.work_days;
         // Only what was changed here is sent, and never over something saved meanwhile by someone else (round 67).
         const flat = (v) => (Array.isArray(v) ? [...v].sort().join() : v == null || v === false ? '' : String(v)), same = (a, b) => flat(a) === flat(b);
         for (const k of Object.keys(row)) if (same(row[k], p[k])) delete row[k];
         const [now] = await q(sb.from('people').select(PEOPLE_COLS).eq('id', p.id));
         const mine = [...Object.keys(row), ...(terms ? ['contract_type', 'contract_end', 'week_hours', 'work_days'] : [])];
-        if (now && mine.some((k) => !same(now[k], p[k]))) throw new Error(trText('Someone else changed this person while you had the page open. Refresh the page and enter your change again.'));
+        if (now && mine.some((k) => !same(now[k], saved[k]))) throw new Error(trText('Someone else changed this person while you had the page open. Refresh the page and enter your change again.'));
         if (terms) { await q(sb.rpc('set_contract', terms)); delete row.contract_type; delete row.employment_type; delete row.contract_end; }
         if (Object.keys(row).length) await q(sb.from('people').update(row).eq('id', p.id));
         if (!hrOnly && ((row.no_nights_until ?? null) !== (p.no_nights_until || null) && 'no_nights_until' in row || 'date_of_birth' in row)) await tellConflicts(p.id);
@@ -7590,7 +7602,9 @@ async function showIssues(params) {
   const { places, issues, hidden } = await loadIssues();
   const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Incidents and repairs')}</h1>`;
   if (!places.length && !issues.length && !Object.keys(hidden).length) { view.innerHTML = `${head}<div class="notice">${trText('There is no restaurant for you to report about.')}</div>`; return; }
-  const want = places.length ? oneRestaurant(places, params.get('r'), 'Incidents and repairs') : undefined;
+  // Someone lent to another restaurant reports about the place they are working in now, not their home (round 106).
+  const at = params.get('r') || groupKind() || places.length < 2 ? null : await q(sb.rpc('clock_status')).then((c) => c?.open?.restaurant_id || c?.shift_at).catch((e) => { console.error(e); return null; });
+  const want = places.length ? oneRestaurant(places, params.get('r') || at, 'Incidents and repairs') : undefined;
   if (want === null) return;
   const rid = places.find((p) => p.id === want)?.id || places.find((p) => p.id === currentRestaurant()?.id)?.id || places[0]?.id;
   const list = issues.filter((i) => !rid || i.restaurant_id === rid);
@@ -8269,6 +8283,7 @@ function hrExtrasInto(slot, p) {
       <p class="muted" style="font-size:13px">${esc(trText('For a rehire, a move to another company, or agency to employee. A new record starts; their sign-in moves to it and the old record keeps the history. Set pay and the starter list on the new record.'))}</p>
       <form id="f-rh"><div class="two"><div><label for="rh-r">${trText('Restaurant')}</label><select id="rh-r">${rs.map((r) => `<option value="${r.id}" ${r.id === p.restaurant_id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
         <div><label for="rh-s">${trText('First day')}</label><input id="rh-s" type="date" min="${addDays(p.end_date, 1)}" required></div></div>
+        <div id="rh-db"><label for="rh-d">${trText('Department')}</label><select id="rh-d" required><option value="">${trText('Choose the department')}</option></select></div>
         <div class="two"><div><label for="rh-c">${trText('Contract')}</label><select id="rh-c">${Object.entries(CONTRACT_LABEL).filter(([k]) => k !== 'part_time' || p.contract_type === 'part_time').map(([k, l]) => `<option value="${k}" ${k === (p.contract_type || 'indefinite') ? 'selected' : ''}>${trText(l)}</option>`).join('')}</select></div>
         <div id="rh-ceb"><label for="rh-ce">${trText('Contract ends')}</label><input id="rh-ce" type="date"></div></div>
         <label for="rh-e">${trText('Employer')}</label><select id="rh-e"></select>
@@ -8342,12 +8357,20 @@ function hrExtrasInto(slot, p) {
     };
     el.onchange = check; $('#rh-r').addEventListener('change', () => { const co = coOf($('#rh-r').value); if (co && [...el.options].some((o) => o.value === co)) el.value = co; check(); }); check();
   }).catch((e) => { console.error(e); if ($('#rh-m')) $('#rh-m').textContent = trText('Could not load this.'); });
+  // Without a department they miss the rota, the lists and the messages of their team (round 106).
+  if ($('#rh-d')) Promise.all([q(sb.from('departments').select('id, name, restaurant_id').in('restaurant_id', rs.map((r) => r.id)).order('sort_order')),
+    p.department_id ? q(sb.from('departments').select('name').eq('id', p.department_id)) : []]).then(([all, was]) => {
+    const fill = () => { const el = $('#rh-d'); if (!el) return; const ds = (all || []).filter((d) => d.restaurant_id === $('#rh-r').value);
+      el.innerHTML = `<option value="">${trText('Choose the department')}</option>${ds.map((d) => `<option value="${d.id}" ${d.name === was?.[0]?.name ? 'selected' : ''}>${esc(trText(d.name))}</option>`).join('')}`;
+      el.required = !!ds.length; $('#rh-db').hidden = !ds.length; };
+    fill(); $('#rh-r').addEventListener('change', fill);
+  }).catch((e) => { console.error(e); if ($('#rh-m')) $('#rh-m').textContent = trText('Could not load this.'); });
   if ($('#rh-c')) { const ends = () => { $('#rh-ceb').hidden = $('#rh-c').value === 'indefinite'; $('#rh-ce').required = ['fixed_term', 'temporary'].includes($('#rh-c').value); }; $('#rh-c').onchange = ends; ends(); }
   if ($('#f-rh')) $('#f-rh').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#rh-m').textContent = '';
     try {
       const nid = await q(sb.rpc('new_start', { old_id: p.id, new_rid: $('#rh-r').value, new_start: $('#rh-s').value, new_agency: $('#rh-a').checked, new_employer: $('#rh-e').value || null,
-        p_contract: $('#rh-c').value, p_contract_end: $('#rh-c').value === 'indefinite' ? null : $('#rh-ce').value || null }));
+        p_contract: $('#rh-c').value, p_contract_end: $('#rh-c').value === 'indefinite' ? null : $('#rh-ce').value || null, p_dep: $('#rh-d').value || null }));
       go(`#/person?id=${nid}`);
     } catch (err) { $('#rh-m').textContent = plainError(err); b.disabled = false; }
   };
@@ -10152,7 +10175,7 @@ async function showThanks(params) {
     ${!d.left ? `<div class="notice">${trText('You have given 3 thanks this week. New ones from Monday.')}</div>` : !d.people.length ? `<div class="notice">${trText('Nobody here yet.')}</div>` : `
     <p class="muted">${esc(trText('{n} left this week. Only they see it, unless they put it on the team wall.').replace('{n}', d.left))}</p>
     <form id="th-f" class="card" novalidate>
-      <label for="th-to">${trText('Who')}</label><select id="th-to"><option value="">${trText('Choose a colleague')}</option>${d.people.map((p) => `<option value="${p.id}"${p.id === want && !p.later ? ' selected' : ''}${p.later ? ' disabled' : ''} data-raw>${esc(p.name)}${p.job_title ? ` · ${esc(p.job_title)}` : ''}${p.later ? ` (${esc(trText('thanked you this week'))})` : ''}</option>`).join('')}</select>
+      <label for="th-to">${trText('Who')}</label><select id="th-to"><option value="">${trText('Choose a colleague')}</option>${d.people.map((p) => `<option value="${p.id}"${p.id === want && !p.later ? ' selected' : ''}${p.later ? ' disabled' : ''} data-raw>${esc(p.name)}${p.job_title ? ` · ${esc(trText(p.job_title))}` : ''}${p.later ? ` (${esc(trText('thanked you this week'))})` : ''}</option>`).join('')}</select>
       <label for="th-msg">${trText('Your words')}</label><textarea id="th-msg" rows="3" maxlength="200"></textarea>
       <fieldset class="sopset rctags"><legend>${trText('Value (optional)')}</legend>${Object.entries(THANK_TAGS).map(([k, l]) => `<label class="check"><input type="radio" name="th-tag" value="${k}"> <span>${trText(l)}</span></label>`).join('')}</fieldset>
       <p class="error" id="th-m" role="alert"></p><button type="submit" class="primary" id="th-ok">${trText('Send thanks')}</button></form>`}`;
@@ -12401,7 +12424,7 @@ async function showCCLabour(params) {
         return `<td class="n" style="background:rgba(17,17,17,${(0.06 + 0.8 * v / maxV).toFixed(2)});color:${v / maxV > 0.55 ? '#fff' : 'inherit'}" title="${d} ${String(hh).padStart(2, '0')}:00 – ${v.toFixed(1)} people">${v >= 0.05 ? v.toFixed(1) : ''}</td>`; }).join('')}
         <td class="n">${salesWd[i] == null ? '–' : rsd(salesWd[i])}</td></tr>`).join('')}</tbody></table></div>` : '<div class="card">No hours worked in this period.</div>'}`;
   bindCcBar('/cc/labour', st);
-  ccSections(params, [['team', 'Headcount and turnover', showCCTeam], ...(st.seesPay ? [['payroll', 'Payroll change', showCCPayroll]] : [])]);
+  ccSections(params, [['team', 'Headcount and turnover', showCCTeam], ...(st.chosen.some((r) => isPayOf(r.id)) ? [['payroll', 'Payroll change', showCCPayroll]] : [])]);
 }
 
 // ---- Package W: month-end forecast. Pure (tests read it between the markers).
@@ -12740,11 +12763,11 @@ async function showCCTeam(params, slot) {
 }
 
 // ---- Package W: payroll change. A month against the month before and against the labour budget.
-// Pay and names only where the person signed in sees pay (isHrOf), as on the Payroll page.
+// Pay and names only where the person signed in sees pay (isPayOf: group HR and owners), as on the Payroll page.
 const payOf = (x) => (Number(x.gross) || 0) + (Number(x.allowance) || 0) + (Number(x.settle) || 0) + (Number(x.severance) || 0) + (Number(x.unusedPay) || 0);
 async function showCCPayroll(params, slot) {
   const st = await ccState(params);
-  const may = st.mine.filter((r) => isHrOf(r.id));
+  const may = st.mine.filter((r) => isPayOf(r.id));
   if (!may.length) return slot ? undefined : noAccess();
   const rsel = may.some((r) => r.id === st.rsel) ? st.rsel : 'all';
   const rs = may.filter((r) => rsel === 'all' || r.id === rsel);
@@ -13437,7 +13460,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 208;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 209;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
