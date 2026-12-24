@@ -4,7 +4,6 @@
 // The sign-in screens live here only; app.js reloads into this page when someone signs out.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { startI18n, tr as trText } from './i18n.js';
-import { privacyHtml } from './privacy.js';
 startI18n();
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -94,9 +93,8 @@ function applyTheme(th, name) {
 function signedOutPage(path, params) {
   setChrome(false);
   // A link to a page (e.g. from a message) opens that page after sign-in.
-  if (!['/', '/pick', '/in', '/login/staff', '/login/manager', '/privacy'].includes(path)) { sessionStorage.setItem('after_login', location.hash); const lp = localStorage.getItem('last_pid'); if (lp) sessionStorage.setItem('after_login_pid', lp); }
+  if (!['/', '/pick', '/in', '/login/staff', '/login/manager'].includes(path)) { sessionStorage.setItem('after_login', location.hash); const lp = localStorage.getItem('last_pid'); if (lp) sessionStorage.setItem('after_login_pid', lp); }
   applyTheme(LAF);
-  if (path === '/privacy') { document.body.classList.remove('doors'); view.className = 'narrowpage'; return showPrivacy(false); }
   document.body.classList.add('doors');
   view.className = 'doors';
   if (path === '/pick') { sessionStorage.setItem('door_pick', '1'); return showDoor1(); }
@@ -110,7 +108,7 @@ function doorFrame(inner, { back = '', step = '', backLabel = 'Back' } = {}) {
   const lang = localStorage.getItem('lang') || 'sr';
   view.innerHTML = `<div class="nd"><div class="ndh"><img src="/logos/lafayette.png" alt="Lafayette Group"></div>
     ${doorNote()}<div class="ndm">${inner}</div>
-    <div class="ndf">${back ? `<a class="ndback" href="${back}"><span aria-hidden="true">← </span>${trText(backLabel)}</a>` : '<a class="ndback" href="#/privacy">Your data</a>'}<span class="ndstep" data-raw>${step}</span>
+    <div class="ndf">${back ? `<a class="ndback" href="${back}"><span aria-hidden="true">← </span>${trText(backLabel)}</a>` : '<span></span>'}<span class="ndstep" data-raw>${step}</span>
       <div class="ndlang" role="group" aria-label="Language / Jezik" data-raw>${[['en', 'EN'], ['sr', 'SR']].map(([k, t]) => `<button type="button" data-lang="${k}" class="${lang === k ? 'on' : ''}" aria-pressed="${lang === k}">${t}</button>`).join('<span>·</span>')}</div></div></div>`;
   view.querySelectorAll('.ndlang button').forEach((b) => { b.onclick = () => { if (b.classList.contains('on')) return; localStorage.setItem('lang', b.dataset.lang); location.reload(); }; });
 }
@@ -304,13 +302,6 @@ async function showManagerLogin(note = '', params = null) {
   };
 }
 
-
-// ------------------------------------------------------------------ privacy notice (the text is in privacy.js, the same as signed in)
-function showPrivacy() {
-  const sr = (localStorage.getItem('lang') || 'sr') === 'sr';
-  view.className = 'narrowpage';
-  view.innerHTML = `<p class="eyebrow"><a href="#/">${sr ? 'Prijava' : 'Sign in'}</a></p><h1>${sr ? 'Tvoji podaci' : 'Your data'}</h1><div lang="${sr ? 'sr' : 'en'}" data-raw>${privacyHtml(null, sr).replace(/ \((dugme ispod|button below)\)/, '')}</div>`;
-}
 
 // ------------------------------------------------------------------ the app itself, for signed-in people
 // The sign-in travels to our own server as a short-lived cookie (same site only, never to anyone else),

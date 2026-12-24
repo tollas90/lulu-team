@@ -1,6 +1,6 @@
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// The one privacy notice (wording 7), shown on the sign-in screen (door.js) and in the app (app.js).
+// The one privacy notice (wording 7), shown only to signed-in people (app.js).
 // Serbian is the legal text; English follows it. Tamara checks both before go-live.
 // n = privacy_notice(): the employer company, the restaurant and whether it takes clock-in photos.
 export function privacyCo(n, sr) {
