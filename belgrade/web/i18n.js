@@ -3257,6 +3257,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Someone else changed this list meanwhile. Check it, then press Finish.": "Neko drugi je u međuvremenu promenio ovu listu. Proveri je, pa pritisni Završi.",
+  "Not filled, because two of their shifts overlap: {x}. Add their hours by hand.": "Nije popunjeno jer se preklapaju dve smene iste osobe: {x}. Unesi te sate ručno.",
   "and {n} more": "i još {n}",
   "Ask the GM or HR": "Pitaj GM-a ili HR",
   "Tasks I gave": "Zadaci koje sam dao/la",

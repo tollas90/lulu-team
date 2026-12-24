@@ -127,7 +127,7 @@ function plainError(err) {
   if (/invalid input syntax for type uuid/i.test(m)) return 'This link is not complete, or what it points to is no longer there.';
   if (/invalid input syntax|out of range for type|numeric field overflow|value too long|date\/time field value/i.test(m)) return 'Check what you typed: a number or a date is not right, or the text is too long.';
   if (/(function|column|relation) .+ does not exist|schema cache|statement timeout|deadlock detected|^PGRST/i.test(m)) return 'Something went wrong. Reload the page and try again.';
-  return m.replace('HR can reopen it with a reason', 'The GM can reopen it until payroll day, then group HR');
+  return /Group HR can reopen/.test(m) ? m : m.replace('HR can reopen it with a reason', 'The GM can reopen it until payroll day, then group HR');
 }
 // fail(err, true) is for a page that could not load: it replaces the page. Inside a page (a button that failed)
 // the message goes on top and what was typed stays.
@@ -2946,7 +2946,7 @@ async function showRota(params) {
 const POSITIONS = ['Waiter', 'Head waiter', 'Runner', 'Host', 'Bartender', 'Barista', 'Sommelier', 'Cashier', 'Restaurant manager',
   'Head chef', 'Sous chef', 'Chef de partie', 'Cook', 'Commis', 'Pastry chef', 'Pizza chef', 'Kitchen porter', 'Dishwasher', 'Cleaner'];
 const positionList = (id) => `<datalist id="${id}">${POSITIONS.map((x) => `<option value="${x}"></option>`).join('')}</datalist>`;
-function editCell({ rid, pid, day, dept, name, title = '', existing, after, canAdd = false, presets = [], restOfWeek = [] }) {
+function editCell({ rid, pid, day, dept, name, title = '', existing, after, canAdd = false, presets = [], restOfWeek = [], saved = false }) {
   let kind = existing?.kind || 'work';
   sheet.innerHTML = `<div class="card" role="dialog" aria-label="Edit shift">
     <div class="row"><strong>${esc(name)}</strong><span class="spacer"></span><span class="muted">${dayLabel(day)}</span></div>
@@ -2983,13 +2983,14 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
   setKind(kind);
   sheet.querySelectorAll('.kinds button').forEach((b) => { b.onclick = () => setKind(b.dataset.k); });
   const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
-  $('#cancel', sheet).onclick = close;
-  sheet.onclick = (e) => { if (e.target === sheet) close(); };
+  const leave = () => { close(); if (saved) after(); };   // the first shift was saved on the way to the second: the rota shows it
+  $('#cancel', sheet).onclick = leave;
+  sheet.onclick = (e) => { if (e.target === sheet) leave(); };
   let busy = false;
-  const run = async (fn) => {
+  const run = async (fn, then = () => { close(); after(); }) => {
     if (busy) return; busy = true;
     sheet.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-    try { await fn(); close(); after(); }
+    try { await fn(); then(); }
     catch (e) {
       $('#emsg', sheet).textContent = plainError(e); sheet.querySelectorAll('button').forEach((b) => { b.disabled = false; }); busy = false;
       // above a part-time contract: ask the person to agree to the extra hours this week (they answer with their PIN)
@@ -3004,7 +3005,6 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
     }
   };
   if (existing) $('#clear', sheet).onclick = () => run(() => q(sb.from('shifts').delete().eq('id', existing.id)));
-  if (canAdd) $('#second', sheet).onclick = () => editCell({ rid, pid, day, dept, name, existing: null, after, presets });
   const build = (d) => {
     const row = { restaurant_id: rid, person_id: pid, department_id: dept, work_date: d, kind, start_at: null, end_at: null, break_min: 0 };
     if (kind === 'work') {
@@ -3021,6 +3021,14 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
       row.job_title = $('#pos', sheet).value.trim() || null;
     }
     return row;
+  };
+  // What was changed on the first shift is saved before the second one opens (round 90: it was lost, and the two overlapped).
+  if (canAdd) $('#second', sheet).onclick = () => {
+    const same = (row) => row.kind === existing.kind && ['start_at', 'end_at'].every((k) => String(row[k] || '').slice(0, 16) === String(existing[k] || '').replace(' ', 'T').slice(0, 16))
+      && row.break_min === (existing.break_min || 0) && (row.job_title || '') === (existing.job_title || $('#pos', sheet).defaultValue.trim());
+    let wrote = false;
+    run(async () => { const row = build(day); if (!same(row)) { await q(sb.from('shifts').update(row).eq('id', existing.id)); wrote = true; } },
+      () => editCell({ rid, pid, day, dept, name, existing: null, after, presets, saved: wrote }));
   };
   $('#save', sheet).onclick = () => run(async () => {
     const row = build(day);
@@ -3906,7 +3914,8 @@ async function showEnd(params) {
   // Only shifts that have ended, and nobody with a clock-in: their real times come from the clock.
   // round 83: absent on a day already past. Without this the only button there paid them.
   const canMiss = (s) => !locked && s.person_id !== me.person_id && tsMs(s.start_at) < tsMs(nowBG().replace(' ', 'T')) - 10 * 60e3 && !clocks.some((x) => x.person_id === s.person_id);
-  const fillable = new Set(notIn.filter((s) => tsMs(s.end_at) <= tsMs(nowBG().replace(' ', 'T')) && !clocks.some((x) => x.person_id === s.person_id)).map((s) => s.person_id)).size;
+  const twin = (s) => planned.some((b) => b !== s && b.person_id === s.person_id && cuts(b, s));   // two shifts at once: never filled
+  const fillable = new Set(notIn.filter((s) => !twin(s) && tsMs(s.end_at) <= tsMs(nowBG().replace(' ', 'T')) && !clocks.some((x) => x.person_id === s.person_id)).map((s) => s.person_id)).size;
   const notMine = viewOnly ? new Map() : await notMineOf(rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id));
   // Round 29: only what this person may confirm is counted; the rest is shown with who confirms it.
   const unconfirmed = rows.filter((h) => !h.confirmed_by && h.person_id !== me.person_id && h.edited_by !== me.person_id && !notMine.has(h.id)).length;
@@ -4678,7 +4687,11 @@ async function showEnd(params) {
     }); }; });
   if ($('#fill')) $('#fill').onclick = async (e) => { if (!okToLeave()) return;
     if (!confirm(trText('Fill {n} people with their rota times? Only shifts that have ended, for people who did not clock in.').replace('{n}', fillable))) return;
-    e.target.disabled = true; try { await q(sb.rpc('hours_from_rota', { rid, d: day })); nav(day, rid, '&at=hours'); } catch (err) { fail(err); } finally { e.target.disabled = false; } };
+    e.target.disabled = true; try { await q(sb.rpc('hours_from_rota', { rid, d: day }));
+      // two shifts of one person at the same time: the others are filled, this one is named (round 90)
+      const twice = [...new Set(notIn.filter(twin).map((a) => nameOf(a.person_id)))];
+      if (twice.length) sessionStorage.setItem('flash', trText('Not filled, because two of their shifts overlap: {x}. Add their hours by hand.').replace('{x}', twice.join(', ')));
+      nav(day, rid, '&at=hours'); } catch (err) { fail(err); } finally { e.target.disabled = false; } };
   if ($('#confirm')) $('#confirm').onclick = async (e) => {
     // Typed takings that are not saved yet would be lost when the page reloads after confirming.
     if (closeDirty()) {
@@ -6522,10 +6535,10 @@ async function showChecklists(params) {
   // Each tick is saved at once, one after the other; only what changed is sent.
   let saving = Promise.resolve();
   // An answer the connection lost goes again with the next one (round 89); one the server refused does not.
-  let unsent = {};
+  let unsent = {}; const known = { ...c.answers };   // what the server has, as far as this page knows
   const send = async (delta, finish) => {
     const all = { ...unsent, ...delta };
-    try { await q(sb.rpc('save_checklist', { p_rid: rid, p_which: k, p_ans: all, p_finish: finish })); unsent = {}; }
+    try { await q(sb.rpc('save_checklist', { p_rid: rid, p_which: k, p_ans: all, p_finish: finish })); unsent = {}; Object.assign(known, all); }
     catch (err) { unsent = /^(You are offline|The connection is slow)/.test(plainError(err)) ? all : {}; throw err; }
   };
   const save = (delta, finish = false) => { const run = saving.catch(() => {}).then(() => send(delta, finish)); saving = run; return run; };
@@ -6554,9 +6567,20 @@ async function showChecklists(params) {
     const stop = (msg, f) => { $('#ck-m').textContent = `${trText(msg)}${f ? ` ${fLabel(f)}` : ''}`; e.target.disabled = false; };
     // a delivery typed but not added is never dropped without saying so (round 27)
     if ($('#dl-f') && (['#dl-s', '#dl-v', '#dl-n'].some((x) => $(x).value.trim()) || $('#dl-r').checked)) { $('#dl-m').textContent = trText('Not added yet: press Add delivery, or empty these boxes.'); return stop('A delivery is typed but not added: press Add delivery, or empty its boxes.'); }
+    // Only what this page changed goes, and answers a colleague gave meanwhile are looked at first (round 90: an old page
+    // turned their warm fridge back to fine).
+    const mine = () => Object.fromEntries(Object.entries(delta).filter(([x, v]) => v !== (known[x] ?? '')));
+    try {
+      await saving.catch(() => {});
+      const now = (await loadChecklists()).find((x) => x.restaurant_id === rid && x.which === k), own = mine();
+      if (now && c.fields.some((f) => !delv(f) && [f.id, f.id + '_note'].some((x) => !(x in own) && (now.answers[x] ?? '') !== (known[x] ?? '')))) {
+        if (Object.keys(own).length) await save(own);
+        sessionStorage.setItem('flash', trText('Someone else changed this list meanwhile. Check it, then press Finish.')); return render();
+      }
+    } catch (err) { return stop(plainError(err)); }
     const left = c.fields.find((f) => !f.optional && !delta[f.id]); if (left) return stop('Answer every item first.', left);
     const bare = c.fields.find((f) => itemBad(f, delta) && delta[f.id + '_note'].length < 2); if (bare) return stop('Add a short note to:', bare);
-    try { await save(delta, true); sessionStorage.setItem('flash', trText('Saved. Thank you.')); render(); }
+    try { await save(mine(), true); sessionStorage.setItem('flash', trText('Saved. Thank you.')); render(); }
     catch (err) { $('#ck-m').textContent = trText(plainError(err)); e.target.disabled = false; }
   };
 }
@@ -12376,7 +12400,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 179;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 180;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
