@@ -7955,9 +7955,9 @@ insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_r
 set local session_replication_role = origin;
 insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at, break_min, confirmed_by, confirmed_at) select pg_temp.r(), id, date '2048-03-03', timestamp '2048-03-03 10:00', timestamp '2048-03-03 18:00', 0, pg_temp.p('0c'), now()
   from public.people where id in ('70000000-0000-0000-0000-000000000311', '70000000-0000-0000-0000-000000000313');
-select pg_temp.check((select jsonb_agg(jsonb_build_array(name, first_day, hours, days) order by name) from app.unrated(pg_temp.r(), date '2048-03-01'))
+select pg_temp.check((select jsonb_agg(jsonb_build_array(name, first_day, hours, days) order by name) from app.unrated(pg_temp.r(), date '2048-03-01') where rate_from is not null)
   = '[["Plata Kasni", "2048-03-02", 0, 5], ["Satnica Kasni", "2048-03-03", 8.00, 0]]'::jsonb, 'days before the first pay rate are named (311)');
-select pg_temp.check(jsonb_array_length(app.payroll_warnings(pg_temp.r(), date '2048-03-01') -> 'unrated') = 2, 'and warned on Payroll (311)');
+select pg_temp.check(jsonb_array_length(app.payroll_warnings(pg_temp.r(), date '2048-03-01') -> 'unrated') >= 2, 'and warned on Payroll (311)');
 set local session_replication_role = replica;
 insert into public.rota_weeks (restaurant_id, week_start, status) values (pg_temp.r(), date '2048-03-02', 'locked') on conflict (restaurant_id, week_start) do update set status = 'locked';
 insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.r(), '70000000-0000-0000-0000-000000000314', date '2048-03-04', 'work', timestamp '2048-03-04 20:00', timestamp '2048-03-05 02:00');
@@ -7997,5 +7997,37 @@ set local role authenticated; select pg_temp.u('0b');
 select pg_temp.check(app.sop_editor() and app.sop_may_draft('kitchen', array[pg_temp.r()]) and not app.sop_may_draft('floor', array[pg_temp.r()]) and not app.sop_may_publish(array[pg_temp.r()])
   and public.sop_editor_options() -> 'depts' = '["kitchen"]'::jsonb, 'a kitchen manager drafts kitchen procedures (311)');
 reset role;
+-- 312: round 69
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-000000000321', pg_temp.r(), 'Bez Plate', date '2048-03-02', 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-000000000322', pg_temp.r(), 'Pauza Jednom', date '2026-01-01', 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-000000000323', pg_temp.r(), 'Pauza Odjavljena', date '2026-01-01', 'indefinite', 'employee', '{1,2,3,4,5}');
+insert into public.person_homes (person_id, restaurant_id, valid_from) select id, restaurant_id, start_date from public.people where id::text like '70000000-0000-0000-0000-00000000032_';
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, break_min)
+  select pg_temp.r(), id, pg_temp.d(-1), 'work', pg_temp.d(-1) + time '08:00', pg_temp.d(-1) + time '16:00', 30 from public.people where id in ('70000000-0000-0000-0000-000000000322', '70000000-0000-0000-0000-000000000323');
+insert into public.clock_entries (id, restaurant_id, person_id, work_date, in_distance_m, in_accuracy_m, in_at) values
+  ('20000000-0000-0000-0000-000000000321', pg_temp.r(), '70000000-0000-0000-0000-000000000322', pg_temp.d(-1), 5, 10, (pg_temp.d(-1) + time '07:58') at time zone 'Europe/Belgrade'),
+  ('20000000-0000-0000-0000-000000000322', pg_temp.r(), '70000000-0000-0000-0000-000000000322', pg_temp.d(-1), 5, 10, (pg_temp.d(-1) + time '09:02') at time zone 'Europe/Belgrade'),
+  ('20000000-0000-0000-0000-000000000323', pg_temp.r(), '70000000-0000-0000-0000-000000000323', pg_temp.d(-1), 5, 10, (pg_temp.d(-1) + time '07:58') at time zone 'Europe/Belgrade'),
+  ('20000000-0000-0000-0000-000000000324', pg_temp.r(), '70000000-0000-0000-0000-000000000323', pg_temp.d(-1), 5, 10, (pg_temp.d(-1) + time '13:00') at time zone 'Europe/Belgrade');
+set local session_replication_role = origin;
+select pg_temp.check((select days = 22 and rate_from is null from app.unrated(pg_temp.r(), date '2048-03-01') where name = 'Bez Plate'), 'someone on a contract with no pay rate at all is named (312)');
+set local role authenticated; select pg_temp.u('0c');
+select public.close_clock_entry('20000000-0000-0000-0000-000000000321', pg_temp.d(-1) + time '09:00');
+select public.close_clock_entry('20000000-0000-0000-0000-000000000322', pg_temp.d(-1) + time '16:01');
+select public.close_clock_entry('20000000-0000-0000-0000-000000000323', pg_temp.d(-1) + time '12:30');
+select public.close_clock_entry('20000000-0000-0000-0000-000000000324', pg_temp.d(-1) + time '16:01');
+reset role;
+select pg_temp.check((select sum(hours) from public.hours_detail where person_id = '70000000-0000-0000-0000-000000000322') = 7.5, 'out and in again: the break is taken off once (312)');
+select pg_temp.check((select sum(hours) from public.hours_detail where person_id = '70000000-0000-0000-0000-000000000323') = 7.5, 'clocked out for the break itself: nothing more is taken off (312)');
+set local role authenticated; select pg_temp.u('0b');
+select set_config('t.ck', public.save_check(jsonb_build_object('title', 'Hladnjača', 'dept', 'kitchen', 'restaurant_ids', jsonb_build_array(pg_temp.r()), 'pass_mark', 80,
+  'questions', '[{"type":"tf","en":"Q","correct":0}]'::jsonb))::text, true);
+reset role;
+select pg_temp.check((select count(*) = 1 from public.tasks where source_key = 'checkdraft:' || current_setting('t.ck') and status = 'open' and owner_id is not null), 'the GM gets a task for a check draft (312)');
+update public.checks set draft = null where id = current_setting('t.ck')::uuid;
+select pg_temp.check((select status = 'done' from public.tasks where source_key = 'checkdraft:' || current_setting('t.ck')), 'and it closes when the draft is published (312)');
 rollback;
 \echo ALL TESTS PASSED

@@ -4004,6 +4004,8 @@ async function showEnd(params) {
     return { in: localOf(es[0].in_at), out: last.out_at ? localOf(last.out_at) : null, open: !last.out_at, n: es.length, by: by?.closed_by || null, told: es.some((x) => x.out_told) };
   };
   const fmtH = (h) => (h == null ? '–' : `${h > 0 ? '+' : h < 0 ? '−' : ''}${Math.abs(h).toFixed(2)} h`);
+  // Clocked out and in again within one shift: the rows are parts of it, so the rota counts once and only the ends are early or late (round 69).
+  const partsOf = (h) => (h.rota_start && h.clock_in && !h.no_show ? rowsOf(h).filter((x) => x.clock_in && !x.no_show && x.rota_start === h.rota_start).sort((a, b) => tsMs(a.start_at) - tsMs(b.start_at)) : [h]);
   const flagsOf = (h, sft, ck) => {
     const f = [];
     if (!sft) f.push(['Not on rota', 'pending']);
@@ -4015,8 +4017,9 @@ async function showEnd(params) {
     if (shortClock(h)) f.push([trText('Very short'), 'pending']);
     if (sft && ck) {
       const late = minsOf(ck.in) - minsOf(sft.start_at), early = minsOf(sft.end_at) - minsOf(ck.out);
-      if (late > 5) f.push([`Late ${late} min`, 'pending']); else if (late < -15) f.push([`In ${-late} min early`, '']);
-      if (ck.out && early > 10) f.push([`Left ${early} min early`, 'pending']); else if (ck.out && early < -15) f.push([`Stayed ${-early} min longer`, 'pending']);
+      const parts = partsOf(h), first = parts[0] === h, last = parts[parts.length - 1] === h;
+      if (!first) f.push([trText('Same shift, clocked in again'), '']); else if (late > 5) f.push([`Late ${late} min`, 'pending']); else if (late < -15) f.push([`In ${-late} min early`, '']);
+      if (!last) { /* the next part says how the shift ended */ } else if (ck.out && early > 10) f.push([`Left ${early} min early`, 'pending']); else if (ck.out && early < -15) f.push([`Stayed ${-early} min longer`, 'pending']);
     }
     return f.map(([t, cl]) => `<span class="pill ${cl}">${t}</span>`).join(' ');
   };
@@ -4034,11 +4037,15 @@ async function showEnd(params) {
     const rotaGross = sft ? (tsMs(sft.end_at) - tsMs(sft.start_at)) / 36e5 : null;
     const rotaH = sft ? rotaGross - (sft.break_min || 0) / 60 : null;
     const clockH = ck?.out ? (tsMs(ck.out) - tsMs(ck.in)) / 36e5 : null;
-    sumRota += rotaGross || 0; sumClock += clockH || 0;
+    if (partsOf(h)[0] === h) sumRota += rotaGross || 0;
+    sumClock += clockH || 0;
     const who = esc(nameOf(h.person_id)), dis = h.no_show ? 'disabled' : '', own = h.person_id === me.person_id;
-    const vs = rotaH != null && !h.no_show ? hrsOf(h) - rotaH : null;
+    const parts = partsOf(h), end = parts[parts.length - 1] === h;
+    // What this row should come to: the rota hours less the earlier parts of the shift.
+    const due = rotaH != null && end ? rotaH - parts.reduce((a, x) => a + (x === h ? 0 : hrsOf(x)), 0) : null;
+    const vs = due != null && !h.no_show ? hrsOf(h) - due : null;
     const canUse = ck?.out && !ck.by && !ck.told && !h.no_show && (hhmm(ck.in) !== hhmm(h.start_at) || hhmm(ck.out) !== hhmm(h.end_at));
-    return `<tr data-id="${h.id}" data-rota="${rotaH ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
+    return `<tr data-id="${h.id}" data-rota="${due ?? ''}" data-noshow="${h.no_show ? 1 : ''}" data-own="${own ? 1 : ''}" ${canUse ? `data-cin="${hhmm(ck.in)}" data-cout="${hhmm(ck.out)}"` : ''}>
       <td class="who"><b data-raw>${who}</b>
         <span class="flags">${h.no_show ? `<span class="pill declined">No-show</span> <span class="muted" style="font-size:13px">${esc(noteTxt(h.note))}</span>` : flagsOf(h, sft, ck)}</span>
         ${!h.no_show && h.clock_in && h.rota_start && h.clock_in < h.rota_start && !h.early_ok && !own
@@ -4200,7 +4207,7 @@ async function showEnd(params) {
     if (n === 1 && $('.endgrid').dataset.step === '2' && hoursDirty() && !confirm(trText('The hour corrections are not saved yet. Go to the takings anyway? They stay on step 2.'))) return;
     showStep(n);
     // the step picked by hand wins over the one in the address when the page is drawn again
-    if (params.get('at')) { const h = location.hash.replace(/&at=[a-z]+/, ''); history.replaceState(null, '', h); shownHash = h; params.delete('at'); }
+    if (params.get('at')) { const h = location.hash.replace(/&at=[a-z]+/, ''); window.history.replaceState(null, '', h); shownHash = h; params.delete('at'); }
   }; });
 
   markLocked(rid);
@@ -8331,8 +8338,8 @@ async function showSop(params) {
   };
   // the short checks that belong to this procedure
   if (published) q(sb.rpc('check_list')).then((r) => {
-    const list = (r?.checks || []).filter((c) => c.sop_id === s.id && c.status === 'published');
-    if (list.length && $('#sop-ck')) $('#sop-ck').innerHTML = list.map((c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${trText('Check')}</span></div>${c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : ''}<span class="chev">›</span></a>`).join('');
+    const list = (r?.checks || []).filter((c) => c.sop_id === s.id && (c.status === 'published' || c.can_edit && c.status === 'draft'));
+    if (list.length && $('#sop-ck')) $('#sop-ck').innerHTML = list.map((c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${trText('Check')}</span></div>${c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : ''}${c.status === 'draft' ? `<span class="pill">${trText('Draft')}</span>` : c.has_draft ? `<span class="pill pending">${trText('Changes waiting')}</span>` : ''}<span class="chev">›</span></a>`).join('');
   }).catch((e) => { console.error(e); if ($('#sop-ck')) $('#sop-ck').innerHTML = loadFail('The check for this procedure could not load.'); });
   if (boss) sopWho(s).catch((e) => { console.error(e); if ($('#sop-who')) $('#sop-who').innerHTML = `<p class="muted">${trText('Could not load this.')}</p>`; });
 }
@@ -10188,7 +10195,7 @@ const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employ
   x.unpaidOnly, x.matWork, x.maternity_days || 0, x.child_birth_date || '', x.long_days || 0, x.long_weeks || 0,
   Math.round(x.bonus), Math.round(x.meal || 0), Math.round(x.transport || 0), Math.round(x.allowOther || 0), Math.round(x.settle), Math.round(x.severance), Math.round(x.unusedPay), x.end_date ? (x.unused_leave_days ?? '') : '',
   Math.round(x.advance || 0), Math.round(x.loan || 0), Math.round(x.fine || 0), Math.round(x.deduction || 0), Math.round(x.gross), x.hours_elsewhere || 0, x.periods?.length > 1 ? trText('whole month') : '', x.notes_missing || 0, '', '', '', '', '', '',
-  '', '', '', '', x.owed ? Math.round(x.owed) : '', [x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.over ? trText('deductions are above the pay') : '', x.waiting ? trText('no pay this month: the instalment waits') : '', x.unrated ? trText('days before the first pay rate are not in the pay') : ''].filter(Boolean).join('; '), x.no_come || ''];
+  '', '', '', '', x.owed ? Math.round(x.owed) : '', [x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.over ? trText('deductions are above the pay') : '', x.waiting ? trText('no pay this month: the instalment waits') : '', x.unrated ? trText('days without a pay rate are not in the pay') : ''].filter(Boolean).join('; '), x.no_come || ''];
 // fresh board P2 (decision 3): a rate change mid-month adds one line per rate period after the person's month line,
 // with the period's rate and hours in their own columns, so a column total never counts them twice; money stays on the month line.
 const payrollCsvRows = (m0, rn, x) => {
@@ -10358,6 +10365,8 @@ async function showHrPayroll(params) {
   // Worked, or on a salary, before the first pay rate: those days cost 0 (round 68).
   const unrated = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.unrated || []).map((p) => ({ ...p, rid: x.r.id })));
   rows.forEach((x) => { x.unrated = unrated.some((u) => u.person_id === x.person_id); });
+  const stops = (u) => Number(u.hours) > 0 || u.rate_from, noPay = unrated.filter((u) => !stops(u));
+  const noRateLeft = noRate.filter((x) => !x.unrated);
   const unratedTxt = (u) => `${Number(u.days) ? trText('{n} days').replace('{n}', u.days) : `${n2(u.hours)} h`}, ${trText('from')} ${dayLabel(u.first_day)}`;
   const noHours = warns.flatMap((x) => (x.w?.part_no_hours || []).map((p) => ({ ...p, rid: x.r.id })));
   const rateTxt = (p) => (p.monthly_gross != null ? `${rsd(p.monthly_gross)} RSD ${trText('a month')}` : `${rsd(p.hourly_rate)} RSD ${trText('an hour')}`);
@@ -10393,8 +10402,9 @@ async function showHrPayroll(params) {
     ${noSifra.length ? `<div class="notice warn" id="pm-nosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} ${noSifra.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>${x.closed && docsHr() ? ` <button type="button" class="link pm-addno" data-p="${x.person_id}" data-r="${x.restaurant_id}">${trText('Add šifra to the closed month')}</button>` : ''}`).join(', ')}</div>` : ''}
     ${rows.some((x) => x.notes_missing) ? `<div class="notice warn">${trText('Doctor\'s note missing for paid sick days:')} ${rows.filter((x) => x.notes_missing).map((x) => `<a href="#/person?id=${x.person_id}&section=leave" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
     ${rows.some((x) => x.owed) ? `<div class="notice warn">${trText('Leaving with an advance or loan not fully repaid:')} ${rows.filter((x) => x.owed).map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a> (${rsd(x.owed)} RSD)`).join(', ')}</div>` : ''}
-    ${unrated.filter((u) => u.rate_from).length ? `<div class="notice warn" id="pm-unrated">${trText('Days before the first pay rate, paid 0 until a rate from that day is approved. The month cannot be closed before that:')} ${unrated.filter((u) => u.rate_from).map((u) => `<a href="#/person?id=${u.person_id}&section=pay" data-raw>${esc(u.name)}</a> (${unratedTxt(u)})`).join(', ')}</div>` : ''}
-    ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
+    ${unrated.filter(stops).length ? `<div class="notice warn" id="pm-unrated">${trText('Days without a pay rate, paid 0 until a rate from that day is approved. The month cannot be closed before that:')} ${unrated.filter(stops).map((u) => `<a href="#/person?id=${u.person_id}&section=pay" data-raw>${esc(u.name)}</a> (${unratedTxt(u)})`).join(', ')}</div>` : ''}
+    ${noPay.length ? `<div class="notice warn" id="pm-nopay">${trText('On a contract without a pay rate, so nothing is paid to them this month. Add it before the close:')} ${noPay.map((u) => `<a href="#/person?id=${u.person_id}&section=pay" data-raw>${esc(u.name)}</a>`).join(', ')}</div>` : ''}
+    ${noRateLeft.length ? `<div class="notice warn">No pay rate for ${noRateLeft.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
     <div class="kpis">${[['People', paid.length, ''], ['Hours', n2(sum(rows, 'hours')), `${n2(sum(rows, 'overtime_hours'))} overtime, ${n2(sum(rows, 'night_hours'))} night`],
       ['Gross pay', rsd(gross), 'RSD incl. leave, sick pay and bonuses'], [`Employer contributions ${n2(contrib)}%`, rsd(gross * contrib / 100), 'RSD, estimate'],
       ['Bonuses', rsd(sum(rows, 'bonus')), 'RSD, in gross pay'], ['Allowances', rsd(sum(rows, 'allowance')), 'RSD, paid on top'], ['Leaving pay', rsd(sum(rows, 'settle') + sum(rows, 'severance') + sum(rows, 'unusedPay')), 'RSD, severance, unused leave and settlements'], ['Advances, loans and deductions', rsd(sum(rows, 'minus')), 'RSD, taken this month']]
@@ -10436,6 +10446,7 @@ async function showHrPayroll(params) {
       belowMin.filter(here).length ? `${trText('Pay below the minimum hourly wage:')} ${belowMin.filter(here).map((p) => `${p.name} (${rsd(p.rate)} / ${rsd(p.min)} RSD)`).join(', ')}` : '',
       overPay.filter((x) => openHere.some((r) => r.id === x.restaurant_id)).length ? `${trText('Deductions are above the pay of this month. Take only what the law allows and stop or spread the rest:')} ${overPay.map((x) => x.full_name).join(', ')}` : '',
       newCt.filter(here).length ? `${trText('Contract changed inside this month. The file shows the last one, so tell the payroll provider:')} ${newCt.filter(here).map((p) => `${p.name} (${ctLine(p)})`).join(', ')}` : '',
+      noPay.filter(here).length ? `${trText('On a contract without a pay rate, so nothing is paid to them this month. Add it before the close:')} ${noPay.filter(here).map((p) => p.name).join(', ')}` : '',
       noHours.filter(here).length ? `${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.filter(here).map((p) => p.name).join(', ')}` : '',
       ended.filter(here).length ? `${trText('Ended fixed-term contract, no decision:')} ${ended.filter(here).map((p) => `${p.name} (${fullDate(p.ended)})`).join(', ')}` : ''].filter(Boolean).join('\n');
     if (!confirm(`${notes ? notes + '\n\n' : ''}${trText('Close payroll for')} ${monthName(m0)}: ${openHere.map((r) => r.name).join(', ')}? ${trText('This cannot be undone.')}`)) return;
@@ -12207,7 +12218,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 158;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 159;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
