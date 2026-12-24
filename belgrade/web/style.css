@@ -317,6 +317,17 @@ input[type=number] { -moz-appearance: textfield; }
   .grid-wrap:has(.board.hours) { border: 0; }
 }
 
+/* pay items: on a phone each one is a card, so the name and the amount stand next to Approve (round 64) */
+.pi-m { display: none; }
+@media (max-width: 640px) {
+  .board.payitems, .board.payitems tbody { display: block; } .board.payitems thead { display: none; }
+  .board.payitems tr { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .board.payitems td { display: block; border: 0; padding: 0; white-space: normal; text-align: left; } .board.payitems td:empty { display: none; }
+  .board.payitems .pi-who { order: -2; flex: 1; font-weight: 500; } .board.payitems .pi-sum { order: -1; font-weight: 500; }
+  .board.payitems .pi-do { flex: 1 0 100%; display: flex; gap: 10px; margin-top: 6px; } .pi-m { display: inline; }
+  .grid-wrap:has(.board.payitems) { border: 0; }
+}
+
 /* Rota: requests and the phone day view */
 .rota button.addnote { border: 1px dashed var(--line); background: none; min-height: 0; padding: 0 8px; font-size: 14px; line-height: 22px; color: var(--muted); letter-spacing: 0; }
 .rota button.addnote:hover { border-color: var(--black); color: var(--black); background: none; }

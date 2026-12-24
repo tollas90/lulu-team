@@ -7530,6 +7530,7 @@ select set_config('app.t_loan', (select id::text from public.role_assignments wh
 select pg_temp.u('0c'); set local role authenticated;
 select pg_temp.check(pg_temp.refused_with(format('select public.lend_more(%L, %L, %L)', current_setting('app.t_loan'), pg_temp.d(9), pg_temp.d(9)), 'Only the GM'), 'not by the borrowing GM (292)');
 select pg_temp.u('e1');
+select pg_temp.check(pg_temp.refused_with(format('select public.lend_more(%L, %L, %L)', current_setting('app.t_loan'), pg_temp.d(9), pg_temp.d(9)), 'already work there on these days'), 'an earlier end is not an extension (307)');
 update public.role_assignments set valid_from = pg_temp.d(-3), valid_until = pg_temp.d(-1) where person_id = '70000000-0000-0000-0000-0000000002a1' and role = 'staff';
 reset role;
 set local role authenticated;
@@ -7850,6 +7851,31 @@ select pg_temp.check((select code = 'RDR' and hours = 10 and over_8 = 2 and note
 select pg_temp.check(jsonb_typeof(public.evidencija_employers(pg_temp.r(), date '2049-03-01')) = 'object', 'the GM sees who has another employer (306)');
 select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000351', true);
 select pg_temp.check(pg_temp.refused_with($q$select public.evidencija_employers(pg_temp.r(), date '2049-03-01')$q$, 'Only a manager'), 'a waiter does not (306)');
+reset role;
+-- 307: round 64
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days) values ('70000000-0000-0000-0000-000000000371', pg_temp.r(), 'Studentska Osoba', pg_temp.d(-60), 'student', 'casual', '{1,2,3,4,5}');
+insert into public.person_homes (person_id, restaurant_id, valid_from) values ('70000000-0000-0000-0000-000000000371', pg_temp.r(), pg_temp.d(-60));
+insert into public.requests (restaurant_id, person_id, kind, status, start_date, end_date) values
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000371', 'annual_leave', 'approved', date '2049-08-02', date '2049-08-13'),
+  (pg_temp.r(), '70000000-0000-0000-0000-000000000371', 'maternity', 'approved', date '2049-08-09', date '2049-12-31');
+insert into public.form_entries (id, restaurant_id, template_id, template_version, kind, status, independent, filled_by, started_by, due_on, filled_at, fields)
+  select '70000000-0000-0000-0000-000000000372', pg_temp.r(), t.id, 1, 'audit', 'done', true, '70000000-0000-0000-0000-000000000371', '70000000-0000-0000-0000-000000000371', pg_temp.d(0), now(), '[]' from public.form_templates t where t.key like 'audit%' limit 1;
+set local session_replication_role = origin;
+select pg_temp.check(app.annual_leave_days('70000000-0000-0000-0000-000000000371', date '2049-08-02', date '2049-08-13', 2049) = 5, 'leave inside maternity leave is given back (307)');
+set local role authenticated; select pg_temp.u('10');
+select public.set_contract('70000000-0000-0000-0000-000000000371', 'indefinite', null, null, '{1,2,3,4,5}', pg_temp.d(1));
+select pg_temp.check(pg_temp.refused_with($q$select public.set_contract('70000000-0000-0000-0000-000000000371', 'temporary', null, null, null, pg_temp.d(1))$q$, 'needs the date it ends'), 'a temporary contract still needs its end (307)');
+reset role;
+select pg_temp.check(app.ct_on('70000000-0000-0000-0000-000000000371', pg_temp.d(0), 'indefinite') = 'student' and app.ct_on('70000000-0000-0000-0000-000000000371', pg_temp.d(1), 'indefinite') = 'indefinite'
+  and (select contract_type = 'indefinite' and employment_type = 'employee' from public.people where id = '70000000-0000-0000-0000-000000000371'), 'the contract type counts from its day (307)');
+select pg_temp.check(not app.holiday_paid('70000000-0000-0000-0000-000000000371', greatest(pg_temp.d(0), date '2026-12-01'), 'indefinite') or pg_temp.d(0) < date '2026-12-01', 'a student day is not paid as an employee holiday afterwards (307)');
+select pg_temp.check(app.employed_from('70000000-0000-0000-0000-000000000371', pg_temp.d(-60)) = pg_temp.d(1), 'annual leave is earned from the first day of employment (307)');
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check((select full_name = 'Studentska Osoba' from public.audit_names(pg_temp.r()) where id = '70000000-0000-0000-0000-000000000371'), 'the audited GM sees who did the audit (307)');
+select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000351', true);
+select pg_temp.check((select count(*) = 0 from public.audit_names(pg_temp.r())), 'a waiter does not (307)');
 reset role;
 rollback;
 \echo ALL TESTS PASSED
