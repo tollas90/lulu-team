@@ -7877,5 +7877,33 @@ select pg_temp.check((select full_name = 'Studentska Osoba' from public.audit_na
 select set_config('request.jwt.claim.sub', '70000000-0000-0000-0000-000000000351', true);
 select pg_temp.check((select count(*) = 0 from public.audit_names(pg_temp.r())), 'a waiter does not (307)');
 reset role;
+-- 308: round 65
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-000000000381', pg_temp.r(), 'Buduća Osoba', pg_temp.d(-60), 'indefinite', 'employee', '{1,2,3,4,5}'),
+  ('70000000-0000-0000-0000-000000000382', pg_temp.r(), 'Greška Osoba', pg_temp.d(-60), 'student', 'casual', '{1,2,3,4,5}');
+insert into public.person_homes (person_id, restaurant_id, valid_from) select id, pg_temp.r(), pg_temp.d(-60) from public.people where id in ('70000000-0000-0000-0000-000000000381', '70000000-0000-0000-0000-000000000382');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('10');
+select public.set_contract('70000000-0000-0000-0000-000000000381', 'student', null, 20, '{1,2,3}', pg_temp.d(200));
+reset role;
+select pg_temp.check(app.wh_week('70000000-0000-0000-0000-000000000381', pg_temp.d(10), 20) is null and app.wh_week('70000000-0000-0000-0000-000000000381', pg_temp.d(193), 20) is null
+  and app.wh_week('70000000-0000-0000-0000-000000000381', pg_temp.d(207), 20) = 20, 'new contract hours limit the rota from their day only (308)');
+select pg_temp.check(app.leave_entitlement('70000000-0000-0000-0000-000000000381', extract(year from pg_temp.d(0))::int) > 0 and app.employed_until('70000000-0000-0000-0000-000000000381', null, 'student') = pg_temp.d(199), 'leave earned before a future change stays (308)');
+select pg_temp.check(app.leave_entitlement('70000000-0000-0000-0000-000000000382', extract(year from pg_temp.d(0))::int) = 0, 'a student earns none (308)');
+-- typed wrong, corrected from today, then moved to the first day, then to a later one
+set local role authenticated; select pg_temp.u('10');
+select public.set_contract('70000000-0000-0000-0000-000000000382', 'indefinite', null, null, '{1,2,3,4,5}', pg_temp.d(0));
+select public.set_contract('70000000-0000-0000-0000-000000000382', 'indefinite', null, null, '{1,2,3,4,5}', pg_temp.d(1));
+reset role;
+select pg_temp.check(app.ct_on('70000000-0000-0000-0000-000000000382', pg_temp.d(0), 'indefinite') = 'student' and app.ct_on('70000000-0000-0000-0000-000000000382', pg_temp.d(1), 'indefinite') = 'indefinite', 'the day of a change can be moved later (308)');
+select set_config('app.terms_from', pg_temp.d(-60)::text, true), set_config('app.terms_moved', 'on', true);
+update public.people set contract_type = contract_type where id = '70000000-0000-0000-0000-000000000382';
+select set_config('app.terms_from', '', true), set_config('app.terms_moved', '', true);
+select pg_temp.check((select count(*) = 0 from public.contract_terms where person_id = '70000000-0000-0000-0000-000000000382') and app.leave_entitlement('70000000-0000-0000-0000-000000000382', extract(year from pg_temp.d(0))::int) > 0, 'put on their first day, the wrong contract is gone (308)');
+select pg_temp.check(exists (select 1 from public.audit_log where table_name = 'contract_terms' and coalesce(new_row ->> 'person_id', old_row ->> 'person_id') = '70000000-0000-0000-0000-000000000382'), 'and the change is in the log (308)');
+select pg_temp.check(app.action_url(pg_temp.p('0b'), pg_temp.r()) like '#/audits%' and app.action_url('70000000-0000-0000-0000-000000000382', pg_temp.r()) = '#/', 'a manager opens Audits from the notice, staff Today (308)');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
