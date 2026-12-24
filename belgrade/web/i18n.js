@@ -3257,6 +3257,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "The restaurant was closed all day, so nobody missed a shift": "Restoran je bio zatvoren ceo dan, pa niko nije propustio smenu",
   "Marked as a no-show. Nothing is paid for this shift.": "Označeno kao nedolazak. Za ovu smenu se ništa ne plaća.",
   "The new text": "Novi tekst",
   "What staff see now": "Šta zaposleni sada vide",
