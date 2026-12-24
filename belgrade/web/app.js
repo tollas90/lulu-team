@@ -10030,7 +10030,9 @@ const lastDayTxt = (x, plain) => {
 // Money added to pay, paid once in the month it is dated (fresh board D: severance, unused leave and allowances apart).
 const PLUS_KINDS = ['bonus', 'settlement', 'severance', 'unused_leave', 'allowance'];
 // Instalments wait in a month without pay (maternity, unpaid leave, sickness from day 31): `pauses` lists those months (round 66).
-const pausedTo = (i, m0) => (i.pauses || []).filter((m) => m >= i.effective_date.slice(0, 7) + '-01' && m <= m0).length;
+function pausedTo(i, m0) {
+  return (i.pauses || []).filter((m) => m >= i.effective_date.slice(0, 7) + '-01' && m <= m0).length;
+}
 function itemInMonth(i, m0) {
   const spread = !PLUS_KINDS.includes(i.kind) && Number(i.monthly_installment) > 0 && Number(i.monthly_installment) < Number(i.amount);
   if (spread && (i.pauses || []).includes(m0)) return 0;
