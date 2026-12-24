@@ -10556,6 +10556,10 @@ function owedAfter(i, m0) {
   if (!per || per >= amt) return 0;
   return Math.max(0, amt - (k + 1) * per);
 }
+// An advance or loan reported as owed with the final month. One decided after that month was closed was not in its file.
+function settledAtLeaving(i, last, lastClose, m0) {
+  return (i.kind === 'advance' || i.kind === 'loan') && !!last && last < m0 && !(lastClose && i.decided_at && i.decided_at > lastClose);
+}
 // The reason a sick day is paid as it is, in the words the accountant uses.
 const SICK_CODE = { illness: 'Sickness up to 30 days', work_injury: 'Injury at work', fund: 'Sickness from day 31, paid by RFZO', pregnancy: 'Pregnancy maintenance',
   donation: 'Blood, tissue or organ donation', care: 'Care of a family member (check: RFZO from day 1)', restricted: 'Kind kept by group HR' };
@@ -10612,7 +10616,10 @@ async function payrollRows(restaurants, m0, lost = null) {
   const kept = await payMany('frozen', shut, m0);
   shut.forEach((r) => { try { const f = kept(r.id); if (f) frozen[r.id] = f; } catch (e) { skip(r, e); } });
   const ids = [...new Set(per.flat().map((x) => x.person_id))];
-  const nos = lost ? [] : await inChunks(ids, (c) => sb.from('people').select('id, payroll_no').in('id', c).order('id'));
+  const nos = lost ? [] : await inChunks(ids, (c) => sb.from('people').select('id, payroll_no, end_date').in('id', c).order('id'));
+  // Someone who left before this month: what they owed was reported in full with the final month, so it is not taken again here (round 98).
+  const gone = nos.filter((n) => n.end_date && n.end_date < m0);
+  const lastCloses = gone.length ? await q(sb.from('payroll_closes').select('restaurant_id, month, closed_at').in('restaurant_id', restaurants.map((r) => r.id)).in('month', [...new Set(gone.map((n) => `${n.end_date.slice(0, 7)}-01`))])) : [];
   // Maternity is a different code and benefit from unpaid leave: calendar days in the month and the birth date (round 12).
   const mat = ids.length && !lost ? await inChunks(ids, (c) => sb.from('requests').select('id, person_id, restaurant_id, start_date, end_date').in('person_id', c)
     .eq('kind', 'maternity').eq('status', 'approved').lte('start_date', m1).gte('end_date', m0).order('id')) : [];
@@ -10638,11 +10645,13 @@ async function payrollRows(restaurants, m0, lost = null) {
     // A closed month keeps the items it was sent with: anything decided after the close is not part of that file.
     const closedAt = closes.find((c) => c.restaurant_id === x.restaurant_id)?.closed_at;
     x.no_come = noComeDates(noCame.filter((r) => !closedAt || r.created_at <= closedAt), x, m0, m1);   // later ones go in the corrections
+    const last = x.end_date || nos.find((n) => n.id === x.person_id)?.end_date || null;
+    const lastClose = last && last < m0 ? lastCloses.find((c) => c.restaurant_id === x.restaurant_id && c.month === `${last.slice(0, 7)}-01`)?.closed_at : null;
     const all = fz ? (fz.items || []).filter((i) => i.person_id === x.person_id)
-      : items.filter((i) => i.person_id === x.person_id && !(closedAt && i.decided_at && i.decided_at > closedAt));
+      : items.filter((i) => i.person_id === x.person_id && !(closedAt && i.decided_at && i.decided_at > closedAt) && !settledAtLeaving(i, last, lastClose, m0));
     const mine = all.filter((i) => itemOnRow(i, homes[x.person_id], x.restaurant_id));
     // a leaver's unpaid advance or loan, on the row of their last restaurant
-    const owed = x.end_date && x.end_date <= m1 && (!homes[x.person_id] || homes[x.person_id].restaurants.length < 2 || homes[x.person_id].home === x.restaurant_id)
+    const owed = last && last <= m1 && (!homes[x.person_id] || homes[x.person_id].restaurants.length < 2 || homes[x.person_id].home === x.restaurant_id)
       ? all.reduce((a, i) => a + owedAfter(i, m0), 0) : 0;
     // Gross pay = hours or salary + premiums + leave and sick pay (from the database) + bonuses; a settlement
     // (severance, payout on leaving) has its own column.
@@ -12828,7 +12837,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 198;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 199;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

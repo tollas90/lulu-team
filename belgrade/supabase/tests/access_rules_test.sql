@@ -8855,5 +8855,18 @@ select pg_temp.check((select jsonb_array_length(items_json) = 1 and items_json -
 select pg_temp.check(not exists (select 1 from app.payroll_month_live(current_setting('t.r335')::uuid, '2033-12-01') m where m.person_id = '34400000-0000-0000-0000-000000000001'), '344: no instalment row after the last day');
 select pg_temp.check(exists (select 1 from app.payroll_month_live(current_setting('t.r335')::uuid, '2034-01-01') m where m.person_id = '34400000-0000-0000-0000-000000000001'), '344: a late bonus still gives a row');
 
+-- 345: board round 98: an advance approved after the final month was closed still reaches the accountant; the old loan is not taken twice
+set session_replication_role = replica;
+insert into public.payroll_closes (restaurant_id, month, closed_at, closed_by) values (current_setting('t.r335')::uuid, '2033-11-01', now() - interval '1 hour', '10000000-0000-0000-0000-00000000000b');
+update public.pay_changes set decided_at = now() - interval '1 day' where person_id = '34400000-0000-0000-0000-000000000001' and kind = 'loan';
+insert into public.pay_changes (restaurant_id, person_id, kind, amount, effective_date, status, decided_at, requested_by)
+  values (current_setting('t.r335')::uuid, '34400000-0000-0000-0000-000000000001', 'advance', 7000, '2033-12-01', 'approved', now(), '10000000-0000-0000-0000-00000000000b');
+insert into public.payroll_snapshots (restaurant_id, month, rows_json) values (current_setting('t.r335')::uuid, '2034-01-01', '[{"person_id": "34400000-0000-0000-0000-000000000001"}]');
+set session_replication_role = origin;
+select pg_temp.check(exists (select 1 from app.payroll_month_live(current_setting('t.r335')::uuid, '2033-12-01') m where m.person_id = '34400000-0000-0000-0000-000000000001'), '345: an advance approved after the close gives a row');
+select app.payroll_freeze(current_setting('t.r335')::uuid, '2034-01-01');
+select pg_temp.check((select string_agg(i ->> 'kind', ',' order by i ->> 'kind') from public.payroll_snapshots s, jsonb_array_elements(s.items_json) i
+                       where s.restaurant_id = current_setting('t.r335')::uuid and s.month = '2034-01-01') = 'advance,bonus', '345: a later month keeps the new advance, not the loan already owed');
+
 rollback;
 \echo ALL TESTS PASSED
