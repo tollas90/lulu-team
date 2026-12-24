@@ -119,10 +119,11 @@ function doorNote() {
   const n = sessionStorage.getItem('door_note');
   return n ? `<p class="ndnote" role="status">${esc(n)}</p>` : '';
 }
-// Once the restaurant is chosen, a dark brand sits on paper with its logo in black: no large black tile (Zsolt, 24 Dec).
+// Once the restaurant is chosen, the doors look the same for every restaurant: paper, ink text, the same buttons; only the logo differs (Zsolt, 24 Dec).
+// A logo made for a dark background is shown in black.
 function softTheme(r) {
   const t = { ...LAF, ...(r.theme || {}) };
-  return t.tone === 'dark' ? { ...t, header: '#fbfaf7', text: '#1f2421', tone: 'light soft' } : t;
+  return { ...t, header: '#fbfaf7', text: '#1f2421', tone: `light soft${t.tone === 'dark' ? ' inv' : ''}` };
 }
 // A restaurant's half: its own colour, logo and where it is.
 function restHalf(r, href = '') {
