@@ -4071,6 +4071,7 @@ async function showEnd(params) {
         <select id="c-cwhy2"><option value="">${trText('Choose')}</option>${['Public holiday', 'Private event', 'Repairs', 'Inspection or closure order', 'Other'].map((x) => `<option>${trText(x)}</option>`).join('')}</select>
         <input id="c-cwhy3" placeholder="${trText('A few words (optional)')}" style="margin-top:6px">
         <p class="muted" style="font-size:13px">${trText('No sales, no cash count, no witness and no Z photo. Owners see the reason.')}</p>
+        ${planned.length ? `<div class="notice" id="c-closedppl">${trText('On the rota that day:')} ${[...new Set(planned.map((x) => x.person_id))].map((id) => `<a href="#/person?id=${id}" data-raw>${esc(nameOf(id))}</a>`).join(', ')}. ${trText(lawOn('closed60', rid) ? 'Keep them on the rota: people paid by the hour get 60% of their pay for the day (on a public holiday, their holiday pay). Or move them to another restaurant, then they are paid for the hours they work.' : 'You can also move them to another restaurant, then they are paid for the hours they work.')}</div>` : ''}
         <button type="button" class="primary" id="c-closedok">${trText('Save as closed all day')}</button> <span id="c-closedm" class="err" role="alert"></span></div>` : ''}
       <h3>Z report</h3>
       <div><label for="c-zf">${trText('Photo of the Z report')}</label><input id="c-zf" type="file" accept="image/*" capture="environment">
@@ -5379,7 +5380,7 @@ async function showPerson(params) {
       : '<p class="muted" style="font-size:13px">This person already signs in. If they forgot their PIN, HR sets a new one.</p>'}`}
       <p class="error" id="pinmsg"></p></details>
     ${hr && !ho && p.id !== me.person_id ? `<details class="card fold"><summary>Leave <span class="muted">${left != null ? `${Number(left)} days left in ${yr}` : ''}</span></summary>
-      <p class="muted" style="margin-top:0">Days carried over from ${yr - 1} can only be used until the end of June ${yr} (31 December after maternity or child-care leave). From 2028 the app works them out; for ${yr <= 2027 ? yr : 'an earlier year'} enter the opening balance here.</p>
+      <p class="muted" style="margin-top:0">Days carried over from ${yr - 1} can only be used until the end of June ${yr} (also after maternity or child-care leave). From 2028 the app works them out; for ${yr <= 2027 ? yr : 'an earlier year'} enter the opening balance here.</p>
       <form id="f-carry" class="row"><div><label for="cy">Days carried into ${yr}</label><input id="cy" type="text" inputmode="decimal" data-num="0|40|0.5" value="${carry[0]?.carry_days ?? ''}" placeholder="${yr <= 2027 ? '0' : 'Worked out'}" style="max-width:140px"></div>
         <button type="submit" style="align-self:flex-end">Save</button></form><p class="error" id="cymsg" role="alert"></p></details>` : ''}
     ${hr ? `<details class="card fold"><summary>Access <span class="muted">${owned.length ? `${trText('Owner of')} <span data-raw>${owned.map((x) => esc(restName(x))).join(', ')}</span>` : ROLE_LABEL[topRole] || 'Staff'}</span></summary>
@@ -9959,7 +9960,8 @@ const LAW_GROUPS = [
     ['alcap', 'Cannot take more leave than is left', 'A request over the balance is refused.', 'Policy'],
     ['paid5', 'Paid leave up to 5 working days a year, with a reason', 'Wedding, birth, death in the family (5), blood donation (2 each time).', 'Law'],
     ['sicknote', 'Doctor\'s note (doznaka) within 3 days', 'A sickness shows "no doctor\'s note" until it is ticked.', 'Law'],
-    ['sick31', 'From day 31 of sickness the fund pays (RFZO)', 'Payroll splits company-paid and fund-paid days.', 'Law']]],
+    ['sick31', 'From day 31 of sickness the fund pays (RFZO)', 'Payroll splits company-paid and fund-paid days.', 'Law'],
+    ['closed60', 'Restaurant closed for a day: 60% pay for people on the rota', 'For people paid by the hour, unless they work in another restaurant that day. Off: Payroll only names them.', 'Law']]],
   ['Pay and deductions', 'What can be taken from pay.', [
     ['third', 'Deductions at most a third of monthly pay', 'Loans and deductions above a third of pay are refused.', 'Law'],
     ['disc20', 'Disciplinary deduction at most 20% for up to 3 months, with a written decision', 'Refused without the decision number and date.', 'Law'],
@@ -10530,14 +10532,14 @@ const PAYROLL_HEAD = ['Month', 'Employer', 'Employer PIB', 'Payroll number (šif
   'Bonuses, RSD', 'Meal allowance, RSD', 'Transport allowance, RSD', 'Other allowances, RSD', 'Settlements, RSD', 'Severance, RSD', 'Unused leave pay, RSD', 'Unused leave days at leaving',
   'Advance repaid this month, RSD', 'Loan repaid this month, RSD', 'Fines, RSD', 'Disciplinary deductions, RSD', 'Gross pay incl. bonuses (before contributions), RSD', 'Hours worked in another restaurant',
   'Rate period', 'Sick spells without doctor\'s note', 'Period hours', 'Period night hours', 'Period contract hours a week', 'Period public holiday hours', 'Period overtime hours', 'Period hours above part-time contract',
-  'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Advance or loan still owed by a leaver, RSD', 'Warning', 'Did not come to work: dates (in the unpaid days)'];
+  'Sickness: reason', 'Sickness: from', 'Sickness: to', 'Sickness: paid by employer, %', 'Advance or loan still owed by a leaver, RSD', 'Warning', 'Did not come to work: dates (in the unpaid days)', 'Restaurant closed, paid 60% (Art. 116): days'];
 const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employer_pib || '', x.payroll_no || '', rn(x.restaurant_id), x.full_name, CONTRACT_LABEL[x.contract_type] || (x.employment_type === 'casual' ? 'Casual' : 'Employee'), x.week_hours ?? 40, x.start_date, x.end_date || '', x.seniority_years,
   x.hourly_rate, x.monthly_gross, x.days_worked ?? '', x.hours, x.night_hours, x.holiday_hours, x.overtime_hours, x.above_contract_hours || 0, x.unconfirmed_hours,
   x.holiday_off_days || 0, x.holiday_off_hours || 0, x.leave_days, x.paid_leave_days, x.sick_days, x.sick_fund_days || 0, x.injury_days || 0,
   x.unpaidOnly, x.matWork, x.maternity_days || 0, x.child_birth_date || '', x.long_days || 0, x.long_weeks || 0,
   Math.round(x.bonus), Math.round(x.meal || 0), Math.round(x.transport || 0), Math.round(x.allowOther || 0), Math.round(x.settle), Math.round(x.severance), Math.round(x.unusedPay), x.end_date ? (x.unused_leave_days ?? '') : '',
   Math.round(x.advance || 0), Math.round(x.loan || 0), Math.round(x.fine || 0), Math.round(x.deduction || 0), Math.round(x.gross), x.hours_elsewhere || 0, x.periods?.length > 1 ? trText('whole month') : '', x.notes_missing || 0, '', '', '', '', '', '',
-  '', '', '', '', x.owed ? Math.round(x.owed) : '', [x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.over ? trText('deductions are above the pay') : '', x.waiting ? trText('no pay this month: the instalment waits') : '', x.unrated ? trText('days without a pay rate are not in the pay') : ''].filter(Boolean).join('; '), x.no_come || ''];
+  '', '', '', '', x.owed ? Math.round(x.owed) : '', [x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.over ? trText('deductions are above the pay') : '', x.waiting ? trText('no pay this month: the instalment waits') : '', x.unrated ? trText('days without a pay rate are not in the pay') : ''].filter(Boolean).join('; '), x.no_come || '', x.closed_pay_days || 0];
 // fresh board P2 (decision 3): a rate change mid-month adds one line per rate period after the person's month line,
 // with the period's rate and hours in their own columns, so a column total never counts them twice; money stays on the month line.
 const payrollCsvRows = (m0, rn, x) => {
@@ -10696,7 +10698,8 @@ async function showHrPayroll(params) {
   const salGaps = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.salaried_gaps || []);
   const hourGaps = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.hourly_gaps || []);
   const ofOpen = (k) => warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.[k] || []).map((g) => ({ ...g, rn: x.r.name })));
-  const shutDays = ofOpen('closed_gaps'), offDays = ofOpen('uncounted');
+  const shutBy = (paid) => ofOpen('closed_gaps').map((g) => ({ ...g, people: (g.people || []).filter((p) => !!p.paid === paid) })).filter((g) => g.people.length);
+  const shutPaid = shutBy(true), shutNot = shutBy(false), offDays = ofOpen('uncounted');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const waitItems = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
@@ -10735,7 +10738,9 @@ async function showHrPayroll(params) {
     ${noHours.length ? `<div class="notice warn" id="pm-nohours">${trText('Part-time contract without weekly hours, so full time is counted:')} ${noHours.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a>`).join(', ')}</div>` : ''}
     ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. The GM or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
     ${hourGaps.length ? `<div class="notice warn" id="pm-hourgaps">${trText('Paid by the hour, on the rota, but no hours and no absence. These days are not paid. The GM adds the hours, the absence or a no-show:')} ${hourGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${(g.days || []).map((d) => dayLabel(d)).join(', ')}</span>)`).join(', ')}</div>` : ''}
-    ${shutDays.length ? `<div class="notice warn" id="pm-shut">${trText('The restaurant was closed all day. People paid by the hour who were on the rota get no pay for it. Decide with your accountant what they are owed and add it as a pay item. Do not use their leave or a no-show:')} ${shutDays.map((g) => `<div style="margin-top:6px"><b data-raw>${esc(g.rn)}, ${fullDate(g.day)}</b>${g.reason ? ` (<span data-raw>${esc(g.reason)}</span>)` : ''}: ${(g.people || []).map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a>`).join(', ')}</div>`).join('')}</div>` : ''}
+    ${[[shutPaid, '', 'pm-shutpaid', 'The restaurant was closed all day. These people were on the rota and get 60% of their average pay for it (Labour Law, Art. 116):'],
+      [shutNot, ' warn', 'pm-shut', 'The restaurant was closed all day. These people were on the rota and get no pay for it. If something is owed, add it as a pay item. Do not use their leave or a no-show:']]
+      .map(([list, cls, id, txt]) => (list.length ? `<div class="notice${cls}" id="${id}">${trText(txt)} ${list.map((g) => `<div style="margin-top:6px"><b data-raw>${esc(g.rn)}, ${fullDate(g.day)}</b>${g.reason ? ` (<span data-raw>${esc(g.reason)}</span>)` : ''}: ${g.people.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a>`).join(', ')}</div>`).join('')}</div>` : '')).join('')}
     ${offDays.length ? `<div class="notice warn" id="pm-offdays">${trText('Paid by the hour: leave covered more planned shifts than the days paid, because in every 7 days at most the working days of the contract count:')} ${offDays.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${range({ start_date: g.from, end_date: g.to })}</span>: ${esc(trText('{p} planned, {n} counted').replace('{p}', g.planned).replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${salGaps.length ? `<div class="notice warn" id="pm-salgaps">${trText('On a monthly salary, with planned days but no hours and no absence. They are paid in full. Record the hours or the absence for those days; if they did not come, choose “Did not come to work (unpaid)”:')} ${salGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (${esc(trText('days: {n}').replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
@@ -10775,7 +10780,7 @@ async function showHrPayroll(params) {
         <td class="n">${n2(sum(rows, 'hours_elsewhere'))}</td><td class="n">${n2(sum(rows, 'unconfirmed_hours'))}</td><td class="n">${sum(rows, 'leave_days')}</td><td class="n">${sum(rows, 'paid_leave_days')}</td><td class="n">${sum(rows, 'sick_days')}</td><td class="n">${sum(rows, 'unpaid_days')}</td>
         <td class="n">${rsd(sum(rows, 'bonus'))}</td><td class="n">${rsd(sum(rows, 'settle'))}</td><td class="n">${rsd(sum(rows, 'minus'))}</td><td class="n"><b>${rsd(gross)}</b></td></tr></tfoot></table></div>`
       : '<div class="card"><p style="margin:0">Nobody to pay in this month.</p></div>'}
-    <p class="muted" style="font-size:13px">Gross pay = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums, 0.4% a year of service, leave and paid leave for the contracted hours a day at the average pay, sick pay at 65% (employer pays the first 30 days), public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").</p>
+    <p class="muted" style="font-size:13px">Gross pay = hours × rate, or the monthly salary, plus night (26%), public holiday (110%) and overtime premiums, 0.4% a year of service, leave and paid leave for the contracted hours a day at the average pay, sick pay at 65% (employer pays the first 30 days), 60% for a day the restaurant was closed, public holiday pay for hourly staff who were off, and bonuses. Settlements are shown separately. This is the input for the payroll provider, not a payslip: net pay and taxes are worked out by them. Each person is paid by their employer, including hours they worked in another restaurant ("Elsewhere").</p>
     <div id="pm-adj"></div>
     <div id="pm-other"></div><div id="pm-bridge"></div><div id="pm-rewards"></div>
     <h2 style="margin-top:28px">Cover between restaurants</h2>
@@ -12581,7 +12586,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 188;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 189;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
