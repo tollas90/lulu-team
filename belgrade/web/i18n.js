@@ -3257,6 +3257,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Unpaid break: leave it at 0. The legal break is paid working time.": "Neplaćena pauza: ostavi 0. Zakonska pauza je plaćeno radno vreme.",
   "Days without a pay rate in a month already closed. Once a rate from that day is approved, the pay goes into the next file as a correction:": "Dani bez satnice ili plate u mesecu koji je već zatvoren. Kad se odobri iznos od tog dana, isplata ide u sledeći fajl kao ispravka:",
   "What changed, RSD": "Šta je promenjeno, RSD",
   "Cash difference, first and now": "Razlika u gotovini, prva i sada",

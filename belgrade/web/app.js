@@ -3580,7 +3580,7 @@ async function showLead(params) {
     if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by the GM')}` : p.manager && !past && !locked ? ` · ${trText('The GM plans managers')}` : ''}</span></div></div>`;
     return `<div class="card item leadrow" data-ask="${asked ? esc(offTxt(asked)) : ''}" data-p="${p.id}" data-s="${s?.start || ''}" data-e="${s?.end || ''}" data-b="${s?.break_min ?? ''}"><div class="t">${who}</div>
       <div class="row leadtimes"><label>${trText('Start')}${timeField('', s?.start || '', 'ls')}</label><label>${trText('End')}${timeField('', s?.end || '', 'le')}</label>
-      <label>${trText('Break, min')}<input type="text" inputmode="numeric" class="lb" value="${s?.break_min ?? ''}" placeholder="0"></label></div></div>`;
+      <label>${trText('Unpaid break, min')}<input type="text" inputmode="numeric" class="lb" value="${s?.break_min ?? ''}" placeholder="0"></label></div></div>`;
   };
   view.className = 'narrowpage';
   view.innerHTML = `<p class="eyebrow" data-raw>${esc(data.department || '')}</p><h1>${trText('My department')}</h1>
@@ -3591,6 +3591,7 @@ async function showLead(params) {
     ${gaps.length ? `<details class="notice warn" id="ld-gaps"><summary>${esc(trText('Shifts needing a skill the person does not have yet: {n}').replace('{n}', gaps.length))}</summary><ul class="plain">${gaps.map((x) => `<li><span data-raw>${esc(x.name)}</span> · ${esc(dayLabel(x.day))} · <span data-raw>${esc(x.skills)}</span></li>`).join('')}</ul></details>` : ''}
     <section aria-labelledby="h-ld-r"><h2 id="h-ld-r">${trText('Rota')}</h2>
       <div class="row ld-days">${days.map((d) => `<button type="button" class="chipbtn${d === day ? ' on' : ''}" data-d="${d}"${d === day ? ' aria-current="true"' : ''}>${dayLabel(d)}</button>`).join('')}</div>
+      ${data.people.length && !past && !locked ? `<p class="muted" style="font-size:13px;margin:12px 0 0">${trText('Unpaid break: leave it at 0. The legal break is paid working time.')}</p>` : ''}
       <div class="list" style="margin-top:12px">${data.people.map(rowOf).join('') || `<div class="card">${trText('Nobody in this department yet.')}</div>`}</div>
       <p class="muted" style="font-size:13px">${trText('Empty both times to remove a shift. Split shifts, days off and leave are changed by the manager.')}</p>
       <p class="notice warn" id="ld-unsaved" role="status" hidden></p>
@@ -4113,7 +4114,7 @@ async function showEnd(params) {
       ${fixesElsewhere.length ? `<div class="notice">${fixesElsewhere.map((f) => `<div><b data-raw>${esc(nameOf(f.person_id))}</b>${fixHtml(f)}</div>`).join('')}</div>` : ''}
       ${stillIn.length ? `<div class="notice">${trText('Still clocked in:')} ${stillIn.map((x) => `<span data-raw>${esc(nameOf(x.person_id))}</span> ${trText('since')} ${timeBG(x.in_at)}${!locked && x.person_id !== me.person_id ? ` <button class="link clkout" type="button" data-ce="${x.id}" data-n="${esc(nameOf(x.person_id))}" data-in="${timeBG(x.in_at)}">Clock out at…</button>` : ''}`).join(', ')}. <span>${trText(day < businessDay() ? 'Their hours appear when they clock out, or when you clock them out here.' : 'Their hours appear when they clock out.')}</span></div>` : ''}
       ${c?.closed_all_day ? `<div class="notice">${trText('Closed all day: nothing to confirm, unless someone really worked. Add only those people.')}</div>` : notIn.length ? `<div class="notice row">${trText(notInP.length === 1 ? '{n} person was on the rota with no hours yet.' : '{n} people were on the rota with no hours yet.').replace('{n}', notInP.length)} <span data-raw>${notIn.map((x) => `${esc(nameOf(x.person_id))} ${hhmm(x.start_at)}–${hhmm(x.end_at)}`).join(', ')}</span><span class="spacer"></span>${fillable ? '<button id="fill">Fill from the rota</button>' : ''}</div>` : ''}
-      ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
+      ${rows.length ? `<div class="grid-wrap"><table class="board hours"><thead><tr><th>Name</th><th>Rota</th><th>Clocked</th><th>Start</th><th>End</th><th class="n">Unpaid break, min</th><th class="n">To pay</th><th class="n">vs rota</th><th></th></tr></thead>
         <tbody>${hoursRows}</tbody></table></div>` : '<p class="muted">No hours for this day yet.</p>'}
       ${addable.length && !locked ? '<p style="margin:12px 0 0"><button class="link" id="add">+ Add someone who worked</button></p>' : ''}
       <p class="error" id="h-msg" role="alert"></p>
@@ -4264,7 +4265,7 @@ async function showEnd(params) {
     const fields = () => [...$('#f-close').querySelectorAll('input[id]:not([type=file]), select[id], textarea[id]')];
     try {
       const dr = JSON.parse(localStorage.getItem(dKey) || 'null');
-      if (dr && dr.v && (!c || params.get('edit') === '1')) {
+      if (dr && dr.v && !!dr.ed === !!c && (!c || params.get('edit') === '1')) {
         fields().forEach((el) => { if (dr.v[el.id] != null && dr.v[el.id] !== '') el.value = dr.v[el.id]; });
         typed = true;
         $('#f-close').insertAdjacentHTML('afterbegin', `<div class="notice" role="status">${esc(trText('Your draft from {t} is back.').replace('{t}', dr.at))} <button type="button" class="link" id="dr-x">${esc(trText('Start again'))}</button></div>`);
@@ -4275,7 +4276,7 @@ async function showEnd(params) {
     $('#f-close').addEventListener('input', () => { clearTimeout(dTimer); dTimer = setTimeout(() => {
       if (!$('#f-close')) return;   // saved or left meanwhile: keep no draft of it
       const v = {}; fields().forEach((el) => { v[el.id] = el.value; });
-      try { localStorage.setItem(dKey, JSON.stringify({ at: nowBG().slice(11, 16), v })); } catch (e) { /* full: skip */ }
+      try { localStorage.setItem(dKey, JSON.stringify({ at: nowBG().slice(11, 16), ed: !!c, v })); } catch (e) { /* full: skip */ }
     }, 400); });
     $('#f-close').addEventListener('input', () => { typed = true; });
     const notesNow = () => { const fix = $('#n-fix').checked; return { txt: $('#n-one').value.trim(), inc: $('#n-inc').checked, fix, fixt: fix ? $('#n-fixt').value.trim() : '' }; };
@@ -12244,7 +12245,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 164;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 165;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
