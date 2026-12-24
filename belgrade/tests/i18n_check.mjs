@@ -18,9 +18,8 @@ if (english.length) { console.error(`No Serbian for ${english.length} paragraph(
 for (const f of ['app.js', 'door.js', 'i18n.js', 'privacy.js', 'config.js', 'sw.js']) {
   if (/\(\?<[=!]/.test(readFileSync(new URL(f, here), 'utf8'))) { console.error(`${f}: a look-behind in a regular expression breaks older iPhones`); process.exit(1); }
 }
-// one privacy notice for the sign-in screen and the app
-for (const f of ['app.js', 'door.js']) {
-  const src = readFileSync(new URL(f, here), 'utf8');
-  if (!/from '\.\/privacy\.js'/.test(src) || /function privacyHtml\(/.test(src)) { console.error(`${f} must use the privacy notice from privacy.js`); process.exit(1); }
-}
+// The privacy notice is for signed-in people only (Zsolt, 24 Dec): the app has it, the sign-in pages do not.
+const src = readFileSync(new URL('app.js', here), 'utf8');
+if (!/from '\.\/privacy\.js'/.test(src) || /function privacyHtml\(/.test(src)) { console.error('app.js must use the privacy notice from privacy.js'); process.exit(1); }
+if (/privacy/i.test(readFileSync(new URL('door.js', here), 'utf8'))) { console.error('door.js must not show the privacy notice'); process.exit(1); }
 console.log(`i18n: all ${used.size} trText strings have Serbian.`);

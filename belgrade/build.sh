@@ -14,7 +14,7 @@ V=$(grep -o "team-shell-v[0-9]*" web/sw.js | head -1 | sed 's/team-shell-v//')
 perl -pi -e "s#([\"'])\./(i18n|privacy|config|app)\.js\1#\$1./\$2.js?v=$V\$1#g" dist/app.js dist/door.js
 perl -pi -e "s#'/(door|i18n|privacy|config)\.js'#'/\$1.js?v=$V'#g; s#'/style\.css'#'/style.css?v=$V'#g" dist/sw.js
 perl -pi -e "s#src=\"/door\.js\"#src=\"/door.js?v=$V\"#; s#href=\"/style\.css\"#href=\"/style.css?v=$V\"#" dist/index.html
-grep -q "i18n.js?v=$V" dist/app.js && grep -q "privacy.js?v=$V" dist/app.js && grep -q "privacy.js?v=$V" dist/door.js && grep -q "i18n.js?v=$V" dist/door.js && grep -q "app.js?v=$V" dist/door.js \
+grep -q "i18n.js?v=$V" dist/app.js && grep -q "privacy.js?v=$V" dist/app.js && grep -q "i18n.js?v=$V" dist/door.js && grep -q "app.js?v=$V" dist/door.js \
   && grep -q "door.js?v=$V" dist/index.html && grep -q "i18n.js?v=$V" dist/sw.js || { echo "version stamp failed"; exit 1; }
 echo "stamped v$V"
 for f in dist/*.js; do node --input-type=module --check < "$f"; done
