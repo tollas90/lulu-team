@@ -1756,10 +1756,9 @@ p > [data-raw], p[data-raw] { overflow-wrap: anywhere; }
 .nw { white-space: nowrap; }
 
 /* doors 2 and 3: one card, a slim tile in the restaurant's colour beside the paper side */
-.bcard { display: grid; grid-template-columns: 38fr 62fr; width: 100%; max-width: 860px; min-height: 480px; margin: auto; background: #fbfaf7; overflow: hidden; box-shadow: 0 30px 60px -44px rgba(40,30,15,.5); }
+.bcard { display: grid; grid-template-columns: 38fr 62fr; width: 100%; max-width: 860px; min-height: 480px; margin: auto; background: #f8f4ed; overflow: hidden; box-shadow: 0 30px 60px -44px rgba(40,30,15,.5); }
 .btile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 32px 24px; text-align: center; }
 .btile img { width: auto; max-width: 78%; height: 124px; object-fit: contain; }
-.btile img.white { filter: brightness(0) invert(1); }
 .btile img.grp { height: auto; max-width: 190px; }
 .btile .loc { font-size: 13px; letter-spacing: .06em; opacity: .85; }
 .bside { display: flex; flex-direction: column; justify-content: center; padding: 40px 32px; }

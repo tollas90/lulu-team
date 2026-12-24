@@ -120,13 +120,14 @@ function doorNote() {
   return n ? `<p class="ndnote" role="status">${esc(n)}</p>` : '';
 }
 // Once the restaurant is chosen, doors 2 and 3 are one card with the same proportions for every restaurant (Zsolt, 24 Dec):
-// a slim tile in the restaurant's colour with its logo in white, and the buttons or the sign-in form on paper beside it.
+// a slim tile in the restaurant's own colour with its logo (Bottega charcoal, Miya white with the blue logo), and the buttons or the sign-in form on paper beside it.
 function brandCard(r, inner) {
   const t = { ...LAF, ...(r.theme || {}) };
-  const group = r.code === 'group';
-  const tile = group ? '#e3dacb' : t.tone === 'dark' ? '#2a2825' : readableOnWhite(t.accent);   // black is softened to a warm charcoal
-  return `<div class="bcard" style="--accent:${esc(group ? t.accent : tile)}"><div class="btile" style="background:${esc(tile)};color:${group ? '#1f2421' : '#fff'}">
-      <img src="${esc(t.logo)}" alt="${esc(r.name)}" class="${group ? 'grp' : t.tone === 'dark' ? '' : 'white'}"><span class="loc" data-raw>${esc(r.location || '')}</span></div>
+  const group = r.code === 'group', dark = t.tone === 'dark';
+  const tile = group ? '#e3dacb' : dark ? '#2a2825' : t.header;   // black is softened to a warm charcoal
+  const ink = readableOnWhite(t.accent);
+  return `<div class="bcard" style="--accent:${esc(dark ? tile : ink)}"><div class="btile" style="background:${esc(tile)};color:${dark ? '#fff' : esc(ink)}">
+      <img src="${esc(t.logo)}" alt="${esc(r.name)}" class="${group ? 'grp' : ''}"><span class="loc" data-raw>${esc(r.location || '')}</span></div>
     <div class="bside si"><div class="in">${inner}</div></div></div>`;
 }
 // A restaurant's half: its own colour, logo and where it is.
