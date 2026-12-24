@@ -8512,5 +8512,51 @@ do $$ begin perform public.chef_day(); raise exception 'FAIL 334: another lead o
 reset role;
 select pg_temp.check((select count(*) from public.shifts where person_id = '10000000-0000-0000-0000-0000000009e3' and work_date in ('2033-08-10', '2033-08-22')) = 2, '334: the cover and the copied shift are on the rota');
 
+-- 335 (Zsolt, 24 Dec): the corporate chef sets the kitchen standards of every restaurant; the sous chef makes the kitchen rota
+reset role; set session_replication_role = replica;
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000fa'), ('00000000-0000-0000-0000-0000000000fb') on conflict do nothing;
+insert into public.restaurants (id, code, name, kind, active) values ('33500000-0000-0000-0000-0000000000aa', 'HO335', 'Head office 335', 'head_office', true);
+insert into public.people (id, restaurant_id, full_name, start_date, job_title, user_id, department_id, lead_department) select '10000000-0000-0000-0000-0000000009ba'::uuid, '33500000-0000-0000-0000-0000000000aa'::uuid, 'Korpo Kuvar', '2020-01-01'::date, 'Corporate chef', '00000000-0000-0000-0000-0000000000fa'::uuid, null::uuid, null::uuid
+  union all select '10000000-0000-0000-0000-0000000009bb', pg_temp.r(), 'Su Kuvar', '2020-01-01', 'Sous chef', '00000000-0000-0000-0000-0000000000fb', dd.k, dd.k from dd;
+insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-0000000009bb', 'staff', pg_temp.r());
+update public.restaurants set active = true where id = pg_temp.r();
+insert into public.sops (id, title, dept, status, version, required_version, steps, published_at) values ('33500000-0000-0000-0000-000000000001', 'Floor 335', 'floor', 'published', 1, 1, '[{"en": "x"}]', now());
+select set_config('t.r335', pg_temp.r()::text, true);
+set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+do $$ begin update public.people set group_chef = true where id = '10000000-0000-0000-0000-0000000009e3'; if (select group_chef from public.people where id = '10000000-0000-0000-0000-0000000009e3') then raise exception 'FAIL 335: a restaurant cook became corporate chef'; end if; exception when insufficient_privilege then null; end $$;
+update public.people set sous_chef = true where id = '10000000-0000-0000-0000-0000000009bb';
+select pg_temp.u('fa');
+do $$ begin perform public.group_chef_day(); raise exception 'FAIL 335: open without the tick'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('0a');
+update public.people set group_chef = true where id = '10000000-0000-0000-0000-0000000009ba';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000fa', true), set_config('request.jwt.claims', '{"aal": "aal1"}', true);
+do $$ begin perform public.group_chef_day(); raise exception 'FAIL 335: open without the 2-step code'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('fa');
+select pg_temp.check((public.whoami() ->> 'group_chef')::boolean and jsonb_array_length(public.group_chef_day() -> 'kitchens') >= 1, '335: the corporate chef sees the kitchens');
+select pg_temp.check((select public.save_sop('{"title": "Kitchen 335", "dept": "kitchen", "steps": [{"en": "Wash"}]}'::jsonb)) is not null, '335: writes a kitchen procedure for all');
+select pg_temp.check((select public.publish_sop(id) from public.sops where title = 'Kitchen 335') = 1, '335: and publishes it');
+do $$ begin perform public.save_sop('{"title": "Floor new", "dept": "floor", "steps": [{"en": "x"}]}'::jsonb); raise exception 'FAIL 335: wrote a floor procedure'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.archive_sop('33500000-0000-0000-0000-000000000001'); raise exception 'FAIL 335: removed a floor procedure'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.sop_read_status('33500000-0000-0000-0000-000000000001'); raise exception 'FAIL 335: read who read a floor procedure'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.start_audit('audit_bar', current_setting('t.r335')::uuid); raise exception 'FAIL 335: started a bar audit'; exception when insufficient_privilege then null; end $$;
+select pg_temp.check((select bool_and(app_i) from (select (x ->> 'independent')::boolean and x -> 'keys' = '["audit_kitchen", "audit_pastry"]' as app_i from jsonb_array_elements(public.audit_places()) x) y) is true, '335: independent kitchen and pastry audits only');
+select pg_temp.check(public.start_audit('audit_kitchen', current_setting('t.r335')::uuid) is not null, '335: starts a kitchen audit');
+do $$ begin perform public.save_audit_template('audit_bar', 'x1', 'x1', null, '[{"label": "aa", "label_sr": "aa", "section": "aa", "section_en": "aa"}]'::jsonb, true); raise exception 'FAIL 335: changed the bar audit'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.save_audit_template(null, 'x1', 'x1', null, '[{"label": "aa", "label_sr": "aa", "section": "aa", "section_en": "aa"}]'::jsonb, true); raise exception 'FAIL 335: made a new audit'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.set_checklist_items(current_setting('t.r335')::uuid, 'opening', '[{"label": "Door"}]'::jsonb); raise exception 'FAIL 335: changed the floor list'; exception when insufficient_privilege then null; end $$;
+do $$ declare l jsonb; begin select x -> 'items' into l from jsonb_array_elements(public.kitchen_lists(current_setting('t.r335')::uuid)) x where x ->> 'which' = 'kitchen_closing';
+  if l is not null then perform public.set_checklist_items(current_setting('t.r335')::uuid, 'kitchen_closing', l); perform public.kitchen_list_everywhere(current_setting('t.r335')::uuid, 'kitchen_closing'); end if; end $$;
+select pg_temp.check((select count(*) from public.people where user_id is distinct from auth.uid()) = 0 and (select count(*) from public.shifts) = 0 and (select count(*) from public.pay_rates) = 0
+  and (select count(*) from public.daily_closes) = 0 and (select count(*) from public.requests) = 0 and (select count(*) from public.hours) = 0, '335: no staff files, rota, pay, cash, leave or hours');
+reset role;
+select pg_temp.check(not app.takes_part('10000000-0000-0000-0000-0000000009ba'), '335: the corporate chef takes no part in Academy and rewards');
+select pg_temp.u('fb'); set local role authenticated;
+select pg_temp.check((public.whoami() ->> 'sous_chef')::boolean and not (public.whoami() ->> 'head_chef')::boolean and (select count(*) from jsonb_array_elements(public.lead_week('2033-08-15') -> 'people') x where x ->> 'id' like '10000000-%09e_') = 3, '335: the sous chef plans kitchen and stewarding');
+select pg_temp.check(public.chef_day() -> 'share' = 'null' and public.chef_day() -> 'sales' = '[]' and public.chef_day() -> 'requests' = '[]', '335: the sous chef sees no sales and no requests');
+do $$ begin perform public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c3'::uuid]); raise exception 'FAIL 335: the sous chef confirmed hours'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.lead_decide('33400000-0000-0000-0000-0000000000a4', true); raise exception 'FAIL 335: the sous chef decided leave'; exception when insufficient_privilege then null; end $$;
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED

@@ -48,7 +48,7 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
     if (caller.person_id === person_id) return reply({ error: reset_phone ? 'You cannot do this for yourself. Ask an owner.' : 'You cannot give yourself a new password here. Use Sign-in and security.' }, 403);
 
     const admin = ctx.supabaseAdmin;
-    const { data: p, error: pe } = await admin.from('people').select('id, full_name, email, restaurant_id, user_id, end_date').eq('id', person_id).maybeSingle();
+    const { data: p, error: pe } = await admin.from('people').select('id, full_name, email, restaurant_id, user_id, end_date, group_chef').eq('id', person_id).maybeSingle();
     if (pe) throw pe;
     if (!p) return reply({ error: 'Person not found.' }, 404);
     if (p.end_date && p.end_date < new Date().toISOString().slice(0, 10)) return reply({ error: 'This person has left.' }, 400);
@@ -56,7 +56,8 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
     const { data: roles, error: re } = await admin.from('role_assignments').select('role, restaurant_id').eq('person_id', person_id);
     if (re) throw re;
     const theirRank = Math.max(0, ...roles.map((r: any) => ORDER.indexOf(r.role)));
-    if (theirRank === 0) return reply({ error: 'Staff sign in with their name and a PIN. Give them manager access first.' }, 400);
+    // The corporate chef has no access level but signs in like a manager.
+    if (theirRank === 0 && !p.group_chef) return reply({ error: 'Staff sign in with their name and a PIN. Give them manager access first.' }, 400);
 
     if (reset_phone === true) {
       const why = typeof reason === 'string' ? reason.trim().slice(0, 200) : '';
