@@ -963,16 +963,16 @@ function chatBindRoom() {
     const m = chatFind(b.closest('[data-m]')?.dataset.m); if (!m) return;
     b.closest('details')?.removeAttribute('open');
     try {
-      if ('like' in b.dataset) { b.disabled = true; await q(sb.rpc('chat_like', { p_msg: m.id, p_on: !m.liked })); }
-      else if ('ack' in b.dataset) { b.disabled = true; await q(sb.rpc('chat_ack', { p_msg: m.id })); }
+      if ('like' in b.dataset) { b.disabled = true; await q(sb.rpc('chat_like', { p_msg: m.id, p_on: !m.liked })); const on = !m.liked; chatPatch(m.id, (x) => { x.likes = Math.max(0, (x.likes || 0) + (on ? 1 : -1)); x.liked = on; }); }
+      else if ('ack' in b.dataset) { b.disabled = true; await q(sb.rpc('chat_ack', { p_msg: m.id })); chatPatch(m.id, (x) => { x.my_read = true; }); }
       else if ('reply' in b.dataset) { chat.reply = m; chatReplyBar(); $('#ch-in').focus(); return; }
       else if ('reads' in b.dataset) { await chatReads(m); return; }
-      else if ('pin' in b.dataset) await q(sb.rpc('chat_pin', { p_msg: m.id, p_on: !!b.dataset.pin }));
+      else if ('pin' in b.dataset) { const on = !!b.dataset.pin; await q(sb.rpc('chat_pin', { p_msg: m.id, p_on: on })); chatPatch(m.id, (x) => { x.pinned = on; }); }
       else if ('gone' in b.dataset) { chatGone(m); return; }
       else if ('task' in b.dataset) { const line = m.text.replace(/\s+/g, ' ').trim(), long = line.length > 160;   // a long message: its start is the title, all of it goes in the note
-        await newTaskSheet(managedRestaurants(), { title: long ? line.slice(0, 120).replace(/\s\S*$/, '') + '…' : line, note: long ? m.text.slice(0, 1000) : '', rid: d.rid, stay: chatOn() === 'dock' ? () => chatTick(true).catch(console.error) : null, done: (t) => q(sb.rpc('chat_task', { p_msg: m.id, p_task: t })).catch(console.error) }); return; }
+        await newTaskSheet(managedRestaurants(), { title: long ? line.slice(0, 120).replace(/\s\S*$/, '') + '…' : line, note: long ? m.text.slice(0, 1000) : '', rid: d.rid, stay: chatOn() === 'dock' ? () => chatTick(true).catch(console.error) : null, done: (t) => q(sb.rpc('chat_task', { p_msg: m.id, p_task: t })).then(() => chatPatch(m.id, (x) => { x.task = t; })).catch(console.error) }); return; }
       else return;
-      chat.older = chat.older.length ? [] : chat.older; await chatTick(true);
+      await chatTick(true);
     } catch (err) { b.disabled = false; chatFail(err); }
   };
   const inp = $('#ch-in'); if (!inp) return;
@@ -1033,6 +1033,16 @@ async function chatGoto(id) {
   }
 }
 // Every 7 seconds while the page is in front: the list, and the open group.
+// Earlier pages are open and new messages push the first ones off the newest page: those move to the earlier pages, so nothing is missing in the middle.
+function chatKeep(older, was, now) {
+  if (!older.length || !was || !now.messages.length) return;
+  const first = now.messages[0].at, ids = new Set(now.messages.map((m) => m.id));
+  if (now.more && !was.messages.some((m) => ids.has(m.id))) { older.length = 0; return; }   // so many new ones that something between is unknown: start from the newest
+  const off = was.messages.filter((m) => m.at < first && !ids.has(m.id)), offIds = new Set(off.map((m) => m.id));
+  if (off.length) older.push({ messages: off, replies: (was.replies || []).filter((m) => offIds.has(m.reply_to)), more: true });
+}
+// A message on an earlier page changes where it stands.
+const chatPatch = (id, f) => chat.older.forEach((o) => o.messages.concat(o.replies).forEach((m) => { if (m.id === id) f(m); }));
 async function chatTick(force, jump) {
   if (!chatOn() || !$('#ch')) { clearInterval(chat.timer); chat.timer = null; return; }
   if (!force && (document.hidden || chat.busy > Date.now() - 30000)) return;   // on a slow line the look before this one still runs
@@ -1042,9 +1052,9 @@ async function chatTick(force, jump) {
   if (pd) await dmCheck(pd).catch(console.error);
   if (run !== chat.open || chat.room !== id || chat.dm !== pair || !$('#ch')) return;
   chat.list = list; chat.dms = dms || [];
-  if (pd) { dm.data = pd; if (dm.drawn !== dmState()) { dmDrawFrame(); jump ||= 'end'; } dmDrawRoom(jump); await dmSeen(); }
+  if (pd) { chatKeep(dm.older, dm.data, pd); dm.data = pd; if (dm.drawn !== dmState()) { dmDrawFrame(); jump ||= 'end'; } dmDrawRoom(jump); await dmSeen(); }
   if (d) {
-    const was = chat.data; chat.data = d;
+    const was = chat.data; if (was?.id === d.id) chatKeep(chat.older, was, d); chat.data = d;
     if (was && was.id === d.id && (was.write !== d.write || was.name !== d.name)) {
       const urg = !!$('#ch-urg')?.checked, inBox = document.activeElement?.id === 'ch-in', at = $('#ch-in')?.selectionStart;
       chatDrawFrame(); if (urg && $('#ch-urg')) $('#ch-urg').checked = true; if (inBox && $('#ch-in')) { $('#ch-in').focus(); $('#ch-in').setSelectionRange(at, at); }
@@ -1144,7 +1154,7 @@ async function chatReads(m) {
 function chatGone(m) {
   const form = openSheet('Take this message back?', `<p class="muted" data-raw>${esc(m.text.slice(0, 200))}</p><p>${trText('The words go away for everyone. The group still sees that a message was here.')}</p>`);
   $('#ts-ok', sheet).textContent = trText('Take back');
-  sheetSubmit(form, async () => { await q(sb.rpc('chat_delete', { p_msg: m.id })); closeSheet(); chat.older = []; await chatTick(true); });
+  sheetSubmit(form, async () => { await q(sb.rpc('chat_delete', { p_msg: m.id })); closeSheet(); chatPatch(m.id, (x) => { x.gone = true; x.text = null; }); await chatTick(true); });
 }
 async function chatPeople(d) {
   const l = await chatMembers(d.id, true), team = d.kind === 'team', grp = d.kind === 'group';
@@ -1292,7 +1302,7 @@ function dmDrawFrame() {
     if (b.id === 'ch-old') { b.disabled = true; try { const box = $('#ch-msgs'), h = box.scrollHeight; dm.older.unshift(await dmFetch(d.id, (dm.older[0] || dm.data).messages[0].at)); dmDrawRoom('stay'); box.scrollTop = box.scrollHeight - h; } catch (x) { chatFail(x); } return; }
     const id = b.closest('[data-m]')?.dataset.m, m = dm.data.messages.concat(...dm.older.map((o) => o.messages)).find((x) => x.id === id); if (!m) return;
     b.closest('details')?.removeAttribute('open');
-    if ('gone' in b.dataset) { const form = openSheet('Take this message back?', `<p>${trText('The words go away for both of you.')}</p>`); $('#ts-ok', sheet).textContent = trText('Take back'); sheetSubmit(form, async () => { await q(sb.rpc('dm_gone', { p_msg: m.id })); closeSheet(); dm.older = []; await chatTick(true); }); }
+    if ('gone' in b.dataset) { const form = openSheet('Take this message back?', `<p>${trText('The words go away for both of you.')}</p>`); $('#ts-ok', sheet).textContent = trText('Take back'); sheetSubmit(form, async () => { await q(sb.rpc('dm_gone', { p_msg: m.id })); closeSheet(); dm.older.forEach((o) => o.messages.forEach((x) => { if (x.id === m.id) x.gone = true; })); await chatTick(true); }); }
     if ('report' in b.dataset) dmReport(m);
   };
   const inp = $('#ch-in'); if (!inp) return;
@@ -2716,7 +2726,7 @@ async function ownerBrief(rests, mode = 'today', figures = null) {
     // 5 people
     const ser = (alerts || []).filter((a) => a.restaurant_id === r.id && /has expired|decide now|Cannot work yet|contract has ended/.test(a.what)).length;
     const sk = (sick || []).filter((s) => s.restaurant_id === r.id).length;
-    parts.people = !ser && (!alerts || !sick) ? gone() : [ser ? 'red' : sk ? 'amber' : 'green', [ser && (ser === 1 ? trText('1 issue to decide') : trText('{n} issues to decide').replace('{n}', ser)), sk && `${sk} ${trText('off sick today')}`].filter(Boolean).join(' · ') || trText('OK')];
+    parts.people = !ser && (!alerts || !sick) ? gone() : [ser ? 'red' : sk ? 'amber' : 'green', [ser && (ser === 1 ? trText('1 issue to decide') : trText(trText('{n} issues to decide').replace('{n}', ser))), sk && `${sk} ${trText('off sick today')}`].filter(Boolean).join(' · ') || trText('OK')];
     const unknown = Object.values(parts).some((p) => p[2]);
     const w = worst(Object.values(parts).map((p) => p[0])), light = unknown && w === 'green' ? 'grey' : w;
     return { r, x, parts, light, lost, unknown };
@@ -6117,7 +6127,7 @@ async function showPerson(params) {
       <p class="error" id="rmsg"></p></details>
     <details class="card fold" ${ho || !isPayOf(rid) ? 'hidden' : ''}><summary>Pay <span class="muted">${rate ? `${rate.monthly_gross ? rsd(rate.monthly_gross) + ' RSD a month' : rsd(rate.hourly_rate) + ' RSD an hour'}` : 'No rate yet'}</span></summary>
       <p>${rate ? `${esc((rate.monthly_gross ? trText(rate.hourly_rate ? '{n} RSD a month gross, {h} RSD an hour, from {d}.' : '{n} RSD a month gross, from {d}.') : trText('{h} RSD an hour, from {d}.')).replace('{n}', rsd(rate.monthly_gross)).replace('{h}', rsd(rate.hourly_rate)).replace('{d}', fullDate(rate.effective_from)))}` : 'No pay rate yet.'}${nextRate ? ` <span class="muted">Changes on ${dayLabel(nextRate.effective_from)}.</span>` : ''}</p>
-      ${ratePending.map((r) => `<div class="card item"><div class="t"><b>Waiting for group HR: ${r.monthly_gross ? rsd(r.monthly_gross) + ' RSD a month' : rsd(r.hourly_rate) + ' RSD an hour'}</b>
+      ${ratePending.map((r) => `<div class="card item"><div class="t"><b>Waiting for group HR: ${r.monthly_gross ? rsd(r.monthly_gross) + ' ' + trText('RSD a month') : rsd(r.hourly_rate) + ' ' + trText('RSD an hour')}</b>
         <span class="muted">From ${dayLabel(r.effective_from)}</span></div>
         ${groupHr && r.set_by !== me.person_id && p.id !== me.person_id ? `<button type="button" data-rrej="${r.id}">Turn down</button><button type="button" class="primary" data-rok="${r.id}">Approve</button>` : '<span class="pill pending">Waiting</span>'}</div>`).join('')}
       <form id="f-rate"><div class="two"><div><label for="rh">Hourly rate, RSD</label><input id="rh" type="text" inputmode="decimal" data-num="1||1" value="${rate?.hourly_rate ?? ''}"></div>
@@ -11049,7 +11059,7 @@ async function showHrPay(params) {
       : '<div class="card" style="margin-top:12px"><p style="margin:0">No pay items in this period. Add them on the person\'s page.</p></div>'}
     ${rates.length ? `<h2 style="margin-top:28px">${trText('Pay rates waiting for a second approval')}</h2>
     ${imports.map((g, i) => `<div class="row" style="margin-bottom:10px"><button type="button" class="primary" data-imp="${i}">${esc(trText('Approve all {n} from the import of {d}').replace('{n}', g.length).replace('{d}', dayLabel(g[0].set_at.slice(0, 10))))}</button></div>`).join('')}<div class="list">${rates.map((r) => `<div class="card item"><div class="t">
-      <b><a href="#/person?id=${r.person_id}&section=pay" data-raw>${esc(rname(r.person_id))}</a>: ${r.monthly_gross ? rsd(r.monthly_gross) + ' RSD a month' : rsd(r.hourly_rate) + ' RSD an hour'}</b>
+      <b><a href="#/person?id=${r.person_id}&section=pay" data-raw>${esc(rname(r.person_id))}</a>: ${r.monthly_gross ? rsd(r.monthly_gross) + ' ' + trText('RSD a month') : rsd(r.hourly_rate) + ' ' + trText('RSD an hour')}</b>
       <span class="muted">${trText('From {d}.').replace('{d}', dayLabel(r.effective_from))} <span data-raw>${esc(trText('Asked by {x}').replace('{x}', rname(r.set_by) || trText('a manager')))}</span>${pick.rsel === 'all' ? ' · ' + esc(pick.rn(r.restaurant_id)) : ''}</span></div>
       ${groupHr && r.set_by !== me.person_id && r.person_id !== me.person_id ? `<button data-rno="${r.id}">Turn down</button><button class="primary" data-rok="${r.id}">Approve</button>` : r.set_by === me.person_id ? `<span class="pill pending">${trText('Another person approves')}</span>` : '<span class="pill pending">Waiting</span>'}</div>`).join('')}</div>` : ''}
     <p class="error" id="hp-m" role="alert"></p>
@@ -12465,7 +12475,7 @@ async function loadMonthForecast(rs, figures = null) {
     ...monthForecast(rows.filter((x) => x.restaurant_id === r.id), (budgets || []).find((b) => b.restaurant_id === r.id)?.sales_budget, bd, sinceFirst, setOf(r.id), OPENING[r.id] || '') }));
   return { list, total: forecastTotal(list), rows, m0 };
 }
-const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need) + (x.gaps ? ` (${trText('{n} days not closed yet').replace('{n}', x.gaps)})` : '');
+const needTxt = (x) => x.reached ? trText('Budget reached') : x.need == null ? '–' : rsd(x.need) + (x.gaps ? ` (${x.gaps === 1 ? trText('1 day not closed yet') : trText('{n} days not closed yet').replace('{n}', x.gaps)})` : '');
 const kpiBox = (k, v, d = '') => `<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`;
 function forecastKpis(t, pay) {
   return `<div class="kpis">${kpiBox(trText('Sales so far, RSD'), rsd(t.mtd), t.budget ? [trText('Budget {x} RSD').replace('{x}', rsd(t.budget)), budgetCount(t.withBudget, t.of)].filter(Boolean).join('<br>') : trText('No budget'))
@@ -13427,7 +13437,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 206;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 207;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
