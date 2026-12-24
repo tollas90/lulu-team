@@ -1584,6 +1584,9 @@ const EVENT_TEXT = { owners_told: 'Owners told', created: 'Given to {to} by {by}
   sent_back: '{by} sent it back', stuck: '{by}: stuck', unstuck: '{by}: no longer stuck', reminded: 'Overdue reminder sent', escalated: 'Overdue: passed up to {to}', missed: 'Missed: not done in time' };
 const eventLine = (e) => `<li><span class="muted">${dayLabel(belgradeTime(e.at).slice(0, 10))} ${hhmm(belgradeTime(e.at))}</span> <span>${esc(trText(e.what === 'escalated' && !e.to ? 'Overdue: noted' : EVENT_TEXT[e.what] || e.what))
   .replace('{by}', `<span data-raw>${esc(e.by || '')}</span>`).replace('{to}', `<span data-raw>${esc(e.to || '')}</span>`)}</span>${e.note && e.note !== 'away' ? ` <span data-raw>${esc(e.note)}</span>` : ''}</li>`;
+// Sent back by the checker and not done again yet: what still needs doing (round 61)
+const sentBack = (t) => { const e = t?.status === 'open' ? [...(t.events || [])].sort((a, b) => (a.at < b.at ? 1 : -1)).find((x) => ['sent_back', 'done', 'checked_ok'].includes(x.what)) : null; return e?.what === 'sent_back' ? e.note || '' : ''; };
+const sentBackLine = (t) => { const w = sentBack(t); return w ? `<span class="muted backline">${trText('Sent back:')} <span data-raw>${esc(w)}</span></span>` : ''; };
 const dueText = (t) => (t.due_now ? trText('Now') : t.due_on ? `${trText('Due')} ${t.due_on === businessDay() ? trText('today') : dayLabel(t.due_on)}${t.due_time ? ` ${t.due_time}` : ''}` : '');
 const taskBar = (buttons, extra = '') => `${extra}${buttons.length ? `<div class="row taskbar">${buttons.join('')}</div>` : ''}`;
 function taskCard(x, o = {}) {
@@ -1630,14 +1633,14 @@ function taskCard(x, o = {}) {
     t.checker && t.status !== 'waiting_check' ? `${trText('To be checked by')} <span data-raw>${esc(t.checker)}</span>` : '', t.needs_photo && t.status !== 'done' ? trText('Photo needed') : ''].filter(Boolean);
   const href = watch && buttons.includes(signOff) ? '' : t.url && !buttons.length && t.kind !== 'training' && !auto && !o.open ? '' : t.url;
   return `<div class="card item taskrow${o.compact ? ' compact' : ''}${x.tier === 'act' && t.status !== 'done' ? ' bad' : ''}${t.status === 'stuck' ? ' isstuck' : ''}" data-tid="${t.id}">
-    <div class="t"><b data-raw>${esc(title)}</b><span class="muted">${bits.join(' · ')}</span>${t.note && !o.compact ? `<span class="muted" data-raw>${esc(t.note)}</span>` : ''}${t.kind === 'training' && t.status !== 'done' ? `<span class="muted paidtime">${trText(PAID_TIME)}</span>` : ''}</div>
+    <div class="t"><b data-raw>${esc(title)}</b><span class="muted">${bits.join(' · ')}</span>${sentBackLine(t)}${t.note && !o.compact ? `<span class="muted" data-raw>${esc(t.note)}</span>` : ''}${t.kind === 'training' && t.status !== 'done' ? `<span class="muted paidtime">${trText(PAID_TIME)}</span>` : ''}</div>
     ${t.missed ? `<span class="pill declined">${trText('Missed')}</span>` : x.overdue ? overPill() : ''}${badge}
     ${bar((href ? [`<a class="btn" href="${esc(href)}">${trText('Open')}</a>`] : []).concat(buttons), stuck, (o.compact && t.note ? `<p class="muted taskline" data-raw>${esc(t.note)}</p>` : '') + history)}</div>`;
 }
 // the three on Today: a task row opens its record, else the Tasks page
 function taskLine(x) {
   const t = x.row;
-  return `<a class="card item todo ${x.tier === 'act' ? 'bad' : ''}" href="${esc(t.url || '#/tasks')}"><div class="t"><b data-raw>${esc((srLang() && t.title_sr) || t.title)}</b><span class="muted">${t.restaurant ? `<span data-raw>${esc(t.restaurant)}</span> · ` : ''}${dueText(t)}</span></div>${x.overdue ? overPill() : t.status === 'stuck' ? `<span class="pill declined">${trText('Stuck')}</span>` : ''}<span class="chev">›</span></a>`;
+  return `<a class="card item todo ${x.tier === 'act' ? 'bad' : ''}" href="${esc(t.url || '#/tasks')}"><div class="t"><b data-raw>${esc((srLang() && t.title_sr) || t.title)}</b><span class="muted">${t.restaurant ? `<span data-raw>${esc(t.restaurant)}</span> · ` : ''}${dueText(t)}</span>${sentBackLine(t)}</div>${x.overdue ? overPill() : t.status === 'stuck' ? `<span class="pill declined">${trText('Stuck')}</span>` : ''}<span class="chev">›</span></a>`;
 }
 function bindTasks() {
   view.querySelectorAll('button[data-task]').forEach((b) => { b.onclick = async () => {
@@ -1843,7 +1846,9 @@ function newsSection(news) {
 }
 function wireNews() {
   if ($('#news-read')) $('#news-read').onclick = async () => {
-    try { await q(sb.rpc('mark_notifications_read', { ids: null })); $('.news')?.remove(); } catch (e) { fail(e); } };
+    // Only what is on the screen: older ones not shown yet come up next (round 61).
+    const ids = [...view.querySelectorAll('a.newsitem')].flatMap((a) => a.dataset.nid.split(' '));
+    try { await q(sb.rpc('mark_notifications_read', { ids })); if (ids.length >= 8) render(); else $('.news')?.remove(); } catch (e) { fail(e); } };
   // Tapping a notice: it goes away at once and opens the page it is about.
   view.querySelectorAll('a.newsitem').forEach((a) => { a.addEventListener('click', async (e) => {
     e.preventDefault(); const to = a.getAttribute('href'); a.remove();
@@ -4869,6 +4874,7 @@ function importPeople(rid, depts, existing) {
       r.week_hours = wh ? Number(wh) : 40;
       if (!(r.week_hours >= 1 && r.week_hours <= 40)) { r.problems.push(`Hours a week "${weekH}"? 1 to 40`); r.week_hours = 40; }
       else if (r.contract_type === 'part_time' && r.week_hours >= 40) r.problems.push('A part-time contract needs its hours a week, under 40');
+      else if (r.contract_type === 'supplementary' && r.week_hours >= 40) r.problems.push(SECOND_JOB);
       r.job_title = (position || '').trim().slice(0, 60) || null;
       r.date_of_birth = readDate(born); if (r.date_of_birth === undefined || r.date_of_birth > today()) { r.problems.push(`Date "${born}"?`); r.date_of_birth = null; }
       r.email = (email || '').trim() || null; if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) r.problems.push('Email?');
@@ -4982,6 +4988,7 @@ async function pinSlips(rid, people) {
 
 const CONTRACT_LABEL = { indefinite: 'Permanent', fixed_term: 'Fixed term', part_time: 'Part time', temporary: 'Temporary or seasonal',
   student: 'Student (cooperative)', supplementary: 'Second job' };
+const SECOND_JOB = 'A second job needs its hours a week: at most a third of full time, about 13 (Art. 202)';
 const PAY_KIND = { advance: 'Advance', loan: 'Loan', deduction: 'Disciplinary deduction', bonus: 'Bonus', fine: 'Fine', settlement: 'Settlement', rate_change: 'Rate change',
   allowance: 'Allowance (meal, transport, other)', severance: 'Severance', unused_leave: 'Pay for unused leave' };
 const CHECKS = {
@@ -5166,7 +5173,7 @@ async function showPerson(params) {
         <button type="submit" style="align-self:flex-end">Save</button></form><p class="error" id="cymsg" role="alert"></p></details>` : ''}
     ${hr ? `<details class="card fold"><summary>Access <span class="muted">${owned.length ? `${trText('Owner of')} <span data-raw>${owned.map((x) => esc(restName(x))).join(', ')}</span>` : ROLE_LABEL[topRole] || 'Staff'}</span></summary>
       ${locked ? `<p><b>${ROLE_LABEL[topRole] || 'Staff'}</b>. <span>${p.id === me.person_id ? 'Someone above you changes your own access.' : 'Only someone above this level can change it.'}</span></p>` : `<p class="muted" style="margin-top:0">One level. Each level includes everything below it.</p>
-      ${['staff', ...grantable].map((r) => `<label class="check"><input type="radio" name="lvl" value="${r}" ${r === topRole ? 'checked' : ''}> ${ROLE_LABEL[r]} <span class="muted">${LEVEL_NOTE[r]}</span></label>`).join('')}`}
+      ${['staff', ...grantable].map((r) => `<label class="check"><input type="radio" name="lvl" value="${r}" ${r === topRole ? 'checked' : ''}> <span class="lvlrow"><b>${ROLE_LABEL[r]}</b> <span class="muted">${LEVEL_NOTE[r]}</span></span></label>`).join('')}`}
       ${!grantable.length && !locked ? '<p class="muted" style="font-size:13px">Group HR gives access levels.</p>' : ''}
       ${topRole === 'staff' && p.id !== me.person_id ? `<label class="check" for="p-lead" style="margin-top:12px"><input type="checkbox" id="p-lead"${p.shift_lead ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Shift lead')}</b> <span class="muted">${trText('sees the whole day with their PIN, clocks people out and marks no-shows. No pay, no confirming hours.')}</span></span></label>` : ''}
       ${topRole === 'staff' && p.id !== me.person_id && p.department_id ? `<label class="check" for="p-dlead" style="margin-top:12px"><input type="checkbox" id="p-dlead"${p.lead_department === p.department_id ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Leads their department')}</b> <span class="muted">${trText('plans the rota of their own department only. No pay, cash or sales.')}</span></span></label>` : ''}
@@ -5277,6 +5284,7 @@ async function showPerson(params) {
         if (row.probation_end && row.start_date && row.probation_end > plusMonths(row.start_date, 6)) throw new Error('Probation is at most 6 months (Art. 36)');
         if (!row.work_days.length) throw new Error('Tick at least one working day');
         if (ct === 'part_time' && row.week_hours == null) throw new Error('A part-time contract needs its hours a week, under 40');
+        if (ct === 'supplementary' && row.week_hours == null) throw new Error(SECOND_JOB);
       }
       if (isNew) {
         const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id, hr_pending'));
@@ -6907,21 +6915,22 @@ async function showAuditForm(e) {
   if ($('#aud-print')) $('#aud-print').onclick = () => window.print();
   if (!editable) return;
   let timer = null, saving = Promise.resolve(), rev = e.rev || 0, edits = 0;
-  const collect = () => { texts.forEach((f) => { const v = $(`#f-${CSS.escape(f.id)}`).value.trim(); if (v !== (ans[f.id] || '')) set(f.id, v); }); return ans; };
+  const collect = () => { texts.forEach((f) => { const box = $(`#f-${CSS.escape(f.id)}`); if (!box) return; const v = box.value.trim(); if (v !== (ans[f.id] || '')) set(f.id, v); }); return ans; };
   const keep = () => { try { localStorage.setItem(draftKey, JSON.stringify({ d: Object.fromEntries([...changed].map((k) => [k, ans[k] ?? null])) })); } catch { /* storage full */ } };
   const save = (finish = false) => {
     // A failed save must not block the next one: each save starts after the previous one, whatever its result.
     let n = 0;
     const run = saving.catch(() => {}).then(() => { n = edits; return q(sb.rpc('save_form', { entry: e.id, ans: collect(), finish, base_rev: rev })); })
-      .then((r) => { rev = r?.rev ?? rev; if (n === edits) { localStorage.removeItem(draftKey); changed.clear(); } $('#fm-m').textContent = ''; return r; });
+      .then((r) => { rev = r?.rev ?? rev; if (n === edits) { localStorage.removeItem(draftKey); changed.clear(); } if ($('#fm-m')) $('#fm-m').textContent = ''; return r; });
     saving = run; return run;
   };
   // Someone else saved this audit: say so and offer to load theirs; what was changed here stays.
   const saveFail = (err) => {
+    if (!$('#fm-m')) return;   // they left the page: the draft on this phone keeps it
     $('#fm-m').textContent = trText(plainError(err));
     if (/Someone else saved/.test(err?.message || '')) { keep(); $('#fm-m').insertAdjacentHTML('beforeend', ` <button type="button" class="link" id="fm-reload">${trText('Load it again')}</button>`); $('#fm-reload').onclick = () => render(); $('#fm-m').scrollIntoView({ block: 'center' }); }
   };
-  const later = () => { edits++; clearTimeout(timer); $('#fm-s').textContent = ''; collect(); keep(); timer = setTimeout(() => save().then(() => { $('#fm-s').textContent = trText('Saved as you go.'); }).catch(saveFail), 1200); };
+  const later = () => { edits++; clearTimeout(timer); $('#fm-s').textContent = ''; collect(); keep(); timer = setTimeout(() => save().then(() => { if ($('#fm-s')) $('#fm-s').textContent = trText('Saved as you go.'); }).catch(saveFail), 1200); };
   // One tap for a clean section: every item not answered yet becomes Yes (answers already given stay).
   view.querySelectorAll('[data-allyes]').forEach((b) => { b.onclick = () => {
     b.closest('.audsec').querySelectorAll('.auditem').forEach((row) => { if (!ans[row.dataset.id]) row.querySelector('[data-a="yes"]')?.click(); });
@@ -12146,7 +12155,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 150;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 151;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

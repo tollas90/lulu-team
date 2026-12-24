@@ -1741,3 +1741,6 @@ body .card.crit:not(.item):not(.todaycard):not(.day), body .card.ckq.bad:not(.it
   .grid-wrap table.board tr { break-inside: avoid; }
   #view h2, #view h3 { break-after: avoid; }
 }
+/* round 61: access levels read as two lines, never a broken word; why a task came back */
+.lvlrow { display: block; min-width: 0; } .lvlrow b { font-weight: 600; display: block; } .lvlrow .muted { font-size: 14px; }
+.taskrow .backline, .todo .backline { color: var(--ink); }
