@@ -390,8 +390,8 @@ details.more.note textarea { margin-top: 6px; }
 @media screen and (min-width: 641px) {
   .board.hours, .board.hours tbody, .board.hours tr, .board.hours td { display: block; }
   .board.hours thead { display: none; }
-  .board.hours tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); gap: 6px 10px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
-  .board.hours td { border: 0; padding: 0; min-width: 0; white-space: normal; }
+  .board.hours tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); gap: 6px 10px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
+  .board.hours td { border: 0; padding: 0; min-width: 0; white-space: normal; } .board.hours .useclock { text-align: left; font-size: 13.5px; white-space: normal; }
   .board.hours td.who, .board.hours td.st { grid-column: 1 / -1; }
   .board.hours td[data-l]::before { content: attr(data-l); display: block; min-height: 30px; font-size: 11px; line-height: 15px; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
   .board.hours td.n { text-align: left; }
@@ -1731,6 +1731,7 @@ body .card.todaycard { --hero-fg: var(--ink); --hero-k: var(--muted); --cta: var
 .myshift > summary::after { content: "+"; margin-left: auto; font-weight: 300; font-size: 22px; } .myshift[open] > summary::after { content: "\2212"; }
 .board.hours .flags .pill { font-size: 13px !important; padding-inline: 0; } .insight .tag { font-size: 13.5px; }
 .board.hours td[data-l]::before { text-transform: none; font-size: 13px; letter-spacing: 0; min-height: 22px; }
+@media (min-width: 641px) { .board.hours td[data-l]::before { min-height: 34px; line-height: 16px; } }
 @media screen and (min-width: 1024px) { .rcacts .btn { flex: 0 0 auto; min-width: 180px; } }
 @media screen and (min-width: 1024px) and (max-height: 800px) { .tabs a, .tabs a.side, .tabs a:not(.side) + a.side { padding-block: 2.5px !important; } .tabs > a.tab-more { padding-top: 7px !important; } }
 .sopills:empty { display: none !important; }
