@@ -793,7 +793,7 @@ function clockHtml(st, rid) {
   const places = st.restaurants || [];
   if (!places.length) return '';
   const open = st.open;
-  const place = places.find((r) => r.id === (open?.restaurant_id || rid)) || places[0];
+  const place = places.find((r) => r.id === (open?.restaurant_id || st.shift_at)) || places.find((r) => r.id === rid) || places[0];   // today's shift first
   const picker = !open && places.length > 1
     ? `<label for="c-r">Restaurant</label><select id="c-r">${places.map((r) => `<option value="${r.id}" ${r.id === place.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>` : '';
   const btn = place.located || place.anywhere
@@ -846,7 +846,7 @@ function bindClock(st) {
     return path;
   };
   b.onclick = async () => {
-    const rid = open?.restaurant_id || $('#c-r')?.value || (places.find((r) => r.id === currentRestaurant()?.id) || places.find((r) => r.id === me.restaurant_id) || places[0]).id;
+    const rid = open?.restaurant_id || $('#c-r')?.value || (places.find((r) => r.id === st.shift_at) || places.find((r) => r.id === currentRestaurant()?.id) || places.find((r) => r.id === me.restaurant_id) || places[0]).id;
     const place = places.find((r) => r.id === rid) || places[0];
     const mins = open ? Math.max(0, Math.floor((Date.now() - new Date(open.in_at).getTime()) / 6e4)) : null;
     if (open && mins < 10 && !await askShortOut(mins)) return;
@@ -3938,7 +3938,7 @@ async function showEnd(params) {
       <div class="two">${num('c-cnt', 'Cash counted, float included', c?.cash_counted, 'required')}<div class="paysum"><span class="muted" id="exptxt"></span></div></div>
       ${c ? `<div class="notice" id="editbox">
         <strong>${trText('This day is already closed.')}</strong> <span class="muted">${trText('Changing a figure needs a second manager and a reason. Changing a note needs a reason.')}</span>
-        ${c.changed_after_close ? `<p class="muted" style="margin:6px 0 0">${trText('Changed after the close')}${c.original_sales != null ? ` · ${trText('sales before')} ${rsd(c.original_sales)} → ${rsd(c.net_sales)} RSD` : ''}${c.original_cash != null ? ` · ${trText('cash counted before')} ${rsd(c.original_cash)} → ${rsd(c.cash_counted)} RSD` : ''}${c.original_cash_diff != null ? ` · ${trText('first cash difference')} ${rsd(c.original_cash_diff)} RSD` : ''}${c.edit_reason ? ` · ${esc(c.edit_reason)}` : ''}</p>` : ''}
+        ${c.changed_after_close ? `<p class="muted" style="margin:6px 0 0">${trText('Changed after the close')}${c.original_sales != null ? ` · ${trText('sales before')} ${rsd(c.original_sales)} → ${rsd(c.net_sales)} RSD` : ''}${c.original_cash != null ? ` · ${trText('cash counted before')} ${rsd(c.original_cash)} → ${rsd(c.cash_counted)} RSD` : ''}${c.original_cash_diff != null ? ` · ${trText('first cash difference')} ${rsd(c.original_cash_diff)} RSD` : ''}${c.original_card_diff != null ? ` · ${trText('first card difference')} ${rsd(c.original_card_diff)} RSD` : ''}${c.edit_reason ? ` · ${esc(c.edit_reason)}` : ''}</p>` : ''}
         <label for="c-ewhy">${trText('Why the figures or reasons change')}</label><input id="c-ewhy" maxlength="300">
         <label for="c-eap">${trText('Approved by (a second manager)')}</label><select id="c-eap"><option value="">${trText('Choose…')}</option>
           ${approvers.map((p) => `<option value="${p.id}">${esc(p.full_name)}</option>`).join('')}</select>
@@ -4884,7 +4884,7 @@ function importPeople(rid, depts, existing) {
       r.week_hours = wh ? Number(wh) : 40;
       if (!(r.week_hours >= 1 && r.week_hours <= 40)) { r.problems.push(`Hours a week "${weekH}"? 1 to 40`); r.week_hours = 40; }
       else if (r.contract_type === 'part_time' && r.week_hours >= 40) r.problems.push('A part-time contract needs its hours a week, under 40');
-      else if (r.contract_type === 'supplementary' && r.week_hours >= 40) r.problems.push(SECOND_JOB);
+      else if (r.contract_type === 'supplementary' && r.week_hours > secondMax()) r.problems.push(SECOND_JOB);
       r.job_title = (position || '').trim().slice(0, 60) || null;
       r.date_of_birth = readDate(born); if (r.date_of_birth === undefined || r.date_of_birth > today()) { r.problems.push(`Date "${born}"?`); r.date_of_birth = null; }
       r.email = (email || '').trim() || null; if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) r.problems.push('Email?');
@@ -4999,6 +4999,7 @@ async function pinSlips(rid, people) {
 const CONTRACT_LABEL = { indefinite: 'Permanent', fixed_term: 'Fixed term', part_time: 'Part time', temporary: 'Temporary or seasonal',
   student: 'Student (cooperative)', supplementary: 'Second job' };
 const SECOND_JOB = 'A second job needs its hours a week: at most a third of full time, about 13 (Art. 202)';
+const secondMax = (rid) => (lawOn('second', rid) ? 13.5 : 39.99);
 const PAY_KIND = { advance: 'Advance', loan: 'Loan', deduction: 'Disciplinary deduction', bonus: 'Bonus', fine: 'Fine', settlement: 'Settlement', rate_change: 'Rate change',
   allowance: 'Allowance (meal, transport, other)', severance: 'Severance', unused_leave: 'Pay for unused leave' };
 const CHECKS = {
@@ -5301,7 +5302,7 @@ async function showPerson(params) {
         if (row.probation_end && row.start_date && row.probation_end > plusMonths(row.start_date, 6)) throw new Error('Probation is at most 6 months (Art. 36)');
         if (!row.work_days.length) throw new Error('Tick at least one working day');
         if (ct === 'part_time' && row.week_hours == null) throw new Error('A part-time contract needs its hours a week, under 40');
-        if (ct === 'supplementary' && row.week_hours == null) throw new Error(SECOND_JOB);
+        if (ct === 'supplementary' && (row.week_hours == null || row.week_hours > secondMax(p.restaurant_id))) throw new Error(SECOND_JOB);
       }
       if (isNew) {
         const [made] = await q(sb.from('people').insert({ ...row, restaurant_id: rid }).select('id, hr_pending'));
@@ -7219,6 +7220,7 @@ function hrExtrasInto(slot, p) {
     <form id="f-hrx"><div class="two"><div><label for="hx-k">${trText('Type')}</label><select id="hx-k"><option value="sick">${trText('Sick')}</option><option value="annual_leave">${trText('Annual leave')}</option><option value="paid_leave">${trText('Paid leave')}</option><option value="unpaid_leave">${trText('Unpaid leave')}</option><option value="absent">${trText('Did not come to work (unpaid)')}</option><option value="maternity">${trText('Maternity leave')}</option></select></div><div></div></div>
       <div class="two"><div><label for="hx-s">${trText('From')}</label><input id="hx-s" type="date" required></div><div><label for="hx-e">${trText('To')}</label><input id="hx-e" type="date" required></div></div>
       <label for="hx-n">${trText('Note (e.g. sick note number, or why it is late)')}</label><input id="hx-n" maxlength="200" required>
+      <label class="check" for="hx-w" id="hx-wb"><input type="checkbox" id="hx-w"> <span>Injury at work or work-related illness (paid at 100%)</span></label>
       <div id="hx-rb" hidden><label for="hx-r">${trText('Reason')}</label><input id="hx-r" maxlength="120" list="hx-rl"><datalist id="hx-rl"></datalist></div>
       <div id="hx-bb" hidden><label for="hx-b">${trText('Child\'s birth date (once born)')}</label><input id="hx-b" type="date" max="${today()}">
         <p class="muted" style="font-size:13px;margin:2px 0 0">${esc(trText('The leave lasts at least until the child is 3 months old.'))}</p></div>
@@ -7274,13 +7276,13 @@ function hrExtrasInto(slot, p) {
     }; });
   }).catch(intoFail($('#hrx-more')));
   loadHolidays().then((l) => { const d = $('#hx-rl'); if (d && !l) d.insertAdjacentHTML('afterend', loadFail('Religious holidays could not load.')); if (d) d.innerHTML = [...new Set((l || []).map((h) => (srLang() ? `Verski praznik: ${h.name_sr}` : `Religious holiday: ${h.name_en}`)))].map((v) => `<option value="${esc(v)}"></option>`).join(''); });
-  $('#hx-k').onchange = (e) => { $('#hx-rb').hidden = e.target.value !== 'paid_leave'; $('#hx-bb').hidden = e.target.value !== 'maternity';
+  $('#hx-k').onchange = (e) => { $('#hx-wb').hidden = e.target.value !== 'sick'; $('#hx-rb').hidden = e.target.value !== 'paid_leave'; $('#hx-bb').hidden = e.target.value !== 'maternity';
     for (const x of ['#hx-s', '#hx-e']) $(x).max = e.target.value === 'absent' ? today() : ''; };
   $('#hx-s').onchange = () => { if (!$('#hx-e').value || $('#hx-e').value < $('#hx-s').value) $('#hx-e').value = $('#hx-s').value; };
   $('#f-hrx').onsubmit = async (ev) => {
     ev.preventDefault(); const b = ev.submitter; b.disabled = true; $('#hx-m').textContent = '';
     try {
-      await q(sb.rpc('hr_record_absence', { pid: p.id, p_kind: $('#hx-k').value === 'absent' ? 'unpaid_leave' : $('#hx-k').value, d_from: $('#hx-s').value, d_to: $('#hx-e').value,
+      await q(sb.rpc('hr_record_absence', { pid: p.id, p_kind: $('#hx-k').value === 'absent' ? 'unpaid_leave' : $('#hx-k').value === 'sick' && $('#hx-w').checked ? 'work_injury' : $('#hx-k').value, d_from: $('#hx-s').value, d_to: $('#hx-e').value,
         note_text: $('#hx-n').value.trim(), reason_text: $('#hx-k').value === 'absent' ? NO_COME : $('#hx-r').value.trim() || null,
         p_birth: $('#hx-k').value === 'maternity' ? ($('#hx-b').value || null) : null }));
       $('#hx-m').className = 'ok'; $('#hx-m').textContent = trText('Recorded. If that month is already closed for payroll, it goes into the next file as a correction.'); ev.target.reset();
@@ -9598,6 +9600,7 @@ const LAW_GROUPS = [
   ['Working time', 'How long people can work.', [
     ['day', 'At most 12 hours on one day', 'The rota warns above 12 hours on one day.', 'Law'],
     ['week', '40-hour week and at most 8 hours overtime a week', 'The rota warns above 48 hours a week.', 'Law'],
+    ['second', 'A second job is at most a third of full time', 'About 13 hours a week. A longer second-job contract is refused.', 'Law'],
     ['contract', 'Warn above the contracted hours (part-time)', 'The rota warns when a part-timer is planned above their contract.', 'Policy'],
     ['rest12', '12 hours rest between two working days', 'The rota warns when a shift starts less than 12 hours after the last.', 'Law'],
     ['rest36', 'Weekly rest of 24 + 12 hours in a row', 'The rota warns when someone has no 36 hours off in a row in the week.', 'Law'],
@@ -11356,7 +11359,7 @@ async function showCCForecast(params, slot) {
 async function showCCCash(params) {
   const st = await ccState(params); if (!st.mine.length) { return noAccess(); }
   const [closes, gs] = await Promise.all([
-    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, net_sales, cash_counted, card_payments, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
+    allRows(() => sb.from('daily_closes').select('id, restaurant_id, business_date, cash_diff, card_diff, pay_gap, pay_gap_reason, diff_reason, card_diff_reason, closed_by, paid_outs, paid_out_reason, paid_out_approver_id, tips_paid_cash, changed_after_close, original_cash_diff, original_sales, original_cash, original_card, original_terminal, original_card_diff, net_sales, cash_counted, card_payments, card_terminal, edit_reason, edit_approver_id, other_payments, other_payments_note, late_reason, z_number, closed_all_day').in('restaurant_id', st.ids).gte('business_date', st.from).lte('business_date', st.to).order('business_date')),
     q(sb.from('group_settings').select('paid_out_limit, cash_tolerance')),
   ]);
   const poLimit = Number(gs[0]?.paid_out_limit ?? 5000);
@@ -11417,9 +11420,9 @@ async function showCCCash(params) {
     ${(() => { const ch = closes.filter((c) => c.changed_after_close).sort((a, b) => b.business_date.localeCompare(a.business_date));
       return ch.length ? `<h2>${trText('Changed after the close')} <span class="muted" style="font-weight:300">${ch.length}</span></h2>
       <p class="muted" style="margin-top:-8px">${trText('Figures changed after the day was saved. A second manager approved each change.')}</p>
-      <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th class="n">${trText('Sales before')}</th><th class="n">${trText('Sales now')}</th><th class="n">${trText('Cash counted before')}</th><th class="n">${trText('Cash counted now')}</th><th class="n">${trText('Cards before and now')}</th><th class="n">${trText('First cash difference')}</th><th class="n">${trText('Cash difference now')}</th><th>${trText('Why')}</th><th>${trText('Approved by')}</th></tr></thead><tbody>
+      <div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Day')}</th>${st.chosen.length > 1 ? `<th>${trText('Restaurant')}</th>` : ''}<th class="n">${trText('Sales before')}</th><th class="n">${trText('Sales now')}</th><th class="n">${trText('Cash counted before')}</th><th class="n">${trText('Cash counted now')}</th><th class="n">${trText('Cards before and now')}</th><th class="n">${trText('Card terminals before and now')}</th><th class="n">${trText('First cash difference')}</th><th class="n">${trText('Cash difference now')}</th><th class="n">${trText('First card difference')}</th><th class="n">${trText('Card difference now')}</th><th>${trText('Why')}</th><th>${trText('Approved by')}</th></tr></thead><tbody>
       ${ch.slice(0, 60).map((c) => `<tr><td><a href="#/end?r=${c.restaurant_id}&d=${c.business_date}&at=takings">${dayLabel(c.business_date)}</a></td>${st.chosen.length > 1 ? `<td>${esc(st.rn(c.restaurant_id))}</td>` : ''}
-        <td class="n">${c.original_sales == null ? '–' : rsd(c.original_sales)}</td><td class="n">${rsd(c.net_sales)}</td><td class="n">${c.original_cash == null ? '–' : rsd(c.original_cash)}</td><td class="n">${rsd(c.cash_counted)}</td><td class="n">${c.original_card == null ? '–' : `${rsd(c.original_card)} → ${rsd(c.card_payments)}`}</td><td class="n">${c.original_cash_diff == null ? '–' : sgn(Number(c.original_cash_diff))}</td><td class="n">${sgn(Number(c.cash_diff) || 0)}</td><td class="wrap" data-raw>${esc(c.edit_reason || '')}</td><td data-raw>${esc(c.edit_approver_id ? nm(c.edit_approver_id) : '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
+        <td class="n">${c.original_sales == null ? '–' : rsd(c.original_sales)}</td><td class="n">${rsd(c.net_sales)}</td><td class="n">${c.original_cash == null ? '–' : rsd(c.original_cash)}</td><td class="n">${rsd(c.cash_counted)}</td><td class="n">${c.original_card == null ? '–' : `${rsd(c.original_card)} → ${rsd(c.card_payments)}`}</td><td class="n">${c.original_terminal == null ? '–' : `${rsd(c.original_terminal)} → ${c.card_terminal == null ? '–' : rsd(c.card_terminal)}`}</td><td class="n">${c.original_cash_diff == null ? '–' : sgn(Number(c.original_cash_diff))}</td><td class="n">${sgn(Number(c.cash_diff) || 0)}</td><td class="n">${c.original_card_diff == null ? '–' : sgn(Number(c.original_card_diff))}</td><td class="n">${sgn(Number(c.card_diff) || 0)}</td><td class="wrap" data-raw>${esc(c.edit_reason || '')}</td><td data-raw>${esc(c.edit_approver_id ? nm(c.edit_approver_id) : '')}</td></tr>`).join('')}</tbody></table></div>` : ''; })()}`;
   bindCcBar('/cc/cash', st);
   view.querySelectorAll('[data-zx]').forEach((b) => { b.onclick = async () => {
     const [rid, d] = b.dataset.zx.split('|');
@@ -12218,7 +12221,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 159;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 160;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
