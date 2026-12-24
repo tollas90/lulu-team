@@ -62,8 +62,12 @@ export const TABLES = {
   "law_overrides": ["Settings", "Labour rule of one restaurant", "Radno pravilo jednog restorana"],
   "rule_packs": ["Settings", "Legal figures", "Zakonski iznosi"],
   "companies": ["Settings", "Company", "Firma"],
+  "chat_rooms": ["People", "Message group", "Grupa za poruke"],
+  "chat_members": ["People", "Person in a message group", "Osoba u grupi za poruke"],
 };
 export const FIELDS = {
+  "added_at": ["Added", "Dodato"],
+  "added_by": ["Added by", "Dodao/la"],
   "active": ["Active", "Aktivno"],
   "address": ["Address", "Adresa"],
   "again_on": ["Check again on", "Ponovna provera"],
