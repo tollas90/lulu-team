@@ -478,7 +478,7 @@ details.more > summary, details.asks > summary { padding-block: 12px; }
 .live .kv.warn b, .kv.warn b { color: #9a3412; }
 .live .kv { padding: 6px 0; }
 .fc-set { text-decoration: underline dotted; }
-.adopt .bar { height: 6px; background: var(--soft); margin-top: 6px; }
+.adopt .bar { display: block; min-height: 0; border-radius: 0; height: 6px; background: var(--soft); margin-top: 6px; }
 .adopt .bar i { display: block; height: 100%; background: var(--black); }
 
 /* Leave decision letter: prints on plain A4, nothing else of the app */

@@ -799,14 +799,16 @@ function clockHtml(st, rid) {
   const btn = place.located || place.anywhere
     ? `<button class="primary clockbtn ${open ? 'out' : ''}" id="c-go">${open ? 'Clock out' : 'Clock in'}</button>`
     : `<p class="muted">Clocking in opens once your GM sets the restaurant's location.</p>`;
-  const status = open ? `<p class="clockstate"><span class="dot"></span>Clocked in since <b>${timeBG(open.in_at)}</b></p>`
+  const status = open ? `<p class="clockstate"><span class="dot"></span>Clocked in since <b>${timeBG(open.in_at)}</b>${places.length > 1 ? ` · <span data-raw>${esc(open.restaurant || '')}</span>` : ''}</p>`
     : st.today.length ? `<p class="clockstate muted">Today: ${st.today.map((t) => `${timeBG(t.in_at)}–${t.out_at ? timeBG(t.out_at) : 'now'}`).join(', ')}</p>` : '';
   // fresh board A: a clock-in left open (over 16 h, or over 10 h and still open) can be closed by the person, saying when they left
-  const left = st.stale || (open && Date.now() - new Date(open.in_at).getTime() > 10 * 36e5 ? open : null);
+  const left = st.stale || (open && Date.now() - new Date(open.in_at).getTime() > 10 * 36e5 ? open : null)
+    // still clocked in at one restaurant while the shift now is at the other: say when you left the first (round 71)
+    || (open && st.shift_at && st.shift_at !== open.restaurant_id ? open : null);
   const leftMax = nowBG().replace(' ', 'T').slice(0, 16);
   const forgot = left ? `<div class="notice forgotout"><b>${trText('Did you forget to clock out?')}</b>
     <p style="margin:4px 0 8px">${trText('You clocked in at {r} on {d} at {t}.').replace('{r}', esc(left.restaurant || '')).replace('{d}', dayLabel(isoBG(left.in_at))).replace('{t}', timeBG(left.in_at))} ${trText('Tell us when you left. Your manager checks it.')}</p>
-    <label for="c-left">${trText('When did you leave?')}</label><input type="datetime-local" id="c-left" data-entry="${left.id}" min="${toLocalInput(left.in_at)}" max="${leftMax}" value="${toLocalInput(new Date(Math.min(Date.now(), new Date(left.in_at).getTime() + 8 * 36e5)).toISOString())}">
+    <label for="c-left">${trText('When did you leave?')}</label><input type="datetime-local" id="c-left" data-entry="${left.id}" min="${toLocalInput(left.in_at)}" max="${leftMax}" value="${toLocalInput(new Date(Math.min(Date.now(), left.rota_end ? new Date(left.rota_end).getTime() : new Date(left.in_at).getTime() + 8 * 36e5)).toISOString())}">
     <div class="row end" style="margin-top:8px"><button type="button" class="primary" id="c-forgot">${trText('Save the time I left')}</button></div>
     <p class="error" id="c-fmsg" role="alert"></p></div>` : '';
   const photoNote = !open && place.photo ? `<p class="fine">${trText('This restaurant asks for a photo of you at clock-in. Your camera opens when you tap Clock in.')}</p><input type="file" id="c-photo" accept="image/*" capture="user" hidden>` : '';
@@ -1221,8 +1223,12 @@ async function managerGlance(managed) {
   const noClock = !clocks0 || !noShows0;
   const clocks = clocks0 || [], notes = notes0 || [], last = last0 || [], yrep = yrep0 || [], noShows = noShows0 || [], lists = lists0 || [], ops = ops0 || { issues: [] };
   const pids = [...new Set(shifts.map((x) => x.person_id))];
+  // people lent to us for the day are not on our staff list: their name and phone come for that day only (round 71)
+  for (const rid of new Set(shifts.filter((x) => !people.some((p) => p.id === x.person_id)).map((x) => x.restaurant_id))) {
+    for (const g of (await q(sb.rpc('day_guests', { rid, d: t })).catch((e) => { console.error(e); return []; })) || []) { people.push(g); phones.push(g); }
+  }
   const lateCards = [], lateItems = [];
-  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Someone';
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || trText('Someone');
   const blocks = managed.map((r, i) => {
     const sh = shifts.filter((x) => x.restaurant_id === r.id);
     const ck = clocks.filter((x) => x.restaurant_id === r.id);
@@ -2339,7 +2345,7 @@ async function managerTodo(managed, hrOnly = false) {
       }
     }
   }
-  const nameOf = (id) => names.find((p) => p.id === id)?.full_name || 'Someone';
+  const nameOf = (id) => names.find((p) => p.id === id)?.full_name || trText('Someone');
   // Every waiting request is decided in place: its card keeps Approve and Decline.
   for (const r of reqs) {
     const n = Math.round((parseYmd(r.start_date) - parseYmd(bd)) / 864e5);
@@ -2533,7 +2539,7 @@ async function showRota(params) {
   // Leave asked at another restaurant, before a move or by someone on loan (round 48).
   asks.push(...(away || []).filter((x) => !asks.some((r) => r.id === x.id)));
   const pendingAsks = asks.filter((a) => a.status === 'pending' && a.person_id !== me.person_id);
-  const nameOfP = (id) => people.find((p) => p.id === id)?.full_name || (coverNames || []).find((p) => p.person_id === id)?.full_name || 'Someone';
+  const nameOfP = (id) => people.find((p) => p.id === id)?.full_name || (coverNames || []).find((p) => p.person_id === id)?.full_name || trText('Someone');
   const target = Number(plan[0]?.target_pct ?? LABOUR_TARGET);
   const deptHeads = (day, section) => new Set(shifts.filter((s) => s.work_date === day && s.kind === 'work'
       && (depts.find((dp) => dp.id === (s.department_id || people.find((pp) => pp.id === s.person_id)?.department_id))?.section || 'FOH') === section).map((s) => s.person_id)).size;
@@ -4238,7 +4244,7 @@ async function showEnd(params) {
       try {
         await q(sb.from('daily_closes').insert({ restaurant_id: rid, business_date: day, net_sales: 0, covers: 0, cash_expected: 0, cash_counted: 0, card_payments: 0,
           closed_all_day: true, closed_reason: why, closed_by: me.person_id, ...(late ? { late_reason: $('#c-late').value.trim() } : {}) }));
-        sessionStorage.setItem('flash', trText('Saved as closed all day.')); render();
+        typed = false; sessionStorage.setItem('flash', trText('Saved as closed all day.')); render();
       } catch (err) { $('#c-closedm').textContent = plainError(err); e.target.disabled = false; }
     };
   }
@@ -6065,7 +6071,7 @@ async function showRequests(params) {
   const pids = [...new Set(reqs.map((r) => r.person_id))];
   const allIds = [...new Set(pids.concat(reqs.map((r) => r.swap_person_id).filter(Boolean)))];
   const people = allIds.length ? await inChunks(allIds, (c) => sb.from('people').select('id, full_name').in('id', c).order('id')) : [];
-  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || 'Someone';
+  const nameOf = (id) => people.find((p) => p.id === id)?.full_name || trText('Someone');
   const notice = (r) => { const n = Math.round((parseYmd(r.start_date) - parseYmd(today())) / 864e5);
     if (!(r.kind === 'annual_leave' && r.status === 'pending' && n < LEAVE_NOTICE)) return '';
     const when = n < 0 ? (n === -1 ? 'Started yesterday' : `Started ${-n} days ago`) : n === 0 ? 'Starts today' : `Starts in ${n} ${n === 1 ? 'day' : 'days'}`;
@@ -12221,7 +12227,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 160;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 161;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

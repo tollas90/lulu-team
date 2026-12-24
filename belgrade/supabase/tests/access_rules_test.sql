@@ -8062,5 +8062,32 @@ select pg_temp.check((select original_terminal = 50000 and original_card_diff = 
 select pg_temp.u('0d');
 select pg_temp.check((public.clock_status() ->> 'shift_at')::uuid = pg_temp.r(), 'the clock names the restaurant of the shift now (313)');
 reset role;
+-- 314: round 71
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+insert into public.restaurants (id, code, name, kind) values ('20000000-0000-0000-0000-000000000341', 'KPZ', 'Kuća Pozajmljenih', 'restaurant');
+insert into public.people (id, restaurant_id, full_name, phone, start_date, contract_type, employment_type, work_days) values
+  ('70000000-0000-0000-0000-000000000971', '20000000-0000-0000-0000-000000000341', 'Gost Smene', '+381601', date '2026-01-01', 'indefinite', 'employee', '{1,2,3,4,5,6,7}'),
+  ('70000000-0000-0000-0000-000000000972', pg_temp.r(), 'Praznik Radi', null, date '2026-01-01', 'indefinite', 'employee', '{1,2,3,4,5,6,7}');
+insert into public.person_homes (person_id, restaurant_id, valid_from) select id, restaurant_id, start_date from public.people where id in ('70000000-0000-0000-0000-000000000971', '70000000-0000-0000-0000-000000000972');
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.r(), '70000000-0000-0000-0000-000000000971', app.business_day(), 'work', app.business_day() + time '12:00', app.business_day() + time '16:00');
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate, status) values (pg_temp.r(), '70000000-0000-0000-0000-000000000972', date '2026-01-01', 1000, 'approved');
+insert into public.public_holidays (country, day, name) select country, date '2047-05-01', 'Test' from public.restaurants where id = pg_temp.r() on conflict do nothing;
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check((select full_name = 'Gost Smene' and phone = '+381601' from public.day_guests(pg_temp.r(), app.business_day()) where id = '70000000-0000-0000-0000-000000000971'), 'a borrowed person has a name and phone for the day (314)');
+select pg_temp.check((select count(*) = 0 from public.day_guests(pg_temp.r(), app.business_day() - 5) where id = '70000000-0000-0000-0000-000000000971'), 'and not for other days (314)');
+select pg_temp.u('0d');
+select pg_temp.check((select count(*) = 0 from public.day_guests(pg_temp.r(), app.business_day())), 'staff do not get them (314)');
+select pg_temp.u('0a');
+select set_config('t.off', (select planned_cost::text from public.rota_plan(pg_temp.r(), date '2047-04-29') where day = '2047-05-01'), true);
+reset role;
+set local session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at) values (pg_temp.r(), '70000000-0000-0000-0000-000000000972', '2047-05-01', 'work', '2047-05-01 10:00', '2047-05-01 18:00');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0a');
+-- worked instead of paid at home: 8 h more at the 110% premium only, the holiday pay itself goes away
+select pg_temp.check((select planned_cost - current_setting('t.off')::numeric between 8000 and 14500 from public.rota_plan(pg_temp.r(), date '2047-04-29') where day = '2047-05-01'), 'someone on the rota on a holiday is not also paid as at home (314): ' || (select planned_cost - current_setting('t.off')::numeric from public.rota_plan(pg_temp.r(), date '2047-04-29') where day = '2047-05-01'));
+reset role;
 rollback;
 \echo ALL TESTS PASSED
