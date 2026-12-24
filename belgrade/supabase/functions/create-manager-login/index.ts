@@ -2,6 +2,8 @@
 // The caller must be signed in with the strong manager sign-in and rank above the person (an owner can do anyone but themself).
 // The function makes the account, or sets a new temporary password on an existing one, and returns the
 // temporary password once. On first sign-in the app makes the person choose their own password and set up the 2-step code.
+// With reset_phone: true and a reason, an owner or group HR takes off the old 2-step code and passkeys instead (new or lost phone);
+// the password stays, and the person sets up a new code at their next sign-in.
 // The secret key stays inside this function. Deploy with "Verify JWT" OFF: withSupabase checks the user's session instead.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { withSupabase } from 'jsr:@supabase/server@^1';
@@ -36,14 +38,14 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
   if (req.method !== 'POST') return reply({ error: 'Not found' }, 404);
   try {
-    const { person_id } = await req.json();
+    const { person_id, reset_phone, reason } = await req.json();
     if (typeof person_id !== 'string' || !/^[0-9a-f-]{36}$/.test(person_id)) return reply({ error: 'Which person?' }, 400);
 
     // Who is asking, as the database sees them (their own session, row level security applies).
     const { data: caller, error: we } = await ctx.supabase.rpc('whoami');
     if (we) throw we;
     if (!caller?.person_id || !caller.strong) return reply({ error: 'Sign in with your manager sign-in and 2-step code first.' }, 403);
-    if (caller.person_id === person_id) return reply({ error: 'You cannot give yourself a new password here. Use Sign-in and security.' }, 403);
+    if (caller.person_id === person_id) return reply({ error: reset_phone ? 'You cannot do this for yourself. Ask an owner.' : 'You cannot give yourself a new password here. Use Sign-in and security.' }, 403);
 
     const admin = ctx.supabaseAdmin;
     const { data: p, error: pe } = await admin.from('people').select('id, full_name, email, restaurant_id, user_id, end_date').eq('id', person_id).maybeSingle();
@@ -55,6 +57,36 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
     if (re) throw re;
     const theirRank = Math.max(0, ...roles.map((r: any) => ORDER.indexOf(r.role)));
     if (theirRank === 0) return reply({ error: 'Staff sign in with their name and a PIN. Give them manager access first.' }, 400);
+
+    if (reset_phone === true) {
+      const why = typeof reason === 'string' ? reason.trim().slice(0, 200) : '';
+      if (why.length < 5) return reply({ error: 'Write the reason, for example: new phone' }, 400);
+      if (!p.user_id) return reply({ error: 'They have no sign-in yet. Make a temporary password first.' }, 400);
+      // Who may do it is decided in the database, which also writes it to the audit trail and tells the owners.
+      const { data: may, error: me } = await ctx.supabase.rpc('start_phone_reset', { pid: person_id, why });
+      if (me) throw me;
+      if (may !== true) return reply({ error: 'Only an owner or group HR above this person\'s level can do this.' }, 403);
+      const { data: f, error: fe } = await admin.auth.admin.mfa.listFactors({ userId: p.user_id });
+      if (fe) throw fe;
+      // A passkey on the old phone signs in without the code, so it goes too.
+      const { data: keys, error: ke } = await admin.auth.admin.passkey.listPasskeys({ userId: p.user_id });
+      if (ke) throw ke;
+      for (const x of f?.factors ?? []) {
+        const { error } = await admin.auth.admin.mfa.deleteFactor({ userId: p.user_id, id: x.id });
+        if (error) throw error;
+      }
+      for (const x of keys ?? []) {
+        const { error } = await admin.auth.admin.passkey.deletePasskey({ userId: p.user_id, passkeyId: x.id });
+        if (error) throw error;
+      }
+      // The old phone gets no more notices.
+      const { error: ne } = await admin.from('push_subscriptions').delete().eq('person_id', p.id);
+      if (ne) throw ne;
+      const { error: oe } = await admin.rpc('end_sessions', { uid: p.user_id });
+      if (oe) throw oe;
+      console.log('manager 2-step reset', { person: p.id, by: caller.person_id });
+      return reply({ ok: true });
+    }
 
     // The rank check runs in the database with the caller's own session, so someone who has left
     // (or whose roles no longer apply) is refused there; it also writes the reset to the audit trail.

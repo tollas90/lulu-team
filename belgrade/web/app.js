@@ -5087,6 +5087,9 @@ async function showPerson(params) {
   const chk = (k) => checks.find((c) => c.item === k);
   const doneCount = listItems.filter(([k]) => chk(k)?.done_on).length;
   const above = roles.filter((r) => r.role !== 'staff' && (!r.valid_until || r.valid_until >= today()));
+  // Owners and group HR take off the 2-step code of someone below them (an owner: anyone but themself).
+  const myTop = me.roles.some((r) => r.role === 'owner' && (r.restaurant_id === null || r.restaurant_id === p.restaurant_id)) ? 'owner' : me.is_group_hr ? 'group_hr' : '';
+  const canPhone = !isNew && !!myTop && !!p.user_id && p.id !== me.person_id && (isGroupOwner() || above.every((r) => !(myTop === 'owner' ? ['owner'] : ['group_hr', 'ceo', 'owner']).includes(r.role)));
   const rate = rates.filter((r) => (r.status || 'approved') === 'approved').find((r) => r.effective_from <= today()) || rates.filter((r) => (r.status || 'approved') === 'approved').slice(-1)[0];
   const nextRate = rates.filter((r) => (r.status || 'approved') === 'approved').find((r) => r.effective_from > today());
   const ORDER = ['staff', 'supervisor', 'manager', 'gm', 'area_manager', 'group_hr', 'ceo', 'owner'];
@@ -5148,7 +5151,9 @@ async function showPerson(params) {
     ${isNew ? '' : `
     <details class="card fold" ${!above.length && (!pin?.has_pin || pin?.locked) ? 'open' : ''}><summary>Sign-in <span class="muted">${above.length ? 'Email and 2-step' : pin?.locked ? 'PIN locked' : pin?.has_pin ? 'PIN set' : 'No PIN yet'}</span></summary>${above.length ? `<p>Signs in as a manager with <b>${esc(p.email || 'no email yet')}</b>, a strong password and a 2-step code. ${p.email ? '' : '<span class="error">Add an email above first.</span>'}</p>
       ${hr ? `<div class="row"><button type="button" id="mk-login">Make a temporary password</button></div>
-      <p class="muted" style="font-size:13px">For a new manager, or one who forgot their password. Give it to them in person: they choose their own password and set up the 2-step code when they first sign in.</p>` : '<p class="muted" style="font-size:13px">HR or the GM gives managers a temporary password.</p>'}`
+      <p class="muted" style="font-size:13px">For a new manager, or one who forgot their password. Give it to them in person: they choose their own password and set up the 2-step code when they first sign in.</p>${canPhone ? `
+      <div class="row"><button type="button" id="mk-phone">${trText('New or lost phone')}</button></div>
+      <p class="muted" style="font-size:13px">${trText('Takes off their old 2-step code and passkeys. The password stays.')}</p>` : ''}` : '<p class="muted" style="font-size:13px">HR or the GM gives managers a temporary password.</p>'}`
       : `<p>${pin?.locked ? '<span class="pill declined">Locked after 5 wrong PINs</span> Setting a new PIN unlocks it.' : pin?.has_pin ? `${trText('PIN set')} ${fullDate(String(pin.set_at).slice(0, 10))}.` : 'No PIN yet: this person cannot sign in.'}</p>
       ${canPin ? `<form id="f-pin" class="row"><input id="newpin" aria-label="New PIN, 6 digits" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits" style="max-width:180px" required>
         <button type="button" id="gen">Make one up</button><button class="primary" type="submit">${pin?.has_pin ? 'Reset PIN' : 'Set PIN'}</button></form>
@@ -5362,6 +5367,12 @@ async function showPerson(params) {
     } catch (err) { m.textContent = plainError(err); }
     b.disabled = false;
   };
+  if ($('#mk-phone')) $('#mk-phone').onclick = () => askReason(trText('New or lost phone'), trText('Reason'), async (why) => {
+    if (why.length < 5) throw new Error('Write the reason, for example: new phone');
+    const { data, error } = await sb.functions.invoke('create-manager-login', { body: { person_id: p.id, reset_phone: true, reason: why } });
+    if (error || !data?.ok) throw new Error(data?.error || (await error?.context?.json?.().catch(() => null))?.error || 'This did not work. Try again in a minute.');
+    sessionStorage.setItem('flash', trText('Done. At their next sign-in {x} uses the same password and sets up a new code.').replace('{x}', p.full_name.split(' ')[0])); render();
+  }, trText('First make sure it is really them, in person or by a call. They are signed out everywhere, and the owners are told.'));
   if ($('#f-parent')) $('#f-parent').onsubmit = async (e) => {
     e.preventDefault(); const b = e.submitter; if (b) b.disabled = true; $('#pcm').textContent = '';
     try {
@@ -12135,7 +12146,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 149;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 150;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
