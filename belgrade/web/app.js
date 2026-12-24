@@ -1537,10 +1537,14 @@ async function showTasks(params) {
     .filter((t) => !group || !pickedRest() || t.restaurant_id === pickedRest().id) : [];
   for (const t of owners) taskById.set(t.id, t);
   const ownerBlock = owners.length ? `<section aria-labelledby="h-in-own"><h2 id="h-in-own">${trText('Needs owners')} <span class="muted" style="font-size:15px">(${owners.length})</span></h2><div class="list">${owners.map((t) => taskCard(taskItem(t), { compact: true, open: true })).join('')}</div></section>` : '';
+  const creator = !group && (managed.length > 0 || !!me.lead_department);
+  // A department lead has no Team list: what they gave to others stays here until a week after it is done (round 88).
+  const gave = creator && !managed.length && !only ? ((await q(sb.rpc('tasks_i_gave')).catch((e) => { console.error(e); itemsFailed = itemsFailed || 'error'; return []; })) || []) : [];
+  for (const t of gave) taskById.set(t.id, t);
+  const gaveItems = gave.map((t) => ({ ...taskItem(t), inTeam: true })), gaveOpen = gaveItems.filter((x) => x.row.status !== 'done'), gaveDone = gaveItems.filter((x) => x.row.status === 'done');
   const missedBy = [...missed.reduce((m, x) => m.set(x.row.owner || '', (m.get(x.row.owner || '') || 0) + 1), new Map())].map(([n, c]) => `${n}: ${c}`).join(' · ');
   const tab = (h, label, on) => `<a href="${h}" class="${on ? 'on' : ''}">${trText(label)}</a>`;
   const tabs = managed.length ? `<p class="subtabs">${[tab('#/tasks', 'Mine', !only && !team), teamAll.length ? tab('#/tasks?f=team', 'Team', team) : '', tab('#/tasks?f=requests', 'Requests', only)].filter(Boolean).join(' · ')}</p>` : '';
-  const creator = !group && (managed.length > 0 || !!me.lead_department);
   view.innerHTML = `<p class="eyebrow">${esc(where)}</p><h1>${trText('Tasks')}</h1>
     ${tabs}
     ${creator && !only ? `<div class="row taskhead"><button type="button" class="primary" id="t-new">${trText('+ New task')}</button>${managed.length ? `<a class="btn" href="#/tasks/templates">${trText('Recurring')}</a>` : ''}</div>` : ''}
@@ -1552,6 +1556,8 @@ async function showTasks(params) {
     ${sections || (ownerBlock || (aud.html && !team) || itemsFailed ? '' : `<div class="ok">${trText(only ? 'No requests waiting.' : team ? 'Nothing open in the team.' : 'All done. Nothing is waiting for you.')}</div>`)}
     ${gmFold(gmList, card)}
     ${missed.length ? `<details class="more missed"><summary>${trText('Missed in the last 7 days')} (${missed.length})</summary><p class="muted" data-raw>${esc(missedBy)}</p>${cards(missed)}</details>` : ''}
+    ${block('gave', 'Tasks I gave', gaveOpen)}
+    ${gaveDone.length ? `<details class="more donegave"><summary>${trText('Given and done in the last 7 days')} (${gaveDone.length})</summary>${cards(gaveDone)}</details>` : ''}
     ${done.length ? `<details class="more donetoday"><summary>${trText('Done today')} (${done.length})</summary>${cards(done)}</details>` : ''}
     ${boss && !group ? `<p style="margin:16px 0 0"><a href="#/requests">${trText('Past requests and decisions')}</a></p>` : ''}`;
   bindDecisions(view, () => render());
@@ -2208,11 +2214,17 @@ async function ownerAttention(managed) {
   // Someone on today's rota without valid papers is a risk today; the rest can wait until later in the day.
   const onToday = serious.length ? new Set(await q(sb.from('shifts').select('person_id').in('restaurant_id', ids).eq('work_date', bd).eq('kind', 'work')).then((r) => (r || []).map((x) => x.person_id)).catch(lostSrc)) : new Set();
   const risk = (a) => /has expired|Cannot work yet/.test(a.what) && onToday.has(a.person_id);
-  for (const [kind, list] of [['papers_today', serious.filter(risk)], ['papers', serious.filter((a) => !risk(a))]]) {
+  // Health papers an owner may not open (round 88): the line says who and where, and does not lead to a list that hides them.
+  const closed = (a) => !seesHealth(a.restaurant_id) && /^(Health|Hygiene|Cannot work yet)/.test(a.what);
+  for (const [kind, list, shut] of [['papers_today', serious.filter(risk)], ['papers', serious.filter((a) => !risk(a))]]
+    .flatMap(([k, l]) => [[k, l.filter((a) => !closed(a)), false], [k, l.filter(closed), true]])) {
     if (!list.length) continue;
-    add(kind, list.filter((a) => a.due && a.days < 0).map((a) => a.due).sort()[0] || null, '#/hr/checks?r=all&w=30',
+    const who = [...new Map(list.map((a) => [a.person_id, `<span data-raw>${esc(a.full_name)} (${rname(a.restaurant_id)})</span>`])).values()];
+    const names = who.slice(0, 3).join(', ') + (who.length > 3 ? ` ${trText('and {n} more').replace('{n}', who.length - 3)}` : '');
+    add(kind, list.filter((a) => a.due && a.days < 0).map((a) => a.due).sort()[0] || null,
+      !shut ? '#/hr/checks?r=all&w=30' : who.length === 1 ? `#/person?id=${list[0].person_id}` : `#/people?r=${encodeURIComponent(list.every((a) => a.restaurant_id === list[0].restaurant_id) ? list[0].restaurant_id : 'all')}`,
       list.length === 1 ? trText('1 people issue needs a decision') : trText('{n} people issues need a decision').replace('{n}', list.length),
-      `${kind === 'papers_today' ? `${trText('On the rota today')} · ` : ''}${[...new Set(list.map((a) => a.what.replace(/:.*/, '')))].slice(0, 3).map((x) => trText(x)).join(' · ')}`, { people: true });
+      `${kind === 'papers_today' ? `${trText('On the rota today')} · ` : ''}${[...new Set(list.map((a) => a.what.replace(/:.*/, '')))].slice(0, 3).map((x) => trText(x)).join(' · ')} · ${names}${shut ? ` · ${trText('Ask the GM or HR')}` : ''}`, { people: true });
   }
   // Space on the free plan: when the database or the files pass 70%, it is time to move up (fresh board F).
   if (usage) for (const [k, lim, t] of [['db_mb', 'db_limit_mb', 'Database'], ['files_mb', 'files_limit_mb', 'Photos and files']]) {
@@ -9940,6 +9952,7 @@ async function showHrChecks(params) {
     ${hrFilters('/hr/checks', pick, null, { periods: false })}
     <div class="seg" role="group" aria-label="Looking ahead">${[['30', 'Next 30 days'], ['60', 'Next 60 days'], ['90', 'Next 90 days'], ['all', 'Everything']].map(([k, l]) => `<button type="button" data-w="${k}" class="${within === k ? 'on' : ''}" aria-pressed="${within === k}">${l}</button>`).join('')}</div>
     <div class="kpis" style="margin-top:20px">${groups.map((g) => `<div class="kpi"><span class="k">${g}</span><span class="v">${rows.filter((r) => r.group === g).length}</span></div>`).join('')}</div>
+    ${pick.chosen.every((r) => seesHealth(r.id)) ? '' : `<p class="muted">${trText(HEALTH_NOTE)}</p>`}
     ${rows.length ? groups.map((g) => { const rs = rows.filter((r) => r.group === g); return rs.length ? `<h2>${g} <span class="muted" style="font-weight:300">${rs.length}</span></h2>
       <div class="grid-wrap"><table class="board"><thead><tr><th>Name</th>${pick.rsel === 'all' ? '<th>Restaurant</th>' : ''}<th>What</th><th>Date</th><th>When</th></tr></thead><tbody>
       ${rs.map((r) => `<tr><td><a href="#/person?id=${r.p.id}&section=${r.group === 'Contracts' ? 'contract' : 'checks'}" data-raw>${esc(r.p.full_name)}</a></td>${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.p.restaurant_id))}</td>` : ''}<td class="wrap">${r.list ? `Missing: ${r.list.map((x) => `<span>${esc(x)}</span>`).join(', ')}` : esc(r.what)}${r.what === STARTER_WAIT ? ` ${starterDone(r.p.id, r.p.restaurant_id)}` : ''}</td>
@@ -12356,7 +12369,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 177;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 178;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
