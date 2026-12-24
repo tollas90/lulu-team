@@ -3257,6 +3257,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Someone else changed this person while you had the page open. Refresh the page and enter your change again.": "Neko drugi je u međuvremenu izmenio podatke ove osobe. Osveži stranicu i ponovo unesi svoju izmenu.",
   "deductions are above the pay": "odbici su veći od zarade",
   "no pay this month: the instalment waits": "nema zarade ovog meseca: rata čeka",
   "Deductions are above the pay of this month. Take only what the law allows and stop or spread the rest:": "Odbici su veći od zarade u ovom mesecu. Uzmi samo koliko zakon dozvoljava, a ostatak zaustavi ili rasporedi:",

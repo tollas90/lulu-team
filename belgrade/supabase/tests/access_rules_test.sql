@@ -7928,5 +7928,16 @@ set local session_replication_role = replica;
 update public.people set end_date = pg_temp.d(-1) where id = pg_temp.p('0c');
 set local session_replication_role = origin;
 select pg_temp.check(not app.has_gm_role(pg_temp.p('0c'), null), 'a GM who has left is not (309)');
+reset role;
+-- 310: round 67
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '{}', true);
+set local session_replication_role = replica;
+update public.people set end_date = null where id = pg_temp.p('0c');
+insert into public.contract_terms (person_id, valid_until, week_hours, work_days, contract_type) select id, pg_temp.d(-10), 30, work_days, contract_type from public.people where id = pg_temp.p('0c');
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with((select format('select public.set_contract(%L, %L, %L, %L, %L, %L)', id, contract_type, contract_end, week_hours, work_days, pg_temp.d(1)) from public.people where id = pg_temp.p('0c')), 'only your contact details'), 'a GM cannot move the day of their own terms (310)');
+reset role;
+select pg_temp.check((select max(valid_until) = pg_temp.d(-10) from public.contract_terms where person_id = pg_temp.p('0c')), 'and nothing moved (310)');
 rollback;
 \echo ALL TESTS PASSED

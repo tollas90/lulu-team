@@ -1228,7 +1228,7 @@ async function managerGlance(managed) {
     const ck = clocks.filter((x) => x.restaurant_id === r.id);
     const heads = new Set(sh.map((x) => x.person_id)).size;
     const byDept = depts.filter((d) => sh.some((x) => x.department_id === d.id))
-      .map((d) => `${esc(d.name)} ${new Set(sh.filter((x) => x.department_id === d.id).map((x) => x.person_id)).size}`);
+      .map((d) => `${esc(trText(d.name))} ${new Set(sh.filter((x) => x.department_id === d.id).map((x) => x.person_id)).size}`);
     // Late: the shift that is on now started more than 10 minutes ago and nobody clocked in on it (a split day has two: round 57).
     const lateSh = (pid) => sh.find((x) => x.person_id === pid && tsMs(x.start_at) < nowMs - 10 * 60e3 && tsMs(x.end_at) > nowMs && !clockedOn(x, ck) && !noShows.some((h) => h.person_id === pid && (!h.start_at || h.start_at === x.start_at)));
     const latePids = noClock ? [] : pids.filter((pid) => pid !== me.person_id && lateSh(pid));
@@ -3919,7 +3919,7 @@ async function showEnd(params) {
         <div class="two">${num('c-v20', 'VAT 20%', autoVat ? '' : c?.vat_20 ?? '')}${num('c-v10', 'VAT 10%', autoVat ? '' : c?.vat_10 ?? '')}</div></details>
       <h3>Payments (POS report)</h3>
       <div class="two">${num('c-exp', 'Cash', c?.cash_expected, 'required')}${num('c-card', 'Cards', c?.card_payments ?? '', 'required')}</div>
-      ${terms.length ? `<div class="two">${terms.map((t, i) => num(`t-${i}`, `${esc(t)}, batch total`, (Array.isArray(c?.terminals) ? c.terminals.find((x) => x.name === t)?.amount : null) ?? '')).join('')}</div>`
+      ${terms.length ? `<div class="two">${terms.map((t, i) => num(`t-${i}`, `${esc(t)}${trText(', batch total')}`, (Array.isArray(c?.terminals) ? c.terminals.find((x) => x.name === t)?.amount : null) ?? '')).join('')}</div>`
         : `<div class="two">${num('c-term', 'Card terminal total', c?.card_terminal ?? '')}<div class="paysum"><span class="muted" id="paytot"></span></div></div>`}
       ${terms.length ? '<div class="two"><div></div><div class="paysum"><span class="muted" id="paytot"></span></div></div>' : ''}
       <p class="muted" style="font-size:13px;margin-top:-4px">The terminal batch totals include card tips.</p>
@@ -5308,11 +5308,17 @@ async function showPerson(params) {
           ? { pid: p.id, p_contract: ct, p_contract_end: row.contract_end, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value } : null;
         if (terms && !terms.p_from) throw new Error('Give the date the change starts');
         delete row.week_hours; delete row.work_days;
+        // Only what was changed here is sent, and never over something saved meanwhile by someone else (round 67).
+        const flat = (v) => (Array.isArray(v) ? [...v].sort().join() : v == null || v === false ? '' : String(v)), same = (a, b) => flat(a) === flat(b);
+        for (const k of Object.keys(row)) if (same(row[k], p[k])) delete row[k];
+        const [now] = await q(sb.from('people').select(PEOPLE_COLS).eq('id', p.id));
+        const mine = [...Object.keys(row), ...(terms ? ['contract_type', 'contract_end', 'week_hours', 'work_days'] : [])];
+        if (now && mine.some((k) => !same(now[k], p[k]))) throw new Error(trText('Someone else changed this person while you had the page open. Refresh the page and enter your change again.'));
         if (terms) { await q(sb.rpc('set_contract', terms)); delete row.contract_type; delete row.employment_type; delete row.contract_end; }
-        await q(sb.from('people').update(row).eq('id', p.id));
-        if (!hrOnly && ((row.no_nights_until ?? null) !== (p.no_nights_until || null) && 'no_nights_until' in row || (row.date_of_birth ?? null) !== (p.date_of_birth || null))) await tellConflicts(p.id);
-        if (p.lead_department && !hrOnly && row.department_id !== p.department_id) stayNote(trText('Saved. They no longer lead their old department. If they lead the new one, tick it under Access.'), 'notice');
-        sessionStorage.setItem('flash', `${row.full_name.split(' ')[0]}'s details saved.`); render();
+        if (Object.keys(row).length) await q(sb.from('people').update(row).eq('id', p.id));
+        if (!hrOnly && ((row.no_nights_until ?? null) !== (p.no_nights_until || null) && 'no_nights_until' in row || 'date_of_birth' in row)) await tellConflicts(p.id);
+        if (p.lead_department && !hrOnly && 'department_id' in row) stayNote(trText('Saved. They no longer lead their old department. If they lead the new one, tick it under Access.'), 'notice');
+        sessionStorage.setItem('flash', `${(row.full_name || p.full_name).split(' ')[0]}'s details saved.`); render();
       }
     } catch (err) { $('#msg').textContent = plainError(err); btn.disabled = false; }
   };
@@ -12190,7 +12196,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 156;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 157;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
