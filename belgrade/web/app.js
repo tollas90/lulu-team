@@ -5114,6 +5114,11 @@ async function showPerson(params) {
   const topRole = above.filter((r) => r.restaurant_id === null || r.restaurant_id === rid).map((r) => r.role).sort((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0] || 'staff';
   const restName = (id) => (me.restaurants || []).find((r) => r.id === id)?.name || 'another restaurant';
   const ratePending = rates.filter((r) => r.status === 'pending');
+  // Days before the first rate are paid 0 (round 68): the first rate starts on the first day, unless that is long ago.
+  const okRates = rates.filter((r) => (r.status || 'approved') === 'approved'), firstRate = okRates[okRates.length - 1];
+  const recent = !!p.start_date && p.start_date >= addMonths(monthStart(today()), -1);
+  const lateRate = !!firstRate && recent && firstRate.effective_from > p.start_date;
+  const rateFrom = recent && (!firstRate || lateRate) && !ratePending.some((r) => r.effective_from <= p.start_date) ? p.start_date : today();
   const approvedRates = rates.filter((r) => (r.status || 'approved') === 'approved');
   const locked = (topRole !== 'staff' && !grantable.includes(topRole)) || (!isGroupOwner() && p.id === me.person_id);
   const photo = !isNew && p.photo_path ? await photoUrl(p.photo_path) : null;
@@ -5209,7 +5214,8 @@ async function showPerson(params) {
         ${groupHr && r.set_by !== me.person_id && p.id !== me.person_id ? `<button type="button" data-rrej="${r.id}">Turn down</button><button type="button" class="primary" data-rok="${r.id}">Approve</button>` : '<span class="pill pending">Waiting</span>'}</div>`).join('')}
       <form id="f-rate"><div class="two"><div><label for="rh">Hourly rate, RSD</label><input id="rh" type="number" inputmode="numeric" min="1" step="1" value="${rate?.hourly_rate ?? ''}"></div>
         <div><label for="rm">Or monthly salary, gross RSD</label><input id="rm" type="number" inputmode="numeric" min="1" step="1" value="${rate?.monthly_gross ?? ''}" placeholder="Hourly staff: leave empty"></div></div>
-        <label for="rf">From</label><input id="rf" type="date" value="${today()}" required style="max-width:200px">
+        ${lateRate ? `<p class="notice warn" id="rf-late">${trText('The days from {a} to {b} have no pay rate, so they are paid 0. Add a rate from the first day.').replace('{a}', dayLabel(p.start_date)).replace('{b}', dayLabel(addDays(firstRate.effective_from, -1)))}</p>` : ''}
+        <label for="rf">From</label><input id="rf" type="date" value="${rateFrom}" required style="max-width:200px">
         <p class="muted" style="font-size:13px">${groupHr ? 'A rate you set applies at once.' : 'Group HR approves the new rate before it counts.'} One rate per person: it applies wherever they work.</p>
         <div class="row end" style="margin-top:12px"><button type="submit">${groupHr ? 'Save rate' : 'Ask for this rate'}</button></div></form>
       <p class="error" id="paymsg"></p></details>
@@ -10182,7 +10188,7 @@ const payrollCsvRow = (m0, rn, x) => [m0.slice(0, 7), x.employer || '', x.employ
   x.unpaidOnly, x.matWork, x.maternity_days || 0, x.child_birth_date || '', x.long_days || 0, x.long_weeks || 0,
   Math.round(x.bonus), Math.round(x.meal || 0), Math.round(x.transport || 0), Math.round(x.allowOther || 0), Math.round(x.settle), Math.round(x.severance), Math.round(x.unusedPay), x.end_date ? (x.unused_leave_days ?? '') : '',
   Math.round(x.advance || 0), Math.round(x.loan || 0), Math.round(x.fine || 0), Math.round(x.deduction || 0), Math.round(x.gross), x.hours_elsewhere || 0, x.periods?.length > 1 ? trText('whole month') : '', x.notes_missing || 0, '', '', '', '', '', '',
-  '', '', '', '', x.owed ? Math.round(x.owed) : '', [x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.over ? trText('deductions are above the pay') : '', x.waiting ? trText('no pay this month: the instalment waits') : ''].filter(Boolean).join('; '), x.no_come || ''];
+  '', '', '', '', x.owed ? Math.round(x.owed) : '', [x.owed ? trText('Leaver: take the rest of the advance or loan from the final pay') : '', x.over ? trText('deductions are above the pay') : '', x.waiting ? trText('no pay this month: the instalment waits') : '', x.unrated ? trText('days before the first pay rate are not in the pay') : ''].filter(Boolean).join('; '), x.no_come || ''];
 // fresh board P2 (decision 3): a rate change mid-month adds one line per rate period after the person's month line,
 // with the period's rate and hours in their own columns, so a column total never counts them twice; money stays on the month line.
 const payrollCsvRows = (m0, rn, x) => {
@@ -10349,6 +10355,10 @@ async function showHrPayroll(params) {
   const payLink = (x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>`;
   const newCt = warns.flatMap((x) => (x.w?.contract_changed || []).map((p) => ({ ...p, rid: x.r.id })));
   const ctLine = (p) => trText('{a} until {d}, then {b}').replace('{a}', trText(CONTRACT_LABEL[p.was] || p.was)).replace('{d}', fullDate(addDays(p.from, -1))).replace('{b}', trText(CONTRACT_LABEL[p.now] || p.now));
+  // Worked, or on a salary, before the first pay rate: those days cost 0 (round 68).
+  const unrated = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.unrated || []).map((p) => ({ ...p, rid: x.r.id })));
+  rows.forEach((x) => { x.unrated = unrated.some((u) => u.person_id === x.person_id); });
+  const unratedTxt = (u) => `${Number(u.days) ? trText('{n} days').replace('{n}', u.days) : `${n2(u.hours)} h`}, ${trText('from')} ${dayLabel(u.first_day)}`;
   const noHours = warns.flatMap((x) => (x.w?.part_no_hours || []).map((p) => ({ ...p, rid: x.r.id })));
   const rateTxt = (p) => (p.monthly_gross != null ? `${rsd(p.monthly_gross)} RSD ${trText('a month')}` : `${rsd(p.hourly_rate)} RSD ${trText('an hour')}`);
   view.innerHTML = `${hrHead('Payroll', '/hr/payroll', pick)}
@@ -10383,6 +10393,7 @@ async function showHrPayroll(params) {
     ${noSifra.length ? `<div class="notice warn" id="pm-nosifra">${trText('No payroll number (šifra), so the file for the accountant cannot be downloaded yet:')} ${noSifra.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>${x.closed && docsHr() ? ` <button type="button" class="link pm-addno" data-p="${x.person_id}" data-r="${x.restaurant_id}">${trText('Add šifra to the closed month')}</button>` : ''}`).join(', ')}</div>` : ''}
     ${rows.some((x) => x.notes_missing) ? `<div class="notice warn">${trText('Doctor\'s note missing for paid sick days:')} ${rows.filter((x) => x.notes_missing).map((x) => `<a href="#/person?id=${x.person_id}&section=leave" data-raw>${esc(x.full_name)}</a>`).join(', ')}</div>` : ''}
     ${rows.some((x) => x.owed) ? `<div class="notice warn">${trText('Leaving with an advance or loan not fully repaid:')} ${rows.filter((x) => x.owed).map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a> (${rsd(x.owed)} RSD)`).join(', ')}</div>` : ''}
+    ${unrated.filter((u) => u.rate_from).length ? `<div class="notice warn" id="pm-unrated">${trText('Days before the first pay rate, paid 0 until a rate from that day is approved. The month cannot be closed before that:')} ${unrated.filter((u) => u.rate_from).map((u) => `<a href="#/person?id=${u.person_id}&section=pay" data-raw>${esc(u.name)}</a> (${unratedTxt(u)})`).join(', ')}</div>` : ''}
     ${noRate.length ? `<div class="notice warn">No pay rate for ${noRate.map((x) => `<a href="#/person?id=${x.person_id}&section=pay" data-raw>${esc(x.full_name)}</a>`).join(', ')}: their hours cost 0 until a rate is set.</div>` : ''}
     <div class="kpis">${[['People', paid.length, ''], ['Hours', n2(sum(rows, 'hours')), `${n2(sum(rows, 'overtime_hours'))} overtime, ${n2(sum(rows, 'night_hours'))} night`],
       ['Gross pay', rsd(gross), 'RSD incl. leave, sick pay and bonuses'], [`Employer contributions ${n2(contrib)}%`, rsd(gross * contrib / 100), 'RSD, estimate'],
@@ -12196,7 +12207,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 157;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 158;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
