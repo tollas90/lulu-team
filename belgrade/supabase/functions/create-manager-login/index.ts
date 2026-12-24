@@ -79,6 +79,9 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
         const { error } = await admin.auth.admin.passkey.deletePasskey({ userId: p.user_id, passkeyId: x.id });
         if (error) throw error;
       }
+      // The old phone gets no more notices.
+      const { error: ne } = await admin.from('push_subscriptions').delete().eq('person_id', p.id);
+      if (ne) throw ne;
       const { error: oe } = await admin.rpc('end_sessions', { uid: p.user_id });
       if (oe) throw oe;
       console.log('manager 2-step reset', { person: p.id, by: caller.person_id });

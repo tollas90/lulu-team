@@ -1,5 +1,5 @@
 -- A manager with a new phone (Zsolt, 24 Dec 2026): an owner or group HR takes off the old 2-step code, with a reason.
--- The rank rule is the one for a temporary password; the owners and the person are told every time. No existing row is changed.
+-- The rank rule is the one of start_login_reset (290); the owners and the person are told every time. No existing row is changed.
 begin;
 create or replace function app.may_reset_login(pid uuid) returns boolean language plpgsql stable security definer set search_path to 'public', 'pg_temp' as $function$
 declare p record;
@@ -13,18 +13,6 @@ begin
               and case when ra.restaurant_id is null then not (app.is_owner() or app.is_group_hr()) else not app.can(ra.restaurant_id, 'hr_records', 2) end);
 end $function$;
 revoke execute on function app.may_reset_login(uuid) from public, anon;
-
-create or replace function public.start_login_reset(pid uuid) returns boolean language plpgsql security definer set search_path to 'public', 'pg_temp' as $function$
-begin
-  if not app.may_reset_login(pid) then return false; end if;
-  if not app.standing_manager(pid, null) then
-    update public.people set docs_locked = true, docs_ok_at = null where id = pid;
-    delete from app.doc_codes where person_id = pid;
-  end if;
-  insert into public.audit_log (actor, table_name, row_id, action, new_row)
-  values (app.me(), 'people', pid::text, 'MANAGER LOGIN RESET', jsonb_build_object('restaurant_id', (select restaurant_id from public.people where id = pid)));
-  return true;
-end $function$;
 
 create or replace function public.start_phone_reset(pid uuid, why text) returns boolean language plpgsql security definer set search_path to 'public', 'pg_temp' as $function$
 declare p record; who text; o uuid; r text := left(btrim(coalesce(why, '')), 200); k text := pid::text || ':' || extract(epoch from now())::bigint;
