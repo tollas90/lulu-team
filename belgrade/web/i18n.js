@@ -3257,6 +3257,10 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "and {n} more": "i još {n}",
+  "Ask the GM or HR": "Pitaj GM-a ili HR",
+  "Tasks I gave": "Zadaci koje sam dao/la",
+  "Given and done in the last 7 days": "Dato i urađeno u poslednjih 7 dana",
   "Every change after the close": "Sve izmene posle zatvaranja",
   "Who, when and why": "Ko, kada i zašto",
   "Working days counted: {n}": "Računa se radnih dana: {n}",
@@ -5317,7 +5321,10 @@ const RE_DAY = /\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}) (Jan|Feb|Mar|Apr|May|J
 const RE_LONG = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) (\d{1,2}) (January|February|March|April|May|June|July|August|September|October|November|December)\b/g;
 const RE_MONTH = /\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g;
 const RE_SHORT = /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g;
-const RE_NUM = /(?<![\w{])[−-]?\d+(?:[.,:]\d+)*(?![\w}])/g;
+// No look-behind anywhere in the app: Safari before iOS 16.4 refuses the whole file for one (round 88, tests/i18n_check).
+// So the character before the number is matched too and put back.
+const RE_NUM = /(^|[^\w{])([−-]?\d+(?:[.,:]\d+)*)(?![\w}])/g;
+const eachNum = (text, fn) => text.replace(RE_NUM, (_, before, n, off, str) => before + fn(n, off + before.length, str));
 // English number style to Serbian: 1,200.50 -> 1.200,50 and 7.5 -> 7,5. Times (18:58) and dates (15.12.2026) stay.
 function srNum(n, off, str) {
   // "14.12." is a day and month, not a decimal: keep it
@@ -5345,7 +5352,7 @@ export function srLabel(text) {
 
 // Numbers inside names and reasons that are shown as they are (data-raw): English style to Serbian (fresh board E).
 export function srNums(text) {
-  return lang() === 'sr' && text ? String(text).replace(RE_NUM, srNum) : text;
+  return lang() === 'sr' && text ? eachNum(String(text), srNum) : text;
 }
 
 // Serbian plurals: {n|smena|smene|smena} = 1 smena, 3 smene, 5 smena, 21 smena (one / few / many).
@@ -5367,7 +5374,7 @@ export function tr(text) {
 // Notes the server writes in English (hours): Serbian; anything else is returned as typed.
 export const SERVER_NOTE = /^(Clocked out afterwards by |Forgot to clock out)/;
 export function toSr(text) {
-  if (!/[A-Za-z]/.test(text)) return /\d[.,]\d/.test(text) ? text.replace(RE_NUM, srNum) : text;
+  if (!/[A-Za-z]/.test(text)) return /\d[.,]\d/.test(text) ? eachNum(text, srNum) : text;
   if (cache.has(text)) return cache.get(text);
   const lead = text.match(/^\s*/)[0], tail = text.match(/\s*$/)[0];
   let core = text.trim().replace(/\s+/g, ' ');
@@ -5378,8 +5385,8 @@ export function toSr(text) {
   // 2 dates and numbers as placeholders
   if (out == null) {
     const dates = [], nums = [];
-    const key = core.replace(RE_LONG, (m) => (dates.push(m), '{d}')).replace(RE_DAY, (m) => (dates.push(m), '{d}'))
-      .replace(RE_NUM, (m) => (nums.push(m), '{n}'));
+    const key = eachNum(core.replace(RE_LONG, (m) => (dates.push(m), '{d}')).replace(RE_DAY, (m) => (dates.push(m), '{d}')),
+      (m) => (nums.push(m), '{n}'));
     if (SR[key] != null) {
       let i = 0, j = 0;
       out = SR[key].replace(/\{n(?:\|([^|}]*)\|([^|}]*)\|([^|}]*))?\}/g, (_, a, b, c) => { const v = nums[i++] ?? ''; return a == null ? v : v + ' ' + srPlural(v, a, b, c); })
@@ -5397,9 +5404,9 @@ export function toSr(text) {
     }
   }
   if (out == null) out = srDates(core);
-  out = out.replace(RE_NUM, srNum).replace(RE_PW, (_, n, a, b, c) => `${n} ${srPlural(n.replace(/\./g, '').replace(',', '.'), a, b, c)}`);
+  out = eachNum(out, srNum).replace(RE_PW, (_, n, a, b, c) => `${n} ${srPlural(n.replace(/\./g, '').replace(',', '.'), a, b, c)}`);
   // Serbian dates: dd.mm.yyyy. with exactly one final dot.
-  out = out.replace(/(?<![\d.\/-])(\d{2}\.\d{2}\.\d{4})(?![.\d\/-])/g, '$1.').replace(/(\d{1,2}\.\d{2}\.(?:\d{4}\.)?)\.(?!\.)/g, '$1');
+  out = out.replace(/(^|[^\d.\/-])(\d{2}\.\d{2}\.\d{4})(?![.\d\/-])/g, '$1$2.').replace(/(\d{1,2}\.\d{2}\.(?:\d{4}\.)?)\.(?!\.)/g, '$1');
   const res = lead + out + tail;
   if (cache.size >= 5000) cache.delete(cache.keys().next().value);
   cache.set(text, res);

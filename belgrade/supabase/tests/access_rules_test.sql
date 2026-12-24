@@ -8388,5 +8388,17 @@ select pg_temp.check((select array_agg(app.annual_leave_days(person_id, start_da
 select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-0000000009f2', '2033-06-04', '2033-06-05', 2033) = 5, '329: a whole weekend costs 5');
 select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-0000000009f1', '2033-05-16', '2033-05-22', 2033) = 5 and app.annual_leave_days('10000000-0000-0000-0000-0000000009f1', '2033-05-16', '2033-05-16', 2033) = 1, '329: five days a week as before');
 
+-- 330 (round 88): whoever gave a task sees it until a week after it is done; nobody else does
+reset role; set session_replication_role = replica;
+insert into public.tasks (id, restaurant_id, kind, title, owner_id, created_by, due_on, status, done_at) values
+  ('33000000-0000-0000-0000-0000000000a1', pg_temp.r(), 'manual', 'Deep clean', pg_temp.p('0d'), pg_temp.p('0c'), '2033-05-20', 'open', null),
+  ('33000000-0000-0000-0000-0000000000a2', pg_temp.r(), 'manual', 'Old one', pg_temp.p('0d'), pg_temp.p('0c'), '2026-01-01', 'done', now() - interval '8 days');
+set session_replication_role = origin;
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check(public.tasks_i_gave()::text like '%Deep clean%' and public.tasks_i_gave()::text not like '%Old one%', '330: the giver sees the open task, not one done long ago');
+select pg_temp.u('0e');
+select pg_temp.check(public.tasks_i_gave()::text not like '%Deep clean%', '330: another person does not');
+reset role;
+
 rollback;
 \echo ALL TESTS PASSED
