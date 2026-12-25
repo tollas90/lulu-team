@@ -3757,7 +3757,10 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
   // One quiet line after a save: whose day, and what it is now.
   const told = (what) => sessionStorage.setItem('flash', `${trText('Saved')}: ${name}, ${trText(dayLabel(day))}${what}`);
   const toldRow = (row, more = 0) => told(`${row.kind === 'work' ? ` ${hhmm(row.start_at)}–${hhmm(row.end_at)}` : ` · ${trText(KIND_LABEL[row.kind] || row.kind)}`}${more ? ` (+${more})` : ''}`);
-  if (existing) $('#clear', sheet).onclick = () => run(async () => { await q(sb.from('shifts').delete().eq('id', existing.id)); told(` · ${trText('no shift')}`); });
+  if (existing) $('#clear', sheet).onclick = () => run(async () => {
+    const gone = await q(sb.from('shifts').delete().eq('id', existing.id).select('id'));
+    if (!gone?.length) throw new Error('This shift is no longer there: someone else changed the rota. Refresh the page');
+    told(` · ${trText('no shift')}`); });
   const build = (d) => {
     const row = { restaurant_id: rid, person_id: pid, department_id: dept, work_date: d, kind, start_at: null, end_at: null, break_min: 0 };
     if (kind === 'work') {
@@ -4431,7 +4434,7 @@ async function showLead(params) {
           return `<details class="card fold"><summary><b>${dayLabel(d)}</b> <span class="muted">${trText('{n} people').replace('{n}', of.length)} · ${n2(of.reduce((x, h) => x + net(h), 0))} h · ${wait ? trText('Not confirmed yet: {n}').replace('{n}', wait) : trText('Confirmed')}</span></summary>${of.map((h) => `<div class="row ldhour"><div class="t"><b data-raw>${esc(h.name)}</b> <span class="muted">${h.start}–${h.end} · ${n2(net(h))} h</span>${offRota(h)}</div>${h.confirmed ? '' : `<span class="pill">${trText('Not confirmed yet')}</span>`}</div>`).join('')}</details>`; }).join('')}</div>` : `<div class="card">${trText('No hours this week')}</div>`}
       <p class="muted" style="font-size:13px">${trText(me.head_chef ? 'You or a manager confirms. Untick a row that looks wrong and tell a manager. Your own hours, and hours that were changed or run longer than the rota, go to a manager.' : chef ? 'The head chef or a manager confirms the hours.' : 'The manager confirms the hours.')}</p></section>`;
   // certificates that ran out or are missing come first
-  const certBadOf = (c) => [c.health_until, c.hygiene_until].filter((u) => !u || u < today()).length, certBad = certs.filter(certBadOf).length;
+  const certBadOf = (c) => [[c.health_until, c.health_done], [c.hygiene_until, c.hygiene_done]].filter(([u, done]) => (u ? u < today() : !done)).length, certBad = certs.filter(certBadOf).length;
   certs.sort((a, b) => certBadOf(b) - certBadOf(a));
   view.className = chef && part === 'rota' ? '' : 'narrowpage';
   view.innerHTML = `<p class="eyebrow" data-raw>${esc(chef ? (me.restaurants || []).find((r) => r.id === rid)?.name || '' : data.department || '')}</p><h1>${trText(chef ? 'Kitchen' : 'My department')}</h1>
@@ -4442,8 +4445,8 @@ async function showLead(params) {
     ${part === 'rota' ? `${warns.length ? `<div class="notice ldwarn"><b>${trText('Labour rule warnings')}</b><ul class="warnlist">${warns.map((x) => `<li>${x.full_name ? `<span data-raw>${esc(x.full_name)}</span>${x.work_date ? `, ${dayLabel(x.work_date)}` : ''}: ` : ''}<span>${esc(trText(x.warning))}</span></li>`).join('')}</ul></div>` : ''}
     ${gaps.length ? `<details class="notice warn" id="ld-gaps"><summary>${esc(trText('Shifts needing a skill the person does not have yet: {n}').replace('{n}', gaps.length))}</summary><ul class="plain">${gaps.map((x) => `<li><span data-raw>${esc(x.name)}</span> · ${esc(dayLabel(x.day))} · <span data-raw>${esc(x.skills)}</span></li>`).join('')}</ul></details>` : ''}
     ${rotaBox}` : part === 'hours' ? hoursBox : `${certs0 ? '' : loadFail('Certificates could not load.')}
-    ${certs.length ? `<section aria-labelledby="h-ld-c"><h2 id="h-ld-c">${trText('Certificates')}</h2><div class="list">${certs.map((c) => { const one = (t, until) => `${trText(t)}: ${until ? `<span class="${until < today() ? 'bad' : ''}">${srDate(until)}${until < today() ? ` (${trText('Expired')})` : ''}</span>` : `<span class="bad">${trText('Missing')}</span>`}`;
-      return `<div class="card item"><div class="t"><b data-raw>${esc(c.full_name)}</b>${c.home_name ? `<small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(c.home_name)}</span></small>` : ''}<span class="muted">${one('Health certificate', c.health_until)} · ${one('Hygiene minimum', c.hygiene_until)}</span></div></div>`; }).join('')}</div></section>` : ''}
+    ${certs.length ? `<section aria-labelledby="h-ld-c"><h2 id="h-ld-c">${trText('Certificates')}</h2><div class="list">${certs.map((c) => { const one = (t, until, done) => `${trText(t)}: ${until ? `<span class="${until < today() ? 'bad' : ''}">${srDate(until)}${until < today() ? ` (${trText('Expired')})` : ''}</span>` : done ? `${trText('Done')} ${srDate(done)}` : `<span class="bad">${trText('Missing')}</span>`}`;
+      return `<div class="card item"><div class="t"><b data-raw>${esc(c.full_name)}</b>${c.home_name ? `<small class="muted">${trText('Home restaurant')}: <span data-raw>${esc(c.home_name)}</span></small>` : ''}<span class="muted">${one('Health certificate', c.health_until, c.health_done)} · ${one('Hygiene minimum', c.hygiene_until, c.hygiene_done)}</span></div></div>`; }).join('')}</div></section>` : ''}
     ${auditPlace(rid) ? `<p><a href="#/audits?r=${rid}">${trText('Audits')} ›</a>${canSeeChecks(rid) ? ` · <a href="#/checkhistory?r=${rid}">${trText('Kitchen checklists, past days')} ›</a>` : ''} · <a href="#/academy/team?r=${rid}">${trText('Team training')} ›</a></p>` : ''}`}`;
   const to = (ww, d) => go(`#/lead?w=${ww}&t=${part}${d ? `&d=${d}` : ''}`);
   $('#ld-prev').onclick = () => to(addDays(w, -7));
@@ -7615,7 +7618,7 @@ async function showCheckHistory(params) {
     const lines = e.fields.filter((f) => !(f.id === 'k05' && f.type === 'number' && e.answers[f.id] == null && dels)).map((f) => `<li class="${itemBad(f, e.answers) ? 'bad' : notable(f) ? '' : 'onpaper'}"><span data-raw>${esc(fLabel(f))}</span>: <b>${e.answers[f.id] == null ? trText('Not answered') : answerText(f, e.answers[f.id])}</b>${f.type === 'number' && (f.min != null || f.max != null) ? ` <span class="muted">(${trText('Allowed')}: <span data-raw>${esc(rangeText(f))}</span>)</span>` : ''}${e.answers[f.id + '_note'] ? `, <span data-raw>${esc(e.answers[f.id + '_note'])}</span>` : ''}${e.original && (e.original[f.id] !== e.answers[f.id] || (e.original[f.id + '_note'] || '') !== (e.answers[f.id + '_note'] || '')) ? ` <span class="muted">(${trText('Was')}: ${answerText(f, e.original[f.id])}${e.original[f.id + '_note'] ? `, <span data-raw>${esc(e.original[f.id + '_note'])}</span>` : ''})</span>` : ''}</li>`).join('');
     return `<p>${e.done ? '' : `<span class="pill declined">${trText('Not finished')}</span> `}<b>${trText(CHECK_TITLE[l.which])}</b>${e.by ? ` · <span data-raw>${esc(e.by)}</span>` : ''} ${e.at ? hhmm(belgradeTime(e.at)) : ''}${e.corrected_at ? ` · ${trText('Corrected by')} <span data-raw>${esc(e.corrected_by || '')}</span> ${dayLabel(belgradeTime(e.corrected_at).slice(0, 10))} ${hhmm(belgradeTime(e.corrected_at))}` : ''}</p>${lines ? `<ul>${lines}</ul>` : ''}`;
   };
-  const body = days.map((d) => { const x = lists.map((l) => one(d, l)).join('') + dayDels(d.day); return `<div class="card chday"><h3>${dayLabel(d.day)}${d.closed ? ` · ${trText('Closed all day')}` : ''}</h3>${x}</div>`; }).join('');
+  const body = days.map((d) => { const x = lists.map((l) => one(d, l)).join('') + dayDels(d.day); return `<div class="card histday"><h3>${dayLabel(d.day)}${d.closed ? ` · ${trText('Closed all day')}` : ''}</h3>${x}</div>`; }).join('');
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/checklists?r=${rid}">${trText('Checklists')}</a></p>
     <h1>${trText('Checklist history')}</h1><p><b data-raw>${esc(h?.restaurant || '')}</b> · ${parseYmd(`${month}-01`).toLocaleDateString(srLang() ? 'sr-Latn-RS' : 'en-GB', { month: 'long', year: 'numeric' })}</p>
     ${places.length > 1 ? placePick(places.map((r) => [r.id, r.name]), rid, (id) => `#/checkhistory?r=${id}&m=${month}`) : ''}
@@ -13494,7 +13497,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 212;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 213;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
