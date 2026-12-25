@@ -81,6 +81,8 @@ const memo = (fn) => { const m = new Map(); return (k) => { if (m.has(k)) return
 const today = () => nowBG().slice(0, 10);
 // The trading day runs 06:00 to 06:00, so a night shift still belongs to the day it started.
 const businessDay = () => (Number(nowBG().slice(11, 13)) < 6 ? addDays(today(), -1) : today());
+// Opening lists and deliveries belong to the new day from 04:00: the baker and the breakfast crew start before six (app.list_day).
+const listDay = (which) => (String(which).endsWith('opening') && Number(nowBG().slice(11, 13)) >= 4 ? today() : businessDay());
 // Rota and hours times are Belgrade wall-clock times. Turn them into real moments, so a night over a clock change
 // counts its real length (9 h in October, 7 h in March), the same way the database pays it.
 // The offset changes only on a whole hour, so it is worked out once per hour.
@@ -2142,8 +2144,8 @@ const TASK_SOURCES = {
   extra: async () => ((await q(sb.from('extra_hours').select('id, week_start, hours').eq('person_id', me.person_id).is('agreed_at', null).is('declined_at', null).gte('week_start', addDays(today(), -6)).order('week_start'))) || [])
     .map((x) => inboxItem('signoff', null, { ctx: true, href: `#/extra?id=${x.id}`, title: trText('Extra hours?'), sub: `${trText('Week of')} ${dayLabel(x.week_start)} · ${x.hours} h`, tag: trText('To answer') })),
   checklist: async () => {
-    const list = await loadChecklists(), now = checklistNow();
-    return list.filter((c) => checkPart(c.which) === now && !c.done && !c.before_opening).map((c) => inboxItem('checklist', null, { key: checkKey(c), href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
+    const list = await loadChecklists(), now = checklistNow(), h = Number(nowBG().slice(11, 13));
+    return list.filter((c) => (checkPart(c.which) === now || (h >= 4 && h < 6)) && !c.done && !c.before_opening).map((c) => inboxItem('checklist', null, { key: checkKey(c), href: checkHref(c), title: `${trText(CHECK_TITLE[c.which])}`, sub: `<span data-raw>${esc(c.restaurant)}</span> · ${checkState(c)}`, tag: trText('To do') }));
   },
   survey: async () => (await loadSurveys()).map((x) => inboxItem('other', null, { ctx: true, card: () => surveyCards([x]) })),
   letter: async () => ((await q(sb.from('leave_letters').select('request_id, data').eq('person_id', me.person_id).is('received_at', null).is('voided_at', null))) || [])
@@ -2288,7 +2290,7 @@ async function showTasks(params) {
 }
 
 // ------------------------------------------------------------------ tasks with an owner (step 2)
-const checkKey = (c) => `check:${c.restaurant_id}:${c.which}:${businessDay()}`;
+const checkKey = (c) => `check:${c.restaurant_id}:${c.which}:${listDay(c.which)}`;
 let taskById = new Map();
 // A department lead also gets the lists and reports that are theirs.
 async function leadItems(boss, have, day) {
@@ -4808,7 +4810,7 @@ async function showEnd(params) {
         ${Number(c.voids) + Number(c.comps) + Number(c.discounts) + Number(c.refunds) ? money('Voids, comps, discounts, refunds', Number(c.voids) + Number(c.comps) + Number(c.discounts) + Number(c.refunds)) : ''}
       </div>
       ${c.void_approver_id ? `<p class="muted" style="font-size:13px"><span data-raw>${esc(trText('Voids and comps approved by {x}').replace('{x}', nameOf(c.void_approver_id)))}: ${esc(c.void_reason || '')}</span></p>` : ''}
-      ${c.diff_reason ? `<p class="muted" style="font-size:13px"><span>${trText('Cash')}</span>: <span data-raw>${esc(c.diff_reason)}</span></p>` : ''}${c.pay_gap_reason ? `<p class="muted" style="font-size:13px">${trText('Payments vs sales')}: ${esc(c.pay_gap_reason)}</p>` : ''}${c.card_diff_reason ? `<p class="muted" style="font-size:13px"><span>${trText('Cards')}</span>: <span data-raw>${esc(c.card_diff_reason)}</span></p>` : ''}
+      ${c.diff_reason ? `<p class="muted" style="font-size:13px"><span>${trText('Cash')}</span>: <span data-raw>${esc(c.diff_reason)}</span></p>` : ''}${c.pay_gap_reason ? `<p class="muted" style="font-size:13px">${trText('Payments vs sales')}: ${esc(c.pay_gap_reason)}</p>` : ''}${c.card_diff_reason ? `<p class="muted" style="font-size:13px"><span>${trText('Cards')}</span>: <span data-raw>${esc(c.card_diff_reason)}</span></p>` : ''}${Number(c.other_payments) && c.other_payments_note ? `<p class="muted" style="font-size:13px"><span>${trText('Other payments')}</span>: <span data-raw>${esc(c.other_payments_note)}</span></p>` : ''}${c.float_reason ? `<p class="muted" style="font-size:13px"><span>${stdFloat != null ? trText('Float left in the till (usually {n})').replace('{n}', rsd(stdFloat)) : trText('Float left in the till')}</span>: <span data-raw>${esc(c.float_reason)}</span></p>` : ''}
       ${filled.map(([k, t]) => `<div class="daynote"><b>${t}</b> <span class="muted">${esc(c[k])}</span></div>`).join('')}
       ${history.length ? `<details class="fold"><summary>${trText('Changes to the notes')} (${history.length})</summary>${history.map((h) => `<div class="daynote"><b>${trText((NOTES.find(([k]) => k === h.field) || [])[1] || 'Notes')}</b> <span class="muted">${whenBG(h.changed_at)} · <span data-raw>${esc(h.changed_by_name || '')}</span>${h.reason ? ` · <span data-raw>${esc(h.reason)}</span>` : ''}</span>
         <div style="white-space:pre-wrap">${trText('Before')}: <span data-raw>${esc(h.old_text || '–')}</span></div><div style="white-space:pre-wrap">${trText('After')}: <span data-raw>${esc(h.new_text || '–')}</span></div></div>`).join('')}</details>` : ''}</div>`
@@ -7327,8 +7329,8 @@ const numBad = (f, v) => v !== undefined && v !== '' && ((f.min != null && Numbe
 const itemBad = (f, ans) => (f.type === 'number' ? numBad(f, ans[f.id]) : ans[f.id] === 'no');
 const rangeText = (f) => `${f.min ?? ''}${f.min != null && f.max != null ? ' … ' : ''}${f.max ?? ''} ${f.unit || ''}`.trim();
 const answerText = (f, v) => (v === undefined || v === '' ? '–' : f.type === 'number' ? `${esc(v)} ${esc(f.unit || '')}` : trText(v === 'yes' ? 'Yes' : 'No'));
-// Which checklist Today asks for: opening until 12:00, closing from 18:00 (and after midnight), Belgrade time.
-const checklistNow = () => { const h = Number(nowBG().slice(11, 13)); return h >= 18 || h < 6 ? 'closing' : h < 12 ? 'opening' : null; };
+// Which checklist Today asks for: opening until 12:00, closing from 18:00 (and after midnight), Belgrade time. From 04:00 to 06:00 both.
+const checklistNow = () => { const h = Number(nowBG().slice(11, 13)); return h >= 18 || h < 4 ? 'closing' : h < 12 ? 'opening' : null; };
 // A page that exists for the answer lets a failed request reach the error screen; a side card just leaves it out.
 // Floor and bar staff see only the floor lists; kitchen, stewarding, shift leads and managers see them all.
 const loadChecklists = () => q(sb.rpc('today_checklists')).then((x) => (Array.isArray(x) ? x : []))
@@ -7484,7 +7486,7 @@ async function showChecklists(params) {
   const note = (f) => `<div class="more" ${itemBad(f, ans) ? '' : 'hidden'}><input type="text" maxlength="200" data-note aria-label="${esc(trText('Short note: what is wrong?'))}" placeholder="${esc(trText('Short note: what is wrong?'))}" value="${esc(ans[f.id + '_note'] || '')}" ${editable ? '' : 'disabled'}></div>`;
   // Chilled deliveries: one line each with supplier and time, as many as come in (round 26).
   const delv = (f) => f.id === 'k05' && f.type === 'number';
-  const dels = c.fields.some(delv) ? await q(sb.rpc('delivery_list', { p_rid: rid, p_from: businessDay(), p_to: businessDay() })).then((r) => r || []).catch((e) => { console.error(e); return null; }) : [];
+  const dels = c.fields.some(delv) ? await q(sb.rpc('delivery_list', { p_rid: rid, p_from: listDay(k), p_to: listDay(k) })).then((r) => r || []).catch((e) => { console.error(e); return null; }) : [];
   // chilled, frozen or dry: each with its own limits, the same as the database (round 28)
   const delRange = (f, kind) => (kind === 'frozen' ? trText('-15 °C or colder') : kind === 'dry' ? trText('no temperature')
     : rangeText({ min: Math.max(Number(f.min) || 0, 0), max: f.max ?? 5, unit: f.unit || '°C' }));
@@ -8630,8 +8632,8 @@ const MONEY_SR = { sales: 'promet', cash: 'gotovina', 'expected cash': 'očekiva
   refunds: 'povraćaji', discounts: 'popusti', 'VAT 20%': 'PDV 20%', 'VAT 10%': 'PDV 10%' };
 const editDetail = (t) => (srLang() ? String(t || '').split(' · ').map((x) => { const m = x.match(/^(.+?) (-?[\d,]+|–) → (-?[\d,]+|–) RSD$/); return m && MONEY_SR[m[1]] ? `${MONEY_SR[m[1]]} ${m[2].replace(/,/g, '.')} → ${m[3].replace(/,/g, '.')} RSD` : x; }).join(' · ') : String(t || ''));
 const editLine = (x, nm) => `<div style="margin-bottom:6px" data-raw><b style="display:inline">${esc(nm(x.named_by))}</b>, ${esc(whenBG(x.asked_at))}: ${esc(editDetail(x.detail))}. ${esc(trText('Approved by'))}: ${esc(nm(x.person_id))}${x.answer === 'no' ? ` (${esc(trText('did not confirm'))})` : x.answer ? '' : ` (${esc(trText('Waiting'))})`}</div>`;
-const signDetail = (t) => (srLang() ? [['payments vs sales', 'plaćanja prema prometu'], ['other payments', 'ostala plaćanja'], ['voids and comps', 'storna i gratis'], ['paid-outs', 'isplate iz kase'], ['counted ', 'izbrojano '], ['cards ', 'kartice '], ['cash ', 'kasa '], ['(before:', '(pre:']]
-  .reduce((a, [en, sr]) => a.split(en).join(sr), srNums(t)) : t);
+const signDetail = (t) => (srLang() ? srNums(t).split(/(“[^”]*”)/).map((s) => (s.startsWith('“') ? s : [['payments vs sales', 'plaćanja prema prometu'], ['other payments', 'ostala plaćanja'], ['voids and comps', 'storna i gratis'], ['paid-outs', 'isplate iz kase'], ['counted ', 'izbrojano '], ['cards ', 'kartice '], ['cash ', 'kasa '], ['float ', 'depozit u kasi '], ['(before:', '(pre:']]
+  .reduce((a, [en, sr]) => a.split(en).join(sr), s))).join('') : t);
 async function showSignoff(params) {
   view.className = 'narrowpage';
   const x = await q(sb.from('close_signoffs').select('id, restaurant_id, business_date, role, detail, answer, answered_at, note, person_id').eq('id', params.get('id') || '00000000-0000-0000-0000-000000000000')).catch(noSuchId).then((r) => r?.[0]);
@@ -13569,7 +13571,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 221;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 222;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
