@@ -4941,6 +4941,8 @@ async function showEnd(params) {
   let sumRota = 0, sumClock = 0;
   // What still needs you comes first, then what waits for someone else, then the confirmed rows.
   const turn = (h) => (h.confirmed_by ? 2 : h.person_id === me.person_id || notMine.has(h.id) ? 1 : 0);
+  // Someone added by mistake is taken off the day (round 115): never a row with clock times. Confirmed ones only by an owner or Group HR, with a reason.
+  const canRemove = (h) => 'clock_in' in h && !h.clock_in && !clockOf(h) && h.person_id !== me.person_id && (!h.confirmed_by || me.is_group_hr || coversRole(['owner'], rid));
   const rowHtml = (h) => {
     const sft = shiftOf(h);
     const ck = clockOf(h);
@@ -4970,7 +4972,7 @@ async function showEnd(params) {
       <td data-l="To pay" class="n hrs-v ${hrsOf(h) > 12 ? 'warn' : ''}"><b>${hrsOf(h).toFixed(2)}</b>${hrsOf(h) > 12 ? `<br><small>${trText('Over 12 h: the legal limit for one day')}</small>` : ''}</td>
       <td data-l="vs rota" class="n vs-v ${vs != null && Math.abs(vs) > 0.25 ? 'warn' : 'muted'}">${fmtH(vs)}</td>
       <td class="st">${h.confirmed_by ? '<span class="pill approved">Confirmed</span>' : own ? `<span class="pill">${trText('Another manager confirms')}</span>` : notMine.has(h.id) ? `<span class="pill">${trText(WAIT_PILL[notMine.get(h.id).why] || 'To check')}</span>` : h.edited_by === me.person_id ? `<span class="pill">${trText('Someone else confirms what you typed')}</span>` : '<span class="pill pending">To check</span>'}
-        ${locked ? '' : `<button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button>`}</td></tr>`;
+        ${locked ? '' : `<button class="link ns" type="button">${h.no_show ? 'Undo no-show' : 'No-show'}</button>${canRemove(h) ? ` <button class="link rmh" type="button">${trText('Remove')}</button>` : ''}`}</td></tr>`;
   };
   // Confirmed rows are done: folded under one line, one tap to see or change them.
   const openRows = rows.filter((h) => turn(h) < 2).sort((a, b) => turn(a) - turn(b)).map(rowHtml).join(''), doneN = rows.filter((h) => turn(h) === 2).length;
@@ -5477,6 +5479,16 @@ async function showEnd(params) {
     } catch (err) { $('#h-msg').textContent = plainError(err); b.disabled = false; }
   }; });
   view.querySelectorAll('[data-fixno]').forEach((b) => { b.onclick = () => { if (okToLeave()) askDecline((why) => answerFix(b.dataset.fixno, false, why)); }; });
+  view.querySelectorAll('button.rmh').forEach((b) => { b.onclick = async () => {
+    if (!okToLeave()) return;
+    const h = rows.find((x) => x.id === b.closest('tr').dataset.id), t = `${nameOf(h.person_id)}, ${dayLabel(day)}, ${hhmm(h.start_at)}–${hhmm(h.end_at)}`;
+    const gone = () => { sessionStorage.setItem('flash', trText('Taken off this day: {x}.').replace('{x}', t)); nav(day, rid, '&at=hours'); };
+    if (h.confirmed_by) { askReason(`${trText('Remove')}: ${t}`, trText('Why? The managers are told.'), async (why) => { await q(sb.rpc('delete_hours', { hid: h.id, why })); gone(); }); return; }
+    if (!confirm(trText('Take {x} off this day? Only if they did not work and were added by mistake. Nothing is paid and no no-show is kept.').replace('{x}', t))) return;
+    b.disabled = true;
+    try { const d = await q(sb.from('hours').delete().eq('id', h.id).is('confirmed_by', null).select('id')); if (!d?.length) throw new Error(trText('Someone else changed these hours. Refresh the page and look again.')); gone(); }
+    catch (err) { $('#h-msg').textContent = plainError(err); b.disabled = false; }
+  }; });
   view.querySelectorAll('button.ns').forEach((b) => { b.onclick = () => {
     if (!okToLeave()) return;
     const tr = b.closest('tr'), h = rows.find((x) => x.id === tr.dataset.id);
@@ -13226,7 +13238,7 @@ function showCached(err) {
 }
 
 // One danger style for everything that removes, refuses or undoes (decision d1), set in one place.
-const DANGER = '[data-dec], #clear, #n-del, #unlock, #unpublish, #me-rm, [data-nope], [data-cancel], #d-signout, .ns, #dr-x';
+const DANGER = '.rmh, [data-dec], #clear, #n-del, #unlock, #unpublish, #me-rm, [data-nope], [data-cancel], #d-signout, .ns, #dr-x';
 function markDanger(root) { root.querySelectorAll(DANGER).forEach((b) => { if (b.tagName === 'BUTTON') b.classList.add('danger'); }); }
 new MutationObserver(() => markDanger(sheet)).observe(sheet, { childList: true });
 // Each screen gets its own tab title, and screen readers start at its heading (not the whole page read out again).
@@ -13527,7 +13539,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 217;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 218;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
