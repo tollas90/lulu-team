@@ -8734,6 +8734,11 @@ select pg_temp.u('fc');
 select pg_temp.check((select bool_and(x ->> 'office' is not null) and count(*) filter (where (x ->> 'office')::boolean and x ->> 'role' = 'Owner') > 0 and count(*) filter (where x ->> 'role' = 'Group HR') > 0
   and count(*) filter (where x ->> 'role' = 'Corporate executive chef') > 0 from jsonb_array_elements(public.dm_people()) x), '378: a head chef writes to owners, group HR and the corporate chef');
 do $$ begin perform public.kitchen_rota(current_setting('t.r335')::uuid, 'lead_week', '{"week": "2033-08-15"}'); raise exception 'FAIL 378: a head chef used the corporate rota'; exception when insufficient_privilege then null; end $$;
+-- 387: the same page for a head chef, their own kitchen only; not for another lead
+select pg_temp.check((select jsonb_array_length(j -> 'kitchens') = 1 and j -> 'kitchens' -> 0 ->> 'id' = current_setting('t.r335') and (j -> 'kitchens' -> 0 ->> 'plans')::boolean and j ->> 'drafts' = '0' and j ->> 'group_chef_id' is not null from public.group_chef_day() j), '387: a head chef sees their own kitchen');
+select pg_temp.u('fd');
+do $$ begin perform public.group_chef_day(); raise exception 'FAIL 387: another lead opened the kitchen page'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('fc');
 -- 386 (Zsolt, 25 Dec): the chefs have the managers' rota page, for kitchen and stewarding only
 select public.kitchen_board(current_setting('t.r335')::uuid, 'start', '{"week": "2033-10-03"}');
 select public.kitchen_board(current_setting('t.r335')::uuid, 'save', jsonb_build_object('week', '2033-10-03', 'rows', jsonb_build_array(jsonb_build_object('person_id', '10000000-0000-0000-0000-0000000009e3', 'work_date', '2033-10-04', 'kind', 'work', 'start_at', '2033-10-04T10:00', 'end_at', '2033-10-04T14:00', 'break_min', 0), jsonb_build_object('person_id', '10000000-0000-0000-0000-0000000009e3', 'work_date', '2033-10-05', 'kind', 'off', 'start_at', '2033-10-05T10:00', 'end_at', '2033-10-05T14:00', 'break_min', 0))) || '{}'::jsonb);
