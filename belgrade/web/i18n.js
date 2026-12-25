@@ -3260,6 +3260,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Turn on banners on this phone": "Uključi obaveštenja na ovom telefonu",
+  "You see at once when the rota is out, a shift changes or someone writes to you.": "Odmah vidiš kad je raspored objavljen, kad se smena promeni ili kad ti neko piše.",
   "Report something broken": "Prijavi kvar",
   "Someone is hurt, or something serious happened? Tell the manager on duty right away. The manager writes it down.": "Neko je povređen ili se desilo nešto ozbiljno? Odmah reci menadžeru u smeni. Menadžer to upisuje.",
   "Only a manager writes down an incident. Tell the manager on duty right away": "Incident upisuje samo menadžer. Odmah reci menadžeru u smeni",

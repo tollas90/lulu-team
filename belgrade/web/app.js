@@ -529,6 +529,10 @@ const ICON = {
   more: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500"/><rect x="13.500" y="4" width="6.500" height="6.500"/><rect x="4" y="13.500" width="6.500" height="6.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500"/></svg>',
   print: '<svg viewBox="0 0 24 24"><path d="M7 9V3.500h10V9M7 17.500H3.500V9h17v8.500H17M7 14h10v6.500H7z"/></svg>',
   fold: '<svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6M18.500 5v14"/></svg>',
+  tool: '<svg viewBox="0 0 24 24"><path d="M14.500 6.500a4.300 4.300 0 0 1 5.300-2.400l-2.900 2.900.6 2.100 2.100.6 2.200-2.200a4.300 4.300 0 0 1-5.700 4.700L8.500 20a2.200 2.200 0 0 1-3.300-3.200l7.900-7.500a4.300 4.300 0 0 1 1.400-2.800z"/></svg>',
+  flag: '<svg viewBox="0 0 24 24"><path d="M6 21V4M6 4.500c4-2 7 2 12 0v9c-5 2-8-2-12 0"/></svg>',
+  pen: '<svg viewBox="0 0 24 24"><path d="M5 19l1-4L16.500 4.500l3 3L9 18zM14 7l3 3M12.500 20H20"/></svg>',
+  card: '<svg viewBox="0 0 24 24"><rect x="5" y="3.500" width="14" height="17"/><circle cx="12" cy="10" r="2.500"/><path d="M8.500 16.500h7"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg>',
 };
 // Simplify (22 Dec): at most four tabs per role; everything else is on the More page. One name per thing.
@@ -615,8 +619,19 @@ const HUBS = {
 };
 // Pages that open from another one: the line of that one stays lit.
 const HUB_OF = { '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/journey', '/checkhistory': '/checklists', '/handhours': '/weekhours' };
-// These draw their own tabs, with the chosen dates in the links.
-const OWN_TABS = /^\/(cc(\/|$)|hr\/pay)/;
+// The small tabs on top of a page: one place and one look for all of them (Zsolt, 25 Dec), each with its icon.
+const TAB_ICON = { '/team': 'cal', '/myhours': 'clock', '/leave': 'leave', '/tasks': 'tasks', '/checklists': 'list', '/kitchen-lists': 'list', '/issues': 'alert', '/audits': 'audit', '/inspect': 'shield',
+  '/journey': 'star', '/team-wall': 'heart', '/rewards': 'gift', '/shout': 'horn', '/challenges': 'flag', '/rota': 'grid', '/requests': 'leave', '/borrow': 'swap', '/end': 'moon', '/weekhours': 'clock',
+  '/staff': 'people', '/people': 'people', '/doc-dates': 'doc', '/hr/surveys': 'smile', '/hr/leave': 'leave', '/hr/checks': 'pen', '/hr/forms': 'ask', '/cc': 'chart', '/cc/labour': 'people', '/cc/cash': 'pay', '/cc/audits': 'audit', '/exports': 'down',
+  '/hr/payroll': 'pay', '/hr/pay': 'list', '/hr/payslips': 'doc', '/me': 'me', '/security': 'lock', '/privacy': 'shield', '/settings': 'gear', '/audit-templates': 'audit', '/rewards-admin': 'gift', '/log': 'clock', '/kitchens': 'hat',
+  '/academy': 'book', '/academy/checks': 'check', '/academy/skills': 'star', '/academy/paths': 'flag', '/academy/team': 'people', '/academy/register': 'list', '/academy/passport': 'card' };
+// Reports and Payroll keep the chosen restaurant and dates when you change tab.
+const KEEP_IN_TAB = [[/^\/cc(\/|$)/, ['p', 'r', 'vs', 'd', 'only', 'f', 't']], [/^\/hr\/pay/, ['r', 'p', 'f', 't']]];
+function tabLink(menu, h, path) {
+  const set = KEEP_IN_TAB.find(([re]) => re.test(path)); if (!set) return pageLink(menu, h);
+  const cur = route().params, qs = (set[0].test(h) ? set[1] : ['r']).filter((k) => cur.get(k)).map((k) => `${k}=${encodeURIComponent(cur.get(k))}`).join('&');
+  return h + (qs ? '?' + qs : '');
+}
 // This person's menu: only pages they can open, each on one line. A page in no group keeps its own line if the role works
 // with it (MENU_FOR), and is otherwise on All pages.
 let menuMemo = null;
@@ -642,11 +657,15 @@ function roleMenu() {
 const hubFor = (menu, path) => path && menu.hubs.find((x) => x.h === path || x.tabs.some(([p]) => p === path));
 const pageLink = (menu, p) => menu.open.get(p)?.h || p;   // with the restaurant, where the page wants one
 function renderHub(menu, path) {
-  const bar = $('#hubbar'), hub = hubFor(menu, path), tabs = hub && hub.tabs.length > 1 && !OWN_TABS.test(path) ? hub.tabs : [];
+  const bar = $('#hubbar'), academy = path.startsWith('/academy');
+  const hub = hubFor(menu, path) || [H_REPORTS, H_PAY].map(([h, name, , tabs]) => ({ h, name, tabs: tabs.filter(([p]) => p !== '/exports' && (p !== '/hr/payslips' || docsHr())) })).find((x) => menu.open.has(x.h) && x.tabs.some(([p]) => p === path));
+  const all = academy ? academyTabs(path) : hub?.tabs || [], tabs = all.length > 1 ? all : [];
   bar.hidden = !tabs.length; document.body.classList.toggle('inhub', !!tabs.length);
-  bar.setAttribute('aria-label', hub ? trText(hub.name) : '');
-  bar.innerHTML = tabs.map(([h, n]) => `<a href="#${esc(pageLink(menu, h))}"${h === path ? ' class="on" aria-current="page"' : ''}>${esc(trText(n))}</a>`).join('');
-  bar.querySelector('a.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  bar.setAttribute('aria-label', academy ? trText('Academy') : hub ? trText(hub.name) : '');
+  bar.innerHTML = tabs.map(([h, n]) => `<a href="#${esc(tabLink(menu, h, path))}"${h === path ? ' class="on" aria-current="page"' : ''}>${ICON[h === '/issues' && !writesIncidents() ? 'tool' : TAB_ICON[h]] || ''}<span>${esc(trText(n))}</span></a>`).join('');
+  // Phones: the strip scrolls; bring the open tab into sight.
+  const on = bar.querySelector('a.on');
+  if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
 }
 function renderNav(path) {
   setChrome(true);
@@ -1755,11 +1774,11 @@ async function showToday() {
   const found = todo ? todo.items.concat(borrowItems(borrowAsks).map((x) => ({ ...x, ctx: true })), glance.opsItems || [], own) : own;
   const chef = !managed.length && plansKitchen() ? await q(sb.rpc('chef_day')).catch((e) => { lostSrc(e); return null; }) : undefined;
   const todoHtml = topTasks((await taskView(found.concat(await leadItems(!!todo, own, chef)), { filter: managed.length > 0 || hrOnly, computes: managed })).mine);
-  // Notifications: offered once on Today (with the iPhone steps), not buried on the Me page.
-  const pushOffer = me.person_id && ('Notification' in window ? Notification.permission === 'default' : iosInBrowser()) && !localStorage.getItem('push_offer_seen')
-    ? `<div class="card pushoffer"><b>${trText('Get a message when the rota is out or a shift changes')}</b>
-      <p class="muted" style="margin:6px 0 10px">${/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone ? trText('On iPhone: tap Share, then Add to Home Screen. Open the app from there and tap Turn on.') : trText('One tap. You can turn it off on the Me page.')}</p>
-      <div class="row"><button type="button" class="link" id="po-no">${trText('Not now')}</button><a class="btn primary" href="#/me" id="po-yes">${trText('Turn on')}</a></div></div>` : '';
+  // Banners: offered once on Today, on phones only (Zsolt, 25 Dec), and turned on right there; a computer has the switch on the Me page.
+  const pushOffer = me.person_id && matchMedia('(pointer: coarse)').matches && ('Notification' in window && 'PushManager' in window ? Notification.permission === 'default' : iosInBrowser()) && !localStorage.getItem('push_offer_seen')
+    ? `<div class="card pushoffer"><b>${trText('Turn on banners on this phone')}</b>
+      <p class="muted" style="margin:6px 0 10px">${trText('You see at once when the rota is out, a shift changes or someone writes to you.')}${iosInBrowser() ? ` ${trText('On iPhone: tap Share, then Add to Home Screen. Open the app from there and tap Turn on.')}` : ''}</p>
+      <div class="row"><button type="button" class="link" id="po-no">${trText('Not now')}</button>${iosInBrowser() ? '' : `<button type="button" class="primary" id="po-yes">${trText('Turn on')}</button>`}</div><p class="error" id="po-err" role="alert"></p></div>` : '';
   // New for you: rota published, shift changed, request decided, swap asked. Already in both languages.
   const newsHtml = newsSection(news);
 
@@ -1820,7 +1839,11 @@ async function showToday() {
   bindSwapAnswers(view);
   if ($('#aud-mine')) bindActions($('#aud-mine'), audMine.list);
   if ($('#po-no')) $('#po-no').onclick = () => { localStorage.setItem('push_offer_seen', '1'); $('.pushoffer')?.remove(); };
-  if ($('#po-yes')) $('#po-yes').onclick = () => { localStorage.setItem('push_offer_seen', '1'); sessionStorage.setItem('push_now', '1'); };
+  if ($('#po-yes')) $('#po-yes').onclick = async (e) => {
+    e.target.disabled = true;
+    try { if (await pushOn()) calmToast(trText('Banners are on.')); $('.pushoffer')?.remove(); }
+    catch (x) { e.target.disabled = false; if ($('#po-err')) $('#po-err').textContent = trText(plainError(x)); }
+  };
 }
 
 // Ill today: who to call now. The manager on duty, else a manager; the app does not record sickness by itself.
@@ -2367,7 +2390,7 @@ async function showTasks(params) {
   const gaveItems = gave.map((t) => ({ ...taskItem(t), inTeam: true })), gaveOpen = gaveItems.filter((x) => x.row.status !== 'done'), gaveDone = gaveItems.filter((x) => x.row.status === 'done');
   const missedBy = [...missed.reduce((m, x) => m.set(x.row.owner || '', (m.get(x.row.owner || '') || 0) + 1), new Map())].map(([n, c]) => `${n}: ${c}`).join(' · ');
   const tab = (h, label, on) => `<a href="${h}" class="${on ? 'on' : ''}">${trText(label)}</a>`;
-  const tabs = managed.length ? `<p class="subtabs">${[tab('#/tasks', 'Mine', !only && !team), teamAll.length ? tab('#/tasks?f=team', 'Team', team) : '', tab('#/tasks?f=requests', 'Requests', only)].filter(Boolean).join(' · ')}</p>` : '';
+  const tabs = managed.length ? `<p class="subtabs">${[tab('#/tasks', 'Mine', !only && !team), teamAll.length ? tab('#/tasks?f=team', 'Team', team) : '', tab('#/tasks?f=requests', 'Requests', only)].filter(Boolean).join('')}</p>` : '';
   view.innerHTML = `<p class="eyebrow">${esc(where)}</p><h1>${trText('Tasks')}</h1>
     ${tabs}
     ${creator && !only ? `<div class="row taskhead"><button type="button" class="primary" id="t-new">${trText('+ New task')}</button>${managed.length && !group ? `<a class="btn" href="#/tasks/templates">${trText('Recurring')}</a>` : ''}</div>` : ''}
@@ -4598,7 +4621,7 @@ async function showLead(params) {
     <div class="row weeknav" style="margin:12px 0"><button id="ld-prev" aria-label="${esc(trText('Week before'))}">‹</button><b style="min-width:180px;text-align:center">${trText('Week of')} ${dayLabel(w)}</b>
       <button id="ld-next" aria-label="${esc(trText('Next week'))}">›</button></div>
     ${locked ? `<div class="notice">${trText('This week is locked: hours and pay are final.')}</div>` : ''}
-    <p class="subtabs ldtabs">${[['rota', 'Rota'], ['hours', 'Hours'], ['team', 'Team']].map(([k, l]) => `<a href="#/lead?w=${w}&t=${k}" class="${k === part ? 'on' : ''}"${k === part ? ' aria-current="page"' : ''}>${trText(l)}${k === 'hours' && clean.length ? ` (${clean.length})` : k === 'team' && certBad ? ` (${certBad})` : ''}</a>`).join('')}</p>
+    <p class="subtabs">${[['rota', 'Rota'], ['hours', 'Hours'], ['team', 'Team']].map(([k, l]) => `<a href="#/lead?w=${w}&t=${k}" class="${k === part ? 'on' : ''}"${k === part ? ' aria-current="page"' : ''}>${trText(l)}${k === 'hours' && clean.length ? ` (${clean.length})` : k === 'team' && certBad ? ` (${certBad})` : ''}</a>`).join('')}</p>
     ${part === 'rota' ? `${warns.length ? `<div class="notice ldwarn"><b>${trText('Labour rule warnings')}</b><ul class="warnlist">${warns.map((x) => `<li>${x.full_name ? `<span data-raw>${esc(x.full_name)}</span>${x.work_date ? `, ${dayLabel(x.work_date)}` : ''}: ` : ''}<span>${esc(trText(x.warning))}</span></li>`).join('')}</ul></div>` : ''}
     ${gaps.length ? `<details class="notice warn" id="ld-gaps"><summary>${esc(trText('Shifts needing a skill the person does not have yet: {n}').replace('{n}', gaps.length))}</summary><ul class="plain">${gaps.map((x) => `<li><span data-raw>${esc(x.name)}</span> · ${esc(dayLabel(x.day))} · <span data-raw>${esc(x.skills)}</span></li>`).join('')}</ul></details>` : ''}
     ${rotaBox}` : part === 'hours' ? hoursBox : `${certs0 ? '' : loadFail('Certificates could not load.')}
@@ -7602,7 +7625,7 @@ async function showKitchenLists(params) {
   if (!l) { view.innerHTML = `${head}<div class="card">${trText('It is not set up for this restaurant.')}</div>`; return; }
   const k = l.which, editor = checklistEditor(k, l.items);
   view.innerHTML = `${head}
-    <p class="subtabs">${lists.map((y) => `<a href="#/kitchen-lists?r=${rid}&k=${y.which}" class="${y.which === k ? 'on' : ''}">${trText(CHECK_TITLE[y.which])}</a>`).join(' · ')}</p>
+    <p class="subtabs">${lists.map((y) => `<a href="#/kitchen-lists?r=${rid}&k=${y.which}" class="${y.which === k ? 'on' : ''}">${trText(CHECK_TITLE[y.which])}</a>`).join('')}</p>
     <p class="muted">${trText('A checklist already started today keeps its items.')} <a href="#/checkhistory?r=${rid}">${trText('Past days and printing')} ›</a></p>
     <div id="ck-ed"><div id="ck-rows">${editor.rows}</div>${editor.buttons}<p class="error" id="ck-em" role="alert"></p></div>
     ${rests.length > 1 ? `<details class="card fold"><summary>${trText('The same questions in every kitchen')}</summary><p class="muted">${trText('Copies the saved Yes or No questions of this list to the other restaurants and replaces theirs. Each kitchen keeps its own fridges, freezers and delivery line.')}</p>
@@ -7674,7 +7697,7 @@ async function showChecklists(params) {
     <p><a href="#/checklists?r=${rid}&k=kitchen_opening">${trText('Kitchen opening checklist')}</a></p>`;
   else view.innerHTML = `${head}
     ${placePick(places, rid, (id) => `#/checklists?r=${id}&k=${k}`)}
-    <p class="subtabs">${CHECK_KINDS.filter((w) => all.some((y) => y.restaurant_id === rid && y.which === w)).map((w) => { const x = all.find((y) => y.restaurant_id === rid && y.which === w); return `<a href="#/checklists?r=${rid}&k=${w}" class="${w === k ? 'on' : ''}">${trText(CHECK_TITLE[w])}${x?.done ? ' ✓' : ''}</a>`; }).join(' · ')}</p>
+    <p class="subtabs">${CHECK_KINDS.filter((w) => all.some((y) => y.restaurant_id === rid && y.which === w)).map((w) => { const x = all.find((y) => y.restaurant_id === rid && y.which === w); return `<a href="#/checklists?r=${rid}&k=${w}" class="${w === k ? 'on' : ''}">${trText(CHECK_TITLE[w])}${x?.done ? ' ✓' : ''}</a>`; }).join('')}</p>
     ${mgr || canSeeChecks(rid) ? `<p><a href="#/checkhistory?r=${rid}">${trText('Past days and printing')}</a></p>` : ''}
     ${c.done ? `<div class="${outOfRange(c) ? 'notice' : 'ok'}">${checkState(c)}${c.corrected_at ? `<br>${trText('Corrected by')} <span data-raw>${esc(c.corrected_by || '')}</span> ${hhmm(belgradeTime(c.corrected_at))}` : ''}</div>` : ''}
     ${oneUnit ? `<div class="notice" id="ck-units">${trText('This list has one line for all fridges or freezers. Give each unit its own line with its name, so a warm one is never missed.')} <button type="button" class="link" id="ck-uopen">${trText('Edit items')}</button></div>` : ''}
@@ -8401,7 +8424,7 @@ async function showCCAudits(params) {
   const mon = (m) => parseYmd(m).toLocaleDateString(srLang() ? 'sr-Latn-RS' : 'en-GB', { month: 'short', year: '2-digit' });
   const tl = (g) => (srLang() && g.title_sr) || g.title;
   const toEach = auditRestaurants().filter((r) => !pickedRest() || st.ids.includes(r.id)).map((r) => `<p><a href="#/audits?r=${r.id}">${trText('Open audits and corrective actions')}: <span data-raw>${esc(r.name)}</span> ›</a></p>`).join('');
-  view.innerHTML = `${ccHead(st, trText('Audits'))}${ccTabs('/cc/audits', st)}
+  view.innerHTML = `${ccHead(st, trText('Audits'))}
     <div class="audto">${toEach}</div>
     <div class="placesel"><select data-places aria-label="${esc(trText('Period'))}">${[3, 6, 12].map((v) => `<option value="#/cc/audits?r=${st.rsel}&m=${v}"${v === n ? ' selected' : ''}>${esc(trText('{n} months').replace('{n}', v))}</option>`).join('')}</select></div>
     ${rows.length ? `<p class="audkey"><span><i class="ind"></i> ${trText('Independent audit')}</span> <span><i class="self"></i> ${trText('Self-assessment')}</span> <span><i class="crit"></i> ${trText('Failed - critical')}</span></p>
@@ -8932,7 +8955,7 @@ async function showHrSurveys(params) {
   const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
   const rn = (id) => (id ? rests.find((r) => r.id === id)?.name || '' : trText('All restaurants'));
   const sid = params.get('id');
-  const back = sid ? `<p class="subtabs"><a href="#/hr/surveys">‹ ${trText('All surveys')}</a></p>` : '';
+  const back = sid ? `<p><a href="#/hr/surveys">‹ ${trText('All surveys')}</a></p>` : '';
   const list = (await q(sb.rpc('survey_list'))) || [];
   if (sid) {
     const s = list.find((x) => x.id === sid);
@@ -9112,7 +9135,7 @@ async function showInspect(params) {
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Labour inspection')}</h1>
     <p class="muted" data-raw>${esc(name)} · ${fullDate(tab === 'today' ? businessDay() : today())}</p>
     ${mine.length > 1 ? placePick(mine.map((r) => [r.id, r.name]), rid, (id) => `#/inspect?r=${id}&t=${tab}`) : ''}
-    ${full ? `<p class="subtabs noprint"><a href="${link('today')}" class="${tab === 'today' ? 'on' : ''}">${trText('Here today')}</a> · <a href="${link('certs')}" class="${tab === 'certs' ? 'on' : ''}">${trText('Certificates')}</a> · <a href="${link('hours', '&m=' + month)}" class="${tab === 'hours' ? 'on' : ''}">${trText('Hours record (evidencija)')}</a> · <a href="${link('rota', '&m=' + month)}" class="${tab === 'rota' ? 'on' : ''}">${trText('Rota (raspored)')}</a> · <a href="${link('leave')}" class="${tab === 'leave' ? 'on' : ''}">${trText('Leave decisions')}</a></p>` : ''}
+    ${full ? `<p class="subtabs noprint"><a href="${link('today')}" class="${tab === 'today' ? 'on' : ''}">${trText('Here today')}</a><a href="${link('certs')}" class="${tab === 'certs' ? 'on' : ''}">${trText('Certificates')}</a><a href="${link('hours', '&m=' + month)}" class="${tab === 'hours' ? 'on' : ''}">${trText('Hours record (evidencija)')}</a><a href="${link('rota', '&m=' + month)}" class="${tab === 'rota' ? 'on' : ''}">${trText('Rota (raspored)')}</a><a href="${link('leave')}" class="${tab === 'leave' ? 'on' : ''}">${trText('Leave decisions')}</a></p>` : ''}
     <div class="row noprint">${canSeeHistory(rid) ? `<a href="#/checkhistory?r=${rid}">${trText('Checklist history')}</a><a href="#/issues?r=${rid}">${trText('Incidents and repairs')}</a>` : ''}<span class="spacer"></span><button id="print">${trText('Print or save as PDF')}</button></div>
     ${['today', 'certs'].includes(tab) && !seesHealth(rid) ? `<p class="muted">${trText(HEALTH_NOTE)}</p>` : ''}
     ${body}
@@ -9375,7 +9398,7 @@ async function showMe() {
     <p style="margin-top:28px"><button type="button" class="link" id="d-signout">${trText('Sign out')}</button></p>`;
   $('#d-signout').onclick = () => signOut();
   loadSurveys().then((l) => { if (l.length && $('#mysv')) $('#mysv').innerHTML = `<div class="list" style="margin-bottom:16px">${surveyCards(l)}</div>`; }).catch(intoFail($('#mysv')));
-  pushCard().then(() => { if (sessionStorage.getItem('push_now')) { sessionStorage.removeItem('push_now'); const b = $('#me-push'); b?.scrollIntoView({ block: 'center' }); b?.classList.add('hl'); } });
+  pushCard();
   const msg = (t) => { $('#me-msg').textContent = t; };
   $('#f-me').onsubmit = async (e) => {
     e.preventDefault();
@@ -9621,7 +9644,7 @@ async function showAcademy() {
   const all = d.sops.filter((s) => !at || !s.restaurant_ids || s.restaurant_ids.includes(at));
   const must = all.filter((s) => s.must && s.state !== 'read' || s.due);
   const rest = all.filter((s) => !must.includes(s));
-  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('')}
+  view.innerHTML = `<h1>${trText('Academy')}</h1>
     <p class="muted">${trText('How we do things here: step by step procedures.')}</p>
     ${d.can_create ? `<p><a class="btn primary" href="#/academy/edit">${trText('+ New procedure')}</a></p>` : ''}
     <div class="sopfind"><input type="search" id="sop-q" aria-label="${esc(trText('Search procedures'))}" placeholder="${esc(trText('Search procedures'))}">
@@ -9896,13 +9919,15 @@ const teamPlaces = () => {
   const list = me.is_group_hr || isOwner() || me.group_chef ? (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed) : managedRestaurants();
   return list.length ? list : (me.restaurants || []).filter((r) => me.lead_department && r.id === me.restaurant_id);
 };
-function acTabs(on) {
+// Only on the lists themselves; one procedure, check or skill, or a colleague's passport, has its way back instead.
+function academyTabs(path) {
   const t = [['', 'Procedures'], ['/checks', 'Checks'], ['/skills', 'Skills']];
   if (me.is_group_hr || isOwner() || isGmSomewhere() || me.group_chef) t.push(['/paths', 'Paths']);
   if (teamPlaces().length) t.push(['/team', 'Team training']);
   if (registerPlaces().length) t.push(['/register', 'Training register']);
   if (takesPart()) t.push(['/passport', 'My passport']);
-  return `<p class="subtabs actabs noprint">${t.map(([h, l]) => `<a href="#/academy${h}" class="${h === on ? 'on' : ''}">${trText(l)}</a>`).join(' · ')}</p>`;
+  const id = route().params.get('id'), list = t.map(([h, l]) => ['/academy' + h, l]);
+  return list.some(([h]) => h === path) && !(path === '/academy/passport' && id && id !== me.person_id) ? list : [];
 }
 const registerPlaces = () => (me.is_group_hr || isOwner() ? teamPlaces() : managedRestaurants());
 // Who was trained on what, and when: for an inspector. People who have left stay in it.
@@ -9919,7 +9944,7 @@ async function showTrainingRegister(params) {
   const cells = (x) => [x.person, x.position || '', trText(REG_KIND[x.kind]), sopTitle(x), x.version ?? '', fullDate(x.date), x.score == null ? '' : `${x.score}%`, x.by || '', x.left ? fullDate(x.left) : ''];
   const head = ['Name', 'Position', 'What', 'Title', 'Version', 'Date', 'Score', 'Checked by', 'Left on'];
   const link = (r, a, b) => `#/academy/register?r=${r}${a ? `&from=${a}` : ''}${b ? `&to=${b}` : ''}`;
-  view.innerHTML = `<h1>${trText('Training register')}</h1>${acTabs('/register')}
+  view.innerHTML = `<h1>${trText('Training register')}</h1>
     <p><b data-raw>${esc(name)}</b>${from ? ` · ${trText('From')} ${fullDate(from)}` : ''}${to ? ` · ${trText('Until')} ${fullDate(to)}` : ''}</p>
     ${places.length > 1 ? placePick(places.map((r) => [r.id, r.name]), rid, (id) => link(id, from, to)) : ''}
     <div class="row noprint" style="gap:8px;flex-wrap:wrap;align-items:end"><label>${trText('From')}<input type="date" id="tr-a" value="${from}"></label><label>${trText('Until')}<input type="date" id="tr-b" value="${to}"></label>
@@ -9944,7 +9969,7 @@ async function showChecks() {
   const card = (c) => `<a class="card item linkcard" href="#/academy/check?id=${c.id}"><div class="t">${acName(c)}<span class="muted">${[trText(SOP_DEPT[c.dept]), trText('{n} questions').replace('{n}', c.n)].join(' · ')}</span>
     <span class="row sopills">${c.status === 'published' ? (!takesPart() ? '' : c.my === 'passed' ? `<span class="pill approved">${trText('Passed')}</span>` : c.my === 'failed' ? `<span class="pill declined">${trText('Not passed')}</span>` : `<span class="pill">${trText('Not taken')}</span>`) : `<span class="pill pending">${trText('Draft')}</span>`}
     ${c.has_draft && c.status === 'published' ? `<span class="pill pending">${trText('Changes waiting')}</span>` : ''}</span></div><span class="chev">›</span></a>`;
-  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/checks')}
+  view.innerHTML = `<h1>${trText('Academy')}</h1>
     <p class="muted">${trText('Short checks: a few questions, scored at once.')}</p>
     ${d.can_create ? `<p><a class="btn primary" href="#/academy/check-edit">${trText('+ New check')}</a></p>` : ''}
     ${d.checks.length ? `<div class="list">${d.checks.map(card).join('')}</div>` : `<div class="notice">${trText('No checks yet.')}</div>`}`;
@@ -10121,7 +10146,7 @@ async function showCheckEdit(params) {
 async function showSkills() {
   view.className = 'narrowpage';
   const d = await q(sb.rpc('skill_list'));
-  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/skills')}
+  view.innerHTML = `<h1>${trText('Academy')}</h1>
     <p class="muted">${trText('Things a manager or department lead watches you do and signs off.')}</p>
     ${d.can_create ? `<p><a class="btn primary" href="#/academy/skill-edit">${trText('+ New skill')}</a></p>` : ''}
     ${d.skills.length ? `<div class="list">${d.skills.map((s) => `<a class="card item linkcard" href="#/academy/skill?id=${s.id}"><div class="t">${acName(s)}<span class="muted">${trText(SOP_DEPT[s.dept])}</span><span class="row sopills">${takesPart() ? skillPill(s.my) : ''}</span></div><span class="chev">›</span></a>`).join('')}</div>`
@@ -10257,7 +10282,7 @@ async function showPaths() {
   view.className = 'narrowpage';
   const d = await pathData();
   if (!d) return noAccess();
-  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/paths')}
+  view.innerHTML = `<h1>${trText('Academy')}</h1>
     <p class="muted">${trText('What each position learns, in order. New starters and people who change position get it by themselves: three tasks at a time, 7 days each.')}</p>
     <p><a class="btn primary" href="#/academy/path-edit">${trText('+ New path')}</a></p>
     ${d.paths.length ? d.paths.map((p) => `<div class="card pathcard" data-id="${p.id}"><h3 data-raw>${esc(sopTitle(p))}</h3>
@@ -10328,7 +10353,7 @@ async function showPassport(params) {
   const done = d.paths.filter((x) => x.done).length;
   const row = (href, x, sub, pill) => `<li><div class="t">${href ? `<a href="${href}" data-raw>${esc(sopTitle(x))}</a>` : `<span data-raw>${esc(sopTitle(x))}</span>`}<span class="muted">${sub}</span></div>${pill || ''}</li>`;
   const sec = (title, list, empty) => `<section class="card passsec"><h2>${trText(title)}</h2>${list.length ? `<ul class="passlist">${list.join('')}</ul>` : `<p class="muted">${trText(empty)}</p>`}</section>`;
-  view.innerHTML = `${d.mine ? `<h1>${trText('Passport')}</h1>${acTabs('/passport')}<p class="passwho"><b data-raw>${esc(d.name)}</b> · <span data-raw>${esc([d.job_title, d.restaurant].filter(Boolean).join(' · '))}</span></p>`
+  view.innerHTML = `${d.mine ? `<h1>${trText('Passport')}</h1><p class="passwho"><b data-raw>${esc(d.name)}</b> · <span data-raw>${esc([d.job_title, d.restaurant].filter(Boolean).join(' · '))}</span></p>`
       : `${acBack('#/academy/team', 'Team training')}<h1 data-raw>${esc(d.name)}</h1><p class="passwho muted" data-raw>${esc([d.job_title, d.restaurant].filter(Boolean).join(' · '))}</p>`}
     ${d.limited ? `<p class="muted noprint">${trText('You see what is passed and what is not yet. Scores are seen by their managers, HR and the person.')}</p>` : ''}
     ${d.stuck.map((c) => `<div class="notice noprint">${esc(trText('Three tries without passing:'))} <span data-raw>${esc(sopTitle(c))}</span>${c.can_reset ? ` <button type="button" data-reset="${c.id}">${trText('Give 3 more tries')}</button>` : ''}</div>`).join('')}
@@ -10361,7 +10386,7 @@ async function showTeamTraining(params) {
   const card = (p) => `<a class="card item linkcard teamrow" href="#/academy/passport?id=${p.id}"><div class="t"><b data-raw>${esc(p.name)}</b><span class="muted">${esc(trText(p.job_title || ''))}</span>
     ${p.total ? `<span class="muted">${esc(trText('Path: {a} of {b}').replace('{a}', p.done).replace('{b}', p.total))}</span><span class="passbar" aria-hidden="true"><i style="width:${Math.round((100 * p.done) / p.total)}%"></i></span>` : ''}
     <span class="row sopills">${p.overdue ? `<span class="pill declined">${esc(trText('{n} overdue').replace('{n}', p.overdue))}</span>` : ''}${p.skills.map((s) => `<span class="pill ${SKILL_STATE[s.state]?.[0] || ''}"><span data-raw>${esc(sopTitle(s))}</span>: ${trText(s.state === 'verified' ? 'Ends soon' : SKILL_STATE[s.state][1])}</span>`).join('')}</span></div><span class="chev">›</span></a>`;
-  view.innerHTML = `<h1>${trText('Academy')}</h1>${acTabs('/team')}
+  view.innerHTML = `<h1>${trText('Academy')}</h1>
     ${placePick(places.map((r) => [r.id, r.name]), rid, (x) => `#/academy/team?r=${x}`)}
     ${d.people.length ? `<div class="list">${d.people.map(card).join('')}</div>` : `<div class="notice">${trText('Nobody here yet.')}</div>`}
     ${d.overrides.length ? `<h2>${trText('Cover without the needed skill')}</h2><div class="list">${d.overrides.map((o) => `<div class="card item"><div class="t"><b data-raw>${esc(o.name)}</b>
@@ -10731,11 +10756,6 @@ const recogToday = () => (me.person_id ? q(sb.rpc('recog_today')).catch((e) => {
 const hrRestaurants = () => groupHrRestaurants();
 // Only one level of sub-tabs anywhere: payroll has its three (Payroll, Pay items, Payslips).
 const PAY_TABS = [['/hr/payroll', 'Payroll'], ['/hr/pay', 'Pay items'], ['/hr/payslips', 'Payslips']];
-function payTabs(active, rid) {
-  const cur = route().params; const keepP = ['p', 'f', 't'].filter((k) => cur.get(k)).map((k) => `&${k}=${encodeURIComponent(cur.get(k))}`).join('');
-  const r = rid ? `?r=${encodeURIComponent(rid)}${keepP}` : keepP ? `?${keepP.slice(1)}` : '';
-  return `<nav class="hrtabs" aria-label="Payroll">${PAY_TABS.filter(([h]) => h !== '/hr/payslips' || docsHr()).map(([h, t]) => `<a href="#${h}${r}"${h === active ? ' class="on" aria-current="page"' : ''}>${trText(t)}</a>`).join('')}${hubFor(roleMenu(), '/exports')?.h === '/hr/payroll' ? `<a href="#/exports${rid ? `?r=${encodeURIComponent(rid)}` : ''}">${trText('Exports')}</a>` : ''}</nav>`;
-}
 // Exports is one button on each page that has files (and one tile on More).
 const exportsBtn = (rid) => `<a class="btn expbtn noprint" href="#/exports${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Exports')}</a>`;
 // Serbian dates come out in Serbian directly, also inside names and titles that are never translated (fresh board L).
@@ -10924,7 +10944,7 @@ function hrGuard() {
   noAccessPage('The HR hub is for group HR, the CEO and owners.'); return false;
 }
 const hrHead = (title, path, pick) => `<p class="eyebrow">${pick.rsel === 'all' ? trText('All restaurants') : pick.rsel ? esc(pick.rn(pick.rsel)) : ''}</p>
-  <div class="row titlerow"><h1>${title}</h1><span class="spacer"></span>${['/hr/leave', '/hr/checks'].includes(path) || PAY_TABS.some(([h]) => h === path) ? exportsBtn(pick.rsel) : ''}</div>${PAY_TABS.some(([h]) => h === path) ? payTabs(path, pick.rsel) : ''}`;
+  <div class="row titlerow"><h1>${title}</h1><span class="spacer"></span>${['/hr/leave', '/hr/checks'].includes(path) || PAY_TABS.some(([h]) => h === path) ? exportsBtn(pick.rsel) : ''}</div>`;
 // Days of absence in a period, counted on the server the way payroll counts them (332): request id -> days.
 async function absenceCounts(ids, from, to) {
   const parts = []; for (let i = 0; i < ids.length; i += 500) parts.push(ids.slice(i, i + 500));
@@ -12501,11 +12521,9 @@ function ccHash(path, st, o = {}) {
   return `#${path}${qs ? '?' + qs : ''}`;
 }
 const savedViews = () => { try { return JSON.parse(localStorage.getItem('cc_views') || '[]').filter((v) => v && typeof v.n === 'string' && /^#\/cc/.test(v.h)); } catch { return []; } };
-const ccTabs = (path, st) => `<nav class="hrtabs" aria-label="Reports">${CC_TABS.map(([h, t]) => `<a href="${ccHash(h, st)}"${h === path ? ' class="on" aria-current="page"' : ''}>${trText(t)}</a>`).join('')}${hubFor(roleMenu(), '/exports')?.h === '/cc' ? `<a href="#/exports">${trText('Exports')}</a>` : ''}</nav>`;
 function ccBar(path, st, { dept = false, only = true, compare = true } = {}) {
   const views = savedViews();
-  return `${ccTabs(path, st)}
-    <div class="ccbar">
+  return `<div class="ccbar">
       <div class="ccline"><div><label for="cb-p">Period</label><select id="cb-p">${CC_PERIODS.map(([k, t]) => `<option value="${k}"${st.p === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
         ${st.mine.length > 1 && !groupKind() ? `<div><label for="cb-r">Restaurant</label><select id="cb-r"><option value="all">All restaurants</option>${st.mine.map((r) => `<option value="${r.id}"${r.id === st.rsel ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}</div>
       <div class="hf-dates" ${st.p === 'c' ? '' : 'hidden'}><div><label for="cb-f">From</label><input type="date" id="cb-f" value="${st.from}" max="${today()}"></div><div><label for="cb-t">To</label><input type="date" id="cb-t" value="${st.to}" max="${today()}"></div><button type="button" id="cb-go">Show</button></div>
@@ -13474,9 +13492,6 @@ function afterPage(path) {
     const f = keep.focus && document.getElementById(keep.focus); if (f && view.contains(f)) f.focus({ preventScroll: true });
   }
   lastPath = path; lastHash = location.hash;
-  // Phones: the tab strip scrolls; bring the open tab into sight.
-  const on = view.querySelector('.hrtabs a.on'); const strip = on?.parentElement;
-  if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft += on.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - on.offsetWidth) / 2;
 }
 
 // Kept on for the 30-minute sign-out only on a person's own phone (managers: a phone not marked as shared).
@@ -13754,7 +13769,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 230;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 231;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
