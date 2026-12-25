@@ -565,7 +565,7 @@ function setChrome(signedIn) {
   $('#more-btn').hidden = !signedIn;
   $('#tabs').hidden = !signedIn; if (!signedIn) { $('#msg-btn').hidden = true; dockClose(); }
   document.body.classList.toggle('has-tabs', signedIn);
-  if (!signedIn) { const p = $('#pickbar'); if (p) { p.hidden = true; p.innerHTML = ''; delete p.dataset.opts; } }
+  if (!signedIn) { $('#hubbar').hidden = true; document.body.classList.remove('inhub'); const p = $('#pickbar'); if (p) { p.hidden = true; p.innerHTML = ''; delete p.dataset.opts; } }
 }
 function sideFold(f) {
   document.body.classList.toggle('sfold', f);
@@ -574,15 +574,49 @@ function sideFold(f) {
   b.title = trText(f ? 'Open the menu' : 'Fold the menu');
   $('#tabs').querySelectorAll('a').forEach((a) => { if (f) a.title = trText(a.querySelector('span')?.textContent || ''); else a.removeAttribute('title'); });
 }
+// Zsolt, 25 Dec: the team's menu had 14 lines. Pages that belong together are now one line with small tabs inside.
+// [first page, name in the menu, icon, [[page, tab name]]]
+const HUBS = [
+  ['/team', 'My rota', 'cal', [['/team', 'My shifts'], ['/myhours', 'My hours'], ['/leave', 'Days off']]],
+  ['/tasks', 'Tasks', 'tasks', [['/tasks', 'My tasks'], ['/checklists', 'Checklists'], ['/issues', 'Incidents and repairs']]],
+  ['/messages', 'Messages', 'chat', []],
+  ['/academy', 'Academy', 'book', []],
+  ['/journey', 'Recognition', 'star', [['/journey', 'My journey'], ['/team-wall', 'Team wall'], ['/rewards', 'Rewards']]],
+  ['/me', 'Me', 'me', [['/me', 'My details'], ['/privacy', 'Your data']]],
+];
+const HUB_OF = { '/thanks': '/journey', '/cup': '/journey', '/challenges': '/journey', '/checkhistory': '/tasks' };
+// The team's menu: only pages this person can open. A page in no group (a department lead's own) keeps its own line.
+function staffMenu() {
+  if (roleKind() !== 'staff') return null;
+  const main = mainPages(), open = new Map(main.map(([h, n, ic]) => [h, { h, name: n, icon: ic }]));
+  for (const [, l] of moreGroups()) for (const x of l) open.set(x.h.split('?')[0], x);
+  const hubs = HUBS.map(([h, name, icon, tabs]) => ({ h, name, icon, tabs: tabs.filter(([p]) => open.has(p)) })).filter((x) => open.has(x.h));
+  const inHub = new Set(hubs.flatMap((x) => [x.h, ...x.tabs.map(([p]) => p)]));
+  const own = [...open.values()].filter((x) => !inHub.has(x.h.split('?')[0]));
+  const lines = [...own.filter((x) => x.h === '/' || x.h === '/lead'), ...hubs.slice(0, -1), ...own.filter((x) => x.h !== '/' && x.h !== '/lead'), ...hubs.slice(-1)];
+  return { hubs, lines, open };
+}
+const hubFor = (menu, path) => menu.hubs.find((x) => x.h === path || x.tabs.some(([p]) => p === path));
+function renderHub(menu, path) {
+  const bar = $('#hubbar'), hub = menu && hubFor(menu, path), tabs = hub && hub.tabs.length > 1 ? hub.tabs : [];
+  bar.hidden = !tabs.length; document.body.classList.toggle('inhub', !!tabs.length);
+  bar.setAttribute('aria-label', hub ? trText(hub.name) : '');
+  bar.innerHTML = tabs.map(([h, n]) => `<a href="#${h}"${h === path ? ' class="on" aria-current="page"' : ''}>${esc(trText(n))}</a>`).join('');
+  bar.querySelector('a.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
 function renderNav(path) {
   setChrome(true);
   const main = mainPages();
-  const here = path.startsWith('/academy') && main.some(([h]) => h === '/academy') ? '/academy' : SECTION_OF[path] && main.some(([h]) => h === SECTION_OF[path]) ? SECTION_OF[path] : path;
+  const team = staffMenu(), wide = matchMedia('(min-width: 1024px)').matches;
+  renderHub(team, path);
+  const root = team && (hubFor(team, path)?.h || HUB_OF[path] || (path.startsWith('/academy') ? '/academy' : ''));
+  const here = root ? (wide || main.some(([h]) => h === root) ? root : '/more') : path.startsWith('/academy') && main.some(([h]) => h === '/academy') ? '/academy' : SECTION_OF[path] && main.some(([h]) => h === SECTION_OF[path]) ? SECTION_OF[path] : path;
   // On a desktop the side menu shows every page this role works with; on a phone the last tab, Menu, opens the same list.
-  const side = menuPages().mine.flatMap(([, l]) => l);
-  const items = main.concat(me?.person_id ? [['/messages', 'Messages', 'chat', 'side']] : [], side.filter((x) => x.h !== '/messages').map((x) => [x.h, x.name, x.icon, 'side']), [['/more', 'All pages', 'more', 'tab-more']]);
+  const side = team ? [] : menuPages().mine.flatMap(([, l]) => l);
+  $('#tabs').classList.toggle('short', !!team);
+  const items = team ? team.lines.map((x) => [x.h, x.name, x.icon, ...(main.some(([h]) => h === x.h) ? [] : ['side'])]).concat([['/more', 'All pages', 'more', 'tab-more']]) : main.concat(me?.person_id ? [['/messages', 'Messages', 'chat', 'side']] : [], side.filter((x) => x.h !== '/messages').map((x) => [x.h, x.name, x.icon, 'side']), [['/more', 'All pages', 'more', 'tab-more']]);
   const tabs = $('#tabs'), key = items.map(([h, t]) => h + ':' + t).join('|');
-  const inSide = path === '/messages' ? { h: '/messages' } : side.find((x) => x.h.split('?')[0] === path);
+  const inSide = team ? null : path === '/messages' ? { h: '/messages' } : side.find((x) => x.h.split('?')[0] === path);
   // The same tabs as before: only the chosen one changes, so the indicator slides to it.
   if (tabs.dataset.key !== key) {
     tabs.dataset.key = key;
@@ -597,7 +631,6 @@ function renderNav(path) {
     $('#side-fold').onclick = () => { const f = !document.body.classList.contains('sfold'); localStorage.setItem('side_fold', f ? '1' : '0'); if (!f && dockEl() && !matchMedia('(min-width: 1500px)').matches) dockClose(); sideFold(f); calmIndicator(); };
   }
   sideFold(localStorage.getItem('side_fold') === '1');
-  const wide = matchMedia('(min-width: 1024px)').matches;
   tabs.querySelectorAll('a').forEach((a) => { const on = a.getAttribute('href') === '#' + (wide && inSide ? inSide.h : here); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (wide) tabs.querySelector('a.on')?.scrollIntoView({ block: 'nearest' });   // a long menu on a low screen: the current page stays in sight
   calmIndicator();
@@ -768,9 +801,12 @@ const PAGE_WORDS = {
 };
 function showMore() {
   view.className = '';
-  const { mine, rest } = menuPages();
+  const team = staffMenu();
+  // The team's Menu follows the same groups as the menu on a computer.
+  const { mine, rest } = !team ? menuPages() : { rest: [], mine: team.lines.filter((x) => x.h !== '/').map((x) => [x.name, (x.tabs?.length ? x.tabs.map(([p]) => p) : [x.h.split('?')[0]])
+    .filter((p) => !mainPages().some(([h]) => h === p)).map((p) => team.open.get(p)).filter(Boolean)]).filter(([, l]) => l.length) };
   const tile = (x) => `<a class="tile" href="#${x.h}"><span class="ic">${ICON[x.icon]}</span><span class="t"><b>${trText(x.name)}</b><span>${trText(x.desc)}</span></span></a>`;
-  const block = ([name, list]) => `<section><h2>${trText(name)}</h2><div class="tiles small">${list.map(tile).join('')}</div></section>`;
+  const block = ([name, list]) => `<section>${list.length === 1 && list[0].name === name ? '' : `<h2>${trText(name)}</h2>`}<div class="tiles small">${list.map(tile).join('')}</div></section>`;
   const tabs = mainPages().map(([h, name, icon]) => ({ h, name, icon, desc: '' }));
   view.innerHTML = `<h1>${trText('All pages')}</h1>
     <input type="search" id="pg-find" class="pgfind" placeholder="${esc(trText('Find a page'))}" aria-label="${esc(trText('Find a page'))}" autocomplete="off">
@@ -9268,14 +9304,14 @@ async function showMe() {
   if (!p) { view.innerHTML = '<h1>Me</h1><div class="notice">Your profile is not linked yet. Ask HR.</div><p><a class="btn" href="#/">Go to Today</a></p>'; return; }
   const signsInWithEmail = hasManagerRole() || !!me.group_chef;
   const photo = p.photo_path ? await photoUrl(p.photo_path) : null;
-  const own = !!me.restaurant_id && !me.head_office;
-  const left = own && !me.agency ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch((e) => { console.error(e); return undefined; }) : null;
+  const own = !!me.restaurant_id && !me.head_office, team = !!staffMenu();   // the team finds hours, days off, Academy and Recognition in the menu
+  const left = own && !team && !me.agency ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch((e) => { console.error(e); return undefined; }) : null;
   view.innerHTML = `<p class="eyebrow">${esc(p.job_title || '')}</p><h1>${trText('Me')}</h1>
-    ${takesPart() ? `<section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>` : ''}
-    ${own ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
+    ${takesPart() && !team ? `<section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>` : ''}
+    ${own && !team ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
     <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${me.agency ? trText('Your agency gives you your leave.') : esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a>${left === undefined ? loadFail('Your leave balance could not load.') : ''}</section>` : ''}
     <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
-    ${takesPart() ? `<section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
+    ${takesPart() && !team ? `<section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
       <a class="card item linkcard" href="#/academy/passport"><div class="t"><b>${trText('My passport')}</b><span class="muted">${trText('What you have learned and what is next')}</span></div><span class="chev">›</span></a></section>` : ''}
     <h2>${trText('My details')}</h2>
     <div class="card mephoto">
@@ -9294,7 +9330,7 @@ async function showMe() {
       <p class="muted" style="margin:4px 0 10px">A message when the rota is published, your shift changes or a request is decided.</p>
       <div id="push-st"></div></div>
     ${ownSignIn() ? `<section><h2>${trText('Security')}</h2><a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a></section>` : ''}
-    <section><h2>${trText('Privacy')}</h2><a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></section>
+    ${team ? '' : `<section><h2>${trText('Privacy')}</h2><a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></section>`}
     <p style="margin-top:28px"><button type="button" class="link" id="d-signout">${trText('Sign out')}</button></p>`;
   $('#d-signout').onclick = () => signOut();
   loadSurveys().then((l) => { if (l.length && $('#mysv')) $('#mysv').innerHTML = `<div class="list" style="margin-bottom:16px">${surveyCards(l)}</div>`; }).catch(intoFail($('#mysv')));
@@ -13336,11 +13372,11 @@ const HELP = {
   '/': { mgr: ['What needs you at your restaurant today.', 'Start with the tasks near the top.', 'Close the day with the End of day button.'], staff: ['Your shift today and what waits for you.', 'Clock in here when you arrive.', 'Then look at your tasks.'] },
   '/g/today': ['Yesterday and what needs you, across your restaurants.', 'Start with any restaurant marked red.', 'Pick one restaurant to see only that one.'],
   '/rota': ['Who works when.', 'Plan next week, then publish it.', 'Staff see the week only after you publish.'],
-  '/team': ['Your shifts first, then the whole team.', 'Check this week and next.', 'To ask for a day off, open Me.'],
+  '/team': ['Your shifts first, then the whole team.', 'Check this week and next.', 'To ask for a day off, tap Days off at the top.'],
   '/tasks': ['Everything waiting for you, most urgent first.', 'Do the ones under Now first.', 'A task leaves the list once it is done.'],
   '/staff': ['Your people and how they sign in.', 'Tap a name to open the person.', 'Reset a PIN or fix clock times here.'],
   '/people': ['Everyone, with contract, pay and documents.', 'Tap a name to open the person.', 'Only problems are flagged.'],
-  '/me': ['Your hours, leave, payslips and details.', 'Ask for days off here.', 'Check that your phone and email are right.'],
+  '/me': ['Your payslips, documents and details.', 'Hours and days off are under My rota.', 'Check that your phone and email are right.'],
   '/cc': ['Sales, labour, cash and audits.', 'Start on Overview.', 'Use Exports to download the figures.'],
   '/hr/payroll': ['The monthly pay file.', 'Check the warnings first.', 'Pay items and payslips are next to it.'],
   '/more': ['Every page you can open.', 'Type a word to find a page.', 'Sign out is at the bottom.'],
@@ -13677,7 +13713,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 227;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 228;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
