@@ -9697,7 +9697,7 @@ async function showSop(params) {
         ${s.draft.pdf_path ? `<p><button type="button" data-soppdf="${esc(s.draft.pdf_path)}">${trText('Open the PDF')}</button></p>` : ''}
         <ol class="sopsteps">${(s.draft.steps || []).map(stepLi).join('')}</ol></details>` : ''}
     ${s.status === 'draft' ? `<p class="notice">${trText('A draft: staff do not see it yet.')}</p>` : ''}
-    <div class="row noprint sopbar">${s.can_edit ? `<a class="btn" href="#/academy/edit?id=${s.id}">${trText('Edit')}</a>` : ''}
+    <div class="row noprint sopbar">${s.can_edit ? `<a class="btn" href="#/academy/edit?id=${s.id}">${trText('Edit')}</a><a class="btn" href="#/academy/check-edit?sop=${s.id}">${trText('Write a check')}</a>` : ''}
       ${(s.status === 'draft' || s.draft) && draftCanPublish ? `<button type="button" class="primary" id="sop-pub">${trText('Publish')}</button>` : ''}
       ${published ? `<a class="btn" href="#/academy/qr?id=${s.id}">${trText('QR code')}</a>` : ''}</div>
     ${s.draft && published ? `<h2>${trText('What staff see now')}</h2>` : ''}
@@ -10077,17 +10077,23 @@ async function showCheckEdit(params) {
     options: x.type === 'tf' ? [] : (x.options || []).map((y) => ({ en: y.en || '', sr: y.sr || '' })), correct: Math.max(0, (x.options || []).findIndex((y) => y.id === x.correct)) }));
   const blank = () => ({ type: 'single', en: '', sr: '', photo: null, critical: false, options: [{ en: '', sr: '' }, { en: '', sr: '' }], correct: null });
   if (!qs.length) qs.push(blank());
+  const empty = (x) => !x.en.trim() && !x.sr.trim() && !x.photo && !x.file && x.options.every((y) => !y.en.trim() && !y.sr.trim());
   const mayPublish = o.group || o.depts.includes('all');
+  const pre = id ? src.sop_id : params.get('sop');
   let cid = id, dirty = false;
   view.innerHTML = `${acBack(id ? `#/academy/check?id=${id}` : '#/academy/checks', 'Back')}<h1>${trText(id ? 'Edit check' : 'New check')}</h1>
     <form id="ck-e" novalidate><div class="card">
       <label for="ac-en">${trText('Title in English')}</label><input id="ac-en" maxlength="160" value="${esc(src.title || '')}">
       <label for="ac-sr">${trText('Title in Serbian')}</label><input id="ac-sr" maxlength="160" value="${esc(src.title_sr || '')}">
-      <label for="ac-sop">${trText('Belongs to a procedure (optional)')}</label><select id="ac-sop"><option value="">${trText('No, it stands on its own')}</option>${(got.sops || []).map((s) => `<option value="${s.id}"${s.id === src.sop_id ? ' selected' : ''} data-raw>${esc(sopTitle(s))}</option>`).join('')}</select>
+      <label for="ac-sop">${trText('Belongs to a procedure (optional)')}</label><select id="ac-sop"><option value="">${trText('No, it stands on its own')}</option>${(got.sops || []).map((s) => `<option value="${s.id}"${s.id === pre ? ' selected' : ''} data-raw>${esc(sopTitle(s))}</option>`).join('')}</select>
       <div id="ac-own">${acDeptSelect(o, src.dept || (o.depts.includes('all') ? 'all' : o.depts[0]))}${acRestSet(o, acDefaultRids(o, src, !!id))}</div>
       <label for="ac-pass">${trText('Pass mark (%)')}</label><input id="ac-pass" type="number" min="50" max="100" inputmode="numeric" value="${src.pass_mark || 80}">
     </div>
-    <h2>${trText('Questions')}</h2><div id="ck-qs"></div>
+    <h2>${trText('Questions')}</h2>
+    <div class="card aihelp" id="ck-ai"><b>${trText('Let Claude suggest questions')}</b>
+      <p class="muted" id="ck-aiw"></p>
+      <button type="button" id="ck-aib">${trText('Suggest questions')}</button><p class="error" id="ck-aie" role="alert"></p></div>
+    <div id="ck-qs"></div>
     <p><button type="button" id="ck-add">${trText('+ Add question')}</button></p>
     <p class="error" id="ck-em" role="alert"></p>
     <div class="row end"><button type="submit" id="ck-save">${trText('Save draft')}</button>${mayPublish ? `<button type="button" class="primary" id="ck-pubs">${trText('Save and publish')}</button>` : ''}</div>
@@ -10095,8 +10101,10 @@ async function showCheckEdit(params) {
   leaveGuard = () => dirty;
   const touch_ = () => { dirty = true; };
   const draw = () => {
-    $('#ck-qs').innerHTML = qs.map((x, i) => `<div class="card sopedit" data-i="${i}">
-      <div class="row"><b>${esc(trText('Question {n}').replace('{n}', i + 1))}</b><span class="spacer"></span>${qs.length > 1 ? `<button type="button" class="link danger" data-del="${i}">${trText('Remove')}</button>` : ''}</div>
+    $('#ck-qs').innerHTML = qs.map((x, i) => `<div class="card sopedit${x.ai ? ' aiq' : ''}" data-i="${i}">
+      ${x.ai ? `<div class="aifrom"><span class="pill pending">${trText('Suggested')}</span><p>${x.ai.step ? esc(trText('From step {n} of the procedure:').replace('{n}', x.ai.step)) : trText('From the PDF:')} <span class="muted" data-raw>${esc(x.ai.text)}</span></p>
+        <div class="row"><button type="button" class="primary" data-keep>${trText('Keep it')}</button><button type="button" data-drop>${trText('Remove')}</button></div></div>` : ''}
+      <div class="row"><b>${esc(trText('Question {n}').replace('{n}', i + 1))}</b><span class="spacer"></span>${qs.length > 1 && !x.ai ? `<button type="button" class="link danger" data-del="${i}">${trText('Remove')}</button>` : ''}</div>
       <label for="ck-t${i}">${trText('Kind')}</label><select id="ck-t${i}" data-type>${[['single', 'One right answer'], ['tf', 'True or false'], ['photo', 'Photo question']].map(([k, l]) => `<option value="${k}"${k === x.type ? ' selected' : ''}>${trText(l)}</option>`).join('')}</select>
       <div class="soptwo"><div><label for="ck-en${i}">${trText('Question in English')}</label><textarea id="ck-en${i}" data-f="en" rows="2" maxlength="500">${esc(x.en)}</textarea></div>
         <div><label for="ck-sr${i}">${trText('Question in Serbian')}</label><textarea id="ck-sr${i}" data-f="sr" rows="2" maxlength="500">${esc(x.sr)}</textarea></div></div>
@@ -10118,11 +10126,42 @@ async function showCheckEdit(params) {
       if (el.querySelector('[data-oadd]')) el.querySelector('[data-oadd]').onclick = () => { x.options.push({ en: '', sr: '' }); touch_(); draw(); };
       if (el.querySelector('[data-photo]')) el.querySelector('[data-photo]').onchange = (e) => { const f = e.target.files[0]; if (!f) return; x.file = f; x.url = URL.createObjectURL(f); touch_(); draw(); };
       if (el.querySelector('[data-nophoto]')) el.querySelector('[data-nophoto]').onclick = () => { x.photo = null; delete x.file; delete x.url; touch_(); draw(); };
+      if (x.ai) {
+        const next = () => { touch_(); draw(); const n = view.querySelector('#ck-qs .aiq'); if (n) n.scrollIntoView({ block: 'start' }); };
+        el.querySelector('[data-keep]').onclick = () => { delete x.ai; next(); };
+        el.querySelector('[data-drop]').onclick = () => { qs.splice(i, 1); if (!qs.length) qs.push(blank()); next(); };
+      }
       if (el.querySelector('[data-del]')) el.querySelector('[data-del]').onclick = () => { if ((x.en || x.sr) && !confirm(trText('Remove this question?'))) return; qs.splice(i, 1); touch_(); draw(); };
     });
   };
   draw(); acRestBind();
-  const own = () => { $('#ac-own').hidden = !!$('#ac-sop').value; };
+  let asking = false;
+  const aiState = () => {
+    const on = !!$('#ac-sop').value;
+    $('#ck-aib').disabled = asking || !on; $('#ac-sop').disabled = asking;
+    $('#ck-aib').textContent = trText(asking ? 'Claude is reading. This takes up to two minutes.' : 'Suggest questions');
+    $('#ck-aiw').textContent = trText(on ? 'It reads the text and the PDF of the chosen procedure and writes questions in both languages. You keep or remove each one. Not for papers with personal data.' : 'First choose the procedure the questions are about.');
+  };
+  const own = () => { $('#ac-own').hidden = !!$('#ac-sop').value; aiState(); };
+  $('#ck-aib').onclick = async () => {
+    const full = () => qs.filter((x) => !empty(x));
+    const room = 10 - full().length;
+    $('#ck-aie').textContent = '';
+    if (room < 1) { $('#ck-aie').textContent = trText('A check has 1 to 10 questions'); return; }
+    asking = true; aiState();
+    const here = view.querySelector('#ck-ai');
+    try {
+      const { data, error } = await sb.functions.invoke('suggest-questions', { body: { sop_id: $('#ac-sop').value, n: Math.min(8, room), have: full().map((x) => x.en || x.sr) } });
+      if (error || !data?.questions?.length) throw new Error(data?.error || (await error?.context?.json?.().catch(() => null))?.error || 'This did not work. Try again in a minute.');
+      if (!here.isConnected) return;   // they went to another page meanwhile
+      const kept = full();
+      qs.splice(0, qs.length, ...kept, ...data.questions.slice(0, 10 - kept.length).map((x) => ({ ...blank(), en: x.en, sr: x.sr, critical: !!x.critical, options: x.options, correct: x.correct,
+        ai: { step: x.step, text: (srLang() ? x.source_sr : '') || x.source || '' } })));
+      if (!$('#ac-en').value.trim() && !$('#ac-sr').value.trim()) { const s = (got.sops || []).find((y) => y.id === $('#ac-sop').value); if (s) { $('#ac-en').value = s.title || ''; $('#ac-sr').value = s.title_sr || ''; } }
+      touch_(); draw(); view.querySelector('#ck-qs .aiq')?.scrollIntoView({ block: 'start' });
+    } catch (err) { if (here.isConnected) $('#ck-aie').textContent = trText(plainError(err)); }
+    asking = false; if (here.isConnected) aiState();
+  };
   $('#ac-sop').onchange = own; own();
   $('#ck-add').onclick = () => { if (qs.length >= 10) { $('#ck-em').textContent = trText('A check has 1 to 10 questions'); return; } qs.push(blank()); touch_(); draw(); $(`#ck-en${qs.length - 1}`).focus(); };
   $('#ck-e').addEventListener('input', touch_);
@@ -10130,6 +10169,8 @@ async function showCheckEdit(params) {
     const rids = acRestRead();
     if ($('#ac-en').value.trim().length < 2 && $('#ac-sr').value.trim().length < 2) throw new Error(trText('Give it a title'));
     if (!$('#ac-sop').value && rids && !rids.length) throw new Error(trText('Choose a restaurant'));
+    if (asking) throw new Error(trText('Wait until Claude is done'));
+    if (qs.some((x) => x.ai)) throw new Error(trText('Keep or remove every suggested question first'));
     for (const x of qs) {
       if (!x.en.trim() && !x.sr.trim()) throw new Error(trText('Every question needs a few words'));
       if (x.type === 'photo' && !x.photo && !x.file) throw new Error(trText('A photo question needs a photo'));
@@ -13788,7 +13829,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 234;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 235;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

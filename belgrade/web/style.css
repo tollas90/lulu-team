@@ -2088,3 +2088,8 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 .budtab td, .budtab th { padding-inline: 6px; } .budtab input { text-align: right; } .budtab .bs { max-width: 190px; } .budtab .bt { max-width: 80px; } .budtab td.n input { margin-left: auto; display: block; }
 @media (max-width: 700px) { .budtab { min-width: 0 !important; width: 100%; } .budtab th { white-space: normal !important; } .budtab td, .budtab th { padding-inline: 3px; } .budtab input { padding-inline: 7px; } .budtab .bs { width: 122px; min-width: 122px; max-width: none; } .budtab .bt { max-width: 52px; } }
 .cupprize { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; overflow-wrap: anywhere; } .cupprize b { font-family: var(--serif); font-size: 22px; font-weight: 400; }
+/* Suggested test questions: each waits for a yes or a no */
+.aihelp .btn, .aihelp button { margin-top: 4px; }
+.aiq { border: 1.5px dashed var(--accent, currentColor); scroll-margin-top: 90px; }
+.aifrom { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line, #ddd); }
+.aifrom p { margin: 8px 0 10px; line-height: 1.45; overflow-wrap: anywhere; }
