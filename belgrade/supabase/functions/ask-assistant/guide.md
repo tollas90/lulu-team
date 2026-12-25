@@ -106,6 +106,7 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 
 ## Checklists and audits
 - Audits: [[Audits]] (#/audits): pick a restaurant, [[Start independent audit]]. Every No or Partly becomes a corrective action with a person and a deadline: critical 24 hours, major 3 days, minor 7 days.
+- In an audit every question can have a note and up to 6 photos, also when the answer is Yes: tap the camera sign next to the answers, then [[Take a photo]] or [[Choose photos]]. The × on a photo removes it. A finished audit has [[Show the photos]] and [[Print]]; the print holds the notes and photos. Photos of findings are kept 3 years, photos of answers that were fine 90 days.
 - Questions of the audits: [[Audit templates]] (#/audit-templates). Kitchen checklists: [[Kitchen checklists]] (#/kitchen-lists), for the corporate chef.
 - An inspector is here: [[Labour inspection]] (#/inspect): who works today and their papers, read only, with print.
 

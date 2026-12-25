@@ -2141,3 +2141,23 @@ svg.bub .b2 { fill: #3f9c8f; stroke: none; } svg.bub .b1 { fill: #e8794e; stroke
 @media (prefers-reduced-motion: reduce) { #ch-send.busy svg { animation: none; opacity: .5; } #ch-add svg { transition: none; } }
 .att, .att *, #ch-addm button, .chbig { box-sizing: border-box; }
 @media (max-width: 760px) { .chside button.chrow { border-radius: 0 !important; } }
+
+/* v242: a note and up to six photos under every audit question; the report shows and prints them */
+.auditem { position: relative; } .auditem .lbl:has(.audadd) { padding-right: 52px; }
+.auditem .audadd { position: absolute; top: 0; right: 0; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }
+.audadd svg, .audph svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; vertical-align: middle; }
+.auditem .audadd[aria-expanded=true] { color: var(--ink); }
+.audphadd { display: inline-flex; gap: 8px; flex-wrap: wrap; } .audphadd[hidden] { display: none; }
+.audphadd .btn.photo { display: inline-flex; align-items: center; min-height: 44px; margin: 0; padding: 6px 14px; border: 1px solid var(--line2); }
+@media (hover: hover) and (pointer: fine) { .audphadd .cam { display: none; } }
+.audphs { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 12px; } .audphs:empty { display: none; }
+.audph { position: relative; display: inline-flex; }
+.audph button[data-ph] { width: 72px; height: 72px; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--line2); background: var(--soft); color: var(--muted); overflow: hidden; }
+.audph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.audph button.gone { width: auto; max-width: 180px; padding: 6px 10px; font-size: 13px; }
+.audph .audphx { position: absolute; top: -10px; right: -10px; width: 30px; height: 30px; min-height: 30px; padding: 0; background: #fff; border: 1px solid var(--line2); color: var(--ink); font-size: 18px; line-height: 1; }
+.audfull .audph button[data-ph]:not(.gone) { width: 200px; height: 150px; }
+@media print {
+  .audph button[data-ph]:not(.gone) { width: 56mm !important; height: 42mm !important; border: 0; } .audphs { gap: 3mm; } .audph { break-inside: avoid; }
+  .audph img { object-fit: contain; object-position: left top; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .audph button.gone { border: 0; padding: 0; background: none; }
+}
