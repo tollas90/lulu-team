@@ -616,7 +616,7 @@ const HUBS = {
     H_ACADEMY, H_ME, H_SETTINGS],
   owner: [['/g/today', 'Today', 'check', []], H_REPORTS, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PEOPLE, H_PAY, H_ME, H_SETTINGS],
   chef: [
-    ['/kitchens', 'Kitchens', 'hat', [['/kitchens', 'Kitchens'], ['/kitchen-lists', 'Checklists']]],
+    ['/kitchens', 'Kitchens', 'hat', [['/kitchens', 'Kitchens'], ['/kitchens/compare', 'Side by side'], ['/kitchen-lists', 'Checklists']]],
     ['/lead', 'Rota', 'grid', []],
     ['/tasks', 'Tasks', 'tasks', []],
     ['/audits', 'Audits', 'audit', [['/audits', 'Audits'], ['/audit-templates', 'Audit templates']]],
@@ -628,7 +628,7 @@ const HUB_OF = { '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/j
 const TAB_ICON = { '/lead': 'grid', '/team': 'cal', '/myhours': 'clock', '/leave': 'leave', '/tasks': 'tasks', '/checklists': 'list', '/kitchen-lists': 'list', '/issues': 'alert', '/audits': 'audit', '/inspect': 'shield',
   '/journey': 'star', '/team-wall': 'heart', '/rewards': 'gift', '/shout': 'horn', '/challenges': 'flag', '/rota': 'grid', '/requests': 'leave', '/borrow': 'swap', '/end': 'moon', '/weekhours': 'clock',
   '/staff': 'people', '/people': 'people', '/doc-dates': 'doc', '/hr/surveys': 'smile', '/hr/leave': 'leave', '/hr/checks': 'pen', '/hr/forms': 'ask', '/cc': 'chart', '/cc/labour': 'people', '/cc/cash': 'pay', '/cc/audits': 'audit', '/budget': 'target', '/exports': 'down',
-  '/hr/payroll': 'pay', '/hr/pay': 'list', '/hr/payslips': 'doc', '/me': 'me', '/security': 'lock', '/privacy': 'shield', '/settings': 'gear', '/audit-templates': 'audit', '/rewards-admin': 'gift', '/log': 'clock', '/kitchens': 'hat',
+  '/hr/payroll': 'pay', '/hr/pay': 'list', '/hr/payslips': 'doc', '/me': 'me', '/security': 'lock', '/privacy': 'shield', '/settings': 'gear', '/audit-templates': 'audit', '/rewards-admin': 'gift', '/log': 'clock', '/kitchens': 'hat', '/kitchens/compare': 'chart',
   '/academy': 'book', '/academy/checks': 'check', '/academy/skills': 'star', '/academy/paths': 'flag', '/academy/team': 'people', '/academy/register': 'list', '/academy/passport': 'card' };
 // Reports and Payroll keep the chosen restaurant and dates when you change tab.
 const KEEP_IN_TAB = [[/^\/cc(\/|$)/, ['p', 'r', 'vs', 'd', 'only', 'f', 't']], [/^\/hr\/pay/, ['r', 'p', 'f', 't']], [/^\/budget/, ['r']]];
@@ -829,6 +829,7 @@ function moreGroups() {
     ]),
     g('Food safety', [
       staffHere ? t('/checklists', 'Checklists', 'list', 'Opening and closing checks') : null,
+      me.group_chef ? t('/kitchens/compare', 'Kitchens side by side', 'chart', 'Labour, audits, checklists and training of each kitchen') : null,
       me.group_chef ? t('/kitchen-lists', 'Kitchen checklists', 'list', 'The questions of each kitchen') : null,
       auditRestaurants().length ? t('/audits', 'Audits', 'audit', 'Audits and corrective actions') : null,
       me.is_group_hr || isGroupOwner() || me.group_chef ? t('/audit-templates', 'Audit templates', 'doc', 'The questions of each audit') : null,
@@ -8077,6 +8078,55 @@ async function showKitchens() {
   view.querySelectorAll('[data-kd]').forEach((b) => { b.onclick = () => { const r = x.kitchens.find((y) => y.id === b.dataset.kr); kitDay.set(r.id, b.dataset.kd);
     b.parentElement.querySelectorAll('button').forEach((y) => { y.classList.toggle('on', y === b); y.setAttribute('aria-pressed', String(y === b)); });
     view.querySelector(`[data-kbox="${r.id}"]`).innerHTML = dayBox(r); }; });
+  bindKitMsg();
+}
+// The kitchens beside each other: the last four weeks, against the four before. A measure opens to its eight weeks.
+// [key, name, what it means, lower is better, smallest change that counts, how it is written]
+const KIT_MEASURES = [
+  ['share', 'Kitchen labour', 'Labour of kitchen and stewarding as a part of sales. Lower is better.', true, .5, (v) => pct(v)],
+  ['flow', 'Guests for each hour worked', 'Guests served for one hour of work in the kitchen. Higher is better, as long as the audits stay good.', false, .1, (v) => n2(v)],
+  ['audit', 'Audit result', 'The average of the full kitchen and pastry audits. Short audits do not count.', false, 1, (v) => pct(v)],
+  ['fixes', 'Corrective actions on time', 'Fixed by the first deadline, of those that were due.', false, 5, (v) => `${v}%`],
+  ['checks', 'Checklists done', 'Opening and closing lists of the kitchen that were finished.', false, 3, (v) => `${v}%`],
+  ['temps', 'Temperatures out of range', 'Fridges, freezers and deliveries outside the limits. Fewer is better.', true, 1, (v) => String(v)],
+  ['rota', 'Rota ready before the week', 'How many days before Monday the rota was published.', false, .5, (v) => trText('{n} days').replace('{n}', n2(v))],
+  ['read', 'Kitchen procedures read', 'How many of the procedures the team has read, today.', false, 1, (v) => `${v}%`]];
+async function showKitchensCompare() {
+  view.className = '';
+  if (!me.group_chef) return noAccessPage('This page is for the corporate chef.');
+  const x = await q(sb.rpc('kitchens_compare')), ks = x.kitchens, t = today();
+  const head = `<p class="eyebrow">Lafayette Group · ${fullDate(t)}</p><h1>${trText('Kitchens side by side')}</h1>`;
+  if (!ks.length) { view.innerHTML = `${head}<div class="card">${trText('No restaurants yet.')}</div>`; return; }
+  const val = (k, m) => (m === 'read' ? k.read : k.now?.[m]), was = (k, m) => (m === 'read' ? null : k.before?.[m]);
+  // 1 better, -1 worse, 0 the same or not known
+  const move = (k, [m, , , lower, min]) => { const a = val(k, m), b = was(k, m); if (a == null || b == null || Math.abs(a - b) < min - 1e-9) return 0; return (a < b) === !!lower ? 1 : -1; };
+  const arrow = (k, M) => { const d = move(k, M); if (!d) return ''; const diff = Math.round((val(k, M[0]) - was(k, M[0])) * 100) / 100;
+    return `<small class="ktrend ${d > 0 ? 'good' : 'bad'}">${diff > 0 ? '↑' : '↓'} ${n2(Math.abs(diff))}<span class="sr-only"> ${trText(d > 0 ? 'better' : 'worse')}</span></small>`; };
+  const best = (M) => { const vs = ks.map((k) => val(k, M[0])).filter((v) => v != null); if (vs.length < 2) return null; const top = M[3] ? Math.min(...vs) : Math.max(...vs); return vs.every((v) => v === top) ? null : top; };
+  const shown = KIT_MEASURES.filter(([m]) => ks.some((k) => val(k, m) != null));
+  const names = (k, way) => shown.filter((M) => move(k, M) === way).map((M) => trText(M[1]).toLowerCase());
+  const story = (k) => { const up = names(k, 1), down = names(k, -1);
+    return `<section class="card kstory"><h2 data-raw>${esc(k.name)}</h2><p class="muted">${k.head_chef ? `${trText('Head chef')}: <span data-raw>${esc(k.head_chef)}</span>` : trText('No head chef yet')}</p>
+      ${up.length ? `<p><b class="up">${trText('Improving')}</b> ${esc(up.join(', '))}</p>` : ''}${down.length ? `<p><b class="down">${trText('Slipping')}</b> ${esc(down.join(', '))}</p>` : ''}${up.length || down.length ? '' : `<p>${trText('Steady: no clear change in four weeks.')}</p>`}
+      <div class="row kacts">${k.head_chef_id ? `<button type="button" data-kmsg="${k.head_chef_id}">${trText('Message the head chef')}</button>` : ''}<a class="btn" href="#/audits?r=${k.id}">${trText('Audits')}</a></div></section>`; };
+  // eight weeks as small bars; a week without a figure stays empty
+  const bars = (k, M) => { const vs = (k.weeks || []).map((w) => [w.from, w[M[0]]]), max = Math.max(...vs.map(([, v]) => Number(v) || 0), .01);
+    return `<div class="kbars"><b data-raw>${esc(k.name)}</b><div>${vs.map(([d, v], i) => `<span class="${i > 3 ? 'new' : ''}" title="${esc(dayLabel(d))}"><small>${v == null ? '–' : esc(M[5](v))}</small><i style="height:${v == null ? 0 : Math.round(40 * v / max) + 2}px"></i><small class="muted">${Number(d.slice(8))}.${Number(d.slice(5, 7))}.</small></span>`).join('')}</div></div>`; };
+  const row = (M) => { const top = best(M);
+    return `<details class="kcmp"><summary><span class="kn">${trText(M[1])}</span>${ks.map((k) => { const v = val(k, M[0]); return `<span class="kc"><b>${v == null ? '–' : esc(M[5](v))}</b>${arrow(k, M)}${top != null && v === top ? `<small class="kbest">${trText('best')}</small>` : ''}</span>`; }).join('')}</summary>
+      <p class="muted">${trText(M[2])}</p>${M[0] === 'read' ? '' : ks.map((k) => bars(k, M)).join('')}</details>`; };
+  const nameOf = (id) => ks.find((k) => k.id === id)?.name || '';
+  view.innerHTML = `${head}<p class="muted">${trText('The last 4 weeks. Arrows show the change against the 4 weeks before.')}</p>
+    <div class="kitgrid">${ks.map(story).join('')}</div>
+    <section aria-labelledby="h-kc"><h2 id="h-kc">${trText('Figures')}</h2><div class="kcwrap" style="--n:${ks.length}"><div class="kcmp khead"><span class="kn"></span>${ks.map((k) => `<span class="kc" data-raw>${esc(k.name)}</span>`).join('')}</div>${shown.map(row).join('')}</div>
+      <p class="muted" style="font-size:13px">${trText('Tap a line to see its eight weeks.')}</p></section>
+    <section aria-labelledby="h-ka"><h2 id="h-ka">${trText('What the audits keep finding')}</h2>${x.again.length ? `<div class="list">${x.again.map((a) => `<div class="card item"><div class="t"><b data-raw>${esc((srLang() && a.label_sr) || a.label)}</b><span class="muted" data-raw>${esc(Object.entries(a.by).filter(([id]) => nameOf(id)).map(([id, n]) => `${nameOf(id)}: ${n}×`).join(' · '))}</span></div>${Object.keys(a.by).length > 1 ? `<span class="pill pending">${trText('In more than one kitchen')}</span>` : ''}</div>`).join('')}</div>
+      <p class="row"><a class="btn" href="#/academy/edit">${trText('Write a procedure')}</a><a class="btn" href="#/kitchen-lists">${trText('Kitchen checklists')}</a></p>` : `<p class="ok">${trText('Nothing came back twice in eight weeks.')}</p>`}</section>
+    <p class="error" id="kit-m" role="alert"></p>`;
+  bindKitMsg();
+}
+// Opens the private conversation with that chef.
+function bindKitMsg() {
   view.querySelectorAll('[data-kmsg]').forEach((b) => { b.onclick = async () => { b.disabled = true; $('#kit-m').textContent = '';
     try { go(`#/messages?d=${await q(sb.rpc('dm_start', { p_person: b.dataset.kmsg }))}`); } catch (err) { $('#kit-m').textContent = plainError(err); b.disabled = false; } }; });
 }
@@ -14164,7 +14214,7 @@ async function renderOnce() {
     if (path === '/people' && params.get('budget') === '1') { go(`#/budget${params.get('r') ? `?r=${params.get('r')}` : ''}`); return; }   // older links
     const pages = { '/budget': showBudget, '/messages': showMessages, '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchens/compare': showKitchensCompare, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !ownSignIn()) || path === '/' ? showToday : pages[path])(params);
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
@@ -14531,7 +14581,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 254;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 255;   // raise with app_min_version() in the database when an old app would break
 // Something typed on this page, or a message being written: the app does not reload by itself then, only at a later page.
 let didType = false;
 document.addEventListener('input', () => { didType = true; }, true);
