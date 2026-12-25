@@ -398,7 +398,7 @@ async function showSecondStep() {
   }
   view.innerHTML = `<div class="narrow"><p class="eyebrow">Manager · ${sessionStorage.getItem('pw_set') ? 'step 2 of 2' : '2-step'}</p>
     <h1>Turn on 2-step sign-in</h1>
-    <p class="lead">Managers see pay, hours and the takings, so every sign-in needs a code from your phone as well as your password.</p>
+    <p class="lead">You open other people’s hours and data, so every sign-in needs a code from your phone as well as your password.</p>
     <ol class="steps"><li>Install an authenticator app (Google Authenticator, Microsoft Authenticator or 1Password).</li>
       <li>In the app, add an account and scan this code.</li>
       <li>Type the 6-digit code the app shows.</li></ol>
@@ -482,7 +482,7 @@ function showNotOnList(email) {
   // A PIN sign-in whose record moved on: made a manager (email and password from then on) or no longer here (round 108).
   if (/@pin\.lafayette\.rs$/i.test(email || '')) {
     view.innerHTML = `<div class="narrow"><p class="eyebrow">Team</p><h1>${trText('This PIN no longer works')}</h1>
-      <p>${trText('If you are now a manager, you sign in with your email and a password. Ask group HR for a temporary password. Otherwise ask your manager for a new PIN.')}</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
+      <p>${trText('If you are now a manager or a chef, you sign in with your email and a password. Ask group HR for a temporary password. Otherwise ask your manager for a new PIN.')}</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
     $('#out').onclick = () => signOut(); return;
   }
   view.innerHTML = `<div class="narrow"><p class="eyebrow">Team</p><h1>Not on the staff list yet</h1>
@@ -895,7 +895,7 @@ const CHAT = {
   menu: ['Menu today', 'Meni danas', 'Sold out, specials and allergens. The kitchen and managers write.', 'Rasprodato, specijaliteti i alergeni. Pišu kuhinja i menadžeri.'],
   kitchen: ['Kitchen', 'Kuhinja', 'Cooks, stewards, chefs and the managers', 'Kuvari, stjuardi, šefovi kuhinje i menadžeri'],
   service: ['Service', 'Sala i bar', 'Floor, bar and the managers', 'Sala, bar i menadžeri'],
-  managers: ['Managers', 'Menadžeri', 'The managers and the head chef', 'Menadžeri i šef kuhinje'],
+  managers: ['Managers', 'Menadžeri', 'The managers, the head chef and the sous chefs', 'Menadžeri, šef kuhinje i zamenici šefa kuhinje'],
   team: ['Team room', 'Ekipa', 'Everything that is not work', 'Sve što nije posao'],
   leaders: ['Restaurant leaders', 'Vođe restorana', 'All managers and head chefs, group HR and owners', 'Svi menadžeri i šefovi kuhinje, HR grupe i vlasnici'],
   office: ['Head office', 'Uprava', 'Owners and group HR', 'Vlasnici i HR grupe'],
@@ -4826,8 +4826,8 @@ async function showLead(params) {
   // the corporate chef plans every kitchen, one at a time; a chef or department lead has one
   const kits = me.group_chef ? (me.restaurants || []).filter((r) => r.kind !== 'head_office' && !r.closed) : [];
   if (!me.lead_department && !kits.length) return noAccess();
-  const kit = kits.length ? (kits.find((r) => r.id === params.get('r')) || kits[0]).id : null, kq = kit ? `&r=${kit}` : '';
-  const rota = (fn, x) => q(kit ? sb.rpc('kitchen_rota', { p_rid: kit, p_do: fn, p: x }) : sb.rpc(fn, x));
+  const kit = kits.length ? (kits.find((r) => r.id === (params.get('r') || currentRestaurant()?.id)) || kits[0]).id : null, kq = kit ? `&r=${kit}` : '';
+  const rota = (fn, x) => q(kit ? sb.rpc('kitchen_rota', { p_rid: kit, p_do: fn, p: x }) : fn === 'lead_save_shift' ? sb.rpc('lead_save_seen', { p: x }) : sb.rpc(fn, x));
   const w = /^\d{4}-\d\d-\d\d$/.test(params.get('w') || '') ? monday(params.get('w')) : monday(businessDay());
   const data = await rota('lead_week', { week: w });
   const certs0 = kit ? [] : await q(sb.rpc('cert_register', { rid: data.restaurant_id })).then((x) => x || []).catch(soft), certs = certs0 || [];
@@ -4913,7 +4913,8 @@ async function showLead(params) {
     const b = e.target, m = $('#ld-pubm');
     if (draftDays().length) { m.textContent = trText('Save the day first.'); return; }
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = trText('Yes, publish');
-      m.textContent = warns.length ? trText('Labour rule warnings: {n}. Tap again to publish anyway.').replace('{n}', warns.length) : trText('Tap again: the kitchen team and the managers get a message.'); return; }
+      m.textContent = warns.length ? trText('Labour rule warnings: {n}. Tap again to publish anyway.').replace('{n}', warns.length) : trText('Tap again: the kitchen team and the managers get a message.');
+      if (kit) m.textContent = `${(me.restaurants || []).find((x) => x.id === kit)?.name || ''}: ${m.textContent}`; return; }
     b.disabled = true;
     try { const x = await rota('lead_publish_week', { week: w }); sessionStorage.setItem('flash', trText('Published. People told: {n}').replace('{n}', x.people)); render(); }
     catch (err) { m.textContent = ''; fail(err); b.disabled = false; } };
@@ -4931,6 +4932,8 @@ async function showLead(params) {
       catch (err) { $('#ld-hm').textContent = plainError(err); e.target.disabled = false; } }; }
   const mine = `${me.person_id}|${rid}|`, week = `${mine}${w}|`;
   const savedOf = (pid, d) => { const s = data.shifts.find((x) => x.person_id === pid && x.day === d); return { s: s?.start || '', e: s?.end || '', b: String(s?.break_min ?? '') }; };
+  // what the screen shows now, so that a colleague's change made meanwhile is never saved over
+  const seen = new Map(); data.shifts.forEach((x) => { const k = `${x.person_id}|${x.day}`; seen.set(k, [seen.get(k), `${x.start}-${x.end}/${x.break_min || 0}`].filter(Boolean).join()); });
   const draftDays = () => [...new Set([...leadDrafts.keys()].filter((k) => k.startsWith(week)).map((k) => k.split('|')[4]))].sort();
   const showDrafts = () => {
     const ds = draftDays();
@@ -4979,7 +4982,7 @@ async function showLead(params) {
         if (!!s !== !!en) { refused.set(key, trText('enter both a start and an end')); continue; }
         if (v.b !== '' && !/^\d{1,3}$/.test(v.b)) { refused.set(key, trText('the break is in whole minutes')); continue; }
         if (!s && !old.s) { leadDrafts.delete(key); continue; }
-        todo.push({ key, who, x: { p_pid: pid, p_day: d, p_start: s || null, p_end: en || null, p_break: Number(v.b || 0) } });
+        todo.push({ key, who, x: { p_pid: pid, p_day: d, p_start: s || null, p_end: en || null, p_break: Number(v.b || 0), was: seen.get(`${pid}|${d}`) || '' } });
       }
       refused.forEach((why, k) => leadFails.set(k, why));
       if (!todo.length) { $('#ld-m').textContent = leadFails.size ? '' : trText('Nothing changed.'); btn.disabled = false; showDrafts(); showFails(); return; }
@@ -4996,11 +4999,15 @@ async function showLead(params) {
         btn.dataset.lack = lackKey; btn.disabled = false;
         $('#ld-m').textContent = `${lack.map((t) => `${t.who}: ${lackTxt(t.x.p_pid)}`).join('; ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
       }
-      let saved = 0;
+      let saved = 0; const theirs = [];
       for (const t of todo) {   // oldest day first; one refusal never blocks the rest
-        try { await rota('lead_save_shift', t.x); leadDrafts.delete(t.key); saved += 1; } catch (err) { leadFails.set(t.key, trText(plainError(err))); }
+        try { await rota('lead_save_shift', t.x); leadDrafts.delete(t.key); saved += 1; } catch (err) {
+          // a colleague was first: their times are shown, nothing of theirs is lost
+          if (/^Someone else changed this shift/.test(err?.message || '')) { leadDrafts.delete(t.key); theirs.push(`${nm(t.x.p_pid)}, ${dayLabel(t.x.p_day)}`); } else leadFails.set(t.key, trText(plainError(err)));
+        }
       }
-      if (saved) { if (![...leadFails.keys()].some((k) => k.startsWith(week) && leadDrafts.has(k))) sessionStorage.setItem('flash', trText('Saved.')); render(); }
+      if (theirs.length) { stayNote(theirs.map((x) => trText('{x}: a colleague changed this shift meanwhile. You see the new times now. If yours are still needed, enter them again.').replace('{x}', x)), 'notice warn'); render(); }
+      else if (saved) { if (![...leadFails.keys()].some((k) => k.startsWith(week) && leadDrafts.has(k))) sessionStorage.setItem('flash', trText('Saved.')); render(); }
       else { btn.disabled = false; showDrafts(); showFails(); }
     } catch (err) { $('#ld-m').textContent = plainError(err); btn.disabled = false; showDrafts(); }
   };
@@ -6441,7 +6448,9 @@ const isMinor = (dob) => !!dob && plusMonths(dob, 18 * 12) > today();
 // the table for anyone (nor is no_nights_until, migration 192); group HR, a manager and owners get them from parent_details().
 // A new people column goes here too.
 const KITCHEN_RE = /kitchen|kuhinj|pastry|poslasti/i;
-const PEOPLE_COLS = 'app_admin, head_chef, sous_chef, group_chef, id, user_id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, end_date, access_ended_at, annual_leave_days, created_at, contract_type, contract_end, probation_end, date_of_birth, job_title, photo_path, work_days, employer_id, start_override, start_override_by, start_override_at, off_rota, week_hours, shift_lead, is_system, hr_pending, agency, privacy_seen_at, docs_ok_at, payroll_no, payslip_consent_at, docs_locked, docs_pin_at, service_from, previous_id, permit_ok_until, permit_ok_reason, permit_ok_by, permit_ok_at, contacts_removed_at, privacy_wording, gender, lead_department';
+// The contract (type, hours, days, leave days, employer) comes only through the database function: group HR and owners get it, others nothing.
+const withContract = async (rows, by) => { const c = rows.length ? await q(sb.rpc('contract_fields', by || { ids: rows.map((p) => p.id) })) : {}; return rows.map((p) => ({ ...p, ...(c?.[p.id] || {}) })); };
+const PEOPLE_COLS = 'app_admin, head_chef, sous_chef, group_chef, id, user_id, restaurant_id, department_id, full_name, email, phone, employment_type, start_date, end_date, access_ended_at, created_at, contract_end, probation_end, date_of_birth, job_title, photo_path, start_override, start_override_by, start_override_at, off_rota, shift_lead, is_system, hr_pending, agency, privacy_seen_at, docs_ok_at, payroll_no, payslip_consent_at, docs_locked, docs_pin_at, service_from, previous_id, permit_ok_until, permit_ok_reason, permit_ok_by, permit_ok_at, contacts_removed_at, privacy_wording, gender, lead_department';
 
 async function showPerson(params) {
   const isNew = params.get('new') === '1';
@@ -6451,7 +6460,7 @@ async function showPerson(params) {
   if (!isNew) {
     const rows = await q(sb.from('people').select(PEOPLE_COLS).eq('id', params.get('id')));
     if (!rows.length) { return gonePage('This person is not on the list', 'They may have been removed, or the link is mistyped.', hrRestaurants().length ? ['#/people', 'People'] : ['#/staff', 'Team']); }
-    p = rows[0];
+    [p] = await withContract(rows);
   }
   const rid = p.restaurant_id;
   if (!rid || !(isManagerOf(rid) || isHrOf(rid))) { return noAccess(); }
@@ -6560,11 +6569,12 @@ async function showPerson(params) {
   // The levels this person can have here: head office and restaurants are two separate lists.
   const level = levelOf(p, topRole), inKitchen = KITCHEN_RE.test(depts.find((d) => d.id === p.department_id)?.name || '');
   const lvHere = isHeadOffice(rid) ? ['staff', ...(groupHr ? ['group_chef'] : []), ...grantable.filter((r) => r !== 'gm')] : ['staff', ...(inKitchen || CHEF_LEVELS.includes(level) ? ['sous_chef', 'head_chef'] : []), ...grantable.filter((r) => r === 'gm')];
+  if (isHeadOffice(rid) && me.admin && p.id !== me.person_id) lvHere.push('admin');
   if (!lvHere.includes(level) && level !== 'admin') lvHere.push(level);
   const lvOffice = isHeadOffice(rid) ? [] : grantable.filter((r) => r !== 'gm' && !lvHere.includes(r));
   const lvRow = (r) => { const none = r === 'staff' && isHeadOffice(rid);
     return `<label class="check"><input type="radio" name="lvl" value="${r}" ${r === level ? 'checked' : ''}${CHEF_LEVELS.concat('staff').includes(r) && !(isGmHere || groupHr) ? ' disabled' : ''}> <span class="lvlrow"><b>${trText(none ? 'No access level' : ROLE_LABEL[r])}</b> <span class="muted">${trText(none ? 'only their own page' : LEVEL_NOTE[r])}</span></span></label>`; };
-  const locked = p.app_admin || (topRole !== 'staff' && !grantable.includes(topRole)) || (!isGroupOwner() && p.id === me.person_id);
+  const locked = (p.app_admin && !(me.admin && isHeadOffice(rid) && p.id !== me.person_id)) || (topRole !== 'staff' && !grantable.includes(topRole)) || (!isGroupOwner() && p.id === me.person_id);
   const photo = !isNew && p.photo_path ? await photoUrl(p.photo_path) : null;
   view.className = 'narrowpage';
   const backTo = roleKind() !== 'mgr' && hrRestaurants().some((r) => r.id === rid) ? `#/people?r=${esc(rid)}` : '#/staff';
@@ -6613,7 +6623,7 @@ async function showPerson(params) {
       <p class="error" id="pcm" role="alert"></p>
       <div class="row end"><button type="submit">${trText('Save')}</button></div></form></details>` : ''}
     ${isNew ? '' : `
-    <details class="card fold" ${!byEmail && (!pin?.has_pin || pin?.locked) ? 'open' : ''}><summary>Sign-in <span class="muted">${byEmail ? 'Email and 2-step' : pin?.locked ? 'PIN locked' : pin?.has_pin ? 'PIN set' : 'No PIN yet'}</span></summary>${byEmail ? `<p>Signs in as a manager with <b>${esc(p.email || 'no email yet')}</b>, a strong password and a 2-step code. ${p.email ? '' : '<span class="error">Add an email above first.</span>'}</p>
+    <details class="card fold" id="p-signin" ${(!byEmail && (!pin?.has_pin || pin?.locked)) || params.get('open') === 'signin' ? 'open' : ''}><summary>Sign-in <span class="muted">${byEmail ? 'Email and 2-step' : pin?.locked ? 'PIN locked' : pin?.has_pin ? 'PIN set' : 'No PIN yet'}</span></summary>${byEmail ? `<p>Signs in as a manager with <b>${esc(p.email || 'no email yet')}</b>, a strong password and a 2-step code. ${p.email ? '' : '<span class="error">Add an email above first.</span>'}</p>
       ${hr ? `<div class="row"><button type="button" id="mk-login">Make a temporary password</button></div>
       <p class="muted" style="font-size:13px">For a new manager, or one who forgot their password. Give it to them in person: they choose their own password and set up the 2-step code when they first sign in.</p>${canPhone ? `
       <div class="row"><button type="button" id="mk-phone">${trText('New or lost phone')}</button></div>
@@ -6631,13 +6641,13 @@ async function showPerson(params) {
     ${hr ? `<details class="card fold"><summary>Access <span class="muted">${owned.length ? `${trText('Owner of')} <span data-raw>${owned.map((x) => esc(restName(x))).join(', ')}</span>` : level === 'staff' && isHeadOffice(rid) ? trText('No access level') : trText(ROLE_LABEL[level])}</span></summary>
       ${locked ? `<p><b>${trText(ROLE_LABEL[level])}</b>. <span>${p.id === me.person_id ? 'Someone above you changes your own access.' : 'Only someone above this level can change it.'}</span></p>` : `<p class="muted" style="margin-top:0">${trText('One level for each person.')}</p>
       ${lvHere.map(lvRow).join('')}${lvOffice.length ? `<p class="muted" style="margin:12px 0 0;font-size:13px">${trText('Head office')}</p>${lvOffice.map(lvRow).join('')}` : ''}`}
-      ${!grantable.length && !locked ? '<p class="muted" style="font-size:13px">Group HR gives access levels.</p>' : ''}
+      ${!grantable.length && !locked ? `<p class="muted" style="font-size:13px">${trText('Group HR gives the manager level.')}</p>` : ''}${!isHeadOffice(rid) && !locked && !inKitchen && level === 'staff' ? `<p class="muted" style="font-size:13px">${trText('For head chef or sous chef, first put the person in the kitchen department.')}</p>` : ''}
       ${level === 'staff' && !isHeadOffice(rid) && p.id !== me.person_id ? `<label class="check" for="p-lead" style="margin-top:12px"><input type="checkbox" id="p-lead"${p.shift_lead ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Shift lead')}</b> <span class="muted">${trText('sees the whole day with their PIN, clocks people out and marks no-shows. No pay, no confirming hours.')}</span></span></label>` : ''}
       ${level === 'staff' && !isHeadOffice(rid) && p.id !== me.person_id && p.department_id ? `<label class="check" for="p-dlead" style="margin-top:12px"><input type="checkbox" id="p-dlead"${p.lead_department === p.department_id ? ' checked' : ''}${isGmHere || groupHr ? '' : ' disabled'}> <span><b>${trText('Leads their department')}</b> <span class="muted">${trText('plans the rota of their own department only. No pay, cash or sales.')}</span></span></label>` : ''}
       ${isGmHere && p.id !== me.person_id && (topRole === 'staff' || acting) ? `<h3 style="margin:18px 0 6px;font-size:14px">${trText('Acting manager')}</h3>
         ${acting ? `<div class="card item"><div class="t"><b>${trText('Acting manager until {d}').replace('{d}', dayLabel(acting.valid_until))}</b></div><button type="button" data-rmrole="${acting.id}">${trText('End now')}</button></div>`
         : `<form id="f-act" class="row" style="flex-wrap:wrap;align-items:flex-end"><div><label for="act-u">${trText('Manager here until')}</label><input id="act-u" type="date" min="${today()}" max="${addDays(today(), 92)}" required></div><button type="submit">${trText('Make acting manager')}</button></form>
-        <p class="muted" style="font-size:13px">${trText('For holiday cover, up to 3 months. While it lasts they sign in with email and a 2-step code, not their PIN: make them a temporary password under Sign-in. Their PIN works again afterwards. The owners are told.')}</p>`}` : ''}
+        <p class="muted" style="font-size:13px">${CHEF_LEVELS.includes(level) ? trText('For holiday cover, up to 3 months. They keep signing in with their email and code. The owners are told.') : trText('For holiday cover, up to 3 months. While it lasts they sign in with email and a 2-step code, not their PIN: make them a temporary password under Sign-in. Their PIN works again afterwards. The owners are told.')}</p>`}` : ''}
       <h3 style="margin:18px 0 6px;font-size:14px">Also works at</h3>
       ${elsewhere.length ? `<div class="list">${elsewhere.map((r) => `<div class="card item"><div class="t"><b>${esc(restName(r.restaurant_id))}</b>
         <span class="muted"><span>${ROLE_LABEL[r.role] || esc(r.role)}</span>${loanTxt(r)}</span></div>
@@ -6649,7 +6659,7 @@ async function showPerson(params) {
         <div><label for="aw-u">Until</label><input id="aw-u" type="date"${grantable.length || isGroupOwner() ? '' : ` required max="${addDays(today(), 92)}"`}></div>
         <button type="submit">Add</button></form>
         <p class="muted" style="font-size:13px">For cover, an acting manager or someone shared between restaurants. Hours there are costed to that restaurant at their own rate; pay stays with their employer.</p>` : ''}
-      ${isGroupOwner() && p.id !== me.person_id ? `<h3 style="margin:18px 0 6px;font-size:14px">${trText('Owner of some restaurants')}</h3>
+      ${isGroupOwner() && p.id !== me.person_id && !p.app_admin ? `<h3 style="margin:18px 0 6px;font-size:14px">${trText('Owner of some restaurants')}</h3>
         <form id="f-own"><p class="muted" style="margin:0 0 6px;font-size:13px">${trText('Sees and decides only there. The settings of the group stay with the owners of every restaurant.')}</p>
         ${(me.restaurants || []).filter((r) => r.kind !== 'head_office' && (!r.closed || owned.includes(r.id))).map((r) => `<label class="check"><input type="checkbox" name="own" value="${r.id}"${owned.includes(r.id) ? ' checked' : ''}> <span data-raw>${esc(r.name)}</span></label>`).join('')}
         <div class="row" style="margin-top:8px"><button type="submit">${trText('Save')}</button></div></form>` : ''}
@@ -6795,7 +6805,7 @@ async function showPerson(params) {
         // Only what was changed here is sent, and never over something saved meanwhile by someone else (round 67).
         const flat = (v) => (Array.isArray(v) ? [...v].sort().join() : v == null || v === false ? '' : String(v)), same = (a, b) => flat(a) === flat(b);
         for (const k of Object.keys(row)) if (same(row[k], p[k])) delete row[k];
-        const [now] = await q(sb.from('people').select(PEOPLE_COLS).eq('id', p.id));
+        const [now] = await withContract(await q(sb.from('people').select(PEOPLE_COLS).eq('id', p.id)));
         const mine = [...Object.keys(row), ...(terms ? ['contract_type', 'contract_end', 'week_hours', 'work_days'] : [])];
         if (now && mine.some((k) => !same(now[k], saved[k]))) throw new Error(trText('Someone else changed this person while you had the page open. Refresh the page and enter your change again.'));
         if (terms) { await q(sb.rpc('set_contract', terms)); delete row.contract_type; delete row.employment_type; delete row.contract_end; }
@@ -6910,8 +6920,10 @@ async function showPerson(params) {
     const role = rb.value;
     $('#rmsg').textContent = '';
     if (role !== 'staff' && !p.email) {
-      $('#rmsg').textContent = trText('Add an email first: managers sign in with email.');
       view.querySelectorAll('input[name=lvl]').forEach((x) => { x.checked = x.value === level; });
+      $('#lv-mail')?.remove();
+      rb.closest('label').insertAdjacentHTML('afterend', `<p class="error" id="lv-mail" role="alert" style="margin:0 0 8px">${esc(trText('Add an email first: managers sign in with email.'))} <button type="button" class="link" id="lv-go">${trText('To the email')}</button></p>`);
+      $('#lv-go').onclick = () => { $('#pe').scrollIntoView({ block: 'center' }); $('#pe').focus(); };
       return;
     }
     // fresh board Q (decision 6): giving group HR needs a reason; every owner and group HR is told at once
@@ -6925,6 +6937,9 @@ async function showPerson(params) {
         $('#ghr-why').focus(); return;
       }
     }
+    if (role === 'admin' && !confirm(trText('An admin sees and changes everything for now: pay, sales, contracts and health papers too. Make {x} an admin?').replace('{x}', p.full_name))) {
+      view.querySelectorAll('input[name=lvl]').forEach((x) => { x.checked = x.value === level; }); return;
+    }
     // The database takes the PIN away at once: said before, not found out at the door on Monday (round 108).
     const hadPin = role !== 'staff' && !byEmail && !!(pin?.has_pin || p.user_id);
     if (hadPin && !confirm(trText('{x} signs in with a PIN now. It stops working at once: a {level} signs in with email and password. Right after this, make a temporary password and hand it over. Go on?').replace('{x}', p.full_name.split(' ')[0]).replace('{level}', trText(ROLE_LABEL[role])))) {
@@ -6934,15 +6949,20 @@ async function showPerson(params) {
     let given = false;
     try {
       // Give the new level first, so a refusal never leaves the person with less than before; then take away the old one here.
-      const at = ['group_hr', 'ceo', 'owner'].includes(role) ? null : rid;
+      const under = role === 'admin' ? 'owner' : role;   // an admin stands on the owner level
+      const at = ['group_hr', 'ceo', 'owner', 'admin'].includes(role) ? null : rid;
       const marks = { head_chef: role === 'head_chef', sous_chef: role === 'sous_chef', group_chef: role === 'group_chef' }, mark = () => q(sb.from('people').update({ ...marks, ...(marks.head_chef || marks.sous_chef ? { lead_department: p.department_id } : p.head_chef || p.sous_chef ? { lead_department: null } : {}) }).eq('id', p.id).select('id, head_chef, sous_chef, group_chef')).then((d) => {
         if (!d.length || CHEF_LEVELS.some((k) => d[0][k] !== marks[k])) throw new Error(trText('You cannot give this level')); });
       if (CHEF_LEVELS.includes(role)) { await mark(); given = true; }
-      else if (role !== 'staff' && !above.some((r) => r.role === role && r.restaurant_id === at)) {
-        await giveRole(role, at, { valid_from: null, valid_until: null, ...(why ? { reason: why } : {}) });
+      else if (role !== 'staff' && !above.some((r) => r.role === under && r.restaurant_id === at)) {
+        await giveRole(under, at, { valid_from: null, valid_until: null, ...(why ? { reason: why } : {}) });
         given = true;
       }
-      for (const r of above.filter((x) => !(x.role === role && x.restaurant_id === at) && (x.restaurant_id === rid || x.restaurant_id === null))) {
+      if ((role === 'admin') !== !!p.app_admin) {
+        const done = await q(sb.from('people').update({ app_admin: role === 'admin' }).eq('id', p.id).select('id, app_admin'));
+        if (!done.length || done[0].app_admin !== (role === 'admin')) throw new Error(trText('You cannot give this level'));
+      }
+      for (const r of above.filter((x) => !(x.role === under && x.restaurant_id === at) && (x.restaurant_id === rid || x.restaurant_id === null))) {
         let del = sb.from('role_assignments').delete().eq('person_id', p.id).eq('role', r.role);
         del = r.restaurant_id === null ? del.is('restaurant_id', null) : del.eq('restaurant_id', r.restaurant_id);
         const gone = await q(del.select('id'));
@@ -6951,6 +6971,7 @@ async function showPerson(params) {
       if (CHEF_LEVELS.includes(level) && !CHEF_LEVELS.includes(role)) await mark();
       if (hadPin) stayNote([`${p.full_name.split(' ')[0]} is now ${ROLE_LABEL[role]}.`, trText('Their PIN no longer works. Under Sign-in, press Make a temporary password and hand it over.')], 'notice warn');
       else sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} is now ${ROLE_LABEL[role]}.`);
+      if (role === 'staff' && isHeadOffice(rid)) sessionStorage.setItem('flash', trText('{x} has no access level now.').replace('{x}', p.full_name.split(' ')[0]));
       render();
     } catch (err) {
       console.error(err);
@@ -11521,7 +11542,7 @@ async function absenceCounts(ids, from, to) {
 }
 
 // ---- Access: presets per level (the Owner changes them) and extra access for one person at one restaurant
-// Five fixed levels (board 3, decision 6); the others are gone.
+// Fixed levels (board 3, decision 6); the others are gone.
 const ACC_LEVELS = [['staff', 'Team'], ['manager', 'Acting manager'], ['gm', 'Manager'], ['group_hr', 'Group HR'], ['owner', 'Owner']];
 const ACC_AREAS = [
   ['own', 'Own shifts, hours, leave', ''], ['rota_view', 'Team rota', 'Limited: published weeks'], ['rota_edit', 'Make the rota', 'Limited: own department'],
@@ -11543,7 +11564,7 @@ async function showAccessSettings(params, slot) {
   const today0 = today();
   slot.innerHTML = `
     <h2>${trText('Who sees what')}</h2>
-    <p class="muted" style="margin-top:-8px">${trText('Five fixed levels. A shift lead is a team member with a tick: the whole day with their PIN, clocking people out and no-shows, no pay.')}</p>
+    <p class="muted" style="margin-top:-8px">${trText('Fixed levels, one for each person. A shift lead is a team member with a tick: the whole day with their PIN, clocking people out and no-shows, no pay.')}</p>
     <p class="muted">${trText('Contracts: managers see only the dates they end. Head chef and sous chef: like a manager, only for the kitchen, without cash and contracts. Corporate executive chef: all kitchens. Admin: runs the app, sees all data for now.')}</p>
     <div class="grid-wrap"><table class="board accm"><thead><tr><th>Area</th>${LEVELS.map(([, t]) => `<th class="c">${t}</th>`).join('')}</tr></thead>
     <tbody>${ACC_AREAS.filter(([a]) => a !== 'access').map(([a, t, d]) => `<tr><td>${t}${d ? `<small class="muted" style="display:block">${d}</small>` : ''}</td>${LEVELS.map(([r]) => {
@@ -11752,8 +11773,8 @@ async function showHrChecks(params) {
   const within = ['30', '60', '90', 'all'].includes(params.get('w')) ? params.get('w') : '60';
   const until = within === 'all' ? '9999-12-31' : addDays(today(), Number(within));
   const ids = pick.chosen.map((r) => r.id);
-  const people = await allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, contract_type, contract_end, probation_end, date_of_birth, hr_pending, agency, off_rota')
-    .in('restaurant_id', ids).or(`end_date.is.null,end_date.gte.${addDays(today(), -60)}`).order('full_name'));
+  const people = await allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, contract_end, probation_end, date_of_birth, hr_pending, agency, off_rota')
+    .in('restaurant_id', ids).or(`end_date.is.null,end_date.gte.${addDays(today(), -60)}`).order('full_name')).then((x) => withContract(x, { rids: ids }));
   const pids = people.map((p) => p.id);
   const [checks, rates] = await Promise.all([
     inChunks(pids, (c) => sb.from('person_checks').select('person_id, item, done_on, expires_on').in('person_id', c)),
@@ -11819,7 +11840,7 @@ async function showHrLeave(params) {
   const st = ['all', 'pending', 'approved', 'declined'].includes(params.get('s')) ? params.get('s') : 'all';
   const ids = pick.chosen.map((r) => r.id);
   const [people, reqs] = await Promise.all([
-    allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, annual_leave_days, work_days').in('restaurant_id', ids)
+    allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date').in('restaurant_id', ids)
       .or(`end_date.is.null,end_date.gte.${per.from}`).order('full_name')),
     allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, note, reason, created_at').in('restaurant_id', ids)
       .neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date')).then(withHealth),
@@ -12560,7 +12581,7 @@ async function showHrPayslips(params) {
   const cos = await q(sb.from('companies').select('id, name').order('name'));
   const emp = cos.some((c) => c.id === params.get('e')) ? params.get('e') : cos[0]?.id;
   const [people, slips] = await Promise.all([
-    emp ? allRows(() => sb.from('people').select('id, full_name, payroll_no, payslip_consent_at, end_date, agency, restaurant_id, docs_locked').eq('employer_id', emp).eq('is_system', false).order('full_name').order('id')) : [],
+    emp ? allRows(() => sb.from('people').select('id, full_name, payroll_no, payslip_consent_at, end_date, agency, restaurant_id, docs_locked').eq('is_system', false).order('full_name').order('id')).then((x) => withContract(x, { rids: [...new Set(x.map((p) => p.restaurant_id))] })).then((x) => x.filter((p) => p.employer_id === emp)) : [],
     allRows(() => sb.from('hr_documents').select('*').eq('kind', 'payslip').eq('pay_month', m0).order('uploaded_at').order('id')),
   ]);
   const inMonth = (x) => !x.agency && !isHeadOffice(x.restaurant_id) && (!x.end_date || x.end_date >= m0);   // head office: no payslips
@@ -12960,7 +12981,7 @@ async function showExports(params) {
   bindHrFilters('/exports', pick, per);
   const ids = hrIds, tag = `${per.from}-${per.to}`;
   const rn = pick.rn;
-  const peopleIn = async () => (await allRows(() => sb.from('people').select(PEOPLE_COLS).in('restaurant_id', ids).or(`end_date.is.null,end_date.gte.${per.from}`).order('full_name')))
+  const peopleIn = async () => (await allRows(() => sb.from('people').select(PEOPLE_COLS).in('restaurant_id', ids).or(`end_date.is.null,end_date.gte.${per.from}`).order('full_name')).then((x) => withContract(x, { rids: ids })))
     .filter((p) => !p.start_date || p.start_date <= per.to);
   const deptNames = async () => { const d = await q(sb.from('departments').select('id, name').in('restaurant_id', ids)); return (id) => d.find((x) => x.id === id)?.name || ''; };
   const run = {
@@ -13150,7 +13171,7 @@ function ccSections(params, list) {
 const flagCell = (bad, text) => `<td class="n ${bad ? 'bad' : ''}">${text}</td>`;
 const scoreBar = (v) => v == null ? '–' : `<span class="dbar score"><i style="width:${clamp(v).toFixed(0)}%"></i></span> ${Math.round(v)}`;
 async function ccPeople(ids) {
-  return allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, work_days').in('restaurant_id', ids).order('id'));
+  return allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date').in('restaurant_id', ids).order('id'));
 }
 
 // ---- Weekly digest: last full week (Monday to Sunday) against the week before
@@ -13849,11 +13870,14 @@ async function showStaffHelp() {
   const cur = currentRestaurant();
   const r = mine.find((x) => x.id === cur?.id) || mine[0];
   if (!r) { if (groupHrRestaurants().length) { location.replace('#/people'); return; } return noAccess(); }
-  const [people, depts, pins] = await Promise.all([
-    q(sb.from('people').select('id, full_name, department_id, job_title, user_id, end_date').eq('restaurant_id', r.id).order('full_name')),
+  const [people, depts, pins, up] = await Promise.all([
+    q(sb.from('people').select('id, full_name, department_id, job_title, user_id, end_date, head_chef, sous_chef, group_chef').eq('restaurant_id', r.id).order('full_name')),
     q(sb.from('departments').select('id, name').eq('restaurant_id', r.id).order('sort_order')),
     q(sb.rpc('pin_status', { rid: r.id })),
+    q(sb.from('role_assignments').select('person_id, valid_from, valid_until').neq('role', 'staff')),
   ]);
+  const day0 = businessDay(), mail = new Set(up.filter((x) => (!x.valid_from || x.valid_from <= day0) && (!x.valid_until || x.valid_until >= day0)).map((x) => x.person_id));
+  const byMail = (p) => p.head_chef || p.sous_chef || p.group_chef || mail.has(p.id);   // no PIN: email, password and a 2-step code
   const list = people.filter((p) => !p.end_date || p.end_date >= today());
   const hr = isHrOf(r.id);
   const pin = (id) => pins.find((x) => x.person_id === id);
@@ -13868,8 +13892,8 @@ async function showStaffHelp() {
     <div class="grid-wrap"><table class="board" id="tl"><thead><tr><th>Name</th><th>Position</th><th>Sign-in</th><th></th></tr></thead><tbody>
     ${list.map((p) => { const s = pin(p.id); const can = hr || !p.user_id;
       return `<tr data-name="${esc(fold(p.full_name))}"><td data-raw><a class="plink" href="#/person?id=${p.id}">${esc(p.full_name)}</a></td><td data-raw>${esc(p.job_title || dn(p.department_id))}</td>
-        <td>${s?.locked ? '<span class="bad">Locked after wrong PINs</span>' : s?.has_pin ? 'PIN set' : '<span class="warn">No PIN yet</span>'}</td>
-        <td class="n">${can ? `<button class="link" data-pin="${p.id}" data-n="${esc(p.full_name)}">New PIN</button>` : '<span class="muted">Ask HR</span>'}</td></tr>`; }).join('')}
+        <td>${byMail(p) ? trText('Email and 2-step') : s?.locked ? '<span class="bad">Locked after wrong PINs</span>' : s?.has_pin ? 'PIN set' : '<span class="warn">No PIN yet</span>'}</td>
+        <td class="n">${byMail(p) ? `<a class="link" href="#/person?id=${p.id}&open=signin">${trText('Sign-in')}</a>` : can ? `<button class="link" data-pin="${p.id}" data-n="${esc(p.full_name)}">New PIN</button>` : '<span class="muted">Ask HR</span>'}</td></tr>`; }).join('')}
     </tbody></table></div>
     <p class="muted" style="font-size:13px">A new PIN works once: the person then chooses their own. If it is not used within 7 days it stops working.</p>`;
   if ($('#addst')) $('#addst').onclick = () => starterSheet(r, depts);
@@ -14339,7 +14363,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 246;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 247;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
