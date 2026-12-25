@@ -10711,8 +10711,11 @@ async function showRewardsAdmin(params) {
       <p class="error" id="ra-m" role="alert"></p><button type="submit" class="primary" id="ra-ok">${trText('Save')}</button></form></details>
     <details class="card fold"><summary>${trText('Budgets, points and levels')}</summary><form id="rs-f" novalidate>
       ${d.restaurants.map((r) => `<label for="rs-b${r.id}">${esc(trText('Monthly budget (RSD)'))}: <span data-raw>${esc(r.name)}</span></label><input id="rs-b${r.id}" data-budget="${r.id}" type="text" inputmode="decimal" data-num="0||1" value="${r.budget_now ?? ''}" placeholder="${esc(trText('No budget set'))}">`).join('')}
+      <p class="muted" style="font-size:13px;margin:4px 0 14px">${trText('The most a restaurant spends on rewards in one month, at their real cost. Empty: nobody can take a reward that costs money.')}</p>
       ${f('rs-rate', 'Points for each XP', d.settings.points_per_xp, 'type="number" min="0" max="10" step="0.1"')}
+      <p class="muted" style="font-size:13px;margin:4px 0 14px">${trText('People earn XP for learning, thanks and good work. Points are what they spend in the shop. 1 means: 10 XP gives 10 points.')}</p>
       ${f('rs-lv', 'XP needed for levels 1 to 8', d.settings.levels.join(', '), 'inputmode="numeric"')}
+      <p class="muted" style="font-size:13px;margin:4px 0 14px">${trText('Eight numbers with a comma between them, from low to high. Spending points never lowers a level.')}</p>
       <p class="error" id="rs-m" role="alert"></p><button type="submit" class="primary" id="rs-ok">${trText('Save')}</button></form></details>
     <details class="card fold"><summary>${trText('Career steps')}</summary><ul class="passlist">${d.steps.map((s) => `<li><div class="t" data-raw><span>${esc(s.from)} → ${esc(s.to)}</span></div><button type="button" class="link" data-rmstep="${s.id}">${trText('Remove')}</button></li>`).join('')}</ul>
       <form id="cs-f" novalidate>${f('cs-a', 'From position', '', 'maxlength="60"')}${f('cs-b', 'To position', '', 'maxlength="60"')}<p class="error" id="cs-m" role="alert"></p><button type="submit" id="cs-ok">${trText('Add step')}</button></form>
@@ -13769,7 +13772,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 231;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 232;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
