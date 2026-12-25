@@ -3260,6 +3260,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "No safety at work training": "Nema BZR obuke",
+  "Papers never recorded: {n}": "Papiri koji nikada nisu upisani: {n}",
   "Taken off this day: {x}.": "Uklonjeno sa ovog dana: {x}.",
   "Why? The managers are told.": "Zašto? Menadžeri dobijaju obaveštenje.",
   "Take {x} off this day? Only if they did not work and were added by mistake. Nothing is paid and no no-show is kept.": "Ukloniti sa ovog dana: {x}? Samo ako osoba nije radila i dodata je greškom. Ništa se ne plaća i nedolazak se ne upisuje.",
