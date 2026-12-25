@@ -8411,7 +8411,7 @@ function actionCard(f, can, who = '', extra = '') {
     ${f.fix_note && f.status === 'verify' ? `<span class="muted" data-raw>${esc(f.fix_note)}</span>` : ''}
     ${f.verify_note && f.status === 'open' ? `<span class="bad">${trText('Sent back')}: <span data-raw>${esc(f.verify_note)}</span></span>` : ''}
     ${phLinks(f)}${f.fix_photo ? `<button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}${f.photo && f.fix_photo && f.status === 'verify' && (can.verify || can.change) ? ` <button type="button" class="link" data-pair="${f.id}">${trText('Before and after')}</button>` : ''}</div>
-    <div class="audbtns">${can.done && f.status === 'open' ? `<button class="primary" data-done="${f.id}">${trText('Mark done')}</button>` : ''}${can.verify && f.status === 'verify' ? `<button class="primary" data-ok="${f.id}">${trText('Verify')}</button><button data-back="${f.id}">${trText('Send back')}</button>` : ''}${can.change ? `<button class="link" data-change="${f.id}">${trText('Change')}</button>` : ''}${can.change && f.answer === 'no' ? `<button class="link" data-reread="${f.id}">${trText('Read a procedure again')}</button>` : ''}</div></div>`;
+    <div class="audbtns">${can.done && f.status === 'open' ? `<button class="primary" data-done="${f.id}">${trText('Mark done')}</button>` : ''}${can.verify && f.status === 'verify' ? `<button class="primary" data-ok="${f.id}">${trText('Verify')}</button><button data-back="${f.id}">${trText('Send back')}</button>` : ''}${can.change ? `<button class="link" data-change="${f.id}">${trText('Change')}</button>` : ''}${can.reread && f.answer === 'no' ? `<button class="link" data-reread="${f.id}">${trText('Read a procedure again')}</button>` : ''}</div></div>`;
 }
 function bindActions(root, list, people = []) {
   const get = (id) => list.find((x) => x.id === id);
@@ -8568,7 +8568,7 @@ async function showAudits(params) {
     const kitchen = (me.head_chef || me.group_chef) && /^audit_(kitchen|pastry)/.test(e?.form_templates?.key || '');
     return { done: f.assignee === me.person_id || place.manages || kitchen || (auditor && e.independent),
       verify: f.fixed_by !== me.person_id && (isOwner() || auditor || (kitchen && me.group_chef) || (!f.independent && me.roles.some((r) => r.role === 'gm' && (r.restaurant_id === rid || r.restaurant_id === null)))),
-      change: place.manages || auditor || kitchen }; };
+      change: place.manages || auditor || kitchen, reread: place.manages || kitchen || isOwner() || !!me.is_group_hr }; };
   const from = (f) => { const e = entryOf(f); return e ? `<span data-raw>${esc(auditTitle(e.form_templates))}</span> · ${auditKind(e.independent)} · ` : ''; };
   view.innerHTML = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Audits')}</h1>
     ${placePick(list.map((r) => [r.id, r.name]), rid, (id) => `#/audits?r=${id}`)}
