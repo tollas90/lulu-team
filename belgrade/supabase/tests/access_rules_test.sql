@@ -7875,7 +7875,7 @@ insert into public.requests (restaurant_id, person_id, kind, status, start_date,
   (pg_temp.r(), '70000000-0000-0000-0000-000000000371', 'annual_leave', 'approved', date '2049-08-02', date '2049-08-13'),
   (pg_temp.r(), '70000000-0000-0000-0000-000000000371', 'maternity', 'approved', date '2049-08-09', date '2049-12-31');
 insert into public.form_entries (id, restaurant_id, template_id, template_version, kind, status, independent, filled_by, started_by, due_on, filled_at, fields)
-  select '70000000-0000-0000-0000-000000000372', pg_temp.r(), t.id, 1, 'audit', 'done', true, '70000000-0000-0000-0000-000000000371', '70000000-0000-0000-0000-000000000371', pg_temp.d(0), now(), '[]' from public.form_templates t where t.key like 'audit%' limit 1;
+  select '70000000-0000-0000-0000-000000000372', pg_temp.r(), t.id, 1, 'audit', 'done', true, '70000000-0000-0000-0000-000000000371', '70000000-0000-0000-0000-000000000371', pg_temp.d(0), now(), '[]' from public.form_templates t where t.key like 'audit%' and not exists (select 1 from public.form_entries e where e.template_id = t.id and e.restaurant_id = pg_temp.r()) order by t.key limit 1;
 set local session_replication_role = origin;
 select pg_temp.check(app.annual_leave_days('70000000-0000-0000-0000-000000000371', date '2049-08-02', date '2049-08-13', 2049) = 5, 'leave inside maternity leave is given back (307)');
 set local role authenticated; select pg_temp.u('10');
@@ -8887,5 +8887,17 @@ select pg_temp.check(not exists (select 1 from app.leave_to_contract('35500000-0
 select pg_temp.u('0c'); set local role authenticated;
 select pg_temp.check((select same_day = '06:30–15:00' and day_hours = 17 from public.cover_checks('35500000-0000-0000-0000-0000000000aa') where person_id = '35500000-0000-0000-0000-000000000001'), '355: Find cover sees the morning shift');
 
+-- 357: a new position reaches the coming shifts and the copied week; a position chosen for one shift stays
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, employment_type, contract_type, start_date, job_title) values ('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'Novi kuvar', 'employee', 'indefinite', '2026-01-01', 'Steward');
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind, job_title)
+  select current_setting('t.r335')::uuid, '35700000-0000-0000-0000-000000000001', d, d + time '09:00', d + time '17:00', 'work', j
+    from (values (current_date - 1, 'Steward'), (current_date + 3, 'Steward'), (current_date + 4, 'Host')) v(d, j);
+set session_replication_role = origin;
+update public.people set job_title = 'Commis chef' where id = '35700000-0000-0000-0000-000000000001';
+select pg_temp.check((select string_agg(job_title, ',' order by work_date) from public.shifts where person_id = '35700000-0000-0000-0000-000000000001') = 'Steward,Commis chef,Host', '357: coming shifts follow the new position, past and chosen ones stay');
+select pg_temp.check(app.copied_now('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'job_title', 'Steward', current_date + 6) = 'Commis chef'
+  and app.copied_now('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'job_title', 'Host', current_date + 6) = 'Host'
+  and app.copied_now('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'job_title', 'Steward', current_date + 60) = 'Steward', '357: the copied week carries the position of today');
 rollback;
 \echo ALL TESTS PASSED

@@ -2624,8 +2624,8 @@ function bindWaiting() {
 function newsSection(news) {
   if (!news) return loadFail('Your messages could not load.');
   const sr = (localStorage.getItem('lang') || 'sr') === 'sr';
-  // The same notice several times is one line with the number: opening it reads them all.
-  const same = [...news.reduce((m, n) => m.set(n.title_en, [...(m.get(n.title_en) || []), n]), new Map()).values()];
+  // The same notice about the same page is one line with the number: opening it reads them all. Another restaurant or day has its own line (round 113).
+  const same = [...news.reduce((m, n) => { const k = `${n.title_en}|${n.url}`; return m.set(k, [...(m.get(k) || []), n]); }, new Map()).values()];
   return news.length ? `<section class="news" aria-labelledby="h-news"><div class="row"><h2 id="h-news" style="margin:0">New for you</h2><span class="spacer"></span>
       <button type="button" class="link" id="news-read">Mark all as read</button></div><div class="list">${same.map(([n, ...more]) => `<a class="card item newsitem" href="${esc(/^#\//.test(n.url) ? n.url : '#/')}" data-nid="${[n, ...more].map((x) => x.id).join(' ')}">
       <div class="t" data-raw><b>${esc(sr ? n.title_sr : n.title_en)}${more.length ? ` (${more.length + 1})` : ''}</b><span class="muted">${esc(sr ? n.body_sr : n.body_en)}</span></div><span class="chev">›</span></a>`).join('')}</div></section>` : '';
@@ -7082,7 +7082,10 @@ async function showRequests(params) {
     if (!(r.kind === 'annual_leave' && r.status === 'pending' && n < LEAVE_NOTICE)) return '';
     const when = n < 0 ? (n === -1 ? 'Started yesterday' : `Started ${-n} days ago`) : n === 0 ? 'Starts today' : `Starts in ${n} ${n === 1 ? 'day' : 'days'}`;
     return `<b class="warn">${when}: the law asks for the decision ${LEAVE_NOTICE} days before.</b> `; };
-  const left = await leaveLeftMany(pids);
+  // Leave is counted in the year it is taken, not in today's (round 113).
+  const leaveReqs = reqs.filter((r) => r.kind === 'annual_leave'), leaveYears = (r) => [...new Set([r.start_date.slice(0, 4), r.end_date.slice(0, 4)])];
+  const left = Object.fromEntries(await Promise.all([...new Set(leaveReqs.flatMap(leaveYears))].map(async (y) =>
+    [y, await leaveLeftMany([...new Set(leaveReqs.filter((r) => leaveYears(r).includes(y)).map((r) => r.person_id))], Number(y))])));
   await markNoFix(reqs);
   const rname = (id) => mine.length > 1 ? ` · ${esc(mine.find((r) => r.id === id)?.name || '')}` : '';
 
@@ -7092,7 +7095,7 @@ async function showRequests(params) {
     <div class="list">${reqs.length ? reqs.map((r) => `<div class="card item">
       <div class="t"><b>${esc(nameOf(r.person_id))}${rname(r.restaurant_id)}</b>
         <span>${trText(reqLabel(r))}${r.kind === 'swap' ? ` ${trText('with')} <span data-raw>${esc(nameOf(r.swap_person_id))}</span>` : ''} · ${range(r)}</span>${reqDays(r)}
-        <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span>${left[r.person_id] ?? '–'} days left this year.</span> ` : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
+        <span class="muted">${notice(r)}${r.kind === 'swap' && r.status === 'pending' ? (r.swap_agreed_at ? `${esc(nameOf(r.swap_person_id).split(' ')[0])} agreed. Approving moves the shift. ` : `Waiting for ${esc(nameOf(r.swap_person_id).split(' ')[0])} to agree. `) : ''}${r.kind === 'annual_leave' ? `<span data-raw>${leaveYears(r).map((y) => { const n = left[y][r.person_id]; return n == null ? '' : `${trText(Number(n) === 1 ? '1 day of leave left in {y}' : '{d} days of leave left in {y}').replace('{d}', n2(n)).replace('{y}', y)}.`; }).join(' ')}</span> ` : ''}${r.reason && !noCome(r) ? typed(reasonTxt(r.reason) + '.') : ''}${typed(r.note)}${r.status === 'declined' ? `Declined: ${esc(r.decline_reason)}` : ''}</span></div>
       ${r.above ? ABOVE_PILL() : r.status === 'pending' && managedRestaurants().some((m) => m.id === r.restaurant_id) ? `<a class="btn golink" href="#/tasks?f=requests">${trText('Decide in Tasks')} ›</a>`
         : r.status === 'pending' ? `<button data-dec="${r.id}">Decline</button>${swapPast(r) || (r.kind === 'swap' && !r.swap_agreed_at) ? '' : `<button class="primary" data-ok="${r.id}">Approve</button>`}`
         : `${LETTER_KINDS.includes(r.kind) && r.status === 'approved' && !noCome(r) ? `<a class="link" href="#/letter?id=${r.id}">${trText(r.kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</a>` : ''}${sickNoteHtml(r)}${r.status === 'approved' && r.kind !== 'swap' && (r.kind !== 'maternity' || me.is_group_hr) && (!noCome(r) || me.is_group_hr || isOwner()) && !r.noFix && canCorrectAt(r.restaurant_id) ? `<button class="link" data-fix="${r.id}">${trText('Correct')}</button>` : ''}${noCome(r) ? '' : `<span class="pill ${r.status}">${STATUS_LABEL[r.status] || esc(r.status)}</span>`}`}</div>`).join('')
@@ -13524,7 +13527,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 215;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 216;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

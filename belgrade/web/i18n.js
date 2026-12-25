@@ -3260,6 +3260,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "1 day of leave left in {y}": "Preostao je 1 dan godišnjeg odmora u {y}",
+  "{d} days of leave left in {y}": "Preostalo dana godišnjeg odmora u {y}: {d}",
   "The restaurant was closed on a public holiday. These people were on the rota and are paid for it as a public holiday. Nothing to add:": "Restoran je bio zatvoren na državni praznik. Ove osobe su bile na rasporedu i taj dan im se plaća kao državni praznik. Ništa ne treba dodavati:",
   "the same days a week before": "isti dani nedelju dana ranije",
   "vs the same days a week before": "u odnosu na iste dane nedelju dana ranije",
