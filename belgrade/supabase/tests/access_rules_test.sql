@@ -9114,5 +9114,54 @@ reset role; delete from public.ai_runs; insert into public.ai_runs (kind, status
 set local role authenticated; select pg_temp.u('10');
 select pg_temp.check(pg_temp.err370('select public.ai_ask_start()') like '22023 Claude has reached the limit%', '372: one monthly limit for both');
 reset role;
+-- 374: photos and files of a message: only whoever sees the message opens them, and they go away with it
+do $x$ declare r public.chat_rooms; a uuid; b uuid; o uuid; ua text; ub text; uo text; m uuid := gen_random_uuid(); d uuid := gen_random_uuid(); f text; k text; pr uuid; begin
+  select c.* into r from public.chat_rooms c where c.kind not in ('news', 'ask') and (select count(*) from app.chat_people(c)) > 1
+    and exists (select 1 from public.people p where p.user_id is not null and not p.is_system and p.end_date is null and not app.chat_in(c, p.id)) order by c.id limit 1;
+  select p.id, p.user_id::text into a, ua from public.people p where p.user_id is not null and app.chat_in(r, p.id) order by p.id limit 1;
+  select p.id, p.user_id::text into o, uo from public.people p where p.user_id is not null and not p.is_system and p.end_date is null and not app.chat_in(r, p.id) order by p.id limit 1;
+  if a is null or o is null then raise exception '374: nobody to test with'; end if;
+  f := a || '/' || gen_random_uuid() || '.jpg'; k := a || '/' || gen_random_uuid();
+  perform set_config('request.jwt.claim.sub', ua, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+  perform pg_temp.check(app.chat_me() = a, '374: signed in as the sender');
+  perform public.chat_attach(array[m], jsonb_build_array(jsonb_build_object('p', f, 'm', 'image/jpeg', 's', 10)), false);
+  begin perform public.chat_attach(array[gen_random_uuid()], jsonb_build_array(jsonb_build_object('p', o || '/' || gen_random_uuid() || '.jpg', 'm', 'image/jpeg')), false); raise exception 'BAD'; exception when others then perform pg_temp.check(sqlerrm like 'A file did not arrive%', '374: not the file of somebody else'); end;
+  begin perform public.chat_attach(array[gen_random_uuid()], jsonb_build_array(jsonb_build_object('p', f, 'm', 'text/html')), false); raise exception 'BAD'; exception when others then perform pg_temp.check(sqlerrm like 'This kind of file%', '374: only the kinds that may be sent'); end;
+  if app.chat_may_write(r, a) then perform public.chat_send(m, r.id, ''); else insert into public.chat_messages (id, room_id, by_id, body) values (m, r.id, a, ''); end if;
+  perform pg_temp.check((select app.chat_msg_json(x, r, a) -> 'files' -> 0 ->> 'p' = f from public.chat_messages x where x.id = m), '374: the message carries its photo');
+  perform public.chat_attach(array[m], jsonb_build_array(jsonb_build_object('p', a || '/' || gen_random_uuid() || '.pdf', 'm', 'application/pdf')), false);
+  perform pg_temp.check((select paths = array[f] from public.chat_files where message_id = m), '374: nothing is added to a message already sent');
+  perform pg_temp.check(not app.may_drop_chat_file(f), '374: a file in use stays');
+  begin perform public.chat_send(gen_random_uuid(), r.id, ''); raise exception 'BAD'; exception when others then perform pg_temp.check(sqlerrm <> 'BAD', '374: no words and no file is no message'); end;
+  select p.id, p.user_id::text into b, ub from public.people p where p.user_id is not null and p.id <> a and app.chat_in(r, p.id) order by p.id limit 1;
+  if b is not null then
+    perform set_config('request.jwt.claim.sub', ub, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+    perform pg_temp.check(app.sees_chat_file(f, false), '374: a colleague of the group opens it');
+    perform pg_temp.check(app.sees_face(a), '374: and sees the face of the sender');
+    perform pg_temp.check(not app.may_drop_chat_file(f), '374: but cannot clear it away');
+  end if;
+  perform set_config('request.jwt.claim.sub', uo, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+  perform pg_temp.check(not app.sees_chat_file(f, false), '374: somebody outside the group does not');
+  -- a private one
+  insert into public.dm_pairs (a_id, b_id) values (least(a, coalesce(b, o)), greatest(a, coalesce(b, o))) on conflict do nothing;
+  select id into pr from public.dm_pairs where a_id = least(a, coalesce(b, o)) and b_id = greatest(a, coalesce(b, o));
+  insert into public.dm_devices (id, person_id, box_key, sign_key, label) values (d, a, repeat('b', 90), repeat('s', 90), 't');
+  insert into public.chat_files (message_id, by_id, private, files, paths) values (d, a, true, jsonb_build_array(jsonb_build_object('p', k)), array[k]);
+  insert into public.dm_messages (id, pair_id, by_id, device_id, eph, iv, cipher, sig, keys) values (d, pr, a, d, 'x', 'x', 'x', 'x', '{}');
+  if b is not null then
+    perform pg_temp.check(not app.sees_chat_file(k, true), '374: a third person never gets even the locked file');
+    perform set_config('request.jwt.claim.sub', ub, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+    perform pg_temp.check(app.sees_chat_file(k, true) and not app.sees_chat_file(k, false), '374: the other of the two gets it');
+  end if;
+  perform set_config('request.jwt.claim.sub', ua, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+  perform public.dm_gone(d); perform public.chat_delete(m);
+  perform pg_temp.check(app.may_drop_chat_file(f) and app.may_drop_chat_file(k), '374: after taking back the sender clears the files');
+  if b is not null then
+    perform set_config('request.jwt.claim.sub', ub, true), set_config('request.jwt.claims', '{"aal": "aal2"}', true);
+    perform pg_temp.check(not app.sees_chat_file(f, false) and not app.sees_chat_file(k, true), '374: and nobody else opens them any more');
+  end if;
+end $x$;
+select pg_temp.check(not has_table_privilege('authenticated', 'public.chat_files', 'select'), '374: the list of files is not open to anyone');
+reset role;
 rollback;
 \echo ALL TESTS PASSED

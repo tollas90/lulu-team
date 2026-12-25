@@ -1978,7 +1978,7 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 .chav.hue4, .chav.k-service { background: #e6def1; color: #594085; } .chav.hue5, .chav.k-managers, .chav.k-leaders { background: #d5e9e6; color: #1f5f58; }
 .chav.k-team { background: #f7e6b4; color: #6d5206; } .chav.k-office, .chav.k-group { background: #e5e2dc; color: #4a453e; } .chav.k-ask { background: #f5d9e4; color: #8a2f55; }
 .chside input[type=search], #chdock .chside input[type=search] { border: 0; border-radius: 12px; min-height: 42px; padding: 8px 14px 8px 40px; background: var(--theirs) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b665e' stroke-width='1.8'%3E%3Ccircle cx='11' cy='11' r='6'/%3E%3Cpath d='M15.500 15.500L20 20'/%3E%3C/svg%3E") 12px 50% / 20px no-repeat; }
-.chtop button, #ch-news, #ch-dm { display: inline-flex; align-items: center; gap: 8px; } .chtop button svg, #ch-news svg, #ch-dm svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; }
+.chtop button, #ch-news { display: inline-flex; align-items: center; gap: 8px; } .chtop button svg, #ch-news svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; }
 .chatpage .chtop button, #ch-news { border-radius: 999px; }
 #ch-pins button { display: flex; align-items: center; gap: 6px; } #ch-pins button b { font-weight: 600; } #ch-pins span { overflow: hidden; text-overflow: ellipsis; } #ch-pins svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .chday { font-weight: 600; font-size: 12.5px; }
@@ -2105,9 +2105,7 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 .aikeep { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 
 /* Izi, the assistant of head office (v238) */
-.chav.k-izi { background: #2b6a5c; } .chav.k-izi svg { width: 100%; height: 100%; } .chav.k-izi rect { fill: #fff6e6; stroke: none; } .chav.k-izi path { fill: none; stroke: #f3b27a; stroke-width: 2.6; stroke-linecap: round; }
-.chav.k-izi .eyes { transform-origin: 20px 16px; animation: iziblink 5.5s ease-in-out infinite; } @keyframes iziblink { 0%, 95%, 100% { transform: none; } 97.500% { transform: scaleY(.12); } }
-@media (prefers-reduced-motion: reduce) { .chav.k-izi .eyes { animation: none; } }
+.chav.k-izi { background: #1e3d32; } .chav.k-izi svg { width: 100%; height: 100%; } .chav.k-izi path { fill: #f8f2e6; stroke: none; }
 .chizi { padding: 10px 0 0; }
 .tx.izi { overflow-wrap: anywhere; } .tx.izi > * { margin: 0 0 8px; } .tx.izi > :last-child { margin-bottom: 0; } .tx.izi ol, .tx.izi ul { padding-left: 20px; } .tx.izi li { margin: 3px 0; } .tx.izi b { font-weight: 600; }
 .izihi { max-width: 420px; margin: 40px auto; text-align: center; } .izihi .chav { width: 72px; height: 72px; } .izihi .lead { margin: 16px 0 6px; }
@@ -2122,9 +2120,24 @@ svg.bub .b2 { fill: #3f9c8f; stroke: none; } svg.bub .b1 { fill: #e8794e; stroke
 .msgbtn svg.bub { width: 32px; height: 32px; transition: transform .18s ease; } .msgbtn:active svg.bub, .msgbtn.on svg.bub { transform: rotate(-7deg) scale(1.06); }
 .msgbtn .cnt { border-radius: 9px !important; top: 1px; left: 26px; background: #c62f24; color: #fff; box-shadow: 0 0 0 2px var(--hd); }
 .msgbtn:has(.cnt) svg.bub circle { animation: izidot 1.2s ease-in-out 3; } .msgbtn svg.bub circle:nth-of-type(2) { animation-delay: .15s !important; } .msgbtn svg.bub circle:nth-of-type(3) { animation-delay: .3s !important; }
-.chnewdm { display: inline-flex; align-items: center; gap: 10px; margin: 6px 10px; padding: 6px 18px 6px 10px; min-height: 46px; border: 0; border-radius: 23px; background: #fbe5da; color: #7a3418; font-weight: 600; cursor: pointer; }
-.chnewdm:hover:not(:disabled) { background: #f8d8c8; color: #7a3418; } #ch-dm svg.bub { width: 30px; height: 30px; transition: transform .18s ease; } .chnewdm:hover svg.bub, .chnewdm:active svg.bub { transform: rotate(-7deg) scale(1.08); }
+.chav.k-new { background: #fbe0d3; color: #a5451f; }
 .chhd .chmute { border: 0; background: none; color: var(--muted); min-width: 44px; min-height: 44px; padding: 8px; justify-content: center; } .chhd .chmute:hover:not(:disabled) { color: var(--ink); background: none; } .chmute svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; } .chmute[aria-pressed="true"] { color: #b0532b; }
 .chq0 svg { width: 15px; height: 15px; margin-left: 6px; vertical-align: -2px; fill: none; stroke: var(--muted); stroke-width: 1.6; }
-@media (prefers-reduced-motion: reduce) { .msgbtn svg.bub circle { animation: none !important; } .msgbtn svg.bub, #ch-dm svg.bub { transition: none; } }
-@media (max-width: 760px) { .chnewdm { margin-left: 0; } }
+@media (prefers-reduced-motion: reduce) { .msgbtn svg.bub circle { animation: none !important; } .msgbtn svg.bub{ transition: none; } }
+
+/* ---------------------------------------------------------------- Photos and files in Messages (v240) */
+.chav.pic { background-size: cover; background-position: center; color: transparent; }
+.chfiles { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; align-items: flex-start; } .chm.me > .chfiles { align-items: flex-end; } .chfiles + .tx { margin-top: 4px !important; }
+.chpics { width: 270px; max-width: 100%; } .chpics.many { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.chpic { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 16px; background: var(--theirs) center / cover no-repeat; min-height: 0; font-size: 13px; color: var(--muted); cursor: pointer; } .chpic.lost { padding: 12px; } .chpic:hover:not(:disabled) { background-color: var(--theirs); color: var(--muted); }
+.chdoc { display: flex; align-items: center; gap: 10px; width: 270px; max-width: 100%; text-align: left; border: 1px solid var(--line2); border-radius: 16px; background: #fff; padding: 9px 14px; min-height: 54px; color: var(--ink); } .chdoc:hover:not(:disabled) { background: var(--soft); color: var(--ink); } .chdoc svg { width: 26px; height: 26px; flex: none; fill: none; stroke: #b0532b; stroke-width: 1.4; stroke-linejoin: round; } .chdoc .t { min-width: 0; } .chdoc b { display: block; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chdoc .muted { font-size: 13px; }
+#sheet .chbig { display: block; max-width: 100%; max-height: 68vh; margin: 0 auto 10px; border-radius: 12px !important; }
+#ch-add { border: 0; background: #fbe5da; color: #a34a22; width: 44px; height: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; flex: none; border-radius: 50% !important; } #ch-add svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transition: transform .18s ease; } #ch-add[aria-expanded=true] svg { transform: rotate(45deg); } #ch-add:hover:not(:disabled) { background: #f8d8c8; color: #a34a22; }
+#ch-addm { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; } #ch-addm[hidden], #ch-atts[hidden] { display: none; } #ch-addm button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line2); border-radius: 22px !important; background: #fff; color: var(--ink); min-height: 44px; padding: 8px 16px; } #ch-addm svg { width: 20px; height: 20px; fill: none; stroke: #b0532b; stroke-width: 1.5; stroke-linejoin: round; }
+#ch-atts { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; } #ch-atts .att { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 68px; min-width: 68px; border: 1px solid var(--line2); border-radius: 14px !important; background: #fff; } #ch-atts .att img { width: 66px; height: 66px; object-fit: cover; border-radius: 13px !important; } .att svg { width: 24px; height: 24px; margin-left: 12px; fill: none; stroke: #b0532b; stroke-width: 1.4; flex: none; } .att .nm { font-size: 13px; max-width: 150px; padding-right: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ch-atts .att button { position: absolute; top: -8px; right: -8px; width: 28px; height: 28px; min-height: 28px; padding: 0; border: 2px solid #fff; border-radius: 50% !important; background: #4a453e; color: #fff; font-size: 16px; line-height: 1; } #ch-atts .att button:hover:not(:disabled) { background: #1f1e1c; color: #fff; }
+.cnatt { margin: 10px 0 4px; } .cnatt #ch-add { margin-bottom: 10px; }
+#ch-send.busy svg { animation: izidot 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { #ch-send.busy svg { animation: none; opacity: .5; } #ch-add svg { transition: none; } }
+.att, .att *, #ch-addm button, .chbig { box-sizing: border-box; }
+@media (max-width: 760px) { .chside button.chrow { border-radius: 0 !important; } }

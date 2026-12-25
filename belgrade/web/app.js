@@ -43,7 +43,7 @@ const sb = window.__MOCK_SB__ || window.__SB__ || lib
     global: { fetch: timedFetch } });
 // On poor mall wifi a request that hangs would block every later screen: give up after 15 seconds.
 function timedFetch(url, opts = {}) {
-  const t = AbortSignal.timeout ? AbortSignal.timeout(/\/functions\/v1\/(suggest-questions|ask-assistant)/.test(String(url?.url || url)) ? 145000 : 15000) : null;   // Claude needs 20 to 60 seconds
+  const t = AbortSignal.timeout ? AbortSignal.timeout(/\/functions\/v1\/(suggest-questions|ask-assistant)|\/storage\/v1\/object\/(authenticated\/)?(chat|dm)-files/.test(String(url?.url || url)) ? 145000 : 15000) : null;   // Claude needs 20 to 60 seconds, a file in Messages on a slow line as well
   const signal = !t ? opts.signal : !opts.signal ? t : AbortSignal.any ? AbortSignal.any([opts.signal, t]) : opts.signal;
   return fetch(url, { ...opts, signal });
 }
@@ -906,7 +906,110 @@ const chat = { list: null, room: null, data: null, older: [], drafts: new Map(),
 const CHAT_ICON = { news: 'horn', shift: 'clock', menu: 'book', kitchen: 'hat', service: 'cloche', managers: 'people', team: 'chat', leaders: 'shield', office: 'grid', ask: 'ask', group: 'people' };
 // The same person always has the same soft colour.
 const chatHue = (t) => [...String(t || '')].reduce((n, c) => (n * 31 + c.codePointAt(0)) % 6, 0);
-const chatFace = (name) => `<span class="av chav hue${chatHue(name)}" aria-hidden="true" data-raw>${esc((name || '?').split(/\s+/).map((w) => w.match(/\p{L}/u)?.[0] || '').filter(Boolean).slice(0, 2).join('').toUpperCase() || '?')}</span>`;
+const chatFace = (name) => `<span class="av chav hue${chatHue(name)}"${chat.faces?.[name] ? ` data-face="${esc(chat.faces[name])}"` : ''} aria-hidden="true" data-raw>${esc((name || '?').split(/\s+/).map((w) => w.match(/\p{L}/u)?.[0] || '').filter(Boolean).slice(0, 2).join('').toUpperCase() || '?')}</span>`;
+// Photos and files (v240). A group's files lie in the private store chat-files. Those of a private message are locked on the phone first
+// (dmlock.js): the store holds only locked bytes, and the key travels inside the locked message.
+const FILE_KIND = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', txt: 'text/plain', csv: 'text/csv' };
+const ATT_MAX = 6, chatBlobs = new Map(), dmFiles = new Map();   // dmFiles: what the locked message says about each of its files
+const fileSize = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', srLang() ? ',' : '.')} MB` : `${Math.max(1, Math.round((n || 0) / 1000))} KB`);
+const isPic = (f) => f.m === 'image/jpeg';
+function chatBlob(path) {
+  if (!chatBlobs.has(path)) {
+    const f = dmFiles.get(path);
+    chatBlobs.set(path, sb.storage.from(f ? 'dm-files' : 'chat-files').download(path).then(async ({ data, error }) => {
+      if (error || !data) throw error || new Error('no file');
+      return URL.createObjectURL(f ? new Blob([await dm.lib.openFile(await data.arrayBuffer(), f)], { type: Object.values(FILE_KIND).includes(f.m) ? f.m : 'image/jpeg' }) : data);
+    }));
+    chatBlobs.get(path).catch(() => chatBlobs.delete(path));
+  }
+  return chatBlobs.get(path);
+}
+const PAPER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.500h7l4.500 4.500v12.500H7zM14 3.500V8h4.500M10 12.500h5.500M10 16h5.500"/></svg>';
+function chatFilesHtml(l) {
+  if (!l?.length) return '';
+  const pics = l.filter(isPic), docs = l.filter((f) => !isPic(f));
+  return `<div class="chfiles">${pics.length ? `<div class="chpics${pics.length > 1 ? ' many' : ''}">${pics.map((f) => `<button type="button" class="chpic" data-cf="${esc(f.p)}" aria-label="${esc(trText('Open the photo'))}"${pics.length === 1 && f.w > 0 && f.h > 0 ? ` style="aspect-ratio:${Math.max(0.6, Math.min(2.2, f.w / f.h)).toFixed(3)}"` : ''}></button>`).join('')}</div>` : ''}
+    ${docs.map((f) => `<button type="button" class="chdoc" data-cf="${esc(f.p)}" data-name="${esc(f.n)}">${PAPER}<span class="t"><b data-raw>${esc(f.n || '?')}</b><span class="muted" data-raw>${esc(((f.n || '').split('.').pop() || '').toUpperCase())} · ${fileSize(f.s)}</span></span></button>`).join('')}</div>`;
+}
+// Faces and photos come after the words: each is fetched once and stays in this page.
+function chatFill(root) {
+  root?.querySelectorAll('[data-face]').forEach(async (el) => { const u = await photoUrl(el.dataset.face).catch(() => null); if (u && el.isConnected) { el.style.backgroundImage = `url("${u}")`; el.classList.add('pic'); } });
+  root?.querySelectorAll('.chpic[data-cf]').forEach(async (el) => { try { el.style.backgroundImage = `url("${await chatBlob(el.dataset.cf)}")`; } catch (e) { el.classList.add('lost'); el.textContent = trText('This photo could not load. Tap to try again.'); } });
+}
+async function chatShow(b) {
+  b.disabled = true;
+  try {
+    const u = await chatBlob(b.dataset.cf);
+    if (b.classList.contains('chdoc')) { const a = document.createElement('a'); a.href = u; a.download = b.dataset.name || 'file'; document.body.append(a); a.click(); a.remove(); return; }
+    if (b.classList.contains('lost')) { b.classList.remove('lost'); b.textContent = ''; b.style.backgroundImage = `url("${u}")`; return; }
+    openSheet('Photo', `<img class="chbig" src="${u}" alt=""><p><a class="link" href="${u}" download="${trText('Photo')}.jpg">${trText('Save the photo')}</a></p>`); $('#ts-ok', sheet).hidden = true;
+  } catch (e) { calmToast(trText('This file could not load. Try again.')); } finally { b.disabled = false; }
+}
+// What waits to be sent, for each conversation: it stays when the page is drawn again.
+const atts = new Map();
+async function attMake(file) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (FILE_KIND[ext]) {
+    if (file.size > 10e6) throw new Error('This file is too large. Up to 10 MB can be sent.');
+    if (!file.size) throw new Error('This file is empty.');
+    return { id: crypto.randomUUID(), ext, blob: new Blob([file], { type: FILE_KIND[ext] }), n: file.name.slice(-120), m: FILE_KIND[ext], s: file.size };
+  }
+  if (!/^image\//.test(file.type) && !/^(jpe?g|png|webp|heic|heif)$/.test(ext)) throw new Error('Photos, PDF, Word, Excel, PowerPoint and text files can be sent.');
+  if (file.size > 40e6) throw new Error('That photo is too large. Choose another one.');
+  const blob = await shrinkImage(file).catch(() => { throw new Error('The photo could not be read. Choose a JPG or PNG photo.'); }), size = await createImageBitmap(blob);
+  return { id: crypto.randomUUID(), ext: 'jpg', blob, n: '', m: 'image/jpeg', s: blob.size, w: size.width, h: size.height, url: URL.createObjectURL(blob) };
+}
+const CLIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>', CAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.300"/></svg>', PIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l4.500-4.500 4 4 2.500-2.500 5 5"/><circle cx="15.500" cy="9" r="1.300"/></svg>';
+const attBtn = () => `<button type="button" id="ch-add" aria-expanded="false" aria-label="${esc(trText('Add a photo or file'))}" title="${esc(trText('Add a photo or file'))}">${CLIP}</button>`;
+const attBox = () => `<div id="ch-addm" hidden>${matchMedia('(pointer: coarse)').matches ? `<button type="button" data-pick="cam">${CAM}${trText('Camera')}</button>` : ''}<button type="button" data-pick="pic">${PIC}${trText('Photo')}</button><button type="button" data-pick="doc">${PAPER}${trText('File')}</button></div>
+  <input type="file" id="at-cam" accept="image/*" capture="environment" hidden><input type="file" id="at-pic" accept="image/*" multiple hidden><input type="file" id="at-doc" accept=".pdf,.docx,.xlsx,.pptx,.txt,.csv,image/*" multiple hidden>
+  <div id="ch-atts" hidden></div>`;
+function attBind(key, root, err, inp) {
+  const box = $('#ch-atts', root), menu = $('#ch-addm', root), btn = $('#ch-add', root); if (!box) return;
+  const draw = () => {
+    const l = atts.get(key) || []; box.hidden = !l.length;
+    box.innerHTML = l.map((a) => `<span class="att">${a.url ? `<img src="${a.url}" alt="${esc(trText('Photo'))}">` : `${PAPER}<span class="nm" data-raw>${esc(a.n)}</span>`}<button type="button" data-x="${a.id}" aria-label="${esc(trText('Remove'))}">×</button></span>`).join('');
+  };
+  const show = (on) => { menu.hidden = !on; btn.setAttribute('aria-expanded', String(on)); };
+  const take = async (files) => {
+    show(false); if (!files.length) return; err.textContent = ''; btn.disabled = true;
+    try {
+      for (const f of files) {
+        if ((atts.get(key) || []).length >= ATT_MAX) throw new Error('Up to 6 photos or files in one message');
+        const a = await attMake(f); atts.set(key, [...(atts.get(key) || []), a]);
+      }
+    } catch (x) { err.textContent = trText(plainError(x)); } finally { btn.disabled = false; draw(); }
+  };
+  btn.onclick = () => show(menu.hidden);
+  menu.onclick = (e) => { const b = e.target.closest('[data-pick]'); if (b) $('#at-' + b.dataset.pick, root).click(); };
+  root.querySelectorAll('input[type=file]').forEach((i) => { i.onchange = () => { const l = [...i.files]; i.value = ''; take(l); }; });
+  box.onclick = (e) => { const b = e.target.closest('[data-x]'); if (b) { atts.set(key, atts.get(key).filter((a) => a.id !== b.dataset.x)); draw(); } };
+  if (inp) inp.onpaste = (e) => { const l = [...(e.clipboardData?.files || [])]; if (l.length) { e.preventDefault(); take(l); } };
+  draw(); return draw;
+}
+const attIds = (key) => (atts.get(key) || []).map((a) => a.id);
+// Uploads what waits (each only once, also when sending is tried again) and says which messages it belongs to.
+async function attSend(key, msgs, locked) {
+  const l = atts.get(key) || []; if (!l.length) return [];
+  for (const a of l) {
+    if (a.done) continue;
+    const p = `${me.person_id}/${a.id}${locked ? '' : '.' + a.ext}`;
+    if (locked && !a.k) { const x = await dm.lib.lockFile(await a.blob.arrayBuffer(), p); a.k = x.k; a.i = x.i; a.locked = new Blob([x.bytes], { type: 'application/octet-stream' }); }
+    const { error } = await sb.storage.from(locked ? 'dm-files' : 'chat-files').upload(p, locked ? a.locked : a.blob, { upsert: false, contentType: locked ? 'application/octet-stream' : a.m });
+    if (error && !/exists|duplicate/i.test(error.message)) throw new Error('A photo or file did not go through. Try again.');
+    a.p = p; a.done = true;
+  }
+  await q(sb.rpc('chat_attach', { p_msgs: msgs, p_private: !!locked, p_files: l.map((a) => (locked ? { p: a.p } : { p: a.p, m: a.m, n: a.n, s: a.s, w: a.w || 0, h: a.h || 0 })) }));
+  return l.map((a) => ({ p: a.p, k: a.k, i: a.i, m: a.m, n: a.n, s: a.s, w: a.w || 0, h: a.h || 0 }));
+}
+// The files of a message taken back are cleared away too. If that fails, nobody can open them anyway.
+const attClear = (l, locked) => { if (l?.length && l[0].p.startsWith(me.person_id + '/')) sb.storage.from(locked ? 'dm-files' : 'chat-files').remove(l.map((f) => f.p)).catch(console.error); };
+let facesAt = 0;
+async function chatFaces() {
+  if (chat.faces && Date.now() - facesAt < 300000) return;
+  facesAt = Date.now(); chat.faces = await q(sb.rpc('chat_faces')).catch(() => chat.faces || {});
+}
+
 // Muting (v239): a bell in the head of each conversation. A muted one stays in the list, without a sound and without counting.
 const BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21h4"/></svg>', BELL_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21h4M4 4l16 17"/></svg>';
 const muteBtn = (d) => `<button type="button" class="chmute" id="ch-mute" aria-pressed="${!!d.muted}" aria-label="${esc(trText('Mute'))}" title="${esc(trText(d.muted ? 'Turn the sound on' : 'Mute'))}">${d.muted ? BELL_OFF : BELL}</button>`;
@@ -1015,7 +1118,7 @@ setInterval(() => { if (me && !chatOn()) chatCount(); }, 45000);
 
 const chatUnreadSum = () => (chat.list?.rooms || []).concat(chat.dms || []).reduce((n, r) => n + (r.muted ? 0 : r.unread), 0);
 const chatRow = (r) => `<button type="button" class="chrow${chat.room === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-room="${esc(r.id)}" data-raw>
-  ${r.kind === 'ask' && r.who ? chatFace(r.who) : chatIcon(r.kind)}<span class="t"><b>${esc(chatName(r))}${muteMark(r)}</b><span class="muted">${r.last ? esc(r.last.text == null ? trText('Message taken back') : `${(r.last.by || '').split(' ')[0]}: ${r.last.text}`) : esc(chatSub(r))}</span></span>
+  ${r.kind === 'ask' && r.who ? chatFace(r.who) : chatIcon(r.kind)}<span class="t"><b>${esc(chatName(r))}${muteMark(r)}</b><span class="muted">${r.last ? esc(r.last.text == null ? trText('Message taken back') : `${(r.last.by || '').split(' ')[0]}: ${r.last.text || trText('Photo or file')}`) : esc(chatSub(r))}</span></span>
   <span class="w">${r.last ? `<span class="muted">${esc(chatWhen(r.last.at))}</span>` : ''}${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`;
 function chatDrawList() {
   const box = $('#ch-list'); if (!box) return;
@@ -1031,7 +1134,7 @@ function chatDrawList() {
     + sec(trText('Group HR'), by((r) => r.kind === 'ask' && r.mine), l.ask && !rooms.some((r) => r.kind === 'ask' && r.mine) ? `<button type="button" class="chrow" id="ch-ask" data-raw>${chatIcon('ask')}<span class="t"><b>${esc(chatName({ kind: 'ask' }))}</b><span class="muted">${esc(chatSub({ kind: 'ask' }))}</span></span></button>` : '')
     + sec(trText('Questions to HR'), hr)
     + (l.team_left ? `<p><button type="button" class="link chcome" id="ch-come">${trText('Come back to the Team room')}</button></p>` : '');
-  if (box.dataset.h !== html) { const y = box.scrollTop; box.innerHTML = html; box.dataset.h = html; box.scrollTop = y; }
+  if (box.dataset.h !== html) { const y = box.scrollTop; box.innerHTML = html; box.dataset.h = html; box.scrollTop = y; chatFill(box); }
   chat.n = chatUnreadSum(); chatBadge(chat.n);
 }
 const chatText = (m) => {
@@ -1043,12 +1146,12 @@ const chatText = (m) => {
 const chatSys = (m) => `<p class="chsys muted" data-raw>${esc(trText({ made: '{x} made the group', added: '{x} added {y}', removed: '{x} took out {y}', left: '{x} left' }[m.kind]).replace('{x}', () => m.name || '?').replace('{y}', () => m.about || '?'))} · ${esc(chatFull(m.at))}</p>`;
 function chatMsg(m, d, replies = [], cont = false) {
   if (m.kind !== 'msg') return chatSys(m);
-  const mine = m.by === me.person_id, canTask = !m.task && !m.gone && taskRestaurants().length && d.kind !== 'ask', canPin = !m.gone && d.boss && d.write && !m.reply_to, canGo = !m.gone && (mine || d.mod);
+  const mine = m.by === me.person_id, canTask = !m.task && !m.gone && !!m.text && taskRestaurants().length && d.kind !== 'ask', canPin = !m.gone && d.boss && d.write && !m.reply_to, canGo = !m.gone && (mine || d.mod);
   const more = canTask || canPin || canGo;
   const like = `<button type="button" class="chlike${m.liked ? ' on' : ''}" data-like aria-pressed="${!!m.liked}" aria-label="${esc(trText('Thumbs up'))}">${THUMB}${m.likes ? `<span data-raw>${m.likes}</span>` : ''}</button>`;
   return `<article class="chm${m.urgent ? ' urgent' : ''}${mine ? ' me' : ''}${cont ? ' cont' : ''}" data-m="${esc(m.id)}">${mine || m.reply_to ? '' : chatFace(m.name)}
     <header><b data-raw>${esc(m.name || '?')}</b> <time class="muted" data-raw>${esc(timeBG(m.at))}</time>${m.urgent ? ` <span class="pill declined">${trText('Urgent')}</span>` : ''}${m.audience && m.audience !== 'all' ? ` <span class="pill">${trText(CHAT_FOR[m.audience])}</span>` : ''}${m.pinned ? ` <span class="pill">${trText('Pinned')}</span>` : ''}</header>
-    ${m.gone ? `<p class="tx muted">${trText('Message taken back')}</p>` : `<p class="tx${chatBig(m.text)}" data-raw>${chatText(m)}</p>`}
+    ${m.gone ? `<p class="tx muted">${trText('Message taken back')}</p>` : `${chatFilesHtml(m.files)}${m.text ? `<p class="tx${chatBig(m.text)}" data-raw>${chatText(m)}</p>` : ''}`}
     ${m.gone ? '' : `<div class="acts">${m.ask_read && m.my_read === false ? `<button type="button" class="chack" data-ack>${trText('I’ve read it')}</button>` : m.ask_read && m.my_read ? `<span class="muted">${trText('You’ve read it')}</span>` : ''}
       ${m.reads ? `<button type="button" class="link" data-reads>${esc(trText('Read by {a} of {b}').replace('{a}', m.reads.n).replace('{b}', m.reads.of))}</button>` : ''}
       ${m.likes ? like : ''}${m.task ? `<span class="muted">${trText('Made into a task')}</span>` : ''}<span class="chdo">${m.likes ? '' : like}
@@ -1079,11 +1182,11 @@ function chatDrawRoom(jump) {
     if (!box.dataset.tg) { box.dataset.tg = '1'; box.addEventListener('toggle', (e) => { if (e.target.open) e.target.querySelector(':scope > div')?.scrollIntoView({ block: 'nearest' }); }, true); }
     const openMore = box.querySelector('.chmore[open]')?.closest('[data-m]')?.dataset.m;
     if (openMore && !jump) return;   // a small menu is open: draw again at the next look
-    box.innerHTML = html; box.dataset.h = html;
+    box.innerHTML = html; box.dataset.h = html; chatFill(box);
     if (jump === 'end' || (atEnd && !jump)) box.scrollTop = box.scrollHeight;
   }
   if (jump === 'new') { const n = box.querySelector('.chnew'); if (n) n.scrollIntoView({ block: 'start' }); else box.scrollTop = box.scrollHeight; }
-  const pins = $('#ch-pins'), ph = d.pins.map((m) => `<button type="button" data-goto="${esc(m.id)}">${ICON.pin}<b>${trText('Pinned')}</b> <span data-raw>${esc(m.text)}</span></button>`).join('');
+  const pins = $('#ch-pins'), ph = d.pins.map((m) => `<button type="button" data-goto="${esc(m.id)}">${ICON.pin}<b>${trText('Pinned')}</b> <span data-raw>${esc(m.text || trText('Photo or file'))}</span></button>`).join('');
   if (pins.dataset.h !== ph) { pins.innerHTML = ph; pins.dataset.h = ph; }
 }
 function chatDrawFrame() {
@@ -1098,10 +1201,10 @@ function chatDrawFrame() {
     <div id="ch-pins"></div><div id="ch-msgs" tabindex="0" role="log" aria-label="${esc(chatName(d))}"></div>
     ${d.kind === 'news' ? (list.some((r) => r.id === d.rid) ? `<div class="chfoot"><button type="button" class="primary" id="ch-news">${ICON.horn}${trText('Message to staff')}</button></div>` : '')
       : d.write ? `<form class="chfoot" id="ch-form"><div id="ch-re" hidden></div><div id="ch-at" hidden></div>
-        ${chatEmojiBox()}<div class="row">${chatEmojiBtn()}<textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a message'))}" placeholder="${esc(trText('Write a message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+        ${attBox()}${chatEmojiBox()}<div class="row">${attBtn()}${chatEmojiBtn()}<textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a message'))}" placeholder="${esc(trText('Write a message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
         <p class="error" id="ch-err" role="alert"></p></form>`
       : `<p class="chfoot muted">${trText(d.kind === 'ask' ? 'This person no longer works here.' : d.closed ? 'This group is closed. You can still read it.' : 'You can read here. The kitchen and the managers write.')}</p>`}`;
-  chatBindRoom();
+  chatBindRoom(); chatFill(pane.querySelector('.chhd'));
 }
 function chatReplyBar() {
   const el = $('#ch-re'); if (!el) return;
@@ -1119,6 +1222,7 @@ function chatBindRoom() {
   $('#ch-pins').onclick = (e) => { const b = e.target.closest('[data-goto]'); if (b) chatGoto(b.dataset.goto); };
   $('#ch-msgs').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.cf) { chatShow(b); return; }
     if (b.id === 'ch-old') { b.disabled = true; try { await chatOlder(); } catch (err) { chatFail(err); } return; }
     const m = chatFind(b.closest('[data-m]')?.dataset.m); if (!m) return;
     b.closest('details')?.removeAttribute('open');
@@ -1137,6 +1241,7 @@ function chatBindRoom() {
   };
   const inp = $('#ch-in'); if (!inp) return;
   chatEmojiBind(inp);
+  const redrawAtts = attBind(chat.dm || chat.room, $('#ch-form'), $('#ch-err'), inp);
   const size = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight + 2, 140) + 'px'; };
   inp.value = chat.drafts.get(id) || ''; size(); chatReplyBar();
   inp.oninput = () => { chat.drafts.set(id, inp.value); size(); chatAt(inp, id); };
@@ -1147,20 +1252,22 @@ function chatBindRoom() {
   };
   $('#ch-form').onsubmit = async (e) => {
     e.preventDefault();
-    const text = inp.value.trim(); if (!text) return;
+    const text = inp.value.trim(), files = attIds(id); if ((!text && !files.length) || $('#ch-add').disabled) return;
     const btn = $('#ch-send'), err = $('#ch-err'), re = chat.reply?.id || null;
-    const key = JSON.stringify([id, text, re]);
+    const key = JSON.stringify([id, text, re, files]);
     if (chat.pend?.key !== key) chat.pend = { key, id: crypto.randomUUID() };   // the same words sent again after a lost connection are one message
     btn.disabled = true; err.textContent = '';
     try {
       const names = (chat.members.get(id) || []).filter((p) => text.includes('@' + p.name)).map((p) => p.id);
+      if (files.length) btn.classList.add('busy');
+      await attSend(id, [chat.pend.id]);
       await q(sb.rpc('chat_send', { p_id: chat.pend.id, p_room: id, p_body: text, p_reply: re, p_urgent: false, p_mentions: names, p_shift: !!d.rid && /(^|\s)@(shift|smena)\b/i.test(text) }));
-      chat.pend = null; chat.drafts.delete(id); chat.since = null;
+      chat.pend = null; chat.drafts.delete(id); atts.delete(id); chat.since = null;
       if (chat.room !== id) return;
-      inp.value = ''; chat.reply = null; chatReplyBar(); size();
+      inp.value = ''; chat.reply = null; chatReplyBar(); size(); redrawAtts();
       await chatTick(true, 'end').catch(console.error);
     } catch (x) { if (err.isConnected) err.textContent = trText(plainError(x)); }
-    finally { btn.disabled = false; if (matchMedia('(min-width: 1024px)').matches && inp.isConnected) inp.focus(); }
+    finally { btn.disabled = false; btn.classList.remove('busy'); if (matchMedia('(min-width: 1024px)').matches && inp.isConnected) inp.focus(); }
   };
 }
 // @ and the first letters of a name: who is in this group. @shift calls everyone who works today.
@@ -1243,7 +1350,8 @@ async function showMessages(params, el = view) {
   if (chat.room !== want) { chat.older = []; chat.reply = null; }
   if (chat.dm !== pair) { dm.older = []; dm.news = []; }
   chat.room = want; chat.dm = pair; chat.izi = izi; const turn = ++chat.open; dm.data = null;
-  if (dm.pid !== me.person_id) await dmReady().catch(console.error);
+  if (dm.pid !== me.person_id) { chat.faces = null; await dmReady().catch(console.error); }
+  await chatFaces();
   const [list, dms, pd, d] = await Promise.all([q(sb.rpc('chat_list')), q(sb.rpc('dm_list')), pair && !real(pair) ? null : pair ? dmFetch(pair).catch((e) => { if (/not in this conversation/.test(e.message)) return null; throw e; }) : null, real(want) ? q(sb.rpc('chat_open', { p_room: want })).catch((e) => { if (/not in this group/.test(e.message)) return null; throw e; }) : null, real(want) ? chatMembers(want, true).catch(() => []) : null]);
   if (pd) await dmCheck(pd).catch(console.error);
   if (el !== view ? !el.isConnected || chat.room !== want || chat.dm !== pair || turn !== chat.open : route().path !== '/messages' || (!izi && route().params.get('c') !== want) || (!want && !izi && route().params.get('d') !== pair)) return;
@@ -1297,15 +1405,18 @@ function chatNews(rid) {
   const form = openSheet('Message to staff', `${places.length > 1 ? `<fieldset><legend>${trText('Restaurant')}</legend>${places.map((r) => `<label class="check"><input type="checkbox" name="cr" value="${esc(r.id)}"${!rid || r.id === rid ? ' checked' : ''}> <span data-raw>${esc(r.name)}</span></label>`).join('')}</fieldset>` : ''}
     <label for="cn-for">${trText('Who is it for')}</label><select id="cn-for">${Object.entries(CHAT_FOR).map(([k, v]) => `<option value="${k}">${trText(v)}</option>`).join('')}</select>
     <label for="cn-tx">${trText('Message')}</label><textarea id="cn-tx" rows="5" maxlength="2000"></textarea>
+    <div class="cnatt">${attBtn()}${attBox()}</div>
     <label class="check"><input type="checkbox" id="cn-ask" checked> <span>${trText('Ask them to tap “I’ve read it”')}</span></label>`);
   $('#ts-ok', sheet).textContent = trText('Send');
+  attBind('news', form, $('#ts-m', sheet), $('#cn-tx', sheet));
   sheetSubmit(form, async () => {
-    const rs = places.length > 1 ? [...form.querySelectorAll('[name=cr]:checked')].map((x) => x.value) : [places[0].id], text = $('#cn-tx', sheet).value.trim();
+    const files = attIds('news'), rs = places.length > 1 ? [...form.querySelectorAll('[name=cr]:checked')].map((x) => x.value) : [places[0].id], text = $('#cn-tx', sheet).value.trim();
     if (!rs.length) throw new Error(trText('Pick a restaurant'));
-    if (!text) throw new Error(trText('Write a message first'));
-    const key = JSON.stringify([rs, text, $('#cn-for', sheet).value]); ids[key] ||= rs.map(() => crypto.randomUUID());
+    if (!text && !files.length) throw new Error(trText('Write a message first'));
+    const key = JSON.stringify([files, rs, text, $('#cn-for', sheet).value]); ids[key] ||= rs.map(() => crypto.randomUUID());
+    await attSend('news', ids[key]);
     const n = await q(sb.rpc('chat_announce', { p_ids: ids[key], p_rests: rs, p_audience: $('#cn-for', sheet).value, p_body: text, p_ask: $('#cn-ask', sheet).checked, p_urgent: false }));
-    closeSheet(); calmToast(trText('Sent to {n} people.').replace('{n}', n));
+    atts.delete('news'); closeSheet(); calmToast(trText('Sent to {n} people.').replace('{n}', n));
     const room = chat.list.rooms.find((r) => r.kind === 'news' && r.rid === rs[0]); if (room) chatGo(`#/messages?c=${room.id}`); else chatTick(true).catch(console.error);
   });
 }
@@ -1317,7 +1428,7 @@ async function chatReads(m) {
 function chatGone(m) {
   const form = openSheet('Take this message back?', `<p class="muted" data-raw>${esc(m.text.slice(0, 200))}</p><p>${trText('The words go away for everyone. The group still sees that a message was here.')}</p>`);
   $('#ts-ok', sheet).textContent = trText('Take back');
-  sheetSubmit(form, async () => { await q(sb.rpc('chat_delete', { p_msg: m.id })); closeSheet(); chatPatch(m.id, (x) => { x.gone = true; x.text = null; }); await chatTick(true); });
+  sheetSubmit(form, async () => { await q(sb.rpc('chat_delete', { p_msg: m.id })); attClear(m.files); closeSheet(); chatPatch(m.id, (x) => { x.gone = true; x.text = null; x.files = null; }); await chatTick(true); });
 }
 async function chatPeople(d) {
   const l = await chatMembers(d.id, true), team = d.kind === 'team', grp = d.kind === 'group';
@@ -1355,7 +1466,7 @@ async function chatGroup(d) {
 // ------------------------------------------------------------------ Izi (v238): the assistant of head office, a conversation in Messages
 // Only head office has it. The conversation stays on this device, goes away with Sign out, and nobody else can read it.
 // Izi only reads: it looks things up with this person's own rights (supabase/functions/ask-assistant).
-const IZI_FACE = '<span class="av chav k-izi" aria-hidden="true"><svg viewBox="0 0 40 40"><g class="eyes"><rect x="11.500" y="12" width="4.600" height="8.400" rx="2.300"/><rect x="23.900" y="12" width="4.600" height="8.400" rx="2.300"/></g><path d="M12.500 25.500c3.800 4.600 11.200 4.600 15 0"/></svg></span>';
+const IZI_FACE = '<span class="av chav k-izi" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M10.68 27.4 14.06 12.51H16.27L12.9 27.4ZM8.5 27.4V27.01H15.19V27.4ZM11.77 12.9V12.51H18.46V12.9ZM15.91 27.3 24.55 18.39 25.14 18.38 16.52 27.25ZM16.18 27.6 15.92 27.3Q16.9 26.56 17.65 26.12Q18.4 25.68 19.02 25.48Q19.63 25.28 20.2 25.28Q20.62 25.28 20.93 25.43Q21.25 25.58 21.53 25.78Q21.82 25.99 22.11 26.14Q22.4 26.29 22.77 26.29Q23.23 26.29 23.57 25.92Q23.9 25.56 24.07 25.05Q24.24 24.53 24.24 24.08H24.62Q24.6 24.33 24.43 24.54Q24.25 24.75 23.98 24.87Q23.72 24.99 23.44 24.99Q23.17 24.99 22.92 24.86Q22.67 24.73 22.5 24.49Q22.33 24.25 22.33 23.93Q22.33 23.42 22.68 23.13Q23.03 22.84 23.44 22.84Q23.78 22.84 24.05 22.98Q24.32 23.11 24.48 23.38Q24.64 23.66 24.64 24.08Q24.64 24.51 24.44 25.11Q24.23 25.7 23.84 26.27Q23.46 26.84 22.92 27.22Q22.38 27.6 21.73 27.6Q21.25 27.6 20.89 27.44Q20.53 27.29 20.19 27.09Q19.85 26.89 19.48 26.74Q19.12 26.58 18.62 26.58Q17.91 26.58 17.28 26.85Q16.66 27.12 16.18 27.6ZM17.36 21.92 18.26 18.08Q18.8 18.38 19.37 18.55Q19.94 18.72 20.49 18.78Q21.03 18.85 21.49 18.85Q21.85 18.85 22.32 18.82Q22.79 18.78 23.28 18.71Q23.77 18.63 24.19 18.47Q24.6 18.32 24.85 18.08L25.14 18.38Q24.51 18.83 23.88 19.25Q23.25 19.66 22.64 19.96Q22.03 20.26 21.46 20.44Q20.88 20.62 20.35 20.62Q19.69 20.62 19.15 20.38Q18.6 20.14 18.21 19.88L17.75 21.92ZM27.76 27.6Q26.94 27.6 26.55 27.24Q26.17 26.89 26.17 26.32Q26.17 26.13 26.21 25.94Q26.24 25.76 26.28 25.6L28.25 18.66H26.82V18.27H30.19L27.93 26.35Q27.91 26.42 27.9 26.51Q27.89 26.59 27.89 26.66Q27.89 26.82 27.97 26.94Q28.05 27.06 28.26 27.06Q28.66 27.06 29.03 26.78Q29.4 26.49 29.77 25.87Q30.14 25.24 30.57 24.21L30.94 24.34Q30.5 25.48 30.05 26.2Q29.59 26.92 29.05 27.26Q28.51 27.6 27.76 27.6ZM30.16 15.07Q29.79 15.07 29.49 14.89Q29.19 14.71 29.01 14.4Q28.84 14.09 28.84 13.73Q28.84 13.37 29.01 13.06Q29.19 12.76 29.49 12.58Q29.79 12.4 30.16 12.4Q30.53 12.4 30.83 12.58Q31.13 12.76 31.32 13.06Q31.5 13.37 31.5 13.73Q31.5 14.09 31.32 14.4Q31.13 14.71 30.83 14.89Q30.53 15.07 30.16 15.07Z"/></svg></span>';   // Izi written as a signature (Bodoni Moda Italic, OFL)
 const izi = { pid: null, turns: [], busy: false, err: '', draft: '' };
 const iziMay = () => !!me?.person_id && !!me.strong && !!(me.head_office || isOwner() || me.is_group_hr || me.group_chef);
 const iziKey = () => 'izi:' + me.person_id;
@@ -1457,12 +1568,12 @@ function dmRows() {
   const l = chat.dms || [];
   return l.map((r) => `<button type="button" class="chrow${chat.dm === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-dm="${esc(r.id)}" data-raw>${chatFace(r.who)}<span class="t"><b>${esc(r.who)}${muteMark(r)}</b><span class="muted">${LOCK}${esc(trText(r.blocked ? 'Blocked' : 'Only the two of you can read this'))}</span></span>
     <span class="w"><span class="muted">${esc(chatWhen(r.at))}</span>${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`).join('')
-    + `<p><button type="button" class="chnewdm" id="ch-dm"><svg class="bub" viewBox="0 0 32 32" aria-hidden="true"><path class="b2" d="M15 4h9a5 5 0 0 1 5 5v6a5 5 0 0 1-3 4.600V24l-5-4h-6a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5z"/><path class="b1" d="M8 9h10a5.500 5.500 0 0 1 5.500 5.500v4A5.500 5.500 0 0 1 18 24h-6l-6 4.500v-5A5.500 5.500 0 0 1 2.500 18.500v-4A5.500 5.500 0 0 1 8 9z"/><path class="pl" d="M13 13v7M9.500 16.500h7"/></svg>${trText('New private message')}</button></p>`;
+    + `<button type="button" class="chrow" id="ch-dm"><span class="av chav k-new" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.500 4.500h13v9.500H9.500L6 17v-3H3.500z"/><path d="M10 6.800v5M7.500 9.300h5"/></svg></span><span class="t"><b>${trText('New private message')}</b><span class="muted">${trText('Pick a colleague')}</span></span></button>`;
 }
 async function dmFetch(id, before) {
   const d = await q(sb.rpc('dm_open', before ? { p_pair: id, p_before: before } : { p_pair: id }));
   const from = new Map(d.devices.map((x) => [x.id, x]));
-  if (dm.lib) await Promise.all(d.messages.filter((m) => !m.gone && !dm.text.has(m.id)).map(async (m) => dm.text.set(m.id, await dm.lib.unlock({ ...m, pair: d.id }, dm.devs, from.get(m.device)))));
+  if (dm.lib) await Promise.all(d.messages.filter((m) => !m.gone && !dm.text.has(m.id)).map(async (m) => { const t = await dm.lib.unlock({ ...m, pair: d.id }, dm.devs, from.get(m.device)); for (const f of t.files || []) dmFiles.set(f.p, f); dm.text.set(m.id, t); }));
   return d;
 }
 // A phone never seen before is said out loud before anything more is written: this is how a stranger in between would show.
@@ -1494,7 +1605,7 @@ function dmMsg(m, cont = false) {
   const body = m.gone ? 'Message taken back' : !t ? 'Private messages are off on this device.' : t.why === 'other' ? 'Locked for another phone. It can only be read there.' : t.why === 'bad' ? 'This message could not be checked, so it is not shown.' : null;
   const canReport = !mine && !m.gone && t?.text != null && !d.hr && !me.is_group_hr;
   return `<article class="chm${mine ? ' me' : ''}${cont ? ' cont' : ''}" data-m="${esc(m.id)}">${mine ? '' : chatFace(d.who)}<header><b data-raw>${esc(mine ? me.full_name : d.who)}</b> <time class="muted" data-raw>${esc(timeBG(m.at))}</time></header>
-    ${body ? `<p class="tx muted">${trText(body)}</p>` : `<p class="tx${chatBig(t.text)}" data-raw>${chatText({ text: t.text })}</p>`}
+    ${body ? `<p class="tx muted">${trText(body)}</p>` : `${chatFilesHtml(t.files)}${t.text ? `<p class="tx${chatBig(t.text)}" data-raw>${chatText({ text: t.text })}</p>` : ''}`}
     ${(mine && !m.gone) || canReport ? `<div class="acts"><span class="chdo"><details class="chmore"><summary aria-label="${esc(trText('More'))}">···</summary><div>${mine ? `<button type="button" data-gone>${ICON.undo}${trText('Take back')}</button>` : `<button type="button" data-report>${ICON.alert}${trText('Report to group HR')}</button>`}</div></details></span></div>` : ''}</article>`;
 }
 function dmDrawRoom(jump) {
@@ -1513,7 +1624,7 @@ function dmDrawRoom(jump) {
   if (box.dataset.h !== html) {
     if (box.querySelector('.chmore[open]') && !jump) return;
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    box.innerHTML = html; box.dataset.h = html;
+    box.innerHTML = html; box.dataset.h = html; chatFill(box);
     if (jump === 'end' || (atEnd && !jump)) box.scrollTop = box.scrollHeight;
   }
   if (jump === 'new') { const n = box.querySelector('.chnew'); if (n) n.scrollIntoView({ block: 'start' }); else box.scrollTop = box.scrollHeight; }
@@ -1531,7 +1642,8 @@ function dmDrawFrame() {
       : d.blocked ? `<div class="chfoot"><p class="muted">${trText('You blocked this person. They cannot write to you.')}</p><button type="button" id="dm-unblock">${trText('Unblock')}</button></div>`
       : n ? `<div class="chfoot"><p><b>${n.who === d.me ? trText('Private messages were turned on on another phone of yours.') : esc(trText('{x} has a new phone.').replace('{x}', () => d.who))}</b> ${trText(n.who === d.me ? 'If that was not you, tap the lock, take that phone off and tell your manager.' : 'If you are not sure, ask in person or compare the safety code behind the lock.')}</p><button type="button" class="primary" id="dm-ok">${trText('All right, go on')}</button></div>`
       : !ready ? `<p class="chfoot muted">${esc(trText('{x} has not opened the app on their own phone yet. You can write as soon as they do.').replace('{x}', () => d.who))}</p>`
-      : `<form class="chfoot" id="ch-form">${chatEmojiBox()}<div class="row">${chatEmojiBtn()}<textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a private message'))}" placeholder="${esc(trText('Write a private message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div><p class="error" id="ch-err" role="alert"></p></form>`}`;
+      : `<form class="chfoot" id="ch-form">${attBox()}${chatEmojiBox()}<div class="row">${attBtn()}${chatEmojiBtn()}<textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a private message'))}" placeholder="${esc(trText('Write a private message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div><p class="error" id="ch-err" role="alert"></p></form>`}`;
+  chatFill(pane.querySelector('.chhd'));
   $('#ch-back').onclick = () => chatGo('#/messages');
   muteBind(() => dm.data, (on) => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: on, p_blocked: !!dm.data.blocked })), 'Muted. New messages wait here without a sound.');
   if ($('#dm-safe')) $('#dm-safe').onclick = () => dmSafety().catch(chatFail);
@@ -1540,24 +1652,28 @@ function dmDrawFrame() {
   if ($('#dm-ok')) $('#dm-ok').onclick = async () => { try { for (const x of dm.news) await dm.lib.save(x.key, x.all); await chatTick(true); } catch (x) { chatFail(x); } };
   $('#ch-msgs').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.cf) { chatShow(b); return; }
     if (b.id === 'ch-old') { b.disabled = true; try { const box = $('#ch-msgs'), h = box.scrollHeight; dm.older.unshift(await dmFetch(d.id, (dm.older[0] || dm.data).messages[0].at)); dmDrawRoom('stay'); box.scrollTop = box.scrollHeight - h; } catch (x) { chatFail(x); } return; }
     const id = b.closest('[data-m]')?.dataset.m, m = dm.data.messages.concat(...dm.older.map((o) => o.messages)).find((x) => x.id === id); if (!m) return;
     b.closest('details')?.removeAttribute('open');
-    if ('gone' in b.dataset) { const form = openSheet('Take this message back?', `<p>${trText('The words go away for both of you.')}</p>`); $('#ts-ok', sheet).textContent = trText('Take back'); sheetSubmit(form, async () => { await q(sb.rpc('dm_gone', { p_msg: m.id })); closeSheet(); dm.older.forEach((o) => o.messages.forEach((x) => { if (x.id === m.id) x.gone = true; })); await chatTick(true); }); }
+    if ('gone' in b.dataset) { const form = openSheet('Take this message back?', `<p>${trText('The words go away for both of you.')}</p>`); $('#ts-ok', sheet).textContent = trText('Take back'); sheetSubmit(form, async () => { await q(sb.rpc('dm_gone', { p_msg: m.id })); attClear(dm.text.get(m.id)?.files, true); closeSheet(); dm.older.forEach((o) => o.messages.forEach((x) => { if (x.id === m.id) x.gone = true; })); await chatTick(true); }); }
     if ('report' in b.dataset) dmReport(m);
   };
   const inp = $('#ch-in'); if (!inp) return;
   chatEmojiBind(inp);
+  const redrawAtts = attBind(chat.dm || chat.room, $('#ch-form'), $('#ch-err'), inp);
   const size = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight + 2, 140) + 'px'; };
   inp.value = chat.drafts.get(d.id) || ''; size();
   inp.oninput = () => { chat.drafts.set(d.id, inp.value); size(); };
   inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(min-width: 1024px)').matches) { e.preventDefault(); $('#ch-form').requestSubmit(); } };
   $('#ch-form').onsubmit = async (e) => {
-    e.preventDefault(); const text = inp.value.trim(), btn = $('#ch-send'), err = $('#ch-err'); if (!text) return;
-    if (dm.pend?.text !== text || dm.pend.pair !== d.id) dm.pend = { text, pair: d.id, id: crypto.randomUUID() };   // sent again after a lost connection: still one message
+    e.preventDefault(); const text = inp.value.trim(), btn = $('#ch-send'), err = $('#ch-err'), files = attIds(d.id).join(); if ((!text && !files) || $('#ch-add').disabled) return;
+    if (dm.pend?.text !== text || dm.pend.pair !== d.id || dm.pend.files !== files) dm.pend = { text, files, pair: d.id, id: crypto.randomUUID() };   // sent again after a lost connection: still one message
     btn.disabled = true; err.textContent = '';
     const send = async () => {
-      const x = dm.data, l = await dm.lib.lock({ id: dm.pend.id, pair: d.id, by: me.person_id }, text, dm.devs[0], x.devices.filter((v) => v.live));
+      if (files) btn.classList.add('busy');
+      const fs = await attSend(d.id, [dm.pend.id], true);
+      const x = dm.data, l = await dm.lib.lock({ id: dm.pend.id, pair: d.id, by: me.person_id }, text, dm.devs[0], x.devices.filter((v) => v.live), fs);
       await q(sb.rpc('dm_send', { p_id: l.id, p_pair: l.pair, p_device: l.device, p_eph: l.eph, p_iv: l.iv, p_cipher: l.cipher, p_sig: l.sig, p_keys: l.keys }));
     };
     try {
@@ -1568,23 +1684,28 @@ function dmDrawFrame() {
         if (dm.news.length || !dm.on) { dmDrawFrame(); dmDrawRoom('end'); return; }   // a new phone: the person sees it first, the words stay in the box
         await send();
       }
-      dm.pend = null; chat.drafts.delete(d.id); chat.since = null; if (chat.dm !== d.id || !inp.isConnected) return;
-      inp.value = ''; size(); await chatTick(true, 'end').catch(console.error);
+      dm.pend = null; chat.drafts.delete(d.id); atts.delete(d.id); chat.since = null; if (chat.dm !== d.id || !inp.isConnected) return;
+      inp.value = ''; size(); redrawAtts(); await chatTick(true, 'end').catch(console.error);
     } catch (x) { if (err.isConnected) err.textContent = trText(/dm_phones_changed/.test(x.message) ? 'Try again.' : plainError(x)); }
-    finally { btn.disabled = false; if (matchMedia('(min-width: 1024px)').matches && inp.isConnected) inp.focus(); }
+    finally { btn.disabled = false; btn.classList.remove('busy'); if (matchMedia('(min-width: 1024px)').matches && inp.isConnected) inp.focus(); }
   };
 }
 // Nobody can look into a private message, so a report is a copy the person sends themselves, in their own Ask HR.
 function dmReport(m) {
-  const d = dm.data, t = dm.text.get(m.id).text;
-  const form = openSheet('Report to group HR', `<p class="muted" data-raw>${esc(t.slice(0, 300))}</p><p>${trText('Group HR gets a copy of this one message and your words. The other person is not told.')}</p><label for="rp-w">${trText('What is wrong? (optional)')}</label><textarea id="rp-w" rows="3" maxlength="500"></textarea>`);
+  const d = dm.data, t = dm.text.get(m.id).text, files = dm.text.get(m.id).files || [];
+  const form = openSheet('Report to group HR', `<p class="muted" data-raw>${esc(t.slice(0, 300) || trText('Photo or file'))}</p><p>${trText('Group HR gets a copy of this one message and your words. The other person is not told.')}</p><label for="rp-w">${trText('What is wrong? (optional)')}</label><textarea id="rp-w" rows="3" maxlength="500"></textarea>`);
   $('#ts-ok', sheet).textContent = trText('Send');
   const id = crypto.randomUUID();
   sheetSubmit(form, async () => {
     const w = $('#rp-w', sheet).value.trim(), room = await q(sb.rpc('chat_ask'));
     const head = trText('I report a private message from {x}, {d}:').replace('{x}', () => d.who).replace('{d}', chatDay(m.at) + ' ' + timeBG(m.at));
     const room4 = 1990 - head.length - w.length, copy = t.length > room4 ? t.slice(0, room4 - 30) + `… (${trText('shortened')})` : t;   // one message holds 2,000 characters
-    await q(sb.rpc('chat_send', { p_id: id, p_room: room, p_body: `${head}\n“${copy}”${w ? '\n' + w : ''}` }));
+    if (files.length) {   // the photo or file itself goes to group HR too: opened here, sent as a file of the report
+      const key = 'report:' + m.id;
+      if (!atts.has(key)) atts.set(key, await Promise.all(files.map(async (f) => ({ id: crypto.randomUUID(), ext: Object.keys(FILE_KIND).find((k) => FILE_KIND[k] === f.m) || 'jpg', blob: await (await fetch(await chatBlob(f.p))).blob(), n: f.n, m: f.m, s: f.s, w: f.w, h: f.h }))));
+      await attSend(key, [id]);
+    }
+    await q(sb.rpc('chat_send', { p_id: id, p_room: room, p_body: `${head}${copy ? `\n“${copy}”` : ''}${w ? '\n' + w : ''}` }));
     closeSheet(); calmToast(trText('Sent to group HR. You can also block this person: tap the lock.'));
   });
 }
@@ -9366,7 +9487,7 @@ async function showLetter(params) {
 }
 
 // ------------------------------------------------------------------ my details: photo, phone, email
-// A small square photo (made 400 px on the phone), kept privately: you, your managers and HR see it.
+// A small square photo (made 400 px on the phone), kept privately: you, your managers, HR and the people you share a conversation with see it.
 const photoCache = new Map();
 async function photoUrl(path) {
   if (photoCache.has(path)) return photoCache.get(path);
@@ -9482,7 +9603,7 @@ async function showMe() {
     <h2>${trText('My details')}</h2>
     <div class="card mephoto">
       <div class="ph">${photo ? `<img class="avatar big" src="${esc(photo)}" alt="Your photo">` : `<span class="avatar big empty" aria-hidden="true">${esc(p.full_name.split(' ').map((w) => w[0]).slice(0, 2).join(''))}</span>`}</div>
-      <div><b>Profile photo</b><p class="muted" style="margin:4px 0 10px">A clear photo of your face helps the team and managers know who is who. Only you, your managers and HR see it.</p>
+      <div><b>Profile photo</b><p class="muted" style="margin:4px 0 10px">A clear photo of your face helps the team and managers know who is who. Colleagues who share a group or a private conversation with you see it in Messages; your managers and HR see it on your page. It is up to you.</p>
       <button type="button" id="me-pick">${photo ? 'Change photo' : 'Add a photo'}</button><input type="file" id="me-file" accept="image/*" hidden>
       ${photo ? ' <button type="button" class="link" id="me-rm">Remove</button>' : ''}</div>
     </div>
@@ -13969,7 +14090,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 239;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 240;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
