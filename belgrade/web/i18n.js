@@ -3260,6 +3260,7 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Your agency gives you your leave.": "Odmor ti daje tvoja agencija.",
   "This PIN no longer works": "Ovaj PIN više ne važi",
   "If you are now a manager, you sign in with your email and a password. Ask group HR for a temporary password. Otherwise ask your manager for a new PIN.": "Ako si sada menadžer, prijavljuješ se imejlom i lozinkom. Traži privremenu lozinku od HR grupe. U suprotnom traži novi PIN od menadžera.",
   "{x} signs in with a PIN now. It stops working at once: a {level} signs in with email and password. Right after this, make a temporary password and hand it over. Go on?": "{x} se sada prijavljuje PIN-om. PIN odmah prestaje da važi: novi nivo ({level}) traži imejl i lozinku. Odmah posle ovoga napravi privremenu lozinku i predaj je lično. Nastavi?",

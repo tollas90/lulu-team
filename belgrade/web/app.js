@@ -6116,7 +6116,7 @@ async function showPerson(params) {
       <p class="muted" style="font-size:13px">Tell the person their PIN face to face. It works once, within 7 days: at their first sign-in they choose their own, so nobody else knows it.${p.user_id ? ' A reset signs them out on every phone.' : ''}</p>`
       : '<p class="muted" style="font-size:13px">This person already signs in. If they forgot their PIN, HR sets a new one.</p>'}`}
       <p class="error" id="pinmsg"></p></details>
-    ${hr && !ho && p.id !== me.person_id ? `<details class="card fold"><summary>Leave <span class="muted">${left != null ? `${Number(left)} days left in ${yr}` : ''}</span></summary>
+    ${hr && !ho && p.id !== me.person_id ? `<details class="card fold"><summary>Leave <span class="muted">${p.agency ? '' : left != null ? `${Number(left)} days left in ${yr}` : ''}</span></summary>
       <p class="muted" style="margin-top:0">Days carried over from ${yr - 1} can only be used until the end of June ${yr} (also after maternity or child-care leave). From 2028 the app works them out; for ${yr <= 2027 ? yr : 'an earlier year'} enter the opening balance here.</p>
       <form id="f-carry" class="row"><div><label for="cy">Days carried into ${yr}</label><input id="cy" type="text" inputmode="decimal" data-num="0|40|0.5" value="${carry[0]?.carry_days ?? ''}" placeholder="${yr <= 2027 ? '0' : 'Worked out'}" style="max-width:140px"></div>
         <button type="submit" style="align-self:flex-end">Save</button></form><p class="error" id="cymsg" role="alert"></p></details>` : ''}
@@ -8983,6 +8983,9 @@ async function showLetter(params) {
       <p>${d.asked_on === null ? `Poslodavac je evidentirao ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why} i odobrio ga` : `${zNom} je ${d.asked_on ? `dana ${srDate(d.asked_on)} ` : ''}${podneo} zahtev za ${paid ? 'plaćeno odsustvo' : 'neplaćeno odsustvo'}${why}. Poslodavac je zahtev odobrio`} u skladu sa ${relig ? 'Zakonom o državnim i drugim praznicima u Republici Srbiji i članom 114. Zakona o radu' : `članom ${summons ? '114.' : paid ? '77.' : '78.'} Zakona o radu i opštim aktom poslodavca`}. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`,
     en: `Decision on ${paid ? 'paid leave' : 'unpaid leave'}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is granted ${paid ? 'paid leave' : 'unpaid leave'} of ${d.days} ${paid ? 'working' : 'calendar'} ${Number(d.days) === 1 ? 'day' : 'days'}, from ${srDate(d.start)} to ${srDate(d.end)}${d.reason ? ' (' + esc(d.reason) + ')' : ''}, and returns to work on ${srDate(d.back)} 2. ${paid ? 'During paid leave they are paid as Art. 114 of the Labour Law, the company rules and the contract set out.' : 'During unpaid leave the rights and duties of employment are on hold, unless the law, the company rules or the contract say otherwise (Art. 78).'} Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`,
   };
+  // a corrected decision is dated the day it was made, and does not name the manager who approved the old days (round 109)
+  const issuedDay = dayBG(L.issued_at);
+  const paperDay = L.version > 1 ? issuedDay : d.approved_on || issuedDay;
   view.innerHTML = `<p class="eyebrow noprint"><a href="${mine ? '#/leave' : back[0]}">Back</a></p><h1 class="noprint">${trText(kind === 'annual_leave' ? 'Leave decision' : 'Absence decision')}</h1>
     ${L.voided_at ? `<div class="notice noprint" role="status">${trText('This letter was replaced')}: ${esc(trText(L.void_reason || ''))}.</div>` : ''}
     <div class="row noprint"><span class="spacer"></span>
@@ -8990,7 +8993,7 @@ async function showLetter(params) {
       ${hrHere && !mine && !L.received_at && !L.voided_at ? '<button id="paper">Received on paper</button>' : ''}
       <button id="print">Print or save as PDF</button></div>
     <article class="letter" data-raw>
-      <p>${co.name ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}` : ''}${esc(d.restaurant || '')}<br>Broj: ${esc(L.number)}<br>Datum: ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</p>
+      <p>${co.name ? `<b>${esc(co.name)}</b><br>${co.address ? esc(co.address) + '<br>' : ''}${co.pib ? 'PIB ' + esc(co.pib) : ''}${co.pib && co.mb ? ' · ' : ''}${co.mb ? 'MB ' + esc(co.mb) : ''}${co.pib || co.mb ? '<br>' : ''}` : ''}${esc(d.restaurant || '')}<br>Broj: ${esc(L.number)}<br>Datum: ${srDate(paperDay)}</p>${L.version > 1 ? '<p>Ovo rešenje zamenjuje ranije izdato rešenje o istom odsustvu.</p>' : ''}
       <p>Na osnovu ${other ? other.law : 'člana 192. a u vezi sa članovima 68. do 76.'} Zakona o radu („Sl. glasnik RS", br. 24/2005, 61/2005, 54/2009, 32/2013, 75/2014, 13/2017 – odluka US, 113/2017 i 95/2018 – autentično tumačenje)${relig ? ' i Zakona o državnim i drugim praznicima u Republici Srbiji' : ''}, poslodavac${co.name ? ' ' + esc(co.name) : ''} donosi</p>
       <h2 style="text-align:center">${other ? other.title : `REŠENJE<br>o korišćenju godišnjeg odmora za ${esc(d.year)}. ${yy ? `i ${yy.y}. ` : ''}godinu`}</h2>
       ${other ? other.body : `<p>1. ${zDat} (ime i prezime: <b>${esc(d.person)}</b>)${job} utvrđuje se pravo na godišnji odmor za ${esc(d.year)}. godinu u trajanju od <b>${Number(d.entitlement)}</b> ${daysSr(Number(d.entitlement))}${yy ? `, a za ${yy.y}. godinu u trajanju od <b>${yy.ent}</b> ${daysSr(yy.ent)}` : ''}.</p>
@@ -9000,12 +9003,12 @@ async function showLetter(params) {
       <p>${zNom} ima pravo na godišnji odmor u skladu sa članom 68. Zakona o radu, a njegova dužina utvrđena je u skladu sa članom 69. Zakona o radu i opštim aktom poslodavca. Vreme korišćenja godišnjeg odmora određeno je prema potrebama posla, uz prethodnu konsultaciju sa ${zIns}, u skladu sa članom 75. Zakona o radu. Na osnovu iznetog odlučeno je kao u dispozitivu.</p>`}
       <p><b>Pouka o pravnom leku:</b> protiv ovog rešenja ${zNomL} može pokrenuti spor pred nadležnim sudom u ${esc(co.court_city || 'Beogradu')} u roku od 60 dana od dana dostavljanja rešenja.</p>
       <div class="sign"><div>Rešenje ${primio}:<br>${L.received_at ? `<b>${esc(d.person)}</b><br><span class="muted">${esc(recd)} · ${L.received_how === 'paper' ? 'potpisano na papiru' : 'potvrđeno u aplikaciji PIN-om'}</span>` : `<br>______________________<br>${esc(d.person)}`}</div>
-        <div>Za poslodavca:<br><br>______________________<br>${signer || '______________________'}${d.approved_by ? `<br><span class="muted">Odobrenje: ${esc(d.approved_by)}, ${srDate(d.approved_on || L.issued_at.slice(0, 10))}</span>` : ''}</div></div>
+        <div>Za poslodavca:<br><br>______________________<br>${signer || '______________________'}${d.approved_by && L.version === 1 ? `<br><span class="muted">Odobrenje: ${esc(d.approved_by)}, ${srDate(paperDay)}</span>` : ''}</div></div>
       <p style="margin-top:28px">Dostavljeno: ${zDatL}, službi obračuna zarada, arhivi.</p>
       <p class="muted" style="font-size:12px">Kontrolni broj: ${esc(L.fingerprint.slice(0, 16))}${L.version > 1 ? ` · izmena ${L.version}` : ''}</p>
       <section class="translation" lang="en">
         <p class="muted" style="font-size:13px"><b>English translation, for information. The Serbian text above is the legal one.</b></p>
-        <p class="muted" style="font-size:13px">${other ? other.en : `Decision on annual leave for ${esc(d.year)}${yy ? ` and ${yy.y}` : ''}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}${yy ? ` and ${yy.ent} for ${yy.y}` : ''}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}${yy ? ` (${yy.a} for ${esc(d.year)} and ${yy.b} for ${yy.y})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`}</p>
+        <p class="muted" style="font-size:13px">${L.version > 1 ? 'This decision replaces the earlier decision on the same leave. ' : ''}${other ? other.en : `Decision on annual leave for ${esc(d.year)}${yy ? ` and ${yy.y}` : ''}. 1. ${esc(d.person)}${d.job_title ? ', ' + esc(d.job_title) : ''}, is entitled to ${Number(d.entitlement)} working days of annual leave for ${esc(d.year)}${yy ? ` and ${yy.ent} for ${yy.y}` : ''}. 2. They will take ${partEn}: ${d.days} working days${prev ? ` (${prev} of them for ${d.year - 1})` : ''}${yy ? ` (${yy.a} for ${esc(d.year)} and ${yy.b} for ${yy.y})` : ''}, from ${srDate(d.start)} to ${srDate(d.end)}, and return to work on ${srDate(d.back)} 3. During annual leave they are paid leave pay as the law, the company rules and the employment contract set out. Legal remedy: they may bring a case before the competent court within 60 days of receiving this decision.`}</p>
       </section>
     </article>`;
   $('#print').onclick = () => window.print();
@@ -9097,11 +9100,11 @@ async function showMe() {
   const signsInWithEmail = hasManagerRole() || !!me.group_chef;
   const photo = p.photo_path ? await photoUrl(p.photo_path) : null;
   const own = !!me.restaurant_id && !me.head_office;
-  const left = own ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch((e) => { console.error(e); return undefined; }) : null;
+  const left = own && !me.agency ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch((e) => { console.error(e); return undefined; }) : null;
   view.innerHTML = `<p class="eyebrow">${esc(p.job_title || '')}</p><h1>${trText('Me')}</h1>
     ${takesPart() ? `<section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>` : ''}
     ${own ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
-    <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a>${left === undefined ? loadFail('Your leave balance could not load.') : ''}</section>` : ''}
+    <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${me.agency ? trText('Your agency gives you your leave.') : esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a>${left === undefined ? loadFail('Your leave balance could not load.') : ''}</section>` : ''}
     <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
     ${takesPart() ? `<section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
       <a class="card item linkcard" href="#/academy/passport"><div class="t"><b>${trText('My passport')}</b><span class="muted">${trText('What you have learned and what is next')}</span></div><span class="chev">›</span></a></section>` : ''}
@@ -12157,7 +12160,7 @@ async function showExports(params) {
       const ls = await allRows(() => sb.from('leave_letters').select('restaurant_id, number, version, issued_at, data, received_at, received_how, voided_at, void_reason').in('restaurant_id', ids).gte('issued_at', per.from).lte('issued_at', per.to + 'T23:59:59').order('issued_at').order('number'));
       const pt = { first: 'First part', second: 'Second part', whole: 'Whole' };
       downloadCsv(`leave-decisions-${tag}.csv`, ['Company', 'Restaurant', 'Number', 'Name', 'Position', 'From', 'To', 'Working days', 'Of which last year', 'Part', 'Approved by', 'Approved on', 'Received', 'Received how', 'Replaced'],
-        ls.map((l) => { const d = l.data || {}; return [d.company?.name || '', pick.rn(l.restaurant_id), l.number, d.person, d.job_title, d.start, d.end, d.days, d.from_last_year || 0, pt[d.part] || '', d.approved_by, d.approved_on, (l.received_at || '').slice(0, 10), l.received_how || '', l.voided_at ? `${srDateCsv(l.voided_at.slice(0, 10))} ${srLabel(l.void_reason || '')}` : '']; }));
+        ls.map((l) => { const d = l.data || {}; return [d.company?.name || '', pick.rn(l.restaurant_id), l.number, d.person, d.job_title, d.start, d.end, d.days, d.from_last_year || 0, pt[d.part] || '', l.version > 1 ? '' : d.approved_by, l.version > 1 ? dayBG(l.issued_at) : d.approved_on, (l.received_at || '').slice(0, 10), l.received_how || '', l.voided_at ? `${srDateCsv(l.voided_at.slice(0, 10))} ${srLabel(l.void_reason || '')}` : '']; }));
     },
     async items() {
       const it = await allRows(() => sb.from('pay_changes').select('restaurant_id, person_id, kind, amount, monthly_installment, effective_date, status, decision_ref, consent, note').in('restaurant_id', ids).neq('kind', 'rate_change').gte('effective_date', per.from).lte('effective_date', per.to).order('effective_date'));
@@ -13491,7 +13494,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 211;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 212;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
