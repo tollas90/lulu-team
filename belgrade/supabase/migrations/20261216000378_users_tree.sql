@@ -555,8 +555,7 @@ create function app.sees_contract(rid uuid) returns boolean language sql stable 
 $f$ select app.is_group_hr() or app.is_owner() or app.owns(rid) $f$;
 revoke all on function app.sees_contract(uuid) from public, anon;
 grant execute on function app.sees_contract(uuid) to authenticated;
-drop policy contract_terms_read on public.contract_terms;
-create policy contract_terms_read on public.contract_terms for select using (app.sees_contract((select p.restaurant_id from public.people p where p.id = contract_terms.person_id)));
+alter policy contract_terms_read on public.contract_terms using (app.sees_contract((select p.restaurant_id from public.people p where p.id = contract_terms.person_id)));
 
 CREATE OR REPLACE FUNCTION app.guard_people()
  RETURNS trigger
