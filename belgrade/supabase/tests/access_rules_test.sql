@@ -5741,6 +5741,15 @@ select pg_temp.check((select jsonb_array_length(j -> 'podium') >= 1 and jsonb_ar
 select pg_temp.check((select count(*) = count(distinct x ->> 'department') from jsonb_array_elements(public.cup() -> 'teams') x), 'one leading team per department (184)');
 select pg_temp.be(5);
 select pg_temp.check((select not (j ->> 'numbers')::boolean and (j -> 'podium')::text !~ 'idx|xp_avg' and j::text !~ 'R Cook' from (select public.cup() j) z), 'staff see places only, no people (184)');
+-- the prize line (369)
+do $t$ begin perform public.set_cup_prize('Dinner', ''); raise exception 'FAIL: staff set the cup prize (369)'; exception when insufficient_privilege then null; end $t$;
+select pg_temp.be(7); select public.set_cup_prize('', 'Večera za tim');
+select pg_temp.check((public.cup() ->> 'can_prize')::boolean and public.cup() -> 'prize' ->> 'en' = 'Večera za tim', 'the group sets the prize, one language is enough (369)');
+select pg_temp.be(5);
+select pg_temp.check(public.cup() -> 'prize' ->> 'sr' = 'Večera za tim' and not (public.cup() ->> 'can_prize')::boolean, 'staff see the prize and cannot change it (369)');
+select pg_temp.be(7); select public.set_cup_prize('', '');
+select pg_temp.check(public.cup() -> 'prize' = 'null'::jsonb, 'an empty prize takes the line off (369)');
+select pg_temp.be(5);
 reset role;
 -- a transfer keeps the journey
 select pg_temp.be(7);
