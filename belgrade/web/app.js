@@ -10503,9 +10503,20 @@ const podium = (c) => (c.podium.length ? `<ol class="rcpodium">${c.podium.map((x
 const quarterName = (q0) => `${trText('Quarter')} ${Math.floor((Number(q0.slice(5, 7)) - 1) / 3) + 1}, ${q0.slice(0, 4)}`;
 const cupNums = (x) => [['XP per person', x.xp_avg], ['Audit score (40%)', x.audit], ['Training done % (40%)', x.training], ['Learning (20%)', x.xp_part], ['Index', x.idx]].filter(([, v]) => v !== undefined).map(([l, v]) => `${trText(l)}: ${v == null ? '–' : srNums(n2(v))}`).join(' · ');
 const CUP_WHY = { people: 'fewer than 5 active people', audit: 'no audit this quarter', training: 'no training data yet' };
+// The prize of the quarter, written by group HR or an owner.
+const cupPrize = (c) => (c.prize ? `<div class="card cupprize"><span class="muted">${trText('Prize for the winner')}</span><b data-raw>${esc(srLang() ? c.prize.sr : c.prize.en)}</b></div>` : '');
+function wireCupPrize(c) {
+  const b = $('#cup-prize'); if (!b) return;
+  b.onclick = () => {
+    const form = openSheet('Prize for the winner', `<p class="muted">${trText('Everyone sees it on the cup page and the Team wall until the quarter ends. Leave both empty to take it off.')}</p>
+      <label for="cp-sr">${trText('In Serbian')}</label><input id="cp-sr" maxlength="120" value="${esc(c.prize?.sr || '')}">
+      <label for="cp-en">${trText('In English')}</label><input id="cp-en" maxlength="120" value="${esc(c.prize?.en || '')}">`);
+    sheetSubmit(form, async () => { await q(sb.rpc('set_cup_prize', { p_prize: $('#cp-en', sheet).value.trim(), p_prize_sr: $('#cp-sr', sheet).value.trim() })); closeSheet(); render(); });
+  };
+}
 function cupBody(c) {
   const rows = [...c.podium.filter((x) => x.idx != null), ...c.mine.filter((x) => !c.podium.some((y) => y.name === x.name))];
-  return `<p class="muted">${esc(quarterName(c.quarter))} · ${trText(c.closed ? 'Final' : 'So far')}</p>${podium(c)}
+  return `<p class="muted">${esc(quarterName(c.quarter))} · ${trText(c.closed ? 'Final' : 'So far')}</p>${cupPrize(c)}${podium(c)}
     ${c.unranked?.length ? `<ul class="passlist">${c.unranked.map((u) => `<li><div class="t"><b data-raw>${esc(u.name)}</b><span class="muted">${trText('Not ranked yet:')} ${trText(CUP_WHY[u.why] || u.why)}</span></div></li>`).join('')}</ul>` : ''}
     ${c.teams.length ? `<h3>${trText('Leading team in each department')}</h3><ul class="passlist">${c.teams.map((t) => `<li><div class="t"><b data-raw>${esc(jobLine(t.department))}</b></div><span data-raw>${esc(t.restaurant)}</span></li>`).join('')}</ul>` : ''}
     ${c.numbers ? `<div class="card rcformula">${rows.map((x) => `<p><b data-raw>${esc(jobLine(x.name))}</b><br><span class="muted">${cupNums(x)}</span></p>`).join('')}
@@ -10517,7 +10528,8 @@ async function showCup(params) {
   const prev = params.get('q') === 'last';
   const qs = (d) => { const m = Number(d.slice(5, 7)) - 1; return `${d.slice(0, 4)}-${String(m - (m % 3) + 1).padStart(2, '0')}-01`; };
   const c = await q(sb.rpc('cup', { p_quarter: prev ? addMonths(qs(today()), -3) : null }));
-  view.innerHTML = `${rcBack('#/team-wall', 'Team wall')}<h1>${trText('Lafayette Cup')}</h1>${cupBody(c)}<p><a href="#/cup${prev ? '' : '?q=last'}">${trText(prev ? 'This quarter' : 'Last quarter')}</a></p>`;
+  view.innerHTML = `${rcBack('#/team-wall', 'Team wall')}<h1>${trText('Lafayette Cup')}</h1>${cupBody(c)}${c.can_prize ? `<p><button type="button" id="cup-prize">${trText(c.prize ? 'Change the prize' : 'Add a prize')}</button></p>` : ''}<p><a href="#/cup${prev ? '' : '?q=last'}">${trText(prev ? 'This quarter' : 'Last quarter')}</a></p>`;
+  wireCupPrize(c);
 }
 function cupInto(slot) {
   q(sb.rpc('cup', { p_quarter: null })).then((c) => { if (slot.isConnected) slot.innerHTML = `<h2>${trText('Lafayette Cup')}</h2>${cupBody(c)}<p><a href="#/cup?q=last">${trText('Last quarter')}</a></p>`; }).catch((e) => { console.error(e); if (slot.isConnected) slot.innerHTML = loadFail('The Lafayette Cup could not load.'); });
@@ -10543,7 +10555,7 @@ async function showTeamWall(params) {
   view.innerHTML = `<h1>${trText('Team wall')}</h1>${placePick(places.map((r) => [r.id, r.name]), rid, (x) => `#/team-wall?r=${x}`)}
     <div class="row rcacts">${takesPart() ? `<a class="btn primary" href="#/thanks">${trText('Say thanks')}</a>` : ''}<a class="btn" href="#/challenges?r=${rid}">${trText('Challenges')}</a>${takesPart() ? '' : `<a class="btn" href="#/rewards">${trText('Rewards')}</a>`}</div>
     ${d.posts.length ? `<div class="list">${d.posts.map(post).join('')}</div>` : `<div class="notice">${trText('Nothing on the wall yet.')}</div>`}
-    ${c ? `<h2>${trText('Lafayette Cup')}</h2><p class="muted">${esc(quarterName(c.quarter))}</p>${podium(c)}<p><a href="#/cup">${trText('More about the cup')}</a></p>` : cupLost ? loadFail('The Lafayette Cup could not load.') : ''}`;
+    ${c ? `<h2>${trText('Lafayette Cup')}</h2><p class="muted">${esc(quarterName(c.quarter))}</p>${cupPrize(c)}${podium(c)}<p><a href="#/cup">${trText('More about the cup')}</a></p>` : cupLost ? loadFail('The Lafayette Cup could not load.') : ''}`;
   view.querySelectorAll('[data-hide]').forEach((b) => { b.onclick = () => {
     const form = openSheet('Hide', `<label for="hw-r">${trText('Why? (kept on record)')}</label><input id="hw-r" maxlength="300">`);
     sheetSubmit(form, async () => { await q(sb.rpc('hide_wall_post', { p_id: b.dataset.hide, p_reason: $('#hw-r', sheet).value.trim() })); closeSheet(); render(); });
@@ -13776,7 +13788,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 233;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 234;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
