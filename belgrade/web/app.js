@@ -6078,7 +6078,7 @@ async function showPerson(params) {
   const grantable = isGroupOwner() ? ['gm', 'group_hr', 'owner'] : groupHr ? ['gm'].filter((r) => ORDER.indexOf(r) < myRank) : [];
   const owned = above.filter((r) => r.role === 'owner' && r.restaurant_id).map((r) => r.restaurant_id);
   const isGmHere = myRank >= ORDER.indexOf('gm');
-  const acting = roles.find((r) => r.role === 'manager' && r.restaurant_id === rid && r.valid_until && r.valid_until >= today());
+  const acting = roles.find((r) => r.role === 'manager' && r.restaurant_id === rid && r.valid_until && r.valid_until >= businessDay());
   const topRole = above.filter((r) => r.restaurant_id === null || r.restaurant_id === rid).map((r) => r.role).sort((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0] || 'staff';
   const rests = [...(me.restaurants || []), ...(lendTo || []).filter((x) => !(me.restaurants || []).some((r) => r.id === x.id))];
   const restName = (id) => rests.find((r) => r.id === id)?.name || 'another restaurant';
@@ -13539,7 +13539,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 218;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 219;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
