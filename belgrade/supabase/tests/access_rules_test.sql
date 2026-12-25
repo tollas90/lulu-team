@@ -8920,5 +8920,27 @@ set session_replication_role = origin;
 select pg_temp.u('0a');
 select pg_temp.check((select sum(budget_sales) = 1700000 and min(business_date) = '2033-05-15' and min(budget_sales) = 100000 from public.report('2033-05-01', '2033-05-31', current_setting('t.r335')::uuid)), '359: the opening month carries the whole budget');
 select pg_temp.check((select sum(budget_sales) = 3000000 and count(*) = 30 from public.report('2033-06-01', '2033-06-30', current_setting('t.r335')::uuid)), '359: the next month as before');
+-- 360: sick while clocked in keeps the shift; a closed day without a rota is named; a returning starter is connected
+reset role; set session_replication_role = replica;
+insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, break_min, from_person, reason) values (current_setting('t.r335')::uuid, '2033-04-04', '2033-04-04 09:00', '2033-04-04 17:00', 30, '35700000-0000-0000-0000-000000000001', 'sick');
+insert into public.clock_entries (id, restaurant_id, person_id, work_date, in_distance_m, in_accuracy_m, in_at) values ('36000000-0000-0000-0000-0000000000c1', current_setting('t.r335')::uuid, '35700000-0000-0000-0000-000000000001', app.business_day() - 2, 0, 0, ((app.business_day() - 2) + time '08:00') at time zone 'Europe/Belgrade');
+insert into public.open_shifts (restaurant_id, work_date, start_at, end_at, break_min, from_person, reason) values (current_setting('t.r335')::uuid, app.business_day() - 2, (app.business_day() - 2) + time '09:00', (app.business_day() - 2) + time '17:00', 30, '35700000-0000-0000-0000-000000000001', 'sick');
+insert into public.people (id, restaurant_id, full_name, start_date, end_date, date_of_birth) values ('36000000-0000-0000-0000-000000000001', pg_temp.r(), 'Mira Povratnik', '2021-01-01', '2024-12-31', '1995-05-05');
+insert into public.people (id, restaurant_id, full_name, start_date, date_of_birth) values ('36000000-0000-0000-0000-000000000002', current_setting('t.r335')::uuid, 'Povratnik Mira', '2026-12-01', '1995-05-05'),
+  ('36000000-0000-0000-0000-000000000003', current_setting('t.r335')::uuid, 'Mira Povratnik', '2026-12-01', '1996-05-05');
+insert into public.staff_pins (person_id, pin_hash) values ('36000000-0000-0000-0000-000000000001', 'x');
+set session_replication_role = origin;
+select pg_temp.check((select start_at = '2033-04-04 09:00' and break_min = 30 from app.freed_shift('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, '2033-04-04', '2033-04-04 08:40')), '360: the shift an absence took away is found again');
+select pg_temp.u('0a');
+select public.close_clock_entry('36000000-0000-0000-0000-0000000000c1', (app.business_day() - 2) + time '14:00');
+select pg_temp.check((select h.start_at::time = '09:00' and h.break_min = 30 and h.rota_start is not null from public.hours h where h.person_id = '35700000-0000-0000-0000-000000000001' and h.work_date = app.business_day() - 2), '360: paid from the shift start, with its break');
+select pg_temp.check((select count(*) = 1 and bool_and(person_id = '36000000-0000-0000-0000-000000000002' and old_id = '36000000-0000-0000-0000-000000000001') from public.worked_before(array['36000000-0000-0000-0000-000000000002', '36000000-0000-0000-0000-000000000003']::uuid[])), '360: only the same name and birth date is recognised');
+select pg_temp.check(pg_temp.refused($$select public.connect_old_record('36000000-0000-0000-0000-000000000003', '36000000-0000-0000-0000-000000000001')$$), '360: another birth date is refused');
+select public.connect_old_record('36000000-0000-0000-0000-000000000002', '36000000-0000-0000-0000-000000000001');
+select pg_temp.check((select previous_id = '36000000-0000-0000-0000-000000000001' and start_date - service_from = date '2024-12-31' - date '2021-01-01' + 1 from public.people where id = '36000000-0000-0000-0000-000000000002'), '360: years of service carry on');
+reset role;
+select pg_temp.check((select string_agg(person_id::text, ',') from public.staff_pins where pin_hash = 'x') = '36000000-0000-0000-0000-000000000002', '360: the PIN goes with them');
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused($$select public.connect_old_record('36000000-0000-0000-0000-000000000002', '36000000-0000-0000-0000-000000000001')$$), '360: a manager cannot connect records');
 rollback;
 \echo ALL TESTS PASSED
