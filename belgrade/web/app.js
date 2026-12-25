@@ -744,6 +744,14 @@ function menuPages() {
   const pick = (f) => moreGroups().map(([n, l]) => [n, l.filter(f)]).filter(([, l]) => l.length);
   return { mine: pick((x) => !keep || keep.includes(path(x))), rest: keep ? pick((x) => !keep.includes(path(x))) : [] };
 }
+// The words people use for a page, in both languages: only for Find a page (round 107).
+const PAGE_WORDS = {
+  '/leave': 'holiday vacation leave sick absence bolovanje odmor odsustvo godisnji', '/requests': 'holiday vacation leave swap odmor odsustvo zamena', '/hr/leave': 'holiday vacation sick maternity bolovanje odmor porodiljsko',
+  '/me': 'payslip documents contract pin platni listic plata dokumenta ugovor', '/myhours': 'overtime clock prekovremeno sati', '/hr/payroll': 'salary wages pay payslip plata zarada platni listic', '/people': 'staff contract employee ugovor zaposleni osoblje',
+  '/staff': 'people employee contract pin zaposleni osoblje ugovor', '/hr/checks': 'permit health certificate dozvola sanitarna ugovor', '/end': 'close day cash z report zatvaranje pazar kasa', '/weekhours': 'overtime confirm potvrda sati prekovremeno',
+  '/rota': 'schedule shift raspored smena', '/team': 'schedule shift raspored smena', '/lead': 'schedule shift raspored smena', '/cc': 'sales labour budget prodaja promet budzet', '/exports': 'csv excel download izvoz', '/issues': 'broken fridge injury kvar popravka povreda',
+  '/academy': 'training procedure sop obuka procedura', '/messages': 'chat poruka caskanje', '/settings': 'budget float law budzet depozit pravila', '/security': 'password phone code lozinka telefon', '/checklists': 'fridge temperature delivery frizider temperatura isporuka',
+};
 function showMore() {
   view.className = '';
   const { mine, rest } = menuPages();
@@ -761,7 +769,7 @@ function showMore() {
   const plain = (x) => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'dj');
   const every = tabs.concat(mine.concat(rest).flatMap(([, l]) => l));
   $('#pg-find').oninput = (e) => {
-    const w = plain(e.target.value.trim()), hits = every.filter((x) => plain([x.name, x.desc, trText(x.name), trText(x.desc)].join(' ')).includes(w));
+    const w = plain(e.target.value.trim()), hits = every.filter((x) => plain([x.name, x.desc, trText(x.name), trText(x.desc), PAGE_WORDS[x.h.split('?')[0]] || ''].join(' ')).includes(w));
     $('#pg-all').hidden = !!w; $('#pg-hits').hidden = !w;
     $('#pg-hits').innerHTML = !w ? '' : hits.map(tile).join('') || `<p class="muted">${trText('No page with that name.')}</p>`;
   };
@@ -6007,12 +6015,12 @@ async function showPerson(params) {
   // A change recorded for a later day (round 106): the page shows the terms of today and names what is planned. The record itself
   // (saved) holds the newest terms.
   const saved = p, later = termsAll.filter((t) => t.valid_until >= today()).reverse(), termsPast = termsAll.filter((t) => t.valid_until < today()).slice(0, 3);
-  const termsTxt = (t) => [trText(CONTRACT_LABEL[t.contract_type || saved.contract_type] || ''), `${srNums(String(t.week_hours ?? 40))} h`, trText('{n} days a week').replace('{n}', (t.work_days || saved.work_days || []).length || 5)].join(', ');
+  const termsTxt = (t) => [trText(CONTRACT_LABEL[t.contract_type || saved.contract_type] || '') + (t === saved && saved.contract_end ? ` ${trText('until {d}').replace('{d}', fullDate(saved.contract_end))}` : ''), `${srNums(String(t.week_hours ?? 40))} h`, trText('{n} days a week').replace('{n}', (t.work_days || saved.work_days || []).length || 5)].join(', ');
   const planned = later.map((t, i) => ({ from: addDays(t.valid_until, 1), t: later[i + 1] || saved }));
-  if (later.length) {
-    const ct = later[0].contract_type || p.contract_type;
-    p = { ...p, contract_type: ct, employment_type: ['temporary', 'student', 'supplementary'].includes(ct) ? 'casual' : 'employee', week_hours: later[0].week_hours, work_days: later[0].work_days || p.work_days };
-  }
+  // The terms that count on a day. A permanent contract shows no end: the end of a planned one stays with the plan (round 107).
+  const termsOn = (d) => { const t = later.find((x) => x.valid_until >= d); if (!t) return saved; const ct = t.contract_type || saved.contract_type;
+    return { contract_type: ct, contract_end: ct === 'indefinite' ? null : saved.contract_end, employment_type: ['temporary', 'student', 'supplementary'].includes(ct) ? 'casual' : 'employee', week_hours: t.week_hours, work_days: t.work_days || saved.work_days }; };
+  if (later.length) p = { ...p, ...termsOn(today()) };
   const showsCheck = ([k]) => !HEALTH_CHECKS.includes(k) || isNew || seesHealth(p.restaurant_id);
   const listItems = [...CHECKS.start, ...(isMinor(p.date_of_birth) ? CHECKS.minor : []), ...(leaving ? CHECKS.leave : [])].filter(showsCheck);
   const extraItems = CHECKS.more.filter(showsCheck);
@@ -6200,6 +6208,10 @@ async function showPerson(params) {
     };
   };
   bindStarterDone();
+  // Another day chosen: the fields hold the terms of that day, so a change starts from what counts then.
+  if (later.length && $('#pwf')) $('#pwf').onchange = (e) => { if (!e.target.value) return; const t = termsOn(e.target.value);
+    $('#pt').value = t.contract_type || 'indefinite'; $('#pce').value = t.contract_end || ''; $('#pwh').value = t.week_hours ?? '';
+    view.querySelectorAll('input[name=wd]').forEach((x) => { x.checked = (t.work_days || [1, 2, 3, 4, 5]).includes(Number(x.value)); }); };
   $('#f-p').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button'); btn.disabled = true; $('#msg').textContent = '';
@@ -13460,7 +13472,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 209;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 210;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
