@@ -742,6 +742,7 @@ body.loading::before { content: ""; position: fixed; top: 0; left: 0; height: 3p
 .daychips.one button { flex: 1 0 44px; display: flex; flex-direction: column; align-items: center; padding: 6px 4px; min-width: 44px; }
 .daychips.one button span { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .pushoffer { margin: 16px 0; }
+#ch-push { margin: 12px 0 0; padding: 14px 16px; } #ch-push p.muted { margin: 6px 0 0; font-size: 14px; } #ch-push .row { margin-top: 8px; } #ch-push .error:empty { display: none; }
 #me-push.hl { outline: 2px solid var(--accent); outline-offset: 2px; }
 .swapask { border-left: 3px solid var(--accent); }
 
