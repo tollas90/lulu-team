@@ -4511,7 +4511,7 @@ set local role authenticated; select pg_temp.as_('10');
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by, late_reason)
   select b, app.business_day() - 45, 150000, 10, 150000, 155000, 5000, 'none today', b || '/r12.jpg', app.me(), 'GM was away' from t9;
 reset role; select pg_temp.as_('');
-select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%150000%GM was away'), 'owner told of late takings (R12)');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%150,000%GM was away'), 'owner told of late takings (R12)');
 -- round 120: two days late with a shortage is told, without one it is not
 set local session_replication_role = replica;
 delete from public.daily_closes where restaurant_id = (select b from t9) and business_date in (app.business_day() - 2, app.business_day() - 3);
@@ -4522,7 +4522,7 @@ insert into public.daily_closes (restaurant_id, business_date, net_sales, covers
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by)
   select b, app.business_day() - 3, 150000, 10, 150000, 155000, 5000, 'none today', b || '/r120b.jpg', app.me() from t9;
 reset role; select pg_temp.as_('');
-select pg_temp.check((select count(*) = 1 and bool_and(body_en like '%-20000 RSD%short till') from public.notifications n join public.daily_closes c on c.id::text = n.ref where n.kind = 'late_close' and n.person_id = '10000000-0000-0000-0000-00000000000a' and c.business_date >= app.business_day() - 3), '361: a shortage two days late reaches the owner');
+select pg_temp.check((select count(*) = 1 and bool_and(body_en like '%-20,000 RSD%short till') from public.notifications n join public.daily_closes c on c.id::text = n.ref where n.kind = 'late_close' and n.person_id = '10000000-0000-0000-0000-00000000000a' and c.business_date >= app.business_day() - 3), '361: a shortage two days late reaches the owner');
 -- round 121: yesterday closed with a shortage is told once the owners' 8:30 brief has gone, a normal night close is not
 set local session_replication_role = replica;
 delete from public.daily_closes where restaurant_id = (select b from t9) and business_date = app.business_day() - 1;
@@ -4531,7 +4531,7 @@ set local role authenticated; select pg_temp.as_('0c');
 insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by, diff_reason, witness_id)
   select b, app.business_day() - 1, 150000, 10, 150000, 134000, 5000, 'none today', b || '/r121.jpg', app.me(), 'short again', '10000000-0000-0000-0000-00000000000b' from t9;
 reset role; select pg_temp.as_('');
-select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%-21000 RSD%short again')
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%-21,000 RSD%short again')
   = (app.business_day() - 1 < (now() at time zone 'Europe/Belgrade' - interval '8 hours 30 minutes')::date), '362: a shortage entered after the morning brief reaches the owner');
 select pg_temp.check(exists (select 1 from public.close_signoffs s join public.notifications n on n.ref = s.id::text and n.kind = 'close_signoff' where s.role = 'witness' and s.business_date = app.business_day() - 1 and s.restaurant_id = (select b from t9)
   and s.detail like '%· float 5,000 RSD “none today”' and n.body_sr like '%depozit u kasi 5.000 RSD “none today”%'), '363: the witness reads why the float differs');
@@ -4944,6 +4944,7 @@ reset role; select pg_temp.as_('');
 select pg_temp.check((select granted_by from public.role_assignments where person_id = '10000000-0000-0000-0000-00000000000d' and role = 'manager') = '10000000-0000-0000-0000-00000000000c', 'who gave the level is kept (R18)');
 select pg_temp.check(exists (select 1 from public.staff_pins where person_id = '10000000-0000-0000-0000-00000000000d'), 'acting manager keeps the PIN (R18)');
 select pg_temp.check((select count(*) from public.notifications n join public.role_assignments ra on ra.person_id = n.person_id and ra.role = 'owner' where n.kind = 'acting_manager') >= 1, 'owners are told (R18)');
+select pg_temp.check(exists (select 1 from public.notifications n where n.title_en = 'You are acting manager' and exists (select 1 from public.role_assignments ra where ra.person_id = n.person_id and ra.role::text in ('manager', 'gm') and ra.valid_until is not null)), 'the person named hears it too (364)');
 select pg_temp.check(app.pin_locked('10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-00000000000c'), 'an acting manager still needs the code (R18)');
 set local role authenticated; select pg_temp.as_('0d');
 select pg_temp.check(pg_temp.refused_with($$select public.answer_close_signoff('18000000-0000-0000-0000-0000000000a1', true, '615283')$$, 'group HR for your code'), 'acting: no close confirmation (R18)');
@@ -8243,7 +8244,7 @@ set local session_replication_role = origin;
 set local role authenticated; select pg_temp.u('0c');
 update public.rota_weeks set status = 'published' where id = '20000000-0000-0000-0000-000000000391';
 reset role;
-select pg_temp.check((select string_agg(right(person_id::text, 2) || ' ' || title_en || ' ' || body_en, ' | ' order by person_id) ~ '^a1 Shift changed: .* You no longer have a shift on .* [|] a3 Rota published '
+select pg_temp.check((select string_agg(right(person_id::text, 2) || ' ' || title_en || ' ' || body_en, ' | ' order by person_id) ~ '^a1 Shift removed: .* You no longer have a shift on .* [|] a3 Rota published '
     from public.notifications where person_id::text like '70000000-0000-0000-0000-0000000009a_'), 'who lost a shift is told, who got a first one too, who has the same one is not (319)');
 select pg_temp.check((select shifts is null from app.rota_before where week_id = '20000000-0000-0000-0000-000000000391'), 'and the kept copy is emptied (319)');
 -- 320: round 78: a check without a procedure is given to its people
@@ -8991,5 +8992,8 @@ select pg_temp.check((select count(*) = 1 from public.delivery_list(pg_temp.r(),
 select pg_temp.check((select bool_and((x ->> 'done')::boolean is not true) and bool_or(x -> 'answers' ->> 'k01' = '3') from jsonb_array_elements(public.today_checklists()) x where x ->> 'restaurant_id' = pg_temp.r()::text and x ->> 'which' = 'kitchen_opening'), '363: the early opening list is the new one');
 reset role;
 select pg_temp.check((select count(*) = 1 from public.form_entries e join public.form_templates t on t.id = e.template_id where e.restaurant_id = pg_temp.r() and e.kind = 'checklist' and e.due_on = app.business_day() + 1 and app.check_which(t.key) = 'kitchen_opening'), '363: kept under the new day');
+-- 364: small findings: readings counted, real years, the acting manager hears it
+select pg_temp.check((app.kitchen_safety(current_setting('t.r335')::uuid) ->> 'read')::int >= 0, 'number readings of the day are counted (364)');
+select pg_temp.check((select count(*) = 1 from pg_constraint where conname = 'people_real_dates'), 'a mistyped year is refused (364)');
 rollback;
 \echo ALL TESTS PASSED
