@@ -1457,7 +1457,7 @@ const SR = {
   '{n} approved, RSD': 'Odobreno: {n}, RSD',
   'Waiting for approval': 'Čeka odobrenje',
   'Per month': 'Mesečno',
-  'Asked by': 'Zatražio/la',
+  'Asked by': 'Traži',
   'Someone else approves': 'Odobrava neko drugi',
   "No pay items in this period. Add them on the person's page.": 'Nema stavki zarade u ovom periodu. Dodaju se na stranici zaposlenog.',
   'Pay item approved.': 'Stavka zarade je odobrena.',
@@ -3260,6 +3260,36 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Sign in at {x}: choose Sign in with PIN, type your name and this PIt works for 7 days. Keep it to yourself.": "Prijavi se na {x}: izaberi Prijava PIN-om, upiši svoje ime i ovaj PIN. Važi 7 dana. Nikome ga ne pokazuj.",
+  "Some of the list could not load.": "Deo liste nije učitan.",
+  "Urgent: rings even for people who turned the sound off": "Hitno: javlja se i onima koji su isključili zvuk",
+  "Public holiday: higher pay": "Državni praznik: uvećana zarada",
+  "New Year": "Nova godina",
+  "Orthodox Christmas": "Božić",
+  "Statehood Day": "Dan državnosti",
+  "Statehood Day moved from Sunday": "Dan državnosti (pomereno sa nedelje)",
+  "Orthodox Good Friday": "Veliki petak",
+  "Holy Saturday": "Velika subota",
+  "Orthodox Easter": "Vaskrs",
+  "Orthodox Easter Monday": "Vaskršnji ponedeljak",
+  "Labour Day": "Praznik rada",
+  "Labour Day / Orthodox Easter": "Praznik rada / Vaskrs",
+  "Labour Day / Holy Saturday": "Praznik rada / Velika subota",
+  "Labour Day moved from Sunday": "Praznik rada (pomereno sa nedelje)",
+  "New Year moved from Sunday": "Nova godina (pomereno sa nedelje)",
+  "Armistice Day": "Dan primirja",
+  "Print for the wall": "Štampaj za zid",
+  "Draft, not published": "Nacrt, nije objavljeno",
+  "Printed {d}. The app always has the latest version.": "Odštampano {d}. U aplikaciji je uvek najnovija verzija.",
+  "Dismissed with immediate effect: close the app for this person now": "Otkaz sa trenutnim dejstvom: odmah zatvori aplikaciju za ovu osobu",
+  "Access ended at {t}. A new last day opens the app again.": "Pristup je prekinut u {t}. Novi poslednji dan ponovo otvara aplikaciju.",
+  "The app is closed for them from now. If they are clocked in, close it in End of day. A shift still on the rota needs someone else.": "Aplikacija je za tu osobu od sada zatvorena. Ako je prijavljena na smeni, odjavi je u „Zatvaranje dana“. Za smenu koja je još na rasporedu treba neko drugi.",
+  "Only group HR or an owner ends access at once": "Samo HR grupe ili vlasnik odmah prekida pristup",
+  "You cannot end your own access": "Ne možeš da prekineš svoj pristup",
+  "Set today as the last day first": "Prvo upiši današnji dan kao poslednji",
+  "Cancelled: after the last day {x}": "Otkazano: posle poslednjeg dana {x}",
+  "Ends with the last day {x}": "Završava se poslednjim danom {x}",
+  "Back at work from {x} ({x})": "Povratak na posao od {x} ({x})",
   "Emoji": "Emodži",
   "Back to the small panel": "Vrati u mali panel",
   "Check the year in the dates.": "Proveri godinu u datumima.",
@@ -5791,7 +5821,7 @@ export function tr(text) {
   return lang() !== 'sr' || !text ? text : toSr(text);
 }
 // Notes the server writes in English (hours): Serbian; anything else is returned as typed.
-export const SERVER_NOTE = /^(Clocked out afterwards by |Forgot to clock out)/;
+export const SERVER_NOTE = /^(Clocked out afterwards by |Forgot to clock out|Cancelled: after the last day |Ends with the last day |Back at work from )/;
 export function toSr(text) {
   if (!/[A-Za-z]/.test(text)) return /\d[.,]\d/.test(text) ? eachNum(text, srNum) : text;
   if (cache.has(text)) return cache.get(text);

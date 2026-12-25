@@ -55,7 +55,7 @@ Deno.serve(async (req: Request) => {
       const payload = JSON.stringify({ title: sr ? n.title_sr : n.title_en, body: sr ? n.body_sr : n.body_en, url: n.url, id: n.id });
       try {
         await as.subscribe({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } })
-          .pushTextMessage(payload, { ttl: 6 * 3600, urgency: webpush.Urgency.Normal });
+          .pushTextMessage(payload, { ttl: 6 * 3600, urgency: webpush.Urgency.High });
         delivered = true;
         await admin.from('push_subscriptions').update({ last_ok_at: new Date().toISOString() }).eq('id', s.id);
       } catch (e) {
@@ -67,7 +67,7 @@ Deno.serve(async (req: Request) => {
     }
     await admin.from('notifications')
       .update({ push_state: delivered ? 'sent' : (mine.length ? 'failed' : 'none'), pushed_at: new Date().toISOString() })
-      .eq('id', n.id);
+      .eq('id', n.id).eq('push_state', 'sending');   // a newer message in the same conversation is already waiting to ring
     if (delivered) sent++;
   }
   return Response.json({ sent });

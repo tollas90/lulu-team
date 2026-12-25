@@ -189,6 +189,8 @@ export const FIELDS = {
   "employment_type": ["Employment", "Vrsta angažovanja"],
   "end_at": ["End", "Kraj"],
   "end_date": ["Last day", "Poslednji dan"],
+  "access_ended_at": ["Access ended", "Pristup prekinut"],
+  "ended_login": ["Sign-in kept for documents", "Prijava sačuvana za dokumenta"],
   "ends_on": ["Ends", "Završava se"],
   "escalated_at": ["Passed on to the owner", "Prosleđeno vlasniku"],
   "expires_on": ["Valid until", "Važi do"],
