@@ -30,3 +30,11 @@ assert.equal(shownNumber('−12,5 %', true), -12.5);
 assert.equal(shownNumber('1,234.5', false), 1234.5);
 assert.equal(shownNumber('30/12/2026', false), '30/12/2026');
 console.log('table download: dates stay dates.');
+
+// Import of staff: every word of the lists is found as it is written in a spreadsheet, also with đ or dj (round 126).
+const line = (name) => { const a = app.indexOf(`const ${name} =`); assert(a >= 0, name); return app.slice(a, app.indexOf(';\n', a) + 2); };
+const { contractOf, WORDS, wordKey } = new Function(`${line('CYR')}\n${line('fold')}\n${line('CONTRACT_WORDS')}\n${line('PAY_WORDS')}\n${line('wordKey')}\n${line('contractOf')}\nreturn { contractOf, wordKey, WORDS: { ...CONTRACT_WORDS, ...PAY_WORDS } };`)();
+for (const w of ['neodređeno', 'neodredjeno', 'Неодређено', 'na neodređeno vreme']) assert.equal(contractOf(w), 'indefinite', w);
+for (const w of ['određeno', 'odredjeno', 'Ugovor na određeno']) assert.equal(contractOf(w), 'fixed_term', w);
+for (const w of Object.keys(WORDS)) assert.equal(wordKey(w), w, `the list word "${w}" can never be found`);
+console.log('import words: found with and without diacritics.');
