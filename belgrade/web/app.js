@@ -1138,10 +1138,11 @@ async function showMessages(params, el = view) {
   if ((want && !d) || (pair && !pd)) { gonePage('This group is not here', 'It is closed, or you are no longer in it.', ['#/messages', 'Messages']); return; }
   if (el === view) view.className = 'chatpage';
   el.innerHTML = `<div class="chtop">${el === view ? `<h1>${trText('Messages')}</h1>` : ''}<div class="row">${list.may_news.length ? `<button type="button" id="ch-new">${ICON.horn}${trText('Message to staff')}</button>` : ''}${list.may_group ? `<button type="button" id="ch-grp">${ICON.people}${trText('New group')}</button>` : ''}${el === view ? `<button type="button" id="ch-small" title="${esc(trText('Back to the small panel'))}" aria-label="${esc(trText('Back to the small panel'))}">${ICON.small}</button>` : ''}</div></div>
-    <div id="ch" class="ch"><div class="chside"><input type="search" id="ch-q" placeholder="${esc(trText('Search messages'))}" aria-label="${esc(trText('Search messages'))}" autocomplete="off"><div id="ch-hits" hidden></div><div id="ch-list"></div></div><section id="ch-room"></section></div>`;
+    <div id="ch" class="ch"><div class="chside"><input type="search" id="ch-q" placeholder="${esc(trText('Search messages'))}" aria-label="${esc(trText('Search messages'))}" autocomplete="off"><div id="ch-hits" hidden></div><div id="ch-push" class="card" hidden></div><div id="ch-list"></div></div><section id="ch-room"></section></div>`;
   if ($('#ch-small')) $('#ch-small').onclick = dockShrink;
   if ($('#ch-new')) $('#ch-new').onclick = () => chatNews(d?.rid);
   if ($('#ch-grp')) $('#ch-grp').onclick = () => chatGroup(null).catch(chatFail);
+  chatPushBar();
   $('#ch-list').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'ch-ask') { b.disabled = true; try { chatGo(`#/messages?c=${await q(sb.rpc('chat_ask'))}`); } catch (x) { b.disabled = false; chatFail(x); } return; }
@@ -1681,7 +1682,7 @@ async function showToday() {
   const chef = !managed.length && plansKitchen() ? await q(sb.rpc('chef_day')).catch((e) => { lostSrc(e); return null; }) : undefined;
   const todoHtml = topTasks((await taskView(found.concat(await leadItems(!!todo, own, chef)), { filter: managed.length > 0 || hrOnly, computes: managed })).mine);
   // Notifications: offered once on Today (with the iPhone steps), not buried on the Me page.
-  const pushOffer = me.person_id && 'Notification' in window && Notification.permission === 'default' && !localStorage.getItem('push_offer_seen')
+  const pushOffer = me.person_id && ('Notification' in window ? Notification.permission === 'default' : iosInBrowser()) && !localStorage.getItem('push_offer_seen')
     ? `<div class="card pushoffer"><b>${trText('Get a message when the rota is out or a shift changes')}</b>
       <p class="muted" style="margin:6px 0 10px">${/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone ? trText('On iPhone: tap Share, then Add to Home Screen. Open the app from there and tap Turn on.') : trText('One tap. You can turn it off on the Me page.')}</p>
       <div class="row"><button type="button" class="link" id="po-no">${trText('Not now')}</button><a class="btn primary" href="#/me" id="po-yes">${trText('Turn on')}</a></div></div>` : '';
@@ -9202,6 +9203,37 @@ async function dropPush() {
 async function dropForeignPush() {
   try { const sub = await phonePush(); if (sub && (await pushIsMine(sub.endpoint)) === false) await sub.unsubscribe(); } catch (e) { console.error(e); }
 }
+// Asks the phone for permission and turns the banners on. False: the person said no.
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') return false;
+  const reg = await navigator.serviceWorker.ready, key = await q(sb.rpc('push_public_key'));
+  if (!key) throw new Error('Notifications are being set up. Try again in a few minutes.');
+  const j = (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlBytes(key) })).toJSON();
+  await q(sb.rpc('save_push_subscription', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: localStorage.getItem('lang') || 'sr' }));
+  return true;
+}
+// On an iPhone notifications exist only in the app opened from the Home Screen.
+const iosInBrowser = () => /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+// Messages on a phone that shows no banners yet says so at the top of the list; "Not now" hides it for a week.
+async function chatPushBar() {
+  const box = $('#ch-push'); if (!box) return;
+  const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:';
+  const show = me?.person_id && matchMedia('(pointer: coarse)').matches && (can || iosInBrowser()) && Date.now() > Number(localStorage.getItem('chat_push_later') || 0)
+    && !(can && Notification.permission === 'granted' && await phonePush());
+  if (!box.isConnected) return;
+  if (!show) { box.hidden = true; box.innerHTML = ''; return; }
+  const ios = iosInBrowser(), no = !ios && Notification.permission === 'denied';
+  box.hidden = false;
+  box.innerHTML = `<b>${trText('Show new messages as a banner on this phone')}</b>
+    ${ios || no ? `<p class="muted">${ios ? trText('On iPhone: tap Share, then Add to Home Screen. Open the app from there and tap Turn on.') : trText('Notifications are blocked for this site. Allow them in the phone settings, then come back here.')}</p>` : ''}
+    <div class="row"><button type="button" class="link" id="cb-no">${trText('Not now')}</button>${ios || no ? '' : `<button type="button" class="primary" id="cb-yes">${trText('Turn on')}</button>`}</div><p class="error" id="cb-err" role="alert"></p>`;
+  $('#cb-no').onclick = () => { localStorage.setItem('chat_push_later', String(Date.now() + 7 * 864e5)); box.hidden = true; };
+  if ($('#cb-yes')) $('#cb-yes').onclick = async (e) => {
+    e.target.disabled = true;
+    try { if (await pushOn()) calmToast(trText('Banners are on.')); await chatPushBar(); }
+    catch (x) { e.target.disabled = false; if ($('#cb-err')) $('#cb-err').textContent = trText(plainError(x)); }
+  };
+}
 async function pushCard() {
   const box = $('#push-st'); if (!box) return;
   const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:';
@@ -9219,12 +9251,7 @@ async function pushCard() {
   if ($('#push-on')) $('#push-on').onclick = async (e) => {
     e.target.disabled = true;
     try {
-      if (await Notification.requestPermission() !== 'granted') { pushCard(); return; }
-      const key = await q(sb.rpc('push_public_key'));
-      if (!key) throw new Error('Notifications are being set up. Try again in a few minutes.');
-      const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlBytes(key) });
-      const j = s.toJSON();
-      await q(sb.rpc('save_push_subscription', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_lang: localStorage.getItem('lang') || 'sr' }));
+      await pushOn();
       pushCard();
     } catch (err) { box.insertAdjacentHTML('beforeend', `<p class="error" role="alert">${esc(plainError(err))}</p>`); e.target.disabled = false; }
   };
@@ -13650,7 +13677,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 225;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 226;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

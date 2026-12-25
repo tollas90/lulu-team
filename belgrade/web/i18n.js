@@ -3260,6 +3260,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "Show new messages as a banner on this phone": "Prikaži nove poruke kao obaveštenje na ovom telefonu",
+  "Banners are on.": "Obaveštenja su uključena.",
   "Sign in at {x}: choose Sign in with PIN, type your name and this PIt works for 7 days. Keep it to yourself.": "Prijavi se na {x}: izaberi Prijava PIN-om, upiši svoje ime i ovaj PIN. Važi 7 dana. Nikome ga ne pokazuj.",
   "Some of the list could not load.": "Deo liste nije učitan.",
   "Public holiday: higher pay": "Državni praznik: uvećana zarada",
