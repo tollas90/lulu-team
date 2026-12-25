@@ -907,6 +907,22 @@ const CHAT_ICON = { news: 'horn', shift: 'clock', menu: 'book', kitchen: 'hat', 
 // The same person always has the same soft colour.
 const chatHue = (t) => [...String(t || '')].reduce((n, c) => (n * 31 + c.codePointAt(0)) % 6, 0);
 const chatFace = (name) => `<span class="av chav hue${chatHue(name)}" aria-hidden="true" data-raw>${esc((name || '?').split(/\s+/).map((w) => w.match(/\p{L}/u)?.[0] || '').filter(Boolean).slice(0, 2).join('').toUpperCase() || '?')}</span>`;
+// Muting (v239): a bell in the head of each conversation. A muted one stays in the list, without a sound and without counting.
+const BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21h4"/></svg>', BELL_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21h4M4 4l16 17"/></svg>';
+const muteBtn = (d) => `<button type="button" class="chmute" id="ch-mute" aria-pressed="${!!d.muted}" aria-label="${esc(trText('Mute'))}" title="${esc(trText(d.muted ? 'Turn the sound on' : 'Mute'))}">${d.muted ? BELL_OFF : BELL}</button>`;
+const muteMark = (r) => (r.muted ? `<span class="chq0" role="img" aria-label="${esc(trText('Muted'))}">${BELL_OFF}</span>` : '');
+function muteBind(cur, save, said) {
+  const b = $('#ch-mute'); if (!b) return;
+  b.onclick = async () => {
+    const on = !cur().muted, id = cur().id; b.disabled = true;
+    try {
+      await save(on);
+      for (const x of [cur(), ...(chat.list?.rooms || []), ...(chat.dms || [])]) if (x?.id === id) x.muted = on;
+      if (b.isConnected) { b.outerHTML = muteBtn({ muted: on }); muteBind(cur, save, said); $('#ch-mute').focus(); }
+      calmToast(trText(on ? said : 'You hear this conversation again.')); chatDrawList();
+    } catch (x) { b.disabled = false; chatFail(x); }
+  };
+}
 const chatIcon = (kind) => `<span class="av chav k-${esc(kind)}" aria-hidden="true">${ICON[CHAT_ICON[kind]] || ICON.chat}</span>`;
 // One to three emoji by themselves stand large, without a bubble.
 const chatBig = (t) => (/^(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*\s*){1,3}$/u.test(t || '') ? ' big' : '');
@@ -999,7 +1015,7 @@ setInterval(() => { if (me && !chatOn()) chatCount(); }, 45000);
 
 const chatUnreadSum = () => (chat.list?.rooms || []).concat(chat.dms || []).reduce((n, r) => n + (r.muted ? 0 : r.unread), 0);
 const chatRow = (r) => `<button type="button" class="chrow${chat.room === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-room="${esc(r.id)}" data-raw>
-  ${r.kind === 'ask' && r.who ? chatFace(r.who) : chatIcon(r.kind)}<span class="t"><b>${esc(chatName(r))}</b><span class="muted">${r.last ? esc(r.last.text == null ? trText('Message taken back') : `${(r.last.by || '').split(' ')[0]}: ${r.last.text}`) : esc(chatSub(r))}</span></span>
+  ${r.kind === 'ask' && r.who ? chatFace(r.who) : chatIcon(r.kind)}<span class="t"><b>${esc(chatName(r))}${muteMark(r)}</b><span class="muted">${r.last ? esc(r.last.text == null ? trText('Message taken back') : `${(r.last.by || '').split(' ')[0]}: ${r.last.text}`) : esc(chatSub(r))}</span></span>
   <span class="w">${r.last ? `<span class="muted">${esc(chatWhen(r.last.at))}</span>` : ''}${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`;
 function chatDrawList() {
   const box = $('#ch-list'); if (!box) return;
@@ -1078,7 +1094,7 @@ function chatDrawFrame() {
   const list = chat.list?.may_news || [];
   pane.innerHTML = `<header class="chhd"><button type="button" class="chback" id="ch-back" aria-label="${esc(trText('Back'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${d.kind === 'ask' && d.who ? chatFace(d.who) : chatIcon(d.kind)}<div class="t"><h2 data-raw>${esc(chatName(d))}</h2><span class="muted" data-raw>${esc(d.place && (chat.list?.rooms || []).some((r) => r.rid && r.rid !== d.rid) ? d.place + ' · ' : '')}${esc(chatSub(d))}</span></div>
-      <button type="button" id="ch-people"><span data-raw>${d.people}</span> ${ICON.people}<span class="sro">${trText('People')}</span></button></header>
+      ${d.kind === 'ask' ? '' : muteBtn(d)}<button type="button" id="ch-people"><span data-raw>${d.people}</span> ${ICON.people}<span class="sro">${trText('People')}</span></button></header>
     <div id="ch-pins"></div><div id="ch-msgs" tabindex="0" role="log" aria-label="${esc(chatName(d))}"></div>
     ${d.kind === 'news' ? (list.some((r) => r.id === d.rid) ? `<div class="chfoot"><button type="button" class="primary" id="ch-news">${ICON.horn}${trText('Message to staff')}</button></div>` : '')
       : d.write ? `<form class="chfoot" id="ch-form"><div id="ch-re" hidden></div><div id="ch-at" hidden></div>
@@ -1098,6 +1114,7 @@ function chatBindRoom() {
   const d = chat.data, id = d.id;
   $('#ch-back').onclick = () => chatGo('#/messages');
   $('#ch-people').onclick = () => chatPeople(d).catch(chatFail);
+  muteBind(() => chat.data, (on) => q(sb.rpc('chat_mute', { p_room: id, p_on: on })), 'Muted. A message that names you, answers you or asks you to confirm it still rings.');
   if ($('#ch-news')) $('#ch-news').onclick = () => chatNews(d.rid);
   $('#ch-pins').onclick = (e) => { const b = e.target.closest('[data-goto]'); if (b) chatGoto(b.dataset.goto); };
   $('#ch-msgs').onclick = async (e) => {
@@ -1338,7 +1355,7 @@ async function chatGroup(d) {
 // ------------------------------------------------------------------ Izi (v238): the assistant of head office, a conversation in Messages
 // Only head office has it. The conversation stays on this device, goes away with Sign out, and nobody else can read it.
 // Izi only reads: it looks things up with this person's own rights (supabase/functions/ask-assistant).
-const IZI_FACE = '<span class="av chav k-izi" aria-hidden="true" data-raw>i</span>';
+const IZI_FACE = '<span class="av chav k-izi" aria-hidden="true"><svg viewBox="0 0 40 40"><g class="eyes"><rect x="11.500" y="12" width="4.600" height="8.400" rx="2.300"/><rect x="23.900" y="12" width="4.600" height="8.400" rx="2.300"/></g><path d="M12.500 25.500c3.800 4.600 11.200 4.600 15 0"/></svg></span>';
 const izi = { pid: null, turns: [], busy: false, err: '', draft: '' };
 const iziMay = () => !!me?.person_id && !!me.strong && !!(me.head_office || isOwner() || me.is_group_hr || me.group_chef);
 const iziKey = () => 'izi:' + me.person_id;
@@ -1438,9 +1455,9 @@ async function dmReady(force) {
 const dmQuiet = () => { if (dm.tried === me?.person_id || !me?.person_id) return; dm.tried = me.person_id; dm.on = false; dm.devs = []; dm.text.clear(); setTimeout(() => dmReady().catch(console.error), 3000); };
 function dmRows() {
   const l = chat.dms || [];
-  return l.map((r) => `<button type="button" class="chrow${chat.dm === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-dm="${esc(r.id)}" data-raw>${chatFace(r.who)}<span class="t"><b>${esc(r.who)}</b><span class="muted">${LOCK}${esc(trText(r.blocked ? 'Blocked' : 'Only the two of you can read this'))}</span></span>
+  return l.map((r) => `<button type="button" class="chrow${chat.dm === r.id ? ' on' : ''}${r.unread ? ' new' : ''}" data-dm="${esc(r.id)}" data-raw>${chatFace(r.who)}<span class="t"><b>${esc(r.who)}${muteMark(r)}</b><span class="muted">${LOCK}${esc(trText(r.blocked ? 'Blocked' : 'Only the two of you can read this'))}</span></span>
     <span class="w"><span class="muted">${esc(chatWhen(r.at))}</span>${r.unread ? `<i class="cnt${r.muted ? ' quiet' : ''}" aria-label="${esc(trText('{n} unread').replace('{n}', r.unread))}">${r.unread > 99 ? '99+' : r.unread}</i>` : ''}</span></button>`).join('')
-    + `<p><button type="button" class="link chcome" id="ch-dm">${ICON.chat}${trText('New private message')}</button></p>`;
+    + `<p><button type="button" class="chnewdm" id="ch-dm"><svg class="bub" viewBox="0 0 32 32" aria-hidden="true"><path class="b2" d="M15 4h9a5 5 0 0 1 5 5v6a5 5 0 0 1-3 4.600V24l-5-4h-6a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5z"/><path class="b1" d="M8 9h10a5.500 5.500 0 0 1 5.500 5.500v4A5.500 5.500 0 0 1 18 24h-6l-6 4.500v-5A5.500 5.500 0 0 1 2.500 18.500v-4A5.500 5.500 0 0 1 8 9z"/><path class="pl" d="M13 13v7M9.500 16.500h7"/></svg>${trText('New private message')}</button></p>`;
 }
 async function dmFetch(id, before) {
   const d = await q(sb.rpc('dm_open', before ? { p_pair: id, p_before: before } : { p_pair: id }));
@@ -1469,7 +1486,7 @@ async function dmSafety(title, wide) {
     <p class="muted">${trText('On a new phone you start empty: older private messages stay on the old one. They are kept for 12 months.')}</p>`);
   $('#ts-ok', sheet).hidden = true;
   const act = (b, f) => { b.onclick = async () => { b.disabled = true; try { await f(); closeSheet(); await chatTick(true); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; };
-  act($('#dm-block', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: false, p_blocked: !d.blocked })));
+  act($('#dm-block', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: !!dm.data.muted, p_blocked: !d.blocked })));
   sheet.querySelectorAll('[data-off]').forEach((b) => act(b, async () => { await q(sb.rpc('dm_device_off', { p_id: b.dataset.off })); if (b.dataset.off === dm.devs[0]?.id) { dm.devs[0].off = true; await dm.lib.save('me:' + me.person_id, dm.devs); dm.on = false; } }));
 }
 function dmMsg(m, cont = false) {
@@ -1507,7 +1524,7 @@ function dmDrawFrame() {
   const ready = d.devices.some((x) => x.live && x.person === d.other), n = dm.news[0];
   pane.innerHTML = `<header class="chhd"><button type="button" class="chback" id="ch-back" aria-label="${esc(trText('Back'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${chatFace(d.who)}<div class="t"><h2 data-raw>${esc(d.who)}</h2><span class="muted">${trText('Only the two of you can read this')}</span></div>
-      ${dm.on ? `<button type="button" id="dm-safe" aria-label="${esc(trText('Private and locked'))}">${LOCK}</button>` : ''}</header>
+      ${muteBtn(d)}${dm.on ? `<button type="button" id="dm-safe" aria-label="${esc(trText('Private and locked'))}">${LOCK}</button>` : ''}</header>
     <div id="ch-msgs" tabindex="0" role="log" aria-label="${esc(d.who)}"></div>
     ${!dm.on ? `<div class="chfoot"><p>${trText('Private messages are off on this device. Turn them on only if it is your own.')}</p><button type="button" class="primary" id="dm-on">${trText('Turn on here')}</button><p class="error" id="ch-err" role="alert"></p></div>`
       : !d.here ? `<p class="chfoot muted">${trText('This person no longer works here.')}</p>`
@@ -1516,9 +1533,10 @@ function dmDrawFrame() {
       : !ready ? `<p class="chfoot muted">${esc(trText('{x} has not opened the app on their own phone yet. You can write as soon as they do.').replace('{x}', () => d.who))}</p>`
       : `<form class="chfoot" id="ch-form">${chatEmojiBox()}<div class="row">${chatEmojiBtn()}<textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a private message'))}" placeholder="${esc(trText('Write a private message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div><p class="error" id="ch-err" role="alert"></p></form>`}`;
   $('#ch-back').onclick = () => chatGo('#/messages');
+  muteBind(() => dm.data, (on) => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: on, p_blocked: !!dm.data.blocked })), 'Muted. New messages wait here without a sound.');
   if ($('#dm-safe')) $('#dm-safe').onclick = () => dmSafety().catch(chatFail);
   if ($('#dm-on')) $('#dm-on').onclick = async (e) => { e.target.disabled = true; try { if (!await dmReady(true)) throw new Error('This browser cannot keep private messages. Open the app outside private browsing.'); dm.text.clear(); await chatTick(true); } catch (x) { console.error(x); if ($('#ch-err')) $('#ch-err').textContent = trText(plainError(x)); e.target.disabled = false; } };
-  if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: false, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; chatFail(x); } };
+  if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: !!dm.data.muted, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; chatFail(x); } };
   if ($('#dm-ok')) $('#dm-ok').onclick = async () => { try { for (const x of dm.news) await dm.lib.save(x.key, x.all); await chatTick(true); } catch (x) { chatFail(x); } };
   $('#ch-msgs').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -13951,7 +13969,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 238;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 239;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
