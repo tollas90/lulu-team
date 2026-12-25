@@ -4523,6 +4523,16 @@ insert into public.daily_closes (restaurant_id, business_date, net_sales, covers
   select b, app.business_day() - 3, 150000, 10, 150000, 155000, 5000, 'none today', b || '/r120b.jpg', app.me() from t9;
 reset role; select pg_temp.as_('');
 select pg_temp.check((select count(*) = 1 and bool_and(body_en like '%-20000 RSD%short till') from public.notifications n join public.daily_closes c on c.id::text = n.ref where n.kind = 'late_close' and n.person_id = '10000000-0000-0000-0000-00000000000a' and c.business_date >= app.business_day() - 3), '361: a shortage two days late reaches the owner');
+-- round 121: yesterday closed with a shortage is told once the owners' 8:30 brief has gone, a normal night close is not
+set local session_replication_role = replica;
+delete from public.daily_closes where restaurant_id = (select b from t9) and business_date = app.business_day() - 1;
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.as_('0c');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by, diff_reason, witness_id)
+  select b, app.business_day() - 1, 150000, 10, 150000, 134000, 5000, 'none today', b || '/r121.jpg', app.me(), 'short again', '10000000-0000-0000-0000-00000000000b' from t9;
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%-21000 RSD%short again')
+  = (app.business_day() - 1 < (now() at time zone 'Europe/Belgrade' - interval '8 hours 30 minutes')::date), '362: a shortage entered after the morning brief reaches the owner');
 set local role authenticated; select pg_temp.as_('0c');
 update public.daily_closes set cash_expected = 180000, net_sales = 180000, diff_reason = 'one bill missing', witness_id = '10000000-0000-0000-0000-00000000000b', edit_reason = 'typed wrong', edit_approver_id = '10000000-0000-0000-0000-00000000000b'
  where restaurant_id = (select b from t9) and business_date = app.business_day() - 3;
