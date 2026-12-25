@@ -3263,7 +3263,7 @@ const SR = {
   "Keep it": "Zadrži",
   "Let Claude suggest questions": "Neka Claude predloži pitanja",
   "Suggest questions": "Predloži pitanja",
-  "Claude is reading. This takes up to two minutes.": "Claude čita. Ovo traje do dva minuta.",
+  "Claude is reading. This takes about half a minute.": "Claude čita. Ovo traje oko pola minuta.",
   "It reads the text and the PDF of the chosen procedure and writes questions in both languages. You keep or remove each one. Not for papers with personal data.": "Čita tekst i PDF izabrane procedure i piše pitanja na oba jezika. Ti svako zadržiš ili ukloniš. Nije za papire sa ličnim podacima.",
   "First choose the procedure the questions are about.": "Prvo izaberi proceduru o kojoj su pitanja.",
   "Suggested": "Predlog",

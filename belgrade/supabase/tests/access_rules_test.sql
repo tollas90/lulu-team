@@ -9065,7 +9065,7 @@ update public.sops set steps = jsonb_set(steps, '{0,en}', to_jsonb((steps -> 0 -
 select set_config('t.s370', (select id::text from public.sops where title = 'Ask 370'), true), set_config('t.s370b', (select id::text from public.sops where title = 'Short 370'), true),
   set_config('t.n370', (select full_name from public.people where position(' ' in full_name) > 0 and length(full_name) >= 5 order by id limit 1), true);
 create function pg_temp.err370(q text) returns text language plpgsql as $x$ begin execute q; return 'ok'; exception when others then return sqlstate || ' ' || sqlerrm; end $x$;
-select pg_temp.u('10');
+set local role authenticated; select pg_temp.u('10');
 select set_config('t.o370', public.ai_sop_start(current_setting('t.s370')::uuid)::text, true);
 select pg_temp.check((current_setting('t.o370')::jsonb -> 'steps' -> 0 ->> 'critical')::boolean and position(current_setting('t.n370') in current_setting('t.o370')) = 0 and position('[name]' in current_setting('t.o370')) > 0, '370: the steps come without full names');
 select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370b'))) like '22023 The procedure is too short%', '370: too short');
@@ -9074,14 +9074,14 @@ select pg_temp.check(pg_temp.err370('select * from public.ai_runs') like '42501%
 reset role;
 select public.ai_run_done((current_setting('t.o370')::jsonb ->> 'run')::uuid, 1000, 2000, 49.6, true);
 select pg_temp.check((select status = 'done' and cost_usd = 49.6 from public.ai_runs where id = (current_setting('t.o370')::jsonb ->> 'run')::uuid), '370: the cost is kept');
-select pg_temp.u('10');
+set local role authenticated; select pg_temp.u('10');
 select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 Claude has reached the limit%', '370: the monthly limit holds');
 reset role; update public.group_settings set ai_monthly_usd = 0;
-select pg_temp.u('10');
+set local role authenticated; select pg_temp.u('10');
 select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 The help of Claude is switched off%', '370: 0 switches it off');
 reset role; update public.group_settings set ai_monthly_usd = 500;
 insert into public.ai_runs (person_id, kind, status, cost_usd) select p.id, 'sop_questions', 'done', 0 from public.people p, generate_series(1, 20) where p.user_id is not null;
-select pg_temp.u('10');
+set local role authenticated; select pg_temp.u('10');
 select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 That is enough%', '370: 20 a day');
 reset role; delete from public.ai_runs;
 do $x$ declare u uuid; begin

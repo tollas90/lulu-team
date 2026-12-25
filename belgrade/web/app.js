@@ -10102,19 +10102,19 @@ async function showCheckEdit(params) {
   const touch_ = () => { dirty = true; };
   const draw = () => {
     $('#ck-qs').innerHTML = qs.map((x, i) => `<div class="card sopedit${x.ai ? ' aiq' : ''}" data-i="${i}">
-      ${x.ai ? `<div class="aifrom"><span class="pill pending">${trText('Suggested')}</span><p>${x.ai.step ? esc(trText('From step {n} of the procedure:').replace('{n}', x.ai.step)) : trText('From the PDF:')} <span class="muted" data-raw>${esc(x.ai.text)}</span></p>
-        <div class="row"><button type="button" class="primary" data-keep>${trText('Keep it')}</button><button type="button" data-drop>${trText('Remove')}</button></div></div>` : ''}
+      ${x.ai ? `<div class="aifrom"><span class="pill pending">${trText('Suggested')}</span><p>${x.ai.step ? esc(trText('From step {n} of the procedure:').replace('{n}', x.ai.step)) : trText('From the PDF:')} <span class="muted" data-raw>${esc(x.ai.text)}</span></p></div>` : ''}
       <div class="row"><b>${esc(trText('Question {n}').replace('{n}', i + 1))}</b><span class="spacer"></span>${qs.length > 1 && !x.ai ? `<button type="button" class="link danger" data-del="${i}">${trText('Remove')}</button>` : ''}</div>
       <label for="ck-t${i}">${trText('Kind')}</label><select id="ck-t${i}" data-type>${[['single', 'One right answer'], ['tf', 'True or false'], ['photo', 'Photo question']].map(([k, l]) => `<option value="${k}"${k === x.type ? ' selected' : ''}>${trText(l)}</option>`).join('')}</select>
-      <div class="soptwo"><div><label for="ck-en${i}">${trText('Question in English')}</label><textarea id="ck-en${i}" data-f="en" rows="2" maxlength="500">${esc(x.en)}</textarea></div>
-        <div><label for="ck-sr${i}">${trText('Question in Serbian')}</label><textarea id="ck-sr${i}" data-f="sr" rows="2" maxlength="500">${esc(x.sr)}</textarea></div></div>
+      <div class="soptwo"><div><label for="ck-en${i}">${trText('Question in English')}</label><textarea id="ck-en${i}" data-f="en" rows="${x.ai ? 3 : 2}" maxlength="500">${esc(x.en)}</textarea></div>
+        <div><label for="ck-sr${i}">${trText('Question in Serbian')}</label><textarea id="ck-sr${i}" data-f="sr" rows="${x.ai ? 3 : 2}" maxlength="500">${esc(x.sr)}</textarea></div></div>
       ${x.type === 'photo' ? `<div class="row">${x.photo || x.file ? `<img class="sopthumb" alt="" ${x.file ? `src="${esc(x.url)}"` : `data-sop-photo="${esc(x.photo)}"`}><button type="button" class="link" data-nophoto>${trText('Remove photo')}</button>` : `<label class="btn photo">${trText('Add a photo')}<input type="file" accept="image/*" data-photo hidden></label>`}</div>` : ''}
       <fieldset class="sopset"><legend>${trText('Answers: mark the right one')}</legend>
         ${(x.type === 'tf' ? [{ label: 'True' }, { label: 'False' }] : x.options).map((y, k) => `<div class="ckans"><input type="radio" name="ck-c${i}" value="${k}" aria-label="${esc(trText('Right answer'))}"${x.correct === k ? ' checked' : ''}>
           ${x.type === 'tf' ? `<span>${trText(y.label)}</span>` : `<div class="ckin"><input data-o="${k}" data-l="en" maxlength="300" placeholder="${esc(trText('English'))}" aria-label="${esc(trText('English'))}" value="${esc(y.en)}"><input data-o="${k}" data-l="sr" maxlength="300" placeholder="${esc(trText('Serbian'))}" aria-label="${esc(trText('Serbian'))}" value="${esc(y.sr)}"></div>
           ${x.options.length > 2 ? `<button type="button" class="link danger" data-odel="${k}" aria-label="${esc(trText('Remove'))}">×</button>` : ''}`}</div>`).join('')}</fieldset>
       ${x.type !== 'tf' && x.options.length < 6 ? `<p><button type="button" class="link" data-oadd>${trText('+ Add answer')}</button></p>` : ''}
-      <label class="check"><input type="checkbox" data-f="critical"${x.critical ? ' checked' : ''}> <span>${trText('Critical: must be right to pass')}</span></label></div>`).join('');
+      <label class="check"><input type="checkbox" data-f="critical"${x.critical ? ' checked' : ''}> <span>${trText('Critical: must be right to pass')}</span></label>
+      ${x.ai ? `<div class="row aikeep"><button type="button" class="primary" data-keep>${trText('Keep it')}</button><button type="button" data-drop>${trText('Remove')}</button></div>` : ''}</div>`).join('');
     view.querySelectorAll('#ck-qs [data-sop-photo]').forEach(async (img) => { const u = await sopFileUrl(img.dataset.sopPhoto).catch(() => null); if (u) img.src = u; });
     view.querySelectorAll('#ck-qs .sopedit').forEach((el) => {
       const i = Number(el.dataset.i), x = qs[i];
@@ -10139,7 +10139,7 @@ async function showCheckEdit(params) {
   const aiState = () => {
     const on = !!$('#ac-sop').value;
     $('#ck-aib').disabled = asking || !on; $('#ac-sop').disabled = asking;
-    $('#ck-aib').textContent = trText(asking ? 'Claude is reading. This takes up to two minutes.' : 'Suggest questions');
+    $('#ck-aib').textContent = trText(asking ? 'Claude is reading. This takes about half a minute.' : 'Suggest questions');
     $('#ck-aiw').textContent = trText(on ? 'It reads the text and the PDF of the chosen procedure and writes questions in both languages. You keep or remove each one. Not for papers with personal data.' : 'First choose the procedure the questions are about.');
   };
   const own = () => { $('#ac-own').hidden = !!$('#ac-sop').value; aiState(); };
