@@ -9048,17 +9048,22 @@ select pg_temp.check(app.chat_ring_again('36100000-0000-0000-0000-000000000001',
 select pg_temp.check((select push_state = 'waiting' and body_en = 'b' from public.notifications where ref = 'room365'), '365: the same line rings again');
 update public.notifications set read_at = now() where ref = 'room365'; select count(*) from public.claim_push_notices(1);
 select pg_temp.check((select push_state = 'none' from public.notifications where ref = 'room365'), '365: a message already read does not ring');
--- 366: the sound is always on, also for someone who had turned it off
-do $x$ declare r public.chat_rooms; m public.chat_messages; a uuid; b uuid; begin
+-- 373: a muted conversation is quiet, but a message that names the person or asks to be confirmed rings
+do $x$ declare r public.chat_rooms; m public.chat_messages; a uuid; b uuid; k text; begin
   select c.* into r from public.chat_rooms c where (select count(*) from app.chat_people(c)) > 1 order by c.id limit 1;
   select min(p::text)::uuid, max(p::text)::uuid into a, b from app.chat_people(r) p;
-  insert into public.chat_state as s (room_id, person_id, last_read_at, muted) values (r.id, a, now(), true) on conflict (room_id, person_id) do update set muted = true;
-  insert into public.chat_messages (room_id, by_id, body) values (r.id, b, 'sound 366') returning * into m;
-  update public.notifications set read_at = now() where person_id = a and kind = 'chat';
-  perform app.chat_tell(m, r);
-  perform set_config('t.a366', a::text, true); perform set_config('t.r366', r.id::text, true);
+  foreach k in array array['plain', 'muted', 'named', 'confirm'] loop
+    insert into public.chat_state as s (room_id, person_id, last_read_at, muted) values (r.id, a, now(), k <> 'plain') on conflict (room_id, person_id) do update set muted = excluded.muted;
+    update public.notifications set read_at = now() where person_id = a and kind = 'chat' and read_at is null;
+    insert into public.chat_messages (room_id, by_id, body, mentions, ask_read) values (r.id, b, 'mute 373 ' || k, case when k = 'named' then array[a] else '{}'::uuid[] end, k = 'confirm') returning * into m;
+    perform app.chat_tell(m, r);
+    perform set_config('t.k373' || k, exists (select 1 from public.notifications where person_id = a and kind = 'chat' and read_at is null)::text, true);
+  end loop;
 end $x$;
-select pg_temp.check(exists (select 1 from public.notifications where person_id = current_setting('t.a366')::uuid and kind = 'chat' and ref = current_setting('t.r366') and read_at is null), '366: it rings even with the old sound-off mark');
+select pg_temp.check(current_setting('t.k373plain') = 'true', '373: a conversation with its sound on rings');
+select pg_temp.check(current_setting('t.k373muted') = 'false', '373: a muted one does not');
+select pg_temp.check(current_setting('t.k373named') = 'true', '373: a message with my name still rings');
+select pg_temp.check(current_setting('t.k373confirm') = 'true', '373: a message to confirm still rings');
 -- 370: Claude's test questions: who may ask, and the limits
 insert into public.sops (title, dept, steps) values ('Ask 370', 'all', jsonb_build_array(jsonb_build_object('en', 'Tell the manager on duty at once and stay with the guest until someone comes. Never leave alone.', 'sr', '', 'critical', true))), ('Short 370', 'all', '[{"en":"Smile"}]');
 update public.sops set steps = jsonb_set(steps, '{0,en}', to_jsonb((steps -> 0 ->> 'en') || ' Call ' || (select full_name from public.people where position(' ' in full_name) > 0 and length(full_name) >= 5 order by id limit 1))) where title = 'Ask 370';
