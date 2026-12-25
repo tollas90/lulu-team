@@ -2161,3 +2161,10 @@ svg.bub .b2 { fill: #3f9c8f; stroke: none; } svg.bub .b1 { fill: #e8794e; stroke
   .audph button[data-ph]:not(.gone) { width: 56mm !important; height: 42mm !important; border: 0; } .audphs { gap: 3mm; } .audph { break-inside: avoid; }
   .audph img { object-fit: contain; object-position: left top; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .audph button.gone { border: 0; padding: 0; background: none; }
 }
+
+/* v243: smart audits */
+.audwatch { list-style: none; padding: 0; margin: 6px 0 14px; } .audwatch li { padding: 9px 0; border-top: 1px solid var(--line); } .audwatch li > .muted { display: block; font-size: 15px; } .audwatch button.link { text-align: left; font-weight: 600; min-height: 32px; }
+.audstart { display: grid; gap: 10px; margin: 10px 0; } .audstart .link { justify-self: center; } .audgo { display: flex; flex-wrap: wrap; gap: 10px; }
+.audlast { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--line2); font-size: 15px; color: var(--muted); } .audlast b { color: var(--ink); }
+.audact .t > .audlasting { display: grid; gap: 6px; justify-items: start; margin: 10px 0; padding: 12px 0; border-block: 1px solid var(--line); }
+@media print { .audlast { display: none; } }

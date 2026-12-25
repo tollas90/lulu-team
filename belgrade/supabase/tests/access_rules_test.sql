@@ -3999,6 +3999,58 @@ select pg_temp.check((select answers ->> 'c01_note' = 'very clean' and answers ?
 select pg_temp.check((select jsonb_array_length(photos) = 2 and photo like '%c06-1.jpg' from public.audit_fixes where entry_id = current_setting('t.v2')::uuid and item_id = 'c06'), 'the action carries every photo (375)');
 select pg_temp.check(not app.file_expired('audit-photos', current_setting('t.p') || 'c06-3.jpg', now() - interval '100 days') and app.file_expired('audit-photos', current_setting('t.p') || 'c06-9.jpg', now() - interval '100 days')
   and app.file_expired('audit-photos', current_setting('t.p') || 'c01-1.jpg', now() - interval '100 days') and not app.file_expired('audit-photos', current_setting('t.p') || 'c01-1.jpg', now() - interval '80 days'), 'photos of findings stay, unused and fine ones go after 90 days (375)');
+-- ---------------------------------------------------------------- smart audits (376)
+insert into public.form_templates (key, kind, title, title_sr, restaurant_id, fields)
+select 'audit_long', 'audit', 'Long audit', 'Duga kontrola', (select r1 from t_aud), jsonb_agg(jsonb_build_object('id', 'l' || i, 'type', 'check', 'label', 'Question ' || i, 'section', 'S', 'points', 10, 'critical', i <= 12) order by i) from generate_series(1, 40) i;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check((select (w -> 'items' -> 0 ->> 'id') = 'c06' and (w -> 'items' -> 0 ->> 'open')::boolean and jsonb_array_length(w -> 'items' -> 0 -> 'last_photos') = 3 from public.audit_watch('audit_clean', (select r1 from t_aud)) w), 'the weak spot comes first, with last time''s photos (376)');
+select pg_temp.check(pg_temp.refused_with($$select public.start_short_audit('audit_clean', (select r1 from t_aud))$$, 'short already'), 'a small audit has no short one (376)');
+select set_config('t.sh', public.start_short_audit('audit_long', (select r1 from t_aud))::text, false);
+select pg_temp.check(public.start_short_audit('audit_long', (select r1 from t_aud))::text = current_setting('t.sh'), 'the open short audit is reused (376)');
+select set_config('t.fu', public.start_audit('audit_long', (select r1 from t_aud))::text, false);
+select pg_temp.check(current_setting('t.fu') <> current_setting('t.sh'), 'a full audit is another form (376)');
+select pg_temp.check((select is_short and (select count(*) from jsonb_array_elements(fields) f where f ->> 'type' = 'check') between 15 and 24 from public.form_entries where id = current_setting('t.sh')::uuid), 'about 18 questions (376)');
+select pg_temp.check(not exists (select 1 from public.form_templates t, jsonb_array_elements(t.fields) f where t.key = 'audit_long' and (f ->> 'critical')::boolean and not coalesce((f ->> 'retired')::boolean, false) and coalesce(f ->> 'only', (select r1 from t_aud)::text) = (select r1 from t_aud)::text
+  and not exists (select 1 from public.form_entries e, jsonb_array_elements(e.fields) g where e.id = current_setting('t.sh')::uuid and g ->> 'id' = f ->> 'id')), 'every critical question is in the short audit (376)');
+select set_config('t.sc', (select count(*) from public.audit_scores(current_date - 2, current_date + 1) where key = 'audit_long')::text || (select count(*) from public.audit_trend(2) where key = 'audit_long')::text, false);
+select public.save_form(current_setting('t.sh')::uuid, pg_temp.fill(current_setting('t.sh')::uuid) || jsonb_build_object('_began', to_char((now() - interval '10 days') at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')), true);
+select pg_temp.check((select count(*) from public.audit_scores(current_date - 2, current_date + 1) where key = 'audit_long')::text || (select count(*) from public.audit_trend(2) where key = 'audit_long')::text = current_setting('t.sc'), 'a short audit is not in the scores or the trend (376)');
+select pg_temp.check((select first_answer_at = created_at and not answers ? '_began' from public.form_entries where id = current_setting('t.sh')::uuid), 'the first answer is never before the start (376)');
+select public.discard_audit(current_setting('t.fu')::uuid);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false);   -- a cook
+select pg_temp.check(pg_temp.refused_with($$select public.audit_watch('audit_clean', (select r1 from t_aud))$$, 'managers do audits'), 'a cook does not see the weak spots (376)');
+select pg_temp.check(pg_temp.refused_with($$select public.start_short_audit('audit_long', (select r1 from t_aud))$$, 'managers do audits'), 'and starts no short audit (376)');
+select pg_temp.check((select count(*) = 0 from public.audit_honest()), 'staff do not get the honest-score list (376)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check((select count(*) = 0 from public.audit_honest()), 'nor does a manager (376)');
+reset role;
+-- third time: earlier findings on the same question
+insert into public.audit_fixes (entry_id, restaurant_id, item_id, section, label, answer, status, created_at, due_at)
+select e.id, e.restaurant_id, 'c06', 's', 'Old finding', 'no', 'done', now() - interval '40 days', now() - interval '39 days' from public.form_entries e
+ where e.kind = 'audit' and e.template_id = (select template_id from public.form_entries where id = current_setting('t.v2')::uuid) and e.restaurant_id = (select r1 from t_aud) and e.id <> current_setting('t.v2')::uuid
+   and not exists (select 1 from public.audit_fixes f where f.entry_id = e.id and f.item_id = 'c06') limit 2;
+select set_config('t.f6', (select id::text from public.audit_fixes where entry_id = current_setting('t.v2')::uuid and item_id = 'c06'), false);
+select set_config('t.n6', (select count(*)::text from public.audit_fixes f join public.form_entries e on e.id = f.entry_id where f.item_id = 'c06' and f.restaurant_id = (select r1 from t_aud) and e.template_id = (select template_id from public.form_entries where id = current_setting('t.v2')::uuid) and f.status <> 'cancelled'), false);
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check((select count(*) from public.audit_repeats((select r1 from t_aud)) where fix_id = current_setting('t.f6')::uuid and 'weekly' = any (may) and 'checklist' = any (may)) = (current_setting('t.n6')::int >= 3)::int, 'the third time asks for a lasting fix (376), times ' || current_setting('t.n6'));
+select public.audit_lasting(current_setting('t.f6')::uuid, 'weekly', '1');
+select public.audit_lasting(current_setting('t.f6')::uuid, 'checklist', 'closing');
+select pg_temp.check(pg_temp.refused_with($$select public.audit_lasting(current_setting('t.f6')::uuid, 'checklist', 'closing')$$, 'already'), 'the same line is not added twice (376)');
+select pg_temp.check(pg_temp.refused_with($$select public.audit_lasting(current_setting('t.f6')::uuid, 'checklist', 'kitchen_closing')$$, 'Choose a checklist'), 'not on the kitchen list (376)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e2', false);
+select pg_temp.check(pg_temp.refused_with($$select public.audit_lasting(current_setting('t.f6')::uuid, 'weekly', '1')$$, 'cannot change'), 'another restaurant chooses nothing here (376)');
+reset role;
+select pg_temp.check((select jsonb_array_length(lasting) = 2 from public.audit_fixes where id = current_setting('t.f6')::uuid)
+  and exists (select 1 from public.task_templates where restaurant_id = (select r1 from t_aud) and title like 'Check: %' and sched = 'weekly' and needs_photo), 'both lasting fixes are made and kept (376)');
+-- honest scores, for an owner
+insert into public.form_entries (template_id, template_version, fields, restaurant_id, stage, due_on, kind, status, answers, score, filled_at, independent, created_at, first_answer_at)
+select template_id, template_version, fields, restaurant_id, 'x376' || i, due_on, 'audit', 'done', '{}', case when i then 60 else 97 end, now() + interval '1 second', i, now() - interval '1 hour', now() - interval '30 seconds'
+  from public.form_entries, (values (true), (false)) v(i) where id = current_setting('t.v2')::uuid;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+select pg_temp.check((select count(*) filter (where kind = 'gap' and self_score = 97 and ind_score = 60) = 1 and count(*) filter (where kind = 'fast' and minutes = 1) >= 2 from public.audit_honest()), 'an owner sees the gap and the rushed audits (376)');
+reset role;
+delete from public.form_entries where stage in ('x376true', 'x376false') or template_id = (select id from public.form_templates where key = 'audit_long');
+delete from public.form_templates where key = 'audit_long';
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
 select pg_temp.check(public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb, true, 1) ->> 'status' = 'done', 'finishing again returns the saved audit (R6)');
 reset role;
