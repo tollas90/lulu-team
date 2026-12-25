@@ -1482,9 +1482,9 @@ function iziRow() {
   return `<button type="button" class="chrow${chat.izi ? ' on' : ''}" id="ch-izi" data-raw>${IZI_FACE}<span class="t"><b>Izi</b><span class="muted">${esc(izi.busy ? trText('Izi is looking…') : last ? last.t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*#]/g, '').slice(0, 90) : trText('Ask how something works, or look it up'))}</span></span>${last?.at ? `<span class="w"><span class="muted">${esc(chatWhen(last.at))}</span></span>` : ''}</button>`;
 }
 // Everything is escaped first; then only bold, lists and links to pages this person has.
-const iziOpen = (h) => { const p = h.split('?')[0], m = roleMenu(); return m.open.has(p) || mainPages().some(([x]) => x === p) || p === '/more' || p === '/cup' || (p.startsWith('/cc/') && m.open.has('/cc')) || (p.startsWith('/hr/pay') && m.open.has('/hr/payroll')) || (p.startsWith('/academy') && m.open.has('/academy')); };
+const iziOpen = (h) => { const p = h.split('?')[0], m = roleMenu(); return m.open.has(p) || mainPages().some(([x]) => x === p) || p === '/more' || p === '/cup' || ['/tasks', '/end', '/issues', '/audits', '/signoff', '/handhours', '/health', '/settings', '/budget'].includes(p) && !['staff', 'chef'].includes(roleKind()) || (roleKind() === 'chef' && ['/tasks', '/issues', '/audits', '/signoff'].includes(p)) || (p.startsWith('/cc/') && m.open.has('/cc')) || (p.startsWith('/hr/pay') && m.open.has('/hr/payroll')) || (p.startsWith('/academy') && m.open.has('/academy')); };
 function iziHtml(t) {
-  const inl = (x) => esc(x).replace(/\[([^\]]{1,120})\]\(#(\/[a-z0-9/-]*(?:\?[a-z]=[0-9a-z-]{1,40})?)\)/gi, (_, n, h) => (iziOpen(h) ? `<a href="#${h}">${n}</a>` : n)).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  const inl = (x) => esc(x).replace(/\[([^\]]{1,120})\]\(#(\/[a-z0-9/-]*(?:\?[a-z]{1,4}=[0-9a-z-]{1,40}(?:&amp;[a-z]{1,4}=[0-9a-z-]{1,40}){0,3})?)\)/gi, (_, n, h) => (iziOpen(h) ? `<a href="#${h}">${n}</a>` : n)).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
   let out = '', list = '';
   const end = () => { if (list) { out += `</${list}>`; list = ''; } };
   for (const raw of t.split('\n')) {
@@ -1493,9 +1493,9 @@ function iziHtml(t) {
   }
   end(); return out;
 }
-const IZI_ASK = () => [me.is_group_hr || isOwner() ? 'How do I add a new person?' : 'How do I write a procedure?', ...(ccRestaurants().length ? ['How were sales last week?'] : []), ...(roleMenu().open.has('/rota') ? ['Who works tomorrow?'] : []), 'Which audits scored lowest this month?', ...(ccRestaurants().length ? [] : ['What is broken and not fixed yet?'])].slice(0, 4);
+const IZI_ASK = () => ['What needs my attention today?', ...(ccRestaurants().length ? ['Why was labour high or low last week?'] : []), me.is_group_hr || isOwner() ? 'How do I add a new person?' : 'How do I write a procedure?', ...(ccRestaurants().length ? ['How were sales last week?'] : []), ...(roleMenu().open.has('/rota') ? ['Who works tomorrow?'] : []), 'Which audits scored lowest this month?', ...(ccRestaurants().length ? [] : ['What is broken and not fixed yet?'])].slice(0, 4);
 function iziDraw(pane) {
-  iziLoad(); $('#ch').classList.add('open');
+  iziLoad(); $('#ch').classList.add('open'); iziNow();
   pane.innerHTML = `<header class="chhd"><button type="button" class="chback" id="ch-back" aria-label="${esc(trText('Back'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${IZI_FACE}<div class="t"><h2 data-raw>Izi</h2><span class="muted">${trText('Only you see this conversation')}</span></div>
       <button type="button" class="link" id="izi-new" hidden>${trText('Start again')}</button></header>
@@ -1522,11 +1522,44 @@ function iziRoom() {
   box.innerHTML = l.length || izi.busy ? l.map((x) => (x.r === 'u' ? `<article class="chm me"><header><time class="muted" data-raw>${esc(x.at ? timeBG(x.at) : '')}</time></header><p class="tx" data-raw>${esc(x.t).replace(/\n/g, '<br>')}</p></article>`
       : `<article class="chm">${IZI_FACE}<header><b data-raw>Izi</b></header><div class="tx izi" data-raw>${iziHtml(x.t)}</div></article>`)).join('')
     + (izi.busy ? `<article class="chm">${IZI_FACE}<header><b data-raw>Izi</b></header><p class="tx izidots" role="status"><span class="sro">${trText('Izi is looking…')}</span><i></i><i></i><i></i></p></article>` : izi.err ? `<p class="error izierr" role="alert">${esc(trText(izi.err))} <button type="button" class="link" id="izi-again">${trText('Try again')}</button></p>` : '')
-    : `<div class="izihi">${IZI_FACE}<p class="lead">${trText('What do you want to know?')}</p><p class="muted">${trText('Izi explains how the app works and looks up sales, rotas, repairs, audits and procedures. It cannot change anything.')}</p><div class="iziq">${IZI_ASK().map((x) => `<button type="button" data-ask>${trText(x)}</button>`).join('')}</div></div>`;
+    : `<div class="izihi">${IZI_FACE}<p class="lead">${trText('What do you want to know?')}</p><p class="muted">${trText('Izi knows every page of the app, tells you what needs your attention and why a number is off. It cannot change anything.')}</p><div class="iziq">${IZI_ASK().map((x) => `<button type="button" data-ask>${trText(x)}</button>`).join('')}</div></div>`;
   $('#izi-new').hidden = !l.length || izi.busy; $('#ch-send').disabled = izi.busy;
   // A long answer is read from its start.
   const a = !izi.busy && l.at(-1)?.r === 'a' ? [...box.querySelectorAll('.chm.me')].at(-1) : null;
   box.scrollTop = a ? Math.max(0, a.offsetTop - 12) : box.scrollHeight;
+}
+// What waits for this person, for Izi: the same list as the Tasks page. Anything about one person's papers, absence, hours
+// or health goes only as its kind and a number, never with a name, a reason or a note.
+const IZI_KIND = { papers_today: 'People on today’s rota whose papers need a decision', papers: 'People whose papers need a decision', docs: 'Papers never recorded', probation: 'Probation ends', form: 'Check at 30, 60 or 90 days', request: 'Day-off or leave request to decide',
+  hours: 'Hours to confirm', person: 'Something to decide in Tasks', injury: null, incident: null, repair: null };   // null: the server counts these itself
+const IZI_OPEN = new Set(['close', 'cash', 'slip', 'other', 'late', 'audit', 'fix', 'signoff', 'approve', 'health', 'health_cron', 'pay_blocked', 'failed', 'soon', 'checklist']);
+function iziWaits(items, who) {
+  const text = (h) => { const t = document.createElement('template'); t.innerHTML = String(h ?? ''); return t.content.textContent.replace(/\s+/g, ' ').trim().slice(0, 200); };
+  const when = { act: 'act now', today: 'today', week: 'later' }, by = new Map();
+  for (const x of items) {
+    if (x.row && !x.kind) continue;   // a task: the server reads those
+    const person = x.card || x.people || !x.title || !IZI_OPEN.has(x.kind) || /[?&]id=/.test(x.href || '') && x.kind !== 'signoff' || /^fix:/.test(x.key || '');
+    const kind = x.kind === 'fix' && person ? 'hours' : IZI_KIND[x.kind] !== undefined ? x.kind : 'person';
+    if (person && IZI_KIND[kind] === null) continue;
+    const id = x.rid || /[?&]r=([^&]+)/.exec(x.href || '')?.[1], place = (me.restaurants || []).find((r) => r.id === id)?.name;
+    const it = { who, when: when[x.tier] || 'later', ...(x.overdue ? { overdue: true } : {}), ...(place ? { restaurant: place } : {}), ...(x.age ? { days: x.age } : {}),
+      ...(person ? { what: IZI_KIND[kind], link: x.href && !/[?&]id=/.test(x.href) ? x.href : '#/tasks' } : { what: text(x.title), more: text(x.sub), link: x.href }) };
+    const k = [it.who, it.when, it.overdue, it.restaurant, it.what, it.more].join('|'), had = by.get(k);
+    if (had) { had.times = (had.times || 1) + 1; had.days = Math.max(had.days || 0, it.days || 0) || undefined; } else by.set(k, it);
+  }
+  return [...by.values()];
+}
+let iziList = null;   // { pid, at, p }: read when Izi opens, kept for two minutes
+function iziNow() {
+  if (iziList && iziList.pid === me.person_id && Date.now() - iziList.at < 120000) return iziList.p;
+  const was = itemsFailed; itemsFailed = null;
+  const p = (async () => {
+    const all = groupKind() ? (await groupInbox()).concat(await doctorNoteItems()) : await myItems([]);
+    const { own, gm } = ownerSplit(all), missing = !!itemsFailed; itemsFailed = was;
+    return { missing, items: iziWaits(byUrgency(own), 'you').concat(iziWaits(byUrgency(gm), 'managers')).slice(0, 80) };
+  })().catch((e) => { console.error(e); itemsFailed = was; iziList = null; return null; });
+  iziList = { pid: me.person_id, at: Date.now(), p };
+  return p;
 }
 async function iziAsk(text) {
   if (izi.busy) return; iziLoad();
@@ -1534,7 +1567,9 @@ async function iziAsk(text) {
   izi.turns.push({ r: 'u', t: text, at: new Date().toISOString() }); izi.busy = true; izi.err = ''; iziSave(); iziRoom(); chatDrawList();
   try {
     const m = roleMenu(), pages = [...m.open.entries()].map(([h, x]) => ({ h, name: trText(x.name), desc: trText(x.desc || '') }));
-    const { data, error } = await sb.functions.invoke('ask-assistant', { body: { lang: srLang() ? 'sr' : 'en', pages, turns: izi.turns.slice(-13).map(({ r, t }) => ({ r, t })) } });
+    const now = await Promise.race([iziNow(), new Promise((ok) => setTimeout(ok, 8000, null))]);
+    if (izi.pid !== pid || me?.person_id !== pid) return;
+    const { data, error } = await sb.functions.invoke('ask-assistant', { body: { lang: srLang() ? 'sr' : 'en', pages, now, turns: izi.turns.slice(-13).map(({ r, t }) => ({ r, t })) } });
     if (error || !data?.text) throw new Error(data?.error || (await error?.context?.json?.().catch(() => null))?.error || 'Izi did not answer. Try again in a minute.');
     if (izi.pid !== pid || me?.person_id !== pid) return;   // signed out meanwhile
     izi.turns.push({ r: 'a', t: data.text, at: new Date().toISOString() }); iziSave();
@@ -14090,7 +14125,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 240;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 241;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

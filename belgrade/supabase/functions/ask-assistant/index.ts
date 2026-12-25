@@ -5,7 +5,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { withSupabase } from 'jsr:@supabase/server@^1';
 import { ask, masker, type Page, type Turn } from './core.ts';
-import { lookups } from './look.ts';
+import { lookups, type Waits } from './look.ts';
 
 const ALLOWED = ['https://belgrade-backoffice.pages.dev', 'http://localhost:8765'];
 
@@ -21,6 +21,17 @@ function cors(req: Request) {
 }
 
 const line = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+
+// The app's own list of what waits. The browser wrote it, so it is cut to known fields and sizes.
+function waits(x: any, places: string[], hide: (t: string) => string): Waits {
+  if (!x || !Array.isArray(x.items)) return null;
+  const num = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 && (v as number) < 10000 ? (v as number) : undefined);
+  return { missing: x.missing === true, items: x.items.slice(0, 80).map((i: any) => ({
+    who: i?.who === 'managers' ? 'managers' as const : 'you' as const, when: ['act now', 'today', 'later'].includes(i?.when) ? i.when : 'later',
+    what: hide(line(i?.what, 200)), ...(line(i?.more, 1) ? { more: hide(line(i.more, 200)) } : {}), ...(places.includes(i?.restaurant) ? { restaurant: i.restaurant } : {}),
+    times: num(i?.times), days: num(i?.days), ...(i?.overdue === true ? { overdue: true } : {}), ...(/^#\/[a-z0-9/-]*(\?[a-z0-9=&-]{1,120})?$/i.test(i?.link ?? '') ? { link: i.link } : {}),
+  })).filter((i: any) => i.what) };
+}
 
 const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) => {
   const headers = { ...cors(req), 'Content-Type': 'application/json' };
@@ -57,7 +68,7 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
     if (pe) throw pe;   // without the names nothing may go out
     const { hide, show } = masker(people);
     const r = await ask(key, { role: s.role, today: s.today, restaurants: s.restaurants, pages, lang: body?.lang === 'en' ? 'en' : 'sr' },
-      turns.map((x) => ({ r: x.r, t: hide(x.t) })), lookups({ db: ctx.supabase, restaurants: s.restaurants, hide }));
+      turns.map((x) => ({ r: x.r, t: hide(x.t) })), lookups({ db: ctx.supabase, restaurants: s.restaurants, hide, now: waits(body?.now, s.restaurants.map((x: any) => x.name), hide) }));
     await done(r.used, !!r.text);
     if (!r.text) { console.error('no answer', r.stop); return reply({ error: r.stop === 'refusal' ? 'Izi cannot help with this one.' : 'Izi did not answer. Try again in a minute.' }, 422); }
     return reply({ text: show(r.text) });
