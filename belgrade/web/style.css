@@ -845,7 +845,7 @@ details.todo-fold > summary::after { content: "+"; margin-left: auto; font-weigh
 details.todo-fold[open] > summary::after { content: "\2212"; }
 /* owners' morning brief: traffic lights, always with words beside them */
 .tl{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;background:#b9b4ae;flex:none}
-.tl.red{background:#d2362b}.tl.amber{background:#e59b00}.tl.green{background:#2f9a57}
+.tl.red{background:#d2362b}.tl.amber{background:#e59b00}.tl.green{background:var(--green)}
 .brief .board td.wrap{white-space:normal;min-width:130px}
 .briefcards{display:none}
 .briefcard .bline{display:flex;gap:8px;align-items:baseline;padding:7px 0;border-top:1px solid #ece8e1;color:inherit;text-decoration:none;font-size:14px;min-height:24px}
@@ -876,7 +876,7 @@ details.todo-fold[open] > summary::after { content: "\2212"; }
 .brief2 .kpis.hero .v.lights .tl:first-child{margin-left:0}
 .rcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px}
 .rcard{border-left:4px solid #b9b4ae;padding:16px 18px;display:flex;flex-direction:column;gap:6px;margin:0}
-.rcard.l-red{border-left-color:#d2362b}.rcard.l-amber{border-left-color:#e59b00}.rcard.l-green{border-left-color:#2f9a57}
+.rcard.l-red{border-left-color:#d2362b}.rcard.l-amber{border-left-color:#e59b00}.rcard.l-green{border-left-color:var(--green)}
 .rcard .rhead{display:flex;align-items:baseline;gap:8px}
 .rcard .rname{font-size:18px;font-weight:500}
 .rcard .rsales{font-size:22px;font-weight:300;color:inherit;text-decoration:none;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -943,14 +943,14 @@ table.svq td:last-child { text-align: right; padding-left: 12px; font-weight: 60
 .audchart text { fill: var(--muted); }
 .audchart .grid { stroke: var(--line); stroke-width: 1; }
 .audchart polyline { fill: none; stroke-width: 2; }
-.audchart polyline.ind { stroke: #257de0; }
-.audchart polyline.self { stroke: #c45a12; stroke-dasharray: 5 4; }
-.audchart circle.ind { fill: #257de0; stroke: #257de0; }
-.audchart circle.self { fill: #fff; stroke: #c45a12; stroke-width: 2; }
+.audchart polyline.ind { stroke: var(--green); }
+.audchart polyline.self { stroke: #a87b2f; stroke-dasharray: 5 4; }
+.audchart circle.ind { fill: var(--green); stroke: var(--green); }
+.audchart circle.self { fill: #fff; stroke: #a87b2f; stroke-width: 2; }
 .audchart circle.crit { stroke: var(--bad); stroke-width: 3.5; }
 .audkey { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
-.audkey i { display: inline-block; width: 18px; height: 0; border-top: 3px solid #257de0; vertical-align: middle; margin-right: 4px; }
-.audkey i.self { border-top: 3px dashed #c45a12; }
+.audkey i { display: inline-block; width: 18px; height: 0; border-top: 3px solid var(--green); vertical-align: middle; margin-right: 4px; }
+.audkey i.self { border-top: 3px dashed #a87b2f; }
 .audkey i.crit { width: 9px; height: 9px; border: 3px solid var(--bad); border-radius: 50%; }
 
 /* Board round 6: the chosen tab is plain to see; audit history and proofs. */
@@ -1168,7 +1168,7 @@ optgroup.pinlocked, optgroup.pinlocked option { color: #767676; }
 :root {
   --oat: #efe9df; --paper: #faf7f1; --card: #fff; --oat-card: #fff;
   --ink: #1d1b18; --text: #4a453e; --muted: #726a5f; --line: #e4dccd; --line2: #d9cfbd; --soft: #f3ece0; --warm: #f3ece0;
-  --gold: #c9a96a; --goldtx: #7a5c2e; --good: #4f7a43; --bad: #a3382f; --warn: #8a5a00; --warn-bg: #f6efe2;
+  --gold: #c9a96a; --goldtx: #7a5c2e; --green: #1f4a3d; --green-soft: #ebf0eb; --good: var(--green); --bad: #a3382f; --warn: #8a5a00; --warn-bg: #f6efe2;
   --foh: #fdfbf7; --boh: #f8f4ec; --bg: #faf7f1;
   --hero: #1d1b18; --hero-fg: #faf7f1; --hero-k: #c9a96a; --cta: #c9a96a; --cta-fg: #1d1b18; --em: #7a5c2e; --hl: #efe7da; --bar: #d9c49a; --acc-fg: #fff;
   --ease: cubic-bezier(.2,.8,.2,1); --spring: cubic-bezier(.34,1.56,.64,1); --sheet-ease: cubic-bezier(.32,.72,0,1);
@@ -1238,7 +1238,7 @@ ul.plain li, .passlist li, .sopwho li, .posrow, .auditem, .tasksheet label.perso
 .rcard .rsales { font-size: 28px; }
 .rcard .rname { font-family: var(--serif); font-size: 24px; font-weight: 500; color: var(--ink); }
 .rcard { border-left: 0; box-shadow: inset 3px 0 0 #cfc7b8; border-radius: 16px; }
-.rcard.l-red { box-shadow: inset 3px 0 0 #d2362b; } .rcard.l-amber { box-shadow: inset 3px 0 0 #e59b00; } .rcard.l-green { box-shadow: inset 3px 0 0 #2f9a57; }
+.rcard.l-red { box-shadow: inset 3px 0 0 #d2362b; } .rcard.l-amber { box-shadow: inset 3px 0 0 #e59b00; } .rcard.l-green { box-shadow: inset 3px 0 0 var(--green); }
 .rcard .rwhy a { background: var(--warm); border-radius: 10px; } .rcard .rwhy a.red { background: #f8e9e5; }
 .rcard .rchips { border-top-color: var(--line); }
 .rclname { font-family: var(--serif); text-transform: none; letter-spacing: 0; font-size: 28px; color: var(--ink); }
@@ -2105,7 +2105,7 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 .aikeep { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 
 /* Izi, the assistant of head office (v238) */
-.chav.k-izi { background: #1e3d32; } .chav.k-izi svg { width: 100%; height: 100%; } .chav.k-izi path { fill: #f8f2e6; stroke: none; }
+.chav.k-izi { background: var(--green); } .chav.k-izi svg { width: 100%; height: 100%; } .chav.k-izi path { fill: #f8f2e6; stroke: none; }
 .chizi { padding: 10px 0 0; }
 .tx.izi { overflow-wrap: anywhere; } .tx.izi > * { margin: 0 0 8px; } .tx.izi > :last-child { margin-bottom: 0; } .tx.izi ol, .tx.izi ul { padding-left: 20px; } .tx.izi li { margin: 3px 0; } .tx.izi b { font-weight: 600; }
 .izihi { max-width: 420px; margin: 40px auto; text-align: center; } .izihi .chav { width: 72px; height: 72px; } .izihi .lead { margin: 16px 0 6px; }
@@ -2168,3 +2168,16 @@ svg.bub .b2 { fill: #3f9c8f; stroke: none; } svg.bub .b1 { fill: #e8794e; stroke
 .audlast { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--line2); font-size: 15px; color: var(--muted); } .audlast b { color: var(--ink); }
 .audact .t > .audlasting { display: grid; gap: 6px; justify-items: start; margin: 10px 0; padding: 12px 0; border-block: 1px solid var(--line); }
 @media print { .audlast { display: none; } }
+/* v244: deep green, the third colour (Zsolt, 25 Dec). Black stays for the main button and what is chosen, gold for the restaurant's
+   accents. Green means: this is right, done or on; and: here is help. Nothing else gets it. */
+.ok, .pill.published, .pill.approved { background: var(--green-soft); }
+.auditem:not(.a-no):not(.a-partly):not(.a-na) .aseg button.on[data-a=yes] { background: var(--green); color: #fff; }
+input[type=checkbox], label.check input, .ckopt input[type=checkbox], .tasksheet label.person input { accent-color: var(--green); }
+.stepper li.done span { background: var(--green); border-color: var(--green); color: #fff; }
+.passbar i, .adopt .bar i { background: var(--green); }
+details.fold:has(> .audwatch), .card.aihelp { background: var(--green-soft); border-color: transparent; }
+details.fold > .audwatch li, .audstart .audwatch li { border-color: color-mix(in srgb, var(--green) 16%, transparent); }
+.card.sopedit.aiq { border-color: var(--green); }
+.audlast { border-left-color: var(--green); }
+.audlasting > button { border-color: var(--green); color: var(--green); }
+body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:not(:disabled) { background: var(--green); border-color: var(--green); color: #fff; }
