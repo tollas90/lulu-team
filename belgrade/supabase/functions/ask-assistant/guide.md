@@ -107,6 +107,10 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 ## Checklists and audits
 - Audits: [[Audits]] (#/audits): pick a restaurant, [[Start independent audit]]. Every No or Partly becomes a corrective action with a person and a deadline: critical 24 hours, major 3 days, minor 7 days.
 - In an audit every question can have a note and up to 6 photos, also when the answer is Yes: tap the camera sign next to the answers, then [[Take a photo]] or [[Choose photos]]. The × on a photo removes it. A finished audit has [[Show the photos]] and [[Print]]; the print holds the notes and photos. Photos of findings are kept 3 years, photos of answers that were fine 90 days.
+- When you start an audit with 28 questions or more you choose [[Short audit]] (about 18 questions) or the full audit with all the questions. The short one asks the critical questions, the weak spots and a few surprises; it has its own score and never counts in the rankings, trends or the Lafayette Cup.
+- [[Look here first]] on top of an audit lists the weak spots with the reason (a late fix, not right in earlier audits, a warm fridge reading); tap one to jump to it. Under a question that went wrong before you see [[Last time]] with the answer, the note and the photos.
+- The same finding three times in half a year: the corrective action offers [[Choose a lasting fix]]: a line on a daily checklist, a task every week with a photo, read a procedure again, or report a repair. People see only the choices they are allowed to make.
+- [[Worth a second look]] (owners and group HR only, on the Audits page and in Reports, Audits): the restaurant's own audit was 10 points or more above the independent one, or an audit was answered very fast. It is a hint, not proof.
 - Questions of the audits: [[Audit templates]] (#/audit-templates). Kitchen checklists: [[Kitchen checklists]] (#/kitchen-lists), for the corporate chef.
 - An inspector is here: [[Labour inspection]] (#/inspect): who works today and their papers, read only, with print.
 
