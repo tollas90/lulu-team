@@ -3610,7 +3610,10 @@ select pg_temp.check((select jsonb_array_length(fields) = 2 from public.form_tem
 -- issues
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000d01', false);
 select pg_temp.check(public.report_issue((select b from t_v), 'maintenance', 'Dishwasher leaks') is not null, 'staff report a repair (V2)');
-select pg_temp.check(public.report_issue((select b from t_v), 'incident', 'Cut hand', null, true) is not null, 'staff report an incident (V2)');
+select pg_temp.check(pg_temp.refused_with($$select public.report_issue((select b from t_v), 'incident', 'Staff try', null, true)$$, 'Only a manager'), 'staff cannot write an incident (368)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(public.report_issue((select b from t_v), 'incident', 'Cut hand', null, true) is not null, 'a manager or group HR reports an incident (V2)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000d01', false);
 select pg_temp.check(pg_temp.refused($$select public.report_issue((select o from t_v), 'incident', 'Not mine')$$), 'not at another restaurant (V2)');
 select pg_temp.check(pg_temp.refused($$insert into public.ops_issues (restaurant_id, kind, title) select b, 'incident', 'direct' from t_v$$), 'no direct insert (V2)');
 select pg_temp.check(pg_temp.refused_with($$select public.close_issue((select id from public.ops_issues where title = 'Dishwasher leaks'), 'fixed')$$, 'Only a manager'), 'staff cannot close (V2)');
@@ -3700,9 +3703,10 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010
 select pg_temp.check((select note = 'burn at grill' from public.request_health(array['60000000-0000-0000-0000-000000000001'::uuid])), 'group HR reads it (R1)');
 -- injuries, repairs
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check(public.report_issue((select b from t_r4), 'maintenance', 'R4 fridge', 'private words') is not null, 'staff report (R2)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check(public.report_issue((select b from t_r4), 'incident', 'R4 cut thumb', 'deep cut', true) is not null
-  and public.report_issue((select b from t_r4), 'incident', 'R4 fainted', 'says she is dizzy') is not null
-  and public.report_issue((select b from t_r4), 'maintenance', 'R4 fridge', 'private words') is not null, 'staff report (R2)');
+  and public.report_issue((select b from t_r4), 'incident', 'R4 fainted', 'says she is dizzy') is not null, 'the GM reports (R2)');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000d02', false);
 select pg_temp.check((select count(*) filter (where i ->> 'title' like 'R4%') = 1 and count(*) filter (where i ->> 'title' = 'R4 fridge' and i ->> 'detail' is null) = 1
   from jsonb_array_elements(public.issues_list() -> 'issues') i), 'colleagues see the open repair title only (R2)');
@@ -7635,6 +7639,8 @@ reset role;
 -- five boards, round 56 (298)
 select set_config('t.r', pg_temp.r()::text, true);
 select pg_temp.u('0d');
+select pg_temp.check(pg_temp.refused_with($$select public.report_issue(current_setting('t.r')::uuid, 'maintenance', 'Cut hand 298', null, false, 'accident')$$, 'Only a manager'), 'an accident called a repair is not written by staff (368)');
+select pg_temp.u('0c');
 select public.report_issue(pg_temp.r(), 'maintenance', 'Cut hand 298', null, false, 'accident');
 select pg_temp.check((select kind = 'incident' and injury and urgent from public.ops_issues where title = 'Cut hand 298'), 'an accident is never a repair (298)');
 set local session_replication_role = replica;
@@ -8535,6 +8541,7 @@ update public.people set head_chef = true where id in ('10000000-0000-0000-0000-
 select pg_temp.check((select array_agg(right(id::text, 2)) from public.people where head_chef and id::text like '10000000-%09e_') = '{e1}', '334: the GM ticks the head chef; only a kitchen has one');
 select pg_temp.u('fc');
 select pg_temp.check((public.whoami() ->> 'head_chef')::boolean, '334: the app knows the head chef');
+select pg_temp.check(public.report_issue(pg_temp.r(), 'incident', 'Burn 368', null, true) is not null, 'the head chef writes an incident (368)');
 select pg_temp.check((select array_agg(right(x ->> 'id', 2) order by x ->> 'id') from jsonb_array_elements(public.lead_week('2033-08-15') -> 'people') x where x ->> 'id' like '10000000-%09e_') = '{e1,e3,e4}', '334: kitchen and stewarding, nobody else');
 select pg_temp.check((select array_agg(right(x ->> 'id', 2) order by x ->> 'id') from jsonb_array_elements(public.chef_day() -> 'requests') x where x ->> 'id' like '33400000-%') = '{a1,a2}', '334: days off of the kitchen; not unpaid leave, not their own, not the floor');
 select pg_temp.check(public.lead_decide('33400000-0000-0000-0000-0000000000a1', true) = 'approved' and public.lead_decide('33400000-0000-0000-0000-0000000000a2', false, 'Full house') = 'declined', '334: the head chef decides');
