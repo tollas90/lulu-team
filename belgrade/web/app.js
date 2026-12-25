@@ -2966,6 +2966,13 @@ async function ownerAttention(managed) {
       list.length === 1 ? trText('1 people issue needs a decision') : trText('{n} people issues need a decision').replace('{n}', list.length),
       `${kind === 'papers_today' ? `${trText('On the rota today')} · ` : ''}${[...new Set(list.map((a) => a.what.replace(/:.*/, '')))].slice(0, 3).map((x) => trText(x)).join(' · ')} · ${names}${shut ? ` · ${trText('Ask a manager or HR')}` : ''}`, { people: true });
   }
+  // Papers never recorded (round 117): without a date nothing falls due, so Group HR gets one line until they are in.
+  if (me.is_group_hr) {
+    const none = (await q(sb.rpc('hr_alerts_top', { rids: ids, lim: 1000 })).catch(lostSrc) || []).filter((a) => NEVER_IN.includes(a.what));
+    const who = [...new Map(none.map((a) => [a.person_id, `<span data-raw>${esc(a.full_name)} (${rname(a.restaurant_id)})</span>`])).values()];
+    if (who.length) add('docs', null, '#/hr/checks?r=all&w=30', trText('Papers never recorded: {n}').replace('{n}', none.length),
+      `${[...new Set(none.map((a) => trText(a.what)))].join(' · ')} · ${who.slice(0, 3).join(', ')}${who.length > 3 ? ` ${trText('and {n} more').replace('{n}', who.length - 3)}` : ''}`, { people: true });
+  }
   // Space on the free plan: when the database or the files pass 70%, it is time to move up (fresh board F).
   if (usage) for (const [k, lim, t] of [['db_mb', 'db_limit_mb', 'Database'], ['files_mb', 'files_limit_mb', 'Photos and files']]) {
     const used = Number(usage[k]) || 0, max = Number(usage[lim]) || 0;
@@ -5963,6 +5970,7 @@ const CHECKS = {
 const HEALTH_CHECKS = ['health_check', 'hygiene_minimum', 'medical_fitness', 'parental_consent'];
 const seesHealth = (rid) => !!me?.hr_role || coversRole(['gm', 'manager', 'area_manager'], rid) || !coversRole(['owner', 'ceo'], rid);
 const HEALTH_NOTE = 'Health papers are seen by the managers and group HR.';
+const NEVER_IN = ['No health certificate', 'No hygiene minimum', 'No safety at work training'];
 const EXPIRY_CHECKS = ['health_check', 'work_permit', 'hygiene_minimum'];
 const HR_ONLY_CHECKS = ['croso_registered', 'croso_deregistered', 'final_pay', 'unused_leave_paid', 'parental_consent', 'medical_fitness'];
 // Work permit dates stop work when they run out: only group HR records them (fresh board K).
@@ -10956,7 +10964,7 @@ async function showHrChecks(params) {
   const within = ['30', '60', '90', 'all'].includes(params.get('w')) ? params.get('w') : '60';
   const until = within === 'all' ? '9999-12-31' : addDays(today(), Number(within));
   const ids = pick.chosen.map((r) => r.id);
-  const people = await allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, contract_type, contract_end, probation_end, date_of_birth, hr_pending')
+  const people = await allRows(() => sb.from('people').select('id, restaurant_id, full_name, department_id, job_title, start_date, end_date, contract_type, contract_end, probation_end, date_of_birth, hr_pending, agency, off_rota')
     .in('restaurant_id', ids).or(`end_date.is.null,end_date.gte.${addDays(today(), -60)}`).order('full_name'));
   const pids = people.map((p) => p.id);
   const [checks, rates] = await Promise.all([
@@ -10980,6 +10988,10 @@ async function showHrChecks(params) {
     }
     if (current && p.hr_pending) add(p, 'Starters', STARTER_WAIT, p.start_date);
     const newish = current && (!p.start_date || p.start_date >= addDays(t, -90));
+    // Someone who started long ago and has no health, hygiene or safety paper at all: named until it is recorded (round 117).
+    if (current && !p.agency && !p.off_rota && (!p.start_date || p.start_date <= addDays(t, 14))) { const miss = CHECKS.start.concat(CHECKS.more).filter(([k]) => (!newish || k === 'hygiene_minimum') && (k === 'safety_training' ? lawOn('safety', p.restaurant_id) : ['health_check', 'hygiene_minimum'].includes(k) && sees && lawOn('health', p.restaurant_id))
+        && !ck(k)?.done_on && !ck(k)?.expires_on).map(([, l]) => l);
+      if (miss.length) add(p, 'Certificates and permits', '', null, miss); }
     if (current && lawOn('fixed', p.restaurant_id) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
     if (current && isMinor(p.date_of_birth)) { const miss = CHECKS.minor.filter(([k]) => !ck(k)?.done_on && sees).map(([, l]) => l);
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
@@ -13539,7 +13551,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 219;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 220;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
