@@ -2213,10 +2213,5 @@ body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:n
 .kday { border-top: 1px solid var(--line); padding-top: 12px; min-height: 120px; } .kday .row { margin-bottom: 6px; }
 .kshift { display: grid; grid-template-columns: 104px 1fr; gap: 10px; padding: 5px 0; font-size: 15px; line-height: 1.4; } .kshift > span { color: var(--muted); font-variant-numeric: tabular-nums; } .kshift .in { color: var(--green); font-weight: 500; } .kshift .late { color: var(--bad); }
 .kacts { margin: 14px 0 6px; flex-wrap: wrap; }
-table.ldweek td[data-ed] { text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--line2); text-underline-offset: 5px; }
-table.ldweek td[data-ed]:hover, table.ldweek td[data-ed]:focus-visible { background: var(--green-soft); }
-table.ldweek .ldnew { color: var(--green); font-weight: 600; text-decoration: none; }
-.ldhint { font-size: 14px; margin: 8px 0; }
-#ld-bar .t { flex: 1; min-width: 0; } #ld-bar .t p { margin: 2px 0 0; } #ld-bar .t p:empty { display: none; } #ld-bar[hidden] { display: none; }
 @media (min-width: 1000px) { .kneeds { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; } }
 .ktrend { font-family: var(--sans, inherit); }
