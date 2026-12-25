@@ -345,7 +345,7 @@ function showSetPassword(after) {
       <p class="error" id="msg" role="alert"></p>
       <button class="primary" type="submit" style="width:100%">Save password</button>
     </form><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
-  $('#out').onclick = signOut;
+  $('#out').onclick = () => signOut();
   const p1 = $('#p1');
   p1.oninput = () => $('#rules').querySelectorAll('li').forEach((li, i) => li.classList.toggle('met', PW_RULES[i][0](p1.value)));
   p1.focus();
@@ -377,7 +377,7 @@ async function showSecondStep() {
         <button class="primary" type="submit" style="width:100%">Continue</button></form>
       <p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
     $('#code').focus();
-    $('#out').onclick = signOut;
+    $('#out').onclick = () => signOut();
     $('#f-code').onsubmit = (e) => verifyCode(e, verified[0].id);
     return;
   }
@@ -406,7 +406,7 @@ async function showSecondStep() {
       <p class="error" id="msg" role="alert"></p>
       <button class="primary" type="submit" style="width:100%">Turn on</button></form>
     <p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
-  $('#out').onclick = signOut;
+  $('#out').onclick = () => signOut();
   $('#f-code').onsubmit = (e) => verifyCode(e, en.data.id);
 }
 
@@ -479,11 +479,11 @@ function showNotOnList(email) {
   if (/@pin\.lafayette\.rs$/i.test(email || '')) {
     view.innerHTML = `<div class="narrow"><p class="eyebrow">Team</p><h1>${trText('This PIN no longer works')}</h1>
       <p>${trText('If you are now a manager, you sign in with your email and a password. Ask group HR for a temporary password. Otherwise ask your manager for a new PIN.')}</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
-    $('#out').onclick = signOut; return;
+    $('#out').onclick = () => signOut(); return;
   }
   view.innerHTML = `<div class="narrow"><p class="eyebrow">Team</p><h1>Not on the staff list yet</h1>
     <p>${trText('You signed in as {x}, but no staff record uses this email. Ask your manager to add it, then sign in again.').replace('{x}', () => `<b data-raw>${esc(email)}</b>`)}</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
-  $('#out').onclick = signOut;
+  $('#out').onclick = () => signOut();
 }
 
 // ------------------------------------------------------------------ header, menu and home tiles
@@ -4821,6 +4821,7 @@ async function showEnd(params) {
         <input id="c-cwhy3" placeholder="${trText('A few words (optional)')}" style="margin-top:6px">
         <p class="muted" style="font-size:13px">${trText('No sales, no cash count, no witness and no Z photo. Owners see the reason.')}</p>
         ${planned.length ? `<div class="notice" id="c-closedppl">${trText('On the rota that day:')} ${[...new Set(planned.map((x) => x.person_id))].map((id) => `<a href="#/person?id=${id}" data-raw>${esc(nameOf(id))}</a>`).join(', ')}. ${trText(lawOn('closed60', rid) ? 'Keep them on the rota: people paid by the hour get 60% of their pay for the day (on a public holiday, their holiday pay). Or move them to another restaurant, then they are paid for the hours they work.' : 'You can also move them to another restaurant, then they are paid for the hours they work.')}</div>` : ''}
+        ${lawOn('closed60', rid) ? `<p class="notice warn" id="c-closednorota">${trText(planned.length ? 'People paid by the hour who are not on the rota that day get nothing for it. If they should be paid, put them on the rota first.' : 'Nobody is on the rota that day, so people paid by the hour get nothing for it. If they should be paid, put them on the rota first.')}</p>` : ''}
         <button type="button" class="primary" id="c-closedok">${trText('Save as closed all day')}</button> <span id="c-closedm" class="err" role="alert"></span></div>` : ''}
       <h3>Z report</h3>
       <div><label for="c-zf">${trText('Photo of the Z report')}</label><input id="c-zf" type="file" accept="image/*" capture="environment">
@@ -4922,7 +4923,7 @@ async function showEnd(params) {
   const partsOf = (h) => (h.rota_start && h.clock_in && !h.no_show ? rowsOf(h).filter((x) => x.clock_in && !x.no_show && x.rota_start === h.rota_start).sort((a, b) => tsMs(a.start_at) - tsMs(b.start_at)) : [h]);
   const flagsOf = (h, sft, ck) => {
     const f = [];
-    if (!sft) f.push(['Not on rota', 'pending']);
+    if (!sft) f.push([h.rota_start ? 'Shift taken off the rota' : 'Not on rota', 'pending']);
     if (!ck) f.push([clocks.length ? 'Did not clock in' : 'No clock-in', clocks.length ? 'pending' : '']);
     if (ck?.open) f.push(['Still clocked in', 'declined']);
     if (ck?.by) f.push([trText('Clocked out by {x}').replace('{x}', nameOf(ck.by) || trText('someone else')), 'declined']);
@@ -5662,7 +5663,7 @@ async function showPeople(params) {
     ${(() => { const waiting = list.filter((p) => p.hr_pending); const canDo = canFinishStarter;
       return waiting.length ? `<section class="card" style="margin:0 0 16px"><h2 style="margin-top:0">${trText('New starters waiting for HR')} <span class="muted" style="font-weight:300">${waiting.length}</span></h2>
         <p class="muted" style="margin-top:-8px">${trText('Added by a manager. Complete the contract, CROSO and pay, then mark them done. They cannot clock in until then.')}</p>
-        <div class="list">${waiting.map((p) => `<div class="card item"><div class="t"><a href="#/person?id=${p.id}"><b data-raw>${esc(p.full_name)}</b></a><span class="muted">${esc(p.job_title || '')}${p.start_date ? ' · ' + trText('first day') + ' ' + dayLabel(p.start_date) : ''}</span></div>
+        <div class="list">${waiting.map((p) => `<div class="card item"><div class="t"><a href="#/person?id=${p.id}"><b data-raw>${esc(p.full_name)}</b></a><span class="muted">${esc(p.job_title || '')}${p.start_date ? ' · ' + trText('first day') + ' ' + dayLabel(p.start_date) : ''}</span><span class="pill pending" data-before="${p.id}" hidden>${trText('Worked here before: open the page')}</span></div>
           ${canDo(p.restaurant_id) ? `<button class="link" data-done="${p.id}">${trText('Done')}</button>` : `<span class="pill pending">${trText('Waiting for HR')}</span>`}</div>`).join('')}</div></section>` : ''; })()}
     <p class="muted">${list.length} people. Staff sign in with their name and a PIN; managers with email, password and a 2-step code. Only problems are flagged.</p>
     ${shown.flatMap((r) => depts.filter((d) => d.restaurant_id === r.id || !d.restaurant_id).concat([{ id: null, name: 'No department' }]).map((d) => ({ ...d, r }))).map((d) => {
@@ -5707,6 +5708,8 @@ async function showPeople(params) {
   if ($('#p-r')) $('#p-r').onchange = (e) => go(`#/people?r=${e.target.value}`);
   $('#left').onclick = () => go(`#/people${rq}${showLeft ? '' : `${rq ? '&' : '?'}left=1`}`);
   view.querySelectorAll('[data-done]').forEach((b) => { b.onclick = () => doneStarter(b.dataset.done, b); });
+  const newOnes = [...view.querySelectorAll('[data-before]')];
+  if (newOnes.length) q(sb.rpc('worked_before', { pids: newOnes.map((x) => x.dataset.before) })).then((l) => newOnes.forEach((x) => { x.hidden = !(l || []).some((w) => w.person_id === x.dataset.before); })).catch((e) => console.error(e));
   if ($('#add')) $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
   if ($('#imp')) $('#imp').onclick = () => importPeople(rid, depts, people);
   if ($('#slips')) $('#slips').onclick = () => pinSlips(rid, people.filter((p) => (!p.end_date || p.end_date >= today()) && !rolesOf(p.id).length && !pin(p.id)?.has_pin));
@@ -6104,6 +6107,7 @@ async function showPerson(params) {
   view.innerHTML = `<p class="eyebrow"><a href="${backTo}">${backTo === '#/staff' ? 'Team' : 'People'}</a></p>
     <h1 class="withphoto">${photo ? `<img class="avatar" src="${esc(photo)}" alt="">` : ''}<span>${isNew ? 'Add a person' : esc(p.full_name)}</span></h1>
     ${!isNew && p.hr_pending ? `<div class="notice warn" id="starter-wait">${esc(trText(STARTER_WAIT))} ${starterDone(p.id, p.restaurant_id)}</div>` : ''}
+    ${!isNew ? '<div id="old-rec"></div>' : ''}
     <form id="f-p" class="card">
       <label for="pn">Full name</label><input id="pn" required value="${esc(p.full_name || '')}">
       <p class="muted" style="font-size:13px;margin:4px 0 0">Staff type this name to sign in, so write it as they will.</p>
@@ -6235,6 +6239,16 @@ async function showPerson(params) {
         <p class="error" id="kmsg" role="alert"></p>
         <div class="row end"><button type="submit">Save list</button></div></form></details>`}`;
 
+  // A returning employee added as a new starter: the old record is connected in one press (round 119).
+  if ($('#old-rec') && (groupHr || isGroupOwner()) && p.id !== me.person_id) q(sb.rpc('worked_before', { pids: [p.id] })).then(([w] = []) => {
+    const el = $('#old-rec'); if (!w?.old_id || !el) return;
+    el.innerHTML = `<div class="notice warn"><span data-raw>${esc(trText('Worked here before: {r}, {a} to {b}, with the same name and date of birth.').replace('{r}', w.restaurant).replace('{a}', w.start_date ? fullDate(w.start_date) : '–').replace('{b}', fullDate(w.end_date)))}</span>
+      ${trText('Connect the old record, so years of service, documents and health papers carry on here.')} <a href="#/person?id=${w.old_id}">${trText('Open the old record')}</a>
+      <div class="row" style="margin-top:8px"><button type="button" class="primary" id="old-go">${trText('Connect the old record')}</button></div><p class="error" id="old-m" role="alert"></p></div>`;
+    $('#old-go').onclick = async (ev) => { ev.target.disabled = true;
+      try { await q(sb.rpc('connect_old_record', { pid: p.id, p_old: w.old_id })); stayNote(trText('Connected. Years of service, documents and health papers carry on.')); render(); }
+      catch (err) { $('#old-m').textContent = plainError(err); ev.target.disabled = false; } };
+  }).catch((e) => { console.error(e); if ($('#old-rec')) $('#old-rec').innerHTML = loadFail(trText('Could not check if this person worked here before.')); });
   if ($('#pm-ok')) $('#pm-ok').onclick = () => {
     sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Allow work while the permit is renewed'))}"><h2 style="margin-top:0">${trText('Allow work while the permit is renewed')}</h2>
       <p class="muted">${trText('At most 30 days. The reason is kept on the person, for example the renewal application number.')}</p>
@@ -6795,7 +6809,9 @@ function starterSheet(r, depts) {
       }
       if (amt != null) await q(sb.from('pay_rates').insert({ restaurant_id: r.id, person_id: made.id, effective_from: start,
         ...($('#st-k', sheet).value === 'm' ? { monthly_gross: amt } : { hourly_rate: amt }) }));
-      stayNote(trText('{x} is added and waits for group HR. Give them a PIN with "New PIN".').replace('{x}', name.split(' ')[0])); close();
+      const before = await q(sb.rpc('worked_before', { pids: [made.id] })).catch((err) => { console.error(err); return []; });
+      stayNote([trText('{x} is added and waits for group HR. Give them a PIN with "New PIN".').replace('{x}', name.split(' ')[0]),
+        ...(before?.length ? [trText('They worked here before. Group HR connects the old record, so their years of service and papers carry on.')] : [])]); close();
     } catch (err) { $('#st-m', sheet).textContent = made ? `${trText('Saved. The pay rate was not saved:')} ${plainError(err)}` : plainError(err); b.disabled = false; }
   };
 }
@@ -11554,7 +11570,7 @@ async function showHrPayroll(params) {
   const hourGaps = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.hourly_gaps || []);
   const ofOpen = (k) => warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.[k] || []).map((g) => ({ ...g, rn: x.r.name })));
   const shutBy = (how) => ofOpen('closed_gaps').map((g) => ({ ...g, people: (g.people || []).filter((p) => (p.holiday ? 'holiday' : p.paid ? 'paid' : 'none') === how) })).filter((g) => g.people.length);
-  const shutPaid = shutBy('paid'), shutHol = shutBy('holiday'), shutNot = shutBy('none'), offDays = ofOpen('uncounted');
+  const shutPaid = shutBy('paid'), shutHol = shutBy('holiday'), shutNot = shutBy('none'), offDays = ofOpen('uncounted'), shutOff = ofOpen('closed_norota');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const waitItems = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
@@ -11597,6 +11613,8 @@ async function showHrPayroll(params) {
       [shutHol, '', 'pm-shuthol', 'The restaurant was closed on a public holiday. These people were on the rota and are paid for it as a public holiday. Nothing to add:'],
       [shutNot, ' warn', 'pm-shut', 'The restaurant was closed all day. These people were on the rota and get no pay for it. If something is owed, add it as a pay item. Do not use their leave or a no-show:']]
       .map(([list, cls, id, txt]) => (list.length ? `<div class="notice${cls}" id="${id}">${trText(txt)} ${list.map((g) => `<div style="margin-top:6px"><b data-raw>${esc(g.rn)}, ${fullDate(g.day)}</b>${g.reason ? ` (<span data-raw>${esc(g.reason)}</span>)` : ''}: ${g.people.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a>`).join(', ')}</div>`).join('')}</div>` : '')).join('')}
+    ${shutOff.length ? `<div class="notice warn" id="pm-shutoff">${trText('The restaurant was closed all day and these people, paid by the hour, were not on the rota, so they get nothing for those days. If they should get the 60% (Labour Law, Art. 116), put them on the rota for those days or add a pay item.')}
+      <details class="fold"${shutOff.length > 8 ? '' : ' open'}><summary>${esc(trText('People: {n}').replace('{n}', shutOff.length))}</summary>${shutOff.map((g) => `<div><a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${esc(trText('days: {n}').replace('{n}', g.days))}, ${range({ start_date: g.from, end_date: g.to })}</span>)</div>`).join('')}</details></div>` : ''}
     ${offDays.length ? `<div class="notice warn" id="pm-offdays">${trText('Paid by the hour: leave covered more planned shifts than the days paid, because in every 7 days at most the working days of the contract count:')} ${offDays.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${range({ start_date: g.from, end_date: g.to })}</span>: ${esc(trText('{p} planned, {n} counted').replace('{p}', g.planned).replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${salGaps.length ? `<div class="notice warn" id="pm-salgaps">${trText('On a monthly salary, with planned days but no hours and no absence. They are paid in full. Record the hours or the absence for those days; if they did not come, choose “Did not come to work (unpaid)”:')} ${salGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (${esc(trText('days: {n}').replace('{n}', g.days))})`).join(', ')}</div>` : ''}
     ${ended.length ? `<div class="notice warn" id="pm-ended">${trText('Ended fixed-term contract: extend it or set the last day. No salary, leave, sickness or holiday pay is counted after the end date; hours worked after it are paid as worked hours.')} ${ended.map((p) => `<a href="#/person?id=${p.person_id}&section=contract" data-raw>${esc(p.name)}</a> (${endedTxt(p)})`).join(', ')}</div>` : ''}
@@ -13551,7 +13569,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 220;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 221;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
