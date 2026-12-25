@@ -81,7 +81,7 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - End of day, second part [[Confirm hours]]: rota, clock and paid hours side by side. [[Use clock times]] or type the hours with a reason, [[No-show]] when somebody did not come. Nobody confirms their own hours; another manager does. The whole week: [[Hours for the week]] (#/weekhours), confirm the clean rows at once, then [[Lock the week]].
 - A close that is wrong: open that day, [[Correct]]; a second manager approves and a reason is kept. After 7 days an open day can be closed only by group HR or an owner.
 - [[Team]] (#/staff): [[New PIN]], [[Fix clock times]], [[Add a starter]] (name, position, department, first day, date of birth). Group HR then completes the contract and the pay.
-- [[Tasks]]: [[+ New task]] for the team, [[Recurring]] for tasks that come back by themselves (made at 05:00 on their day), tab [[Team]] for what the team still has open. A person who cannot finish taps [[Stuck]] and says why; [[Hand over]] gives a task to somebody else.
+- [[Tasks]]: [[+ New task]] for the team, [[Recurring]], then [[Add a recurring task]] (title in both languages, department, [[Who does it]], [[How often]], [[Time due]]) for tasks that come back by themselves (made at 05:00 on their day; [[Stop]] ends one), tab [[Team]] for what the team still has open. A person who cannot finish taps [[Stuck]] and says why; [[Hand over]] gives a task to somebody else.
 - Checklists: [[Checklists]] (#/checklists), opening and closing, for the floor and the kitchen. An answer outside the limits tells the managers. Managers change the questions with [[Edit items]]; the corporate chef does it for all kitchens on [[Kitchen checklists]] (#/kitchen-lists). There: [[Add item]], [[Add fridge]] or [[Add freezer]] (give each one its own name; the limits are filled in), then [[Save items]]. A list already started today keeps its items.
 - Incidents: [[Incidents and repairs]] (#/issues), [[Incident (accident, security, anything serious)]], no health details. A repair is closed with a word on what was done; food safety needs a second check.
 - Praise: [[Shout-out]] (#/shout), 2 a week. [[Challenges]] (#/challenges): a goal for the team with dates.
@@ -99,8 +99,8 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - [[Incidents and repairs]] (#/issues). Everybody reports repairs; incidents only managers, the head chef, group HR and owners. No health details in the text. [[List by dates, to print]] gives the register.
 
 ## Settings, companies, rules (group HR and owners)
-- [[Settings]] (#/settings): [[Companies]] (address, PIB, MB, who signs), [[Restaurants]] (name, logo, colours, opening date), [[Open a new restaurant]] (only a group owner), [[Labour rules]] (each one on or off, by restaurant, only group HR, with a reason), [[Religious holidays]], [[Minimum wage]], [[System check]].
-- [[Change log]] (#/log): every change in the app: who, when, before and after. Nobody can edit it.
+- [[Settings]] (#/settings): [[Companies]] (address, PIB, MB, who signs), [[Restaurants]] (name, logo, colours, opening date), [[Open a new restaurant]] (only a group owner: name, short code, address name, location, opening day, company, then [[Open restaurant]]; after that its people, budget and checklists), [[Labour rules]] (each one on or off, by restaurant, only group HR, with a reason), [[Religious holidays]], [[Minimum wage]], [[System check]].
+- [[Change log]] (#/log): every change in the app: who, when, before and after. [[Search and filter]] by person, what changed, restaurant and dates. Nobody can edit it.
 - [[Rewards admin]] (#/rewards-admin): rewards in the shop, budgets, points and levels, career steps. The prize of the Lafayette Cup is written on the cup's page by an owner or group HR.
 - Headcount and turnover: [[Reports]], tab [[Labour]].
 
@@ -138,3 +138,7 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - Somebody cannot clock in at all: a paper is missing on the starter list; group HR ticks it or allows it with a reason.
 - PIN forgotten or locked: a manager gives a [[New PIN]] on [[Team]].
 - Izi is only for head office. Other people ask their manager, or write to group HR in [[Messages]], [[Ask HR]].
+
+## Audit questions and points
+- Audit questions: [[Audit templates]] (#/audit-templates), open the audit, open the question: wording, [[Points]], [[Critical]], [[Photo needed if not right]], [[Retired (not in new audits)]]; [[Add item]], then [[Save template]]. [[Copy to restaurant]] gives another restaurant the same audit. Audits already done keep their score.
+- Exchanging points: [[Rewards]] (#/rewards), tap the reward the person has enough points for with [[Get this]], and confirm. Managers approve and hand it over ([[Handed over]]); the person taps [[I received it]].
