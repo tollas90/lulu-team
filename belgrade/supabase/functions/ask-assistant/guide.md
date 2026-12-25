@@ -1,4 +1,4 @@
-# How the app works (for head office: owners, group HR, the corporate chef and other head office staff)
+# How the app works (for head office, in Serbian "uprava": owners, group HR, the corporate chef and other head office staff)
 
 Names of pages and buttons are given as «English / Serbian». Use only the one in the language of your answer.
 
@@ -29,7 +29,7 @@ Names of pages and buttons are given as «English / Serbian». Use only the one 
 ## Payroll (group HR and owners)
 - The month: [[Payroll]] (#/hr/payroll). Check the warnings first, then [[Download for the accountant (CSV)]].
 - Bonuses, deductions, meals, transport, advances: add them as pay items on the person's page; the list is on [[Pay items]] (#/hr/pay).
-- Payslips: [[Payslips]] (#/hr/payslips): choose the employer, month and kind, pick the PDFs (file name = payroll number, for example 0042.pdf), check the match, publish.
+- Payslips: [[Payslips]] (#/hr/payslips): choose the employer, month and kind, pick the PDFs (file name = the payroll number, in Serbian "šifra", for example 0042.pdf), check the match, publish.
 - All files for the accountant and HR: [[Exports]] (#/exports).
 
 ## Reports and budget
