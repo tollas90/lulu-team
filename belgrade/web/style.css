@@ -1878,7 +1878,6 @@ details.ckrow > summary { font-size: 15px; font-weight: 400; text-transform: non
 .chfoot > .row { display: flex; gap: 10px; align-items: flex-end; margin: 0; }
 .chfoot textarea { flex: 1; min-height: 46px; max-height: 140px; margin: 0; resize: none; font-size: 16px; }
 .chfoot .error { margin: 6px 0 0; } .chfoot .error:empty { display: none; }
-.chur { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
 #ch-re { font-size: 14px; padding-bottom: 6px; }
 #ch-at { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 6px; margin-bottom: 8px; }
 #ch-at button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 8px 10px; color: var(--ink); }
