@@ -4533,6 +4533,8 @@ insert into public.daily_closes (restaurant_id, business_date, net_sales, covers
 reset role; select pg_temp.as_('');
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%-21000 RSD%short again')
   = (app.business_day() - 1 < (now() at time zone 'Europe/Belgrade' - interval '8 hours 30 minutes')::date), '362: a shortage entered after the morning brief reaches the owner');
+select pg_temp.check(exists (select 1 from public.close_signoffs s join public.notifications n on n.ref = s.id::text and n.kind = 'close_signoff' where s.role = 'witness' and s.business_date = app.business_day() - 1 and s.restaurant_id = (select b from t9)
+  and s.detail like '%· float 5,000 RSD “none today”' and n.body_sr like '%depozit u kasi 5.000 RSD “none today”%'), '363: the witness reads why the float differs');
 set local role authenticated; select pg_temp.as_('0c');
 update public.daily_closes set cash_expected = 180000, net_sales = 180000, diff_reason = 'one bill missing', witness_id = '10000000-0000-0000-0000-00000000000b', edit_reason = 'typed wrong', edit_approver_id = '10000000-0000-0000-0000-00000000000b'
  where restaurant_id = (select b from t9) and business_date = app.business_day() - 3;
@@ -8977,5 +8979,17 @@ insert into public.requests (person_id, restaurant_id, kind, status, start_date,
 set session_replication_role = origin; select pg_temp.u('10');
 select pg_temp.check((select array_agg(app.annual_leave_days(person_id, start_date, end_date, 2033) order by start_date) from public.requests where person_id = '36100000-0000-0000-0000-000000000001') = '{3,2}', '361: two pairs of a 4-day week cost 5');
 select pg_temp.check((select max(days_left) - min(days_left) = 5 and count(*) = 2 from public.leave_left_many(array['36100000-0000-0000-0000-000000000001', '36100000-0000-0000-0000-000000000002']::uuid[], 2033)), '361: and the balance says the same');
+-- 363: from 04:00 the opening lists and deliveries are the new day's; closing lists follow the trading day
+reset role;
+select pg_temp.check(app.list_day('closing') = app.business_day() and app.list_day('opening') = (now() at time zone 'Europe/Belgrade' - interval '4 hours')::date and app.list_day('kitchen_opening') = app.list_day('opening'), '363: the day of a list');
+create or replace function app.list_day(which text) returns date language sql stable set search_path = public, pg_temp as $$ select app.business_day() + case when which like '%opening' then 1 else 0 end $$;
+select pg_temp.u('0c');
+select public.save_checklist(pg_temp.r(), 'kitchen_opening', '{"k01":"3"}');
+select public.save_checklist(pg_temp.r(), 'kitchen_closing', '{}');
+select public.add_delivery(pg_temp.r(), 'Early Milk', '00:01', '3');
+select pg_temp.check((select count(*) = 1 from public.delivery_list(pg_temp.r(), app.business_day() + 1, app.business_day() + 1) d where d::text like '%Early Milk%'), '363: an early delivery is on the new day');
+select pg_temp.check((select bool_and((x ->> 'done')::boolean is not true) and bool_or(x -> 'answers' ->> 'k01' = '3') from jsonb_array_elements(public.today_checklists()) x where x ->> 'restaurant_id' = pg_temp.r()::text and x ->> 'which' = 'kitchen_opening'), '363: the early opening list is the new one');
+reset role;
+select pg_temp.check((select count(*) = 1 from public.form_entries e join public.form_templates t on t.id = e.template_id where e.restaurant_id = pg_temp.r() and e.kind = 'checklist' and e.due_on = app.business_day() + 1 and app.check_which(t.key) = 'kitchen_opening'), '363: kept under the new day');
 rollback;
 \echo ALL TESTS PASSED
