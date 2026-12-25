@@ -58,6 +58,7 @@ Names of pages and buttons are given as «English / Serbian». Use only the one 
 ## Tasks and messages
 - [[Tasks]] (#/tasks): [[+ New task]]: restaurant, who does it, what needs doing, due date, and whether a photo is needed. [[Now]] makes it urgent.
 - [[Messages]] (#/messages): [[Message to staff]] goes to everyone, a shift or a department, and shows who has read it. [[New group]] makes a group with an optional end date. Private messages are locked: only the two people can read them; on a new phone the old ones are gone. The bell on top of a group or private conversation ([[Mute]]) turns its sound off, only for yourself; a message that names you, answers you or asks to be confirmed still rings.
+- Photos and files: the + beside the writing box sends photos, a picture taken now with the camera (on a phone) or files (PDF, Word, Excel, PowerPoint, text), up to 6 at once and 10 MB each, in groups, in [[Message to staff]] and in private messages, where they are locked like the text. [[Take back]] removes them too. People who share a conversation see each other's profile photo, set under [[Me]] (#/me).
 - On a computer Messages opens as a panel beside the page; the first button on top makes it a full page.
 - Banners and sound follow the phone's own settings. Switch the app's messages on under [[Me]] (#/me) on each phone.
 

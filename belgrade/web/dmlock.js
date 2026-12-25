@@ -22,12 +22,13 @@ export async function newDevice() {
   return { id: crypto.randomUUID(), boxPriv: box.privateKey, signPriv: sign.privateKey, box: b64(await C.exportKey('spki', box.publicKey)), sign: b64(await C.exportKey('spki', sign.publicKey)) };
 }
 // m: { id, pair, by }, dev: this phone, to: the phones of both people [{ id, box }]
-export async function lock(m, text, dev, to) {
+// files: what lockFile() gave for each photo or file; their keys travel only inside the locked message.
+export async function lock(m, text, dev, to, files) {
   const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
   const eph = await C.generateKey(EC, false, ['deriveBits']);
   const out = { id: m.id, pair: m.pair, by: m.by, device: dev.id, eph: b64(await C.exportKey('spki', eph.publicKey)), iv: b64(iv), keys: {} };
   const key = await C.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
-  out.cipher = b64(await C.encrypt({ name: 'AES-GCM', iv, additionalData: head(out) }, key, te.encode(JSON.stringify({ t: text }))));
+  out.cipher = b64(await C.encrypt({ name: 'AES-GCM', iv, additionalData: head(out) }, key, te.encode(JSON.stringify(files?.length ? { t: text, f: files } : { t: text }))));
   for (const d of to) {
     const w = await wrapKey(eph.privateKey, await C.importKey('spki', un64(d.box), EC, false, []), m.id, d.id), wi = crypto.getRandomValues(new Uint8Array(12));
     out.keys[d.id] = `${b64(wi)}.${b64(await C.encrypt({ name: 'AES-GCM', iv: wi }, w, raw))}`;
@@ -46,8 +47,20 @@ export async function unlock(m, mine, from) {
     const w = await wrapKey(dev.boxPriv, await C.importKey('spki', un64(m.eph), EC, false, []), m.id, dev.id);
     const raw = await C.decrypt({ name: 'AES-GCM', iv: un64(wi) }, w, un64(wk));
     const key = await C.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
-    return { text: String(JSON.parse(td.decode(await C.decrypt({ name: 'AES-GCM', iv: un64(m.iv), additionalData: head(m) }, key, un64(m.cipher)))).t) };
+    const o = JSON.parse(td.decode(await C.decrypt({ name: 'AES-GCM', iv: un64(m.iv), additionalData: head(m) }, key, un64(m.cipher))));
+    return { text: String(o.t), files: Array.isArray(o.f) ? o.f.filter((f) => typeof f?.p === 'string' && f.p.startsWith(m.by + '/')).slice(0, 6) : [] };
   } catch (e) { return { why: 'bad' }; }
+}
+// A photo or file: locked with a key of its own, bound to its place on the server. The server gets only the locked bytes.
+const place = (path) => te.encode('lafayette-dm-file-1|' + path);
+export async function lockFile(bytes, path) {
+  const raw = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await C.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+  return { k: b64(raw), i: b64(iv), bytes: await C.encrypt({ name: 'AES-GCM', iv, additionalData: place(path) }, key, bytes) };
+}
+export async function openFile(bytes, f) {
+  const key = await C.importKey('raw', un64(f.k), 'AES-GCM', false, ['decrypt']);
+  return C.decrypt({ name: 'AES-GCM', iv: un64(f.i), additionalData: place(f.p) }, key, bytes);
 }
 export const print = async (d) => b64(await C.digest('SHA-256', te.encode(`${d.box}|${d.sign}`)));
 // The same 30 digits on both phones when nobody stands in between. Read them out to each other, in person or on a call.
