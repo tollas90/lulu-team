@@ -9090,6 +9090,24 @@ do $x$ declare u uuid; begin
 end $x$;
 set local role authenticated;
 select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '42501%', '370: a waiter cannot ask');
+-- 372: Izi, only for head office; one shared monthly limit, its own number a day
+reset role; delete from public.ai_runs; update public.group_settings set ai_monthly_usd = 50;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check((public.ai_ask_start() ->> 'role') = 'group HR', '372: group HR may ask');
+select pg_temp.u('0a');
+select pg_temp.check((public.ai_ask_start() -> 'restaurants') @> '[]' and (public.ai_ask_start() ->> 'role') = 'owner', '372: an owner may ask');
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.err370('select public.ai_ask_start()') like '42501 Izi is only for head office%', '372: a manager cannot ask');
+select pg_temp.check(pg_temp.err370('select app.ai_open(''assistant'', null, 9)') like '42501%', '372: nobody opens a request directly');
+reset role; insert into public.ai_runs (person_id, kind, status, cost_usd) select p.id, 'sop_questions', 'done', 0 from public.people p, generate_series(1, 200) where p.user_id is not null;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check((public.ai_ask_start() ->> 'run') is not null, '372: the questions for the Academy do not use up the day of Izi');
+reset role; insert into public.ai_runs (person_id, kind, status, cost_usd) select p.id, 'assistant', 'done', 0 from public.people p, generate_series(1, 150) where p.user_id is not null;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.err370('select public.ai_ask_start()') like '22023 That is enough%', '372: 150 a day');
+reset role; delete from public.ai_runs; insert into public.ai_runs (kind, status, cost_usd) values ('sop_questions', 'done', 49.8);
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.err370('select public.ai_ask_start()') like '22023 Claude has reached the limit%', '372: one monthly limit for both');
 reset role;
 rollback;
 \echo ALL TESTS PASSED

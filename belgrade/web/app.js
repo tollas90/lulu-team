@@ -157,7 +157,7 @@ function fail(err, page = pageLoading) {
     <details class="muted"><summary>Details for support</summary><code data-raw>${esc(String(err?.message || err || ''))}</code></details></div>`;
   // A network fault only needs the page drawn again; anything else may be an old copy of the app, so load it afresh.
   view.querySelector('.retry')?.addEventListener('click', () => (/fetch|network|load failed|timed out|abort/i.test(String(err?.message || err) + (err?.name || '')) ? render() : location.reload()));
-  view.querySelector('.signout-x')?.addEventListener('click', async () => { await dropPush(); await sb.auth.signOut({ scope: 'local' }).catch(() => {}); me = null; location.hash = '#/'; location.reload(); });
+  view.querySelector('.signout-x')?.addEventListener('click', async () => { iziForget(); await dropPush(); await sb.auth.signOut({ scope: 'local' }).catch(() => {}); me = null; location.hash = '#/'; location.reload(); });
 }
 // What went wrong, as a person would say it.
 function errorCause(err) {
@@ -946,7 +946,7 @@ function dockOpen(h = '#/messages') {
     el.innerHTML = `<header><h2>${trText('Messages')}</h2><button type="button" id="chdock-w" title="${esc(trText('Open as a full page'))}" aria-label="${esc(trText('Open as a full page'))}">${ICON.wide}</button><button type="button" id="chdock-x" title="${esc(trText('Fold away'))}" aria-label="${esc(trText('Fold away'))}">${ICON.fold}</button></header><div id="chdock-in"><p class="muted chempty">${trText('Loading…')}</p></div>`;
     document.body.append(el); document.body.classList.add('docked');
     $('#chdock-x').onclick = () => dockClose(true);
-    $('#chdock-w').onclick = () => { chat.back = location.hash; go(chat.room ? `#/messages?c=${chat.room}` : chat.dm ? `#/messages?d=${chat.dm}` : '#/messages'); };
+    $('#chdock-w').onclick = () => { chat.back = location.hash; go(chat.izi ? '#/messages?a=1' : chat.room ? `#/messages?c=${chat.room}` : chat.dm ? `#/messages?d=${chat.dm}` : '#/messages'); };
     el.onkeydown = (e) => { if (e.key !== 'Escape' || !sheet.hidden) return;
       e.stopPropagation(); const more = el.querySelector('.chmore[open]'), s = $('#ch-q');   // first what is open inside, then the panel
       if (more) { more.removeAttribute('open'); more.querySelector('summary').focus(); } else if (s?.value && e.target === s) { s.value = ''; s.oninput({ target: s }); } else dockClose(true); };
@@ -1008,7 +1008,7 @@ function chatDrawList() {
   const sec = (name, list, extra = '') => (list.length || extra ? `<section><h2 data-raw>${esc(name)}</h2>${list.map(chatRow).join('')}${extra}</section>` : '');
   const last = (a, b) => (b.last?.at || '').localeCompare(a.last?.at || '');
   const hr = rooms.filter((r) => r.kind === 'ask' && r.who).sort(last);
-  const html = places.map((p) => sec(p, by((r) => r.rid && r.place === p))).join('')
+  const html = (iziMay() ? `<section class="chizi">${iziRow()}</section>` : '') + places.map((p) => sec(p, by((r) => r.rid && r.place === p))).join('')
     + sec(trText('Your groups'), rooms.filter((r) => r.kind === 'group').sort(last))
     + sec(trText('All restaurants'), by((r) => ['leaders', 'office'].includes(r.kind)))
     + sec(trText('Private messages'), [], dmRows())
@@ -1072,6 +1072,7 @@ function chatDrawRoom(jump) {
 }
 function chatDrawFrame() {
   const pane = $('#ch-room'), d = chat.data; if (!pane) return;
+  if (chat.izi) return iziDraw(pane);
   $('#ch').classList.toggle('open', !!d);
   if (!d) { pane.innerHTML = `<p class="muted chempty">${trText('Pick a conversation on the left.')}</p>`; return; }
   const list = chat.list?.may_news || [];
@@ -1221,14 +1222,14 @@ async function chatSeen() {
 }
 async function showMessages(params, el = view) {
   const real = (x) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x || '');
-  const want = params.get('c'), pair = want ? null : params.get('d');
+  const izi = params.get('a') === '1' && iziMay(), want = izi ? null : params.get('c'), pair = want || izi ? null : params.get('d');
   if (chat.room !== want) { chat.older = []; chat.reply = null; }
   if (chat.dm !== pair) { dm.older = []; dm.news = []; }
-  chat.room = want; chat.dm = pair; const turn = ++chat.open; dm.data = null;
+  chat.room = want; chat.dm = pair; chat.izi = izi; const turn = ++chat.open; dm.data = null;
   if (dm.pid !== me.person_id) await dmReady().catch(console.error);
   const [list, dms, pd, d] = await Promise.all([q(sb.rpc('chat_list')), q(sb.rpc('dm_list')), pair && !real(pair) ? null : pair ? dmFetch(pair).catch((e) => { if (/not in this conversation/.test(e.message)) return null; throw e; }) : null, real(want) ? q(sb.rpc('chat_open', { p_room: want })).catch((e) => { if (/not in this group/.test(e.message)) return null; throw e; }) : null, real(want) ? chatMembers(want, true).catch(() => []) : null]);
   if (pd) await dmCheck(pd).catch(console.error);
-  if (el !== view ? !el.isConnected || chat.room !== want || chat.dm !== pair || turn !== chat.open : route().path !== '/messages' || route().params.get('c') !== want || (!want && route().params.get('d') !== pair)) return;
+  if (el !== view ? !el.isConnected || chat.room !== want || chat.dm !== pair || turn !== chat.open : route().path !== '/messages' || (!izi && route().params.get('c') !== want) || (!want && !izi && route().params.get('d') !== pair)) return;
   chat.list = list; chat.data = d; chat.since = (d || pd)?.since || null; chat.dms = dms || []; dm.data = pd;
   if (el !== view && ((want && !d) || (pair && !pd))) { calmToast(trText('It is closed, or you are no longer in it.')); chat.room = chat.dm = null; return showMessages(new URLSearchParams(), el); }
   if ((want && !d) || (pair && !pd)) { gonePage('This group is not here', 'It is closed, or you are no longer in it.', ['#/messages', 'Messages']); return; }
@@ -1240,6 +1241,7 @@ async function showMessages(params, el = view) {
   if ($('#ch-grp')) $('#ch-grp').onclick = () => chatGroup(null).catch(chatFail);
   chatPushBar();
   $('#ch-list').onclick = async (e) => {
+    if (e.target.closest('#ch-izi')) { chatGo('#/messages?a=1'); return; }
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'ch-ask') { b.disabled = true; try { chatGo(`#/messages?c=${await q(sb.rpc('chat_ask'))}`); } catch (x) { b.disabled = false; chatFail(x); } return; }
     if (b.id === 'ch-dm') { b.disabled = true; try { await dmNew(); } catch (x) { chatFail(x); } b.disabled = false; return; }
@@ -1331,6 +1333,85 @@ async function chatGroup(d) {
     const id = await q(sb.rpc('chat_group_save', { p_room: d?.id || null, p_name: $('#cg-n', sheet).value, p_ends: $('#cg-d', sheet).value || null, p_people: boxes().filter((b) => b.checked).map((b) => b.value) }));
     closeSheet(); chatGo(`#/messages?c=${id}`);
   });
+}
+
+// ------------------------------------------------------------------ Izi (v238): the assistant of head office, a conversation in Messages
+// Only head office has it. The conversation stays on this device, goes away with Sign out, and nobody else can read it.
+// Izi only reads: it looks things up with this person's own rights (supabase/functions/ask-assistant).
+const IZI_FACE = '<span class="av chav k-izi" aria-hidden="true" data-raw>i</span>';
+const izi = { pid: null, turns: [], busy: false, err: '', draft: '' };
+const iziMay = () => !!me?.person_id && !!me.strong && !!(me.head_office || isOwner() || me.is_group_hr || me.group_chef);
+const iziKey = () => 'izi:' + me.person_id;
+const iziForget = () => { Object.assign(izi, { pid: null, turns: [], busy: false, err: '', draft: '' }); for (const k of Object.keys(localStorage)) if (k.startsWith('izi:')) localStorage.removeItem(k); };
+function iziLoad() {
+  if (izi.pid === me.person_id) return;
+  let l = []; try { l = JSON.parse(localStorage.getItem(iziKey()) || '[]'); } catch (e) { /* start again */ }
+  Object.assign(izi, { pid: me.person_id, turns: Array.isArray(l) ? l.filter((x) => (x?.r === 'u' || x?.r === 'a') && typeof x.t === 'string') : [], busy: false, err: '', draft: '' });
+}
+const iziSave = () => { izi.turns = izi.turns.slice(-60); try { localStorage.setItem(iziKey(), JSON.stringify(izi.turns)); } catch (e) { /* full: only on screen */ } };
+function iziRow() {
+  iziLoad(); const last = izi.turns.at(-1);
+  return `<button type="button" class="chrow${chat.izi ? ' on' : ''}" id="ch-izi" data-raw>${IZI_FACE}<span class="t"><b>Izi</b><span class="muted">${esc(izi.busy ? trText('Izi is looking…') : last ? last.t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*#]/g, '').slice(0, 90) : trText('Ask how something works, or look it up'))}</span></span>${last?.at ? `<span class="w"><span class="muted">${esc(chatWhen(last.at))}</span></span>` : ''}</button>`;
+}
+// Everything is escaped first; then only bold, lists and links to pages this person has.
+const iziOpen = (h) => { const p = h.split('?')[0], m = roleMenu(); return m.open.has(p) || mainPages().some(([x]) => x === p) || p === '/more' || p === '/cup' || (p.startsWith('/cc/') && m.open.has('/cc')) || (p.startsWith('/hr/pay') && m.open.has('/hr/payroll')) || (p.startsWith('/academy') && m.open.has('/academy')); };
+function iziHtml(t) {
+  const inl = (x) => esc(x).replace(/\[([^\]]{1,120})\]\(#(\/[a-z0-9/-]*(?:\?[a-z]=[0-9a-z-]{1,40})?)\)/gi, (_, n, h) => (iziOpen(h) ? `<a href="#${h}">${n}</a>` : n)).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  let out = '', list = '';
+  const end = () => { if (list) { out += `</${list}>`; list = ''; } };
+  for (const raw of t.split('\n')) {
+    const l = raw.trim(), m = l.match(/^(?:[-•]|(\d{1,2})[.)])\s+(.*)$/);
+    if (m) { const k = m[1] ? 'ol' : 'ul'; if (list !== k) { end(); out += k === 'ol' ? `<ol start="${Number(m[1])}">` : '<ul>'; list = k; } out += `<li>${inl(m[2])}</li>`; } else if (l) { end(); out += `<p>${inl(l.replace(/^#+\s*/, ''))}</p>`; }
+  }
+  end(); return out;
+}
+const IZI_ASK = () => [me.is_group_hr || isOwner() ? 'How do I add a new person?' : 'How do I write a procedure?', ...(ccRestaurants().length ? ['How were sales last week?'] : []), ...(roleMenu().open.has('/rota') ? ['Who works tomorrow?'] : []), 'Which audits scored lowest this month?', ...(ccRestaurants().length ? [] : ['What is broken and not fixed yet?'])].slice(0, 4);
+function iziDraw(pane) {
+  iziLoad(); $('#ch').classList.add('open');
+  pane.innerHTML = `<header class="chhd"><button type="button" class="chback" id="ch-back" aria-label="${esc(trText('Back'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      ${IZI_FACE}<div class="t"><h2 data-raw>Izi</h2><span class="muted">${trText('Only you see this conversation')}</span></div>
+      <button type="button" class="link" id="izi-new" hidden>${trText('Start again')}</button></header>
+    <div id="ch-msgs" tabindex="0" role="log" aria-label="Izi"></div>
+    <form class="chfoot" id="ch-form"><div class="row"><textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Ask Izi'))}" placeholder="${esc(trText('Ask Izi'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+      <p class="error" id="ch-err" role="alert"></p><p class="muted izinote">${trText('Izi can be wrong: check what matters. Do not write health or pay details.')}</p></form>`;
+  $('#ch-back').onclick = () => chatGo('#/messages');
+  $('#izi-new').onclick = () => { if (izi.busy) return; izi.turns = []; izi.err = ''; iziSave(); iziRoom(); chatDrawList(); $('#ch-in').focus(); };
+  const inp = $('#ch-in'), size = () => { inp.style.height = 'auto'; inp.style.height = Math.min(inp.scrollHeight + 2, 140) + 'px'; };
+  inp.value = izi.draft; size();
+  inp.oninput = () => { izi.draft = inp.value; size(); };
+  inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(min-width: 1024px)').matches) { e.preventDefault(); $('#ch-form').requestSubmit(); } };
+  $('#ch-form').onsubmit = (e) => { e.preventDefault(); const t = inp.value.trim(); if (!t || izi.busy) return; inp.value = izi.draft = ''; size(); iziAsk(t); };
+  $('#ch-msgs').onclick = (e) => {
+    const b = e.target.closest('[data-ask]'); if (b) { iziAsk(b.textContent); return; }
+    if (e.target.closest('#izi-again')) { const l = izi.turns.at(-1); if (l?.r === 'u') { izi.turns.pop(); iziAsk(l.t); } }
+  };
+  iziRoom();
+  if (matchMedia('(min-width: 1024px)').matches) inp.focus({ preventScroll: true });
+}
+function iziRoom() {
+  if (!chat.izi) return; const box = $('#ch-msgs'); if (!box) return;
+  const l = izi.turns;
+  box.innerHTML = l.length || izi.busy ? l.map((x) => (x.r === 'u' ? `<article class="chm me"><header><time class="muted" data-raw>${esc(x.at ? timeBG(x.at) : '')}</time></header><p class="tx" data-raw>${esc(x.t).replace(/\n/g, '<br>')}</p></article>`
+      : `<article class="chm">${IZI_FACE}<header><b data-raw>Izi</b></header><div class="tx izi" data-raw>${iziHtml(x.t)}</div></article>`)).join('')
+    + (izi.busy ? `<article class="chm">${IZI_FACE}<header><b data-raw>Izi</b></header><p class="tx izidots" role="status"><span class="sro">${trText('Izi is looking…')}</span><i></i><i></i><i></i></p></article>` : izi.err ? `<p class="error izierr" role="alert">${esc(trText(izi.err))} <button type="button" class="link" id="izi-again">${trText('Try again')}</button></p>` : '')
+    : `<div class="izihi">${IZI_FACE}<p class="lead">${trText('What do you want to know?')}</p><p class="muted">${trText('Izi explains how the app works and looks up sales, rotas, repairs, audits and procedures. It cannot change anything.')}</p><div class="iziq">${IZI_ASK().map((x) => `<button type="button" data-ask>${trText(x)}</button>`).join('')}</div></div>`;
+  $('#izi-new').hidden = !l.length || izi.busy; $('#ch-send').disabled = izi.busy;
+  // A long answer is read from its start.
+  const a = !izi.busy && l.at(-1)?.r === 'a' ? [...box.querySelectorAll('.chm.me')].at(-1) : null;
+  box.scrollTop = a ? Math.max(0, a.offsetTop - 12) : box.scrollHeight;
+}
+async function iziAsk(text) {
+  if (izi.busy) return; iziLoad();
+  const pid = me.person_id;
+  izi.turns.push({ r: 'u', t: text, at: new Date().toISOString() }); izi.busy = true; izi.err = ''; iziSave(); iziRoom(); chatDrawList();
+  try {
+    const m = roleMenu(), pages = [...m.open.entries()].map(([h, x]) => ({ h, name: trText(x.name), desc: trText(x.desc || '') }));
+    const { data, error } = await sb.functions.invoke('ask-assistant', { body: { lang: srLang() ? 'sr' : 'en', pages, turns: izi.turns.slice(-13).map(({ r, t }) => ({ r, t })) } });
+    if (error || !data?.text) throw new Error(data?.error || (await error?.context?.json?.().catch(() => null))?.error || 'Izi did not answer. Try again in a minute.');
+    if (izi.pid !== pid || me?.person_id !== pid) return;   // signed out meanwhile
+    izi.turns.push({ r: 'a', t: data.text, at: new Date().toISOString() }); iziSave();
+  } catch (e) { if (izi.pid !== pid) return; console.error(e); izi.err = plainError(e); }
+  izi.busy = false; iziRoom(); if ($('#ch-list')) chatDrawList();
 }
 
 // ------------------------------------------------------------------ Private messages (v201): locked on this phone, opened on the other's (see dmlock.js)
@@ -13601,7 +13682,7 @@ const personalPhone = () => ownPhone() || (hasManagerRole() && localStorage.getI
 async function signOut(reason = '') {
   sessionStorage.removeItem('flash'); sessionStorage.removeItem('notice'); sessionStorage.removeItem('dock'); document.getElementById('toast')?.remove();
   if (!reason || !personalPhone()) await dropPush();
-  localStorage.removeItem('last_staff_pid');
+  localStorage.removeItem('last_staff_pid'); iziForget();
   // Signed out for being away: say why, and come back to the same page after signing in.
   if (reason) {
     sessionStorage.setItem('door_note', reason);
@@ -13870,7 +13951,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 237;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 238;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
