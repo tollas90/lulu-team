@@ -986,7 +986,7 @@ function chatDrawFrame() {
     ${d.kind === 'news' ? (list.some((r) => r.id === d.rid) ? `<div class="chfoot"><button type="button" class="primary" id="ch-news">${ICON.horn}${trText('Message to staff')}</button></div>` : '')
       : d.write ? `<form class="chfoot" id="ch-form"><div id="ch-re" hidden></div><div id="ch-at" hidden></div>
         ${chatEmojiBox()}<div class="row">${chatEmojiBtn()}<textarea id="ch-in" rows="1" maxlength="2000" aria-label="${esc(trText('Write a message'))}" placeholder="${esc(trText('Write a message'))}"></textarea><button type="submit" id="ch-send" aria-label="${esc(trText('Send'))}" title="${esc(trText('Send'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
-        ${d.boss ? `<label class="check chur"><input type="checkbox" id="ch-urg"> <span>${trText('Urgent: rings even for people who turned the sound off')}</span></label>` : ''}<p class="error" id="ch-err" role="alert"></p></form>`
+        <p class="error" id="ch-err" role="alert"></p></form>`
       : `<p class="chfoot muted">${trText(d.kind === 'ask' ? 'This person no longer works here.' : d.closed ? 'This group is closed. You can still read it.' : 'You can read here. The kitchen and the managers write.')}</p>`}`;
   chatBindRoom();
 }
@@ -1034,16 +1034,16 @@ function chatBindRoom() {
   $('#ch-form').onsubmit = async (e) => {
     e.preventDefault();
     const text = inp.value.trim(); if (!text) return;
-    const btn = $('#ch-send'), err = $('#ch-err'), re = chat.reply?.id || null, urgent = !!$('#ch-urg')?.checked;
-    const key = JSON.stringify([id, text, re, urgent]);
+    const btn = $('#ch-send'), err = $('#ch-err'), re = chat.reply?.id || null;
+    const key = JSON.stringify([id, text, re]);
     if (chat.pend?.key !== key) chat.pend = { key, id: crypto.randomUUID() };   // the same words sent again after a lost connection are one message
     btn.disabled = true; err.textContent = '';
     try {
       const names = (chat.members.get(id) || []).filter((p) => text.includes('@' + p.name)).map((p) => p.id);
-      await q(sb.rpc('chat_send', { p_id: chat.pend.id, p_room: id, p_body: text, p_reply: re, p_urgent: urgent, p_mentions: names, p_shift: !!d.rid && /(^|\s)@(shift|smena)\b/i.test(text) }));
+      await q(sb.rpc('chat_send', { p_id: chat.pend.id, p_room: id, p_body: text, p_reply: re, p_urgent: false, p_mentions: names, p_shift: !!d.rid && /(^|\s)@(shift|smena)\b/i.test(text) }));
       chat.pend = null; chat.drafts.delete(id); chat.since = null;
       if (chat.room !== id) return;
-      inp.value = ''; chat.reply = null; chatReplyBar(); size(); if ($('#ch-urg')) $('#ch-urg').checked = false;
+      inp.value = ''; chat.reply = null; chatReplyBar(); size();
       await chatTick(true, 'end').catch(console.error);
     } catch (x) { if (err.isConnected) err.textContent = trText(plainError(x)); }
     finally { btn.disabled = false; if (matchMedia('(min-width: 1024px)').matches && inp.isConnected) inp.focus(); }
@@ -1103,8 +1103,8 @@ async function chatTick(force, jump) {
   if (d) {
     const was = chat.data; if (was?.id === d.id) chatKeep(chat.older, was, d); chat.data = d;
     if (was && was.id === d.id && (was.write !== d.write || was.name !== d.name)) {
-      const urg = !!$('#ch-urg')?.checked, inBox = document.activeElement?.id === 'ch-in', at = $('#ch-in')?.selectionStart;
-      chatDrawFrame(); if (urg && $('#ch-urg')) $('#ch-urg').checked = true; if (inBox && $('#ch-in')) { $('#ch-in').focus(); $('#ch-in').setSelectionRange(at, at); }
+      const inBox = document.activeElement?.id === 'ch-in', at = $('#ch-in')?.selectionStart;
+      chatDrawFrame(); if (inBox && $('#ch-in')) { $('#ch-in').focus(); $('#ch-in').setSelectionRange(at, at); }
     }
     const n = $('#ch-people > span'); if (n && n.textContent !== String(d.people)) n.textContent = d.people;
     chatDrawRoom(jump); await chatSeen();
@@ -1181,15 +1181,14 @@ function chatNews(rid) {
   const form = openSheet('Message to staff', `${places.length > 1 ? `<fieldset><legend>${trText('Restaurant')}</legend>${places.map((r) => `<label class="check"><input type="checkbox" name="cr" value="${esc(r.id)}"${!rid || r.id === rid ? ' checked' : ''}> <span data-raw>${esc(r.name)}</span></label>`).join('')}</fieldset>` : ''}
     <label for="cn-for">${trText('Who is it for')}</label><select id="cn-for">${Object.entries(CHAT_FOR).map(([k, v]) => `<option value="${k}">${trText(v)}</option>`).join('')}</select>
     <label for="cn-tx">${trText('Message')}</label><textarea id="cn-tx" rows="5" maxlength="2000"></textarea>
-    <label class="check"><input type="checkbox" id="cn-ask" checked> <span>${trText('Ask them to tap “I’ve read it”')}</span></label>
-    <label class="check"><input type="checkbox" id="cn-urg"> <span>${trText('Urgent: rings even for people who turned the sound off')}</span></label>`);
+    <label class="check"><input type="checkbox" id="cn-ask" checked> <span>${trText('Ask them to tap “I’ve read it”')}</span></label>`);
   $('#ts-ok', sheet).textContent = trText('Send');
   sheetSubmit(form, async () => {
     const rs = places.length > 1 ? [...form.querySelectorAll('[name=cr]:checked')].map((x) => x.value) : [places[0].id], text = $('#cn-tx', sheet).value.trim();
     if (!rs.length) throw new Error(trText('Pick a restaurant'));
     if (!text) throw new Error(trText('Write a message first'));
     const key = JSON.stringify([rs, text, $('#cn-for', sheet).value]); ids[key] ||= rs.map(() => crypto.randomUUID());
-    const n = await q(sb.rpc('chat_announce', { p_ids: ids[key], p_rests: rs, p_audience: $('#cn-for', sheet).value, p_body: text, p_ask: $('#cn-ask', sheet).checked, p_urgent: $('#cn-urg', sheet).checked }));
+    const n = await q(sb.rpc('chat_announce', { p_ids: ids[key], p_rests: rs, p_audience: $('#cn-for', sheet).value, p_body: text, p_ask: $('#cn-ask', sheet).checked, p_urgent: false }));
     closeSheet(); calmToast(trText('Sent to {n} people.').replace('{n}', n));
     const room = chat.list.rooms.find((r) => r.kind === 'news' && r.rid === rs[0]); if (room) chatGo(`#/messages?c=${room.id}`); else chatTick(true).catch(console.error);
   });
@@ -1208,10 +1207,9 @@ async function chatPeople(d) {
   const l = await chatMembers(d.id, true), team = d.kind === 'team', grp = d.kind === 'group';
   openSheet('People', `<p class="muted">${trText(grp ? 'Someone made this group by hand.' : d.kind === 'ask' ? 'Your manager cannot open this.' : 'This group fills itself: from the rota, the departments and the roles.')}</p>
     <ul class="chppl">${l.map((p) => `<li><b data-raw>${esc(p.name)}</b> <span class="muted">${trText(p.role)}</span></li>`).join('')}</ul>
-    <div class="row"><button type="button" id="cp-mute">${trText(d.muted ? 'Turn the sound on' : 'Turn the sound off')}</button>${d.manage ? `<button type="button" id="cp-edit">${trText('Change the group')}</button>` : ''}${team || grp ? `<button type="button" class="danger" id="cp-leave">${trText('Leave the group')}</button>` : ''}</div>`);
+    <div class="row">${d.manage ? `<button type="button" id="cp-edit">${trText('Change the group')}</button>` : ''}${team || grp ? `<button type="button" class="danger" id="cp-leave">${trText('Leave the group')}</button>` : ''}</div>`);
   $('#ts-ok', sheet).hidden = true;
   const act = (id, f) => { const b = $(id, sheet); if (b) b.onclick = async () => { b.disabled = true; try { await f(); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; };
-  act('#cp-mute', async () => { await q(sb.rpc('chat_mute', { p_room: d.id, p_on: !d.muted })); closeSheet(); calmToast(trText(d.muted ? 'Sound on.' : 'Sound off. Messages for you by name still sound.')); await chatTick(true); });
   act('#cp-edit', () => chatGroup(d));
   act('#cp-leave', async () => { await q(sb.rpc('chat_leave', { p_room: d.id })); closeSheet(); calmToast(trText('You left the group.')); chatGo('#/messages'); });
 }
@@ -1288,13 +1286,12 @@ async function dmSafety(title, wide) {
   const d = dm.data, code = await dm.lib.safetyCode(d.devices.filter((x) => x.live)), l = await q(sb.rpc('dm_my_devices'));
   openSheet(title || 'Private and locked', `<p>${trText('Messages are locked on your phone and opened only on the other person’s phone. Managers, HR and owners cannot read them. The app does know who wrote to whom, and when.')}</p>
     <h3>${trText('Safety code')}</h3><p class="dmcode" data-raw>${esc(code)}</p><p class="muted">${esc(trText('Compare it with {x}, in person or on a call. The same numbers mean nobody stands in between.').replace('{x}', () => d.who))}</p>
-    <div class="row"><button type="button" id="dm-mute">${trText(d.muted ? 'Turn the sound on' : 'Turn the sound off')}</button><button type="button" class="danger" id="dm-block">${trText(d.blocked ? 'Unblock' : 'Block')}</button></div>
+    <div class="row"><button type="button" class="danger" id="dm-block">${trText(d.blocked ? 'Unblock' : 'Block')}</button></div>
     <h3>${trText('Your phones')}</h3>${l.map((x) => `<p class="chrd"><span><span data-raw>${esc(x.label)}</span>${x.id === dm.devs[0]?.id ? ` <span class="muted">${trText('This one')}</span>` : ''} <span class="muted" data-raw>${esc(chatDay(x.at))}</span></span><button type="button" class="link" data-off="${esc(x.id)}">${trText('Take off')}</button></p>`).join('') || `<p>–</p>`}
     <p class="muted">${trText('On a new phone you start empty: older private messages stay on the old one. They are kept for 12 months.')}</p>`);
   $('#ts-ok', sheet).hidden = true;
   const act = (b, f) => { b.onclick = async () => { b.disabled = true; try { await f(); closeSheet(); await chatTick(true); } catch (e) { b.disabled = false; $('#ts-m', sheet).textContent = trText(plainError(e)); } }; };
-  act($('#dm-mute', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: !d.muted, p_blocked: d.blocked })));
-  act($('#dm-block', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: !d.blocked })));
+  act($('#dm-block', sheet), () => q(sb.rpc('dm_set', { p_pair: d.id, p_muted: false, p_blocked: !d.blocked })));
   sheet.querySelectorAll('[data-off]').forEach((b) => act(b, async () => { await q(sb.rpc('dm_device_off', { p_id: b.dataset.off })); if (b.dataset.off === dm.devs[0]?.id) { dm.devs[0].off = true; await dm.lib.save('me:' + me.person_id, dm.devs); dm.on = false; } }));
 }
 function dmMsg(m, cont = false) {
@@ -1343,7 +1340,7 @@ function dmDrawFrame() {
   $('#ch-back').onclick = () => chatGo('#/messages');
   if ($('#dm-safe')) $('#dm-safe').onclick = () => dmSafety().catch(chatFail);
   if ($('#dm-on')) $('#dm-on').onclick = async (e) => { e.target.disabled = true; try { if (!await dmReady(true)) throw new Error('This browser cannot keep private messages. Open the app outside private browsing.'); dm.text.clear(); await chatTick(true); } catch (x) { console.error(x); if ($('#ch-err')) $('#ch-err').textContent = trText(plainError(x)); e.target.disabled = false; } };
-  if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: d.muted, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; chatFail(x); } };
+  if ($('#dm-unblock')) $('#dm-unblock').onclick = async (e) => { e.target.disabled = true; try { await q(sb.rpc('dm_set', { p_pair: d.id, p_muted: false, p_blocked: false })); await chatTick(true); } catch (x) { e.target.disabled = false; chatFail(x); } };
   if ($('#dm-ok')) $('#dm-ok').onclick = async () => { try { for (const x of dm.news) await dm.lib.save(x.key, x.all); await chatTick(true); } catch (x) { chatFail(x); } };
   $('#ch-msgs').onclick = async (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -13653,7 +13650,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 224;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 225;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

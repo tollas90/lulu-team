@@ -9032,5 +9032,16 @@ select pg_temp.check(app.chat_ring_again('36100000-0000-0000-0000-000000000001',
 select pg_temp.check((select push_state = 'waiting' and body_en = 'b' from public.notifications where ref = 'room365'), '365: the same line rings again');
 update public.notifications set read_at = now() where ref = 'room365'; select count(*) from public.claim_push_notices(1);
 select pg_temp.check((select push_state = 'none' from public.notifications where ref = 'room365'), '365: a message already read does not ring');
+-- 366: the sound is always on, also for someone who had turned it off
+do $x$ declare r public.chat_rooms; m public.chat_messages; a uuid; b uuid; begin
+  select c.* into r from public.chat_rooms c where (select count(*) from app.chat_people(c)) > 1 order by c.id limit 1;
+  select min(p::text)::uuid, max(p::text)::uuid into a, b from app.chat_people(r) p;
+  insert into public.chat_state as s (room_id, person_id, last_read_at, muted) values (r.id, a, now(), true) on conflict (room_id, person_id) do update set muted = true;
+  insert into public.chat_messages (room_id, by_id, body) values (r.id, b, 'sound 366') returning * into m;
+  update public.notifications set read_at = now() where person_id = a and kind = 'chat';
+  perform app.chat_tell(m, r);
+  perform set_config('t.a366', a::text, true); perform set_config('t.r366', r.id::text, true);
+end $x$;
+select pg_temp.check(exists (select 1 from public.notifications where person_id = current_setting('t.a366')::uuid and kind = 'chat' and ref = current_setting('t.r366') and read_at is null), '366: it rings even with the old sound-off mark');
 rollback;
 \echo ALL TESTS PASSED
