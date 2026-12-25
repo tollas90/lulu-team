@@ -43,7 +43,7 @@ const sb = window.__MOCK_SB__ || window.__SB__ || lib
     global: { fetch: timedFetch } });
 // On poor mall wifi a request that hangs would block every later screen: give up after 15 seconds.
 function timedFetch(url, opts = {}) {
-  const t = AbortSignal.timeout ? AbortSignal.timeout(15000) : null;
+  const t = AbortSignal.timeout ? AbortSignal.timeout(/\/functions\/v1\/(suggest-questions|ask-assistant)/.test(String(url?.url || url)) ? 145000 : 15000) : null;   // Claude needs 20 to 60 seconds
   const signal = !t ? opts.signal : !opts.signal ? t : AbortSignal.any ? AbortSignal.any([opts.signal, t]) : opts.signal;
   return fetch(url, { ...opts, signal });
 }
@@ -13829,7 +13829,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 235;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 236;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
