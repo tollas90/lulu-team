@@ -8784,6 +8784,16 @@ select pg_temp.check((select app_admin from public.people where id = '37900000-0
 select pg_temp.check(pg_temp.refused_with($q$update public.people set app_admin = false where user_id = auth.uid()$q$, 'Only another admin'), '379: not their own');
 reset role; select set_config('request.jwt.claim.sub', '', true); update public.people set app_admin = false where app_admin;
 update public.people set contract_type = 'fixed_term', contract_end = current_date + 20, probation_end = null where id = '10000000-0000-0000-0000-0000000009e3';
+-- 381: a swap inside the kitchen reaches its chefs too; a head chef may not be asked about their own
+set session_replication_role = replica;
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status, swap_person_id) select '38100000-0000-0000-0000-000000000001', p.restaurant_id, p.id, 'swap', current_date + 3, current_date + 3, 'pending', o.id
+  from public.people p join public.people o on o.department_id = p.department_id and o.user_id is not null and o.id <> p.id and not o.head_chef and not o.sous_chef and o.end_date is null where p.id = '10000000-0000-0000-0000-0000000009e3' limit 1;
+set session_replication_role = origin;
+select pg_temp.check((select count(*) from public.requests where id = '38100000-0000-0000-0000-000000000001') = 1, '381: a kitchen swap to test with');
+select set_config('request.jwt.claim.sub', (select o.user_id::text from public.requests r join public.people o on o.id = r.swap_person_id where r.id = '38100000-0000-0000-0000-000000000001'), true), set_config('request.jwt.claims', '{"aal": "aal1"}', true);
+select public.agree_swap('38100000-0000-0000-0000-000000000001');
+select set_config('request.jwt.claim.sub', '', true);
+select pg_temp.check((select count(*) >= 2 from public.notifications n join public.people c on c.id = n.person_id where n.kind = 'swap_approve' and n.ref = '38100000-0000-0000-0000-000000000001' and (c.head_chef or c.sous_chef)), '381: head chef and sous chef hear about the swap');
 select app.contract_end_tell();
 select pg_temp.check((select count(*) > 0 and bool_and(body_en like '%Tell group HR%') from public.notifications where kind = 'contract_ending' and ref like '10000000-0000-0000-0000-0000000009e3%'), '379: managers hear 30 days before a contract ends');
 delete from public.shifts where person_id = '10000000-0000-0000-0000-0000000009bb' and work_date = current_date - 1;

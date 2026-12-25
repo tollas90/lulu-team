@@ -182,7 +182,7 @@ async function showDoor2(params) {
   if (!r || r.code === 'group') { sessionStorage.setItem('door_pick', '1'); go('#/'); return; }
   const many = (doorList || []).length > 1;
   doorFrame(brandCard(r, `<a class="rbig" href="#/login/staff?r=${encodeURIComponent(r.code)}">Sign in with PIN</a>
-      <a class="rsmall" href="#/login/manager?r=${encodeURIComponent(r.code)}">Manager</a>`),
+      <a class="rsmall" href="#/login/manager?r=${encodeURIComponent(r.code)}">Managers and chefs</a>`),
     many ? { back: '#/pick', step: '2 / 3', backLabel: 'Other restaurant' } : { step: '2 / 3' });
 }
 // Door 3: the same card with the sign-in form.
@@ -233,8 +233,9 @@ async function showStaffLogin(params) {
         body.new_pin = n1;
       }
       const { data, error } = await sb.functions.invoke('staff-login', { body });
-      let msg = data?.error;
-      if (error) { try { msg = (await error.context.json()).error; } catch { msg = msg || 'Sign-in is not working right now. Try again.'; } }
+      const own = (t) => t?.replace('Managers use the manager sign-in.', 'Managers and chefs sign in with their email.');
+      let msg = own(data?.error);
+      if (error) { try { msg = own((await error.context.json()).error); } catch { msg = msg || 'Sign-in is not working right now. Try again.'; } }
       if (data?.status === 'choose_pin') {
         $('#npwrap').hidden = false; $('#npin').required = $('#npin2').required = true;
         $('#uname').readOnly = true; $('#upin').readOnly = true;
@@ -274,7 +275,7 @@ async function showManagerLogin(note = '', params = null) {
   let r = null;
   try { r = await doorRestaurant(code); } catch (e) { console.error(e); }
   if (!r) { sessionStorage.setItem('door_pick', '1'); go('#/'); return; }
-  door3(r, `<p class="ey">${r.code === 'group' ? 'Lafayette Group sign-in' : 'Manager sign-in'}</p>
+  door3(r, `<p class="ey">${r.code === 'group' ? 'Lafayette Group sign-in' : 'Managers and chefs'}</p>
     ${note ? `<div class="ok">${note}</div>` : ''}
     <form id="f-pw">
       <label for="em">Email</label><input id="em" type="email" autocomplete="username" required value="${esc(localStorage.getItem('mgr_email') || '')}">
