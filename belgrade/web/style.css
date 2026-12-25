@@ -1983,6 +1983,7 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 .chside input[type=search], #chdock .chside input[type=search] { border: 0; border-radius: 12px; min-height: 42px; padding: 8px 14px 8px 40px; background: var(--theirs) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b665e' stroke-width='1.8'%3E%3Ccircle cx='11' cy='11' r='6'/%3E%3Cpath d='M15.500 15.500L20 20'/%3E%3C/svg%3E") 12px 50% / 20px no-repeat; }
 .chtop button, #ch-news { display: inline-flex; align-items: center; gap: 8px; } .chtop button svg, #ch-news svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; }
 .chatpage .chtop button, #ch-news { border-radius: 999px; }
+#chdock .chtop button { border-radius: 0; }
 #ch-pins button { display: flex; align-items: center; gap: 6px; } #ch-pins button b { font-weight: 600; } #ch-pins span { overflow: hidden; text-overflow: ellipsis; } #ch-pins svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .chday { font-weight: 600; font-size: 12.5px; }
 /* bubbles: theirs on the left, mine on the right; the last corner points to the writer */
