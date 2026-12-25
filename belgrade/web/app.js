@@ -43,7 +43,7 @@ const sb = window.__MOCK_SB__ || window.__SB__ || lib
     global: { fetch: timedFetch } });
 // On poor mall wifi a request that hangs would block every later screen: give up after 15 seconds.
 function timedFetch(url, opts = {}) {
-  const t = AbortSignal.timeout ? AbortSignal.timeout(/\/functions\/v1\/(suggest-questions|ask-assistant)|\/storage\/v1\/object\/(authenticated\/)?(chat|dm)-files/.test(String(url?.url || url)) ? 145000 : 15000) : null;   // Claude needs 20 to 60 seconds, a file in Messages on a slow line as well
+  const t = AbortSignal.timeout ? AbortSignal.timeout(/\/functions\/v1\/(suggest-questions|ask-assistant|audit-helper)|\/storage\/v1\/object\/(authenticated\/)?(chat|dm)-files/.test(String(url?.url || url)) ? 145000 : 15000) : null;   // Claude needs 20 to 60 seconds, a file in Messages on a slow line as well
   const signal = !t ? opts.signal : !opts.signal ? t : AbortSignal.any ? AbortSignal.any([opts.signal, t]) : opts.signal;
   return fetch(url, { ...opts, signal });
 }
@@ -8328,6 +8328,36 @@ async function showAuditPhoto(path) {
   sheet.hidden = false;
   $('#ph-c', sheet).onclick = () => { URL.revokeObjectURL(url); sheet.hidden = true; sheet.innerHTML = ''; };
 }
+// ---- Claude in the audits: it reads a photo, compares two, or sums up. A person answers, verifies and decides.
+async function askAudit(body) {
+  const { data, error } = await sb.functions.invoke('audit-helper', { body });
+  if (error || !data || data.error) throw new Error(data?.error || (await error?.context?.json?.().catch(() => null))?.error || 'This did not work. Try again in a minute.');
+  return data;
+}
+const inLang = (x, k = '') => x[k + (srLang() ? 'sr' : 'en')] || '';
+const lookHtml = (x) => (!x.clear ? `<p><b>${trText('The photos are hard to compare.')}</b> <span data-raw>${esc(inLang(x))}</span></p>` : `${x.same ? '' : `<p class="bad">${trText('The second photo seems to show another place.')}</p>`}
+  <p>${x.same ? `<b>${trText('Changed')}</b><br>` : ''}<span data-raw>${esc(inLang(x))}</span></p>${inLang(x, 'left_') ? `<p class="bad"><b>${trText('Still there')}</b><br><span data-raw>${esc(inLang(x, 'left_'))}</span></p>` : x.same ? `<p class="muted">${trText('Nothing of the finding can be seen in the second photo.')}</p>` : ''}`);
+// Before and after next to each other, with what Claude sees below.
+async function beforeAfterSheet(f) {
+  const urls = [], close = () => { urls.forEach((u) => URL.revokeObjectURL(u)); sheet.hidden = true; sheet.innerHTML = ''; };
+  sheet.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Before and after'))}"><h2 style="margin-top:0">${trText('Before and after')}</h2><p data-raw><b>${esc(actionLabel(f))}</b></p>
+    <div class="audpair"><figure><figcaption>${trText('Before')}</figcaption><div></div></figure><figure><figcaption>${trText('After')}</figcaption><div></div></figure></div>
+    <div id="ba-ai" class="audai" aria-live="polite"><p class="muted">${trText('Claude is comparing the photos…')}</p></div><div class="row end"><button type="button" id="ba-x">${trText('Close')}</button></div></div>`;
+  sheet.hidden = false; $('#ba-x', sheet).onclick = close;
+  const mine = $('.audpair', sheet), box = $('#ba-ai', sheet), here = () => sheet.contains(mine);
+  const load = async (path, at) => {
+    try { await logOpen('audit-photos', path); const { data, error } = await sb.storage.from('audit-photos').download(path); if (error) throw error;
+      const u = URL.createObjectURL(data), im = new Image(); if (!here()) return URL.revokeObjectURL(u); urls.push(u); im.alt = trText(at ? 'After' : 'Before'); im.src = u; mine.querySelectorAll('figure > div')[at].replaceChildren(im);
+    } catch { if (here()) mine.querySelectorAll('figure > div')[at].textContent = trText('This photo is no longer kept'); } };
+  const look = async () => {
+    try { const x = f.ai_look?.fix_photo === f.fix_photo ? f.ai_look : (await askAudit({ what: 'compare', fix: f.id })).look; f.ai_look = x;
+      if (here()) box.innerHTML = `${lookHtml(x)}<p class="muted">${trText('Claude looked at the photos. A person verifies.')}</p>`;
+    } catch (err) { if (here()) box.innerHTML = `<p class="error">${esc(trText(plainError(err)))}</p>`; } };
+  await Promise.all([load(f.photo, 0), load(f.fix_photo, 1), look()]);
+}
+const sumHtml = (x) => { const part = (k, t) => (x[k]?.length ? `<h3>${trText(t)}</h3><ul>${x[k].map((l) => `<li data-raw>${esc(inLang(l))}</li>`).join('')}</ul>` : '');
+  const all = part('needs', 'Needs you') + part('weak', 'Still weak') + part('better', 'Got better');
+  return `${all || `<p>${trText('Nothing stands out: everything was right.')}</p>`}<p class="muted noprint">${trText('Written by Claude from the answers and notes of this audit.')}</p>`; };
 function auditSheet(title, body, submit, done) {
   sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2 style="margin-top:0" data-raw>${esc(title)}</h2>${body}
     <p class="error" id="ax-m" role="alert"></p><div class="row end" style="margin-top:12px"><button type="button" id="ax-c">${trText('Cancel')}</button><button class="primary" type="submit">${submit}</button></div></form>`;
@@ -8352,12 +8382,13 @@ function actionCard(f, can, who = '', extra = '') {
     <span class="muted">${who ? `<span data-raw>${esc(who)}</span> · ` : ''}${f.due_at ? `${trText('Deadline')} ${auditWhen(f.due_at)}` : ''}${f.note ? ` · <span data-raw>${esc(f.note)}</span>` : ''}</span>${movedHtml(f)}${lastingHtml(f)}
     ${f.fix_note && f.status === 'verify' ? `<span class="muted" data-raw>${esc(f.fix_note)}</span>` : ''}
     ${f.verify_note && f.status === 'open' ? `<span class="bad">${trText('Sent back')}: <span data-raw>${esc(f.verify_note)}</span></span>` : ''}
-    ${phLinks(f)}${f.fix_photo ? `<button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</div>
+    ${phLinks(f)}${f.fix_photo ? `<button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}${f.photo && f.fix_photo && f.status === 'verify' && (can.verify || can.change) ? ` <button type="button" class="link" data-pair="${f.id}">${trText('Before and after')}</button>` : ''}</div>
     <div class="audbtns">${can.done && f.status === 'open' ? `<button class="primary" data-done="${f.id}">${trText('Mark done')}</button>` : ''}${can.verify && f.status === 'verify' ? `<button class="primary" data-ok="${f.id}">${trText('Verify')}</button><button data-back="${f.id}">${trText('Send back')}</button>` : ''}${can.change ? `<button class="link" data-change="${f.id}">${trText('Change')}</button>` : ''}${can.change && f.answer === 'no' ? `<button class="link" data-reread="${f.id}">${trText('Read a procedure again')}</button>` : ''}</div></div>`;
 }
 function bindActions(root, list, people = []) {
   const get = (id) => list.find((x) => x.id === id);
   root.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
+  root.querySelectorAll('[data-pair]').forEach((b) => { b.onclick = () => beforeAfterSheet(get(b.dataset.pair)).catch(fail); });
   root.querySelectorAll('[data-done]').forEach((b) => { b.onclick = () => {
     const f = get(b.dataset.done);
     auditSheet(actionLabel(f), `<label for="fx-n">${trText('What was done (optional)')}</label><textarea id="fx-n" rows="2" maxlength="500"></textarea>
@@ -8473,7 +8504,7 @@ async function showAudits(params) {
   // an independent audit is voided only by an owner or its auditor; a self-assessment by group HR or an owner who did not do it
   const canVoid = (h) => !!(me.strong && (h.independent ? isOwner() || h.filled_by === me.person_id : (me.hr_role || isOwner()) && h.filled_by !== me.person_id));
   const entryCols = 'id, template_id, score, crit_fail, low_coverage, is_short, independent, started_by, filled_by, filled_at, voided_at, void_reason, form_templates(key, title, title_sr), filler:people!form_entries_filled_by_fkey(full_name)';
-  const fixCols = 'id, entry_id, restaurant_id, item_id, answer, label, label_sr, note, photo, photos, fix_photo, fix_note, status, severity, assignee, due_at, due_history, is_repeat, lasting, fixed_by, fixed_at, verified_by, verified_at, verify_note';
+  const fixCols = 'id, entry_id, restaurant_id, item_id, answer, label, label_sr, note, photo, photos, fix_photo, fix_note, status, severity, assignee, due_at, due_history, is_repeat, lasting, ai_look, fixed_by, fixed_at, verified_by, verified_at, verify_note';
   const lim = Math.min(Math.max(Number(params.get('n')) || 30, 30), 990);
   const [open, fixes, closed, hist, people, rec, auditors, anames, reps, honest] = await Promise.all([
     q(sb.from('form_entries').select('id, template_id, is_short, independent, started_by, created_at').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'open').order('created_at')),
@@ -8591,7 +8622,7 @@ async function showAuditForm(e) {
         ${editable ? `<input type="text" maxlength="500" placeholder="${esc(noteHint(f, a))}" aria-label="${esc(noteHint(f, a))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
         <span class="audphadd"><label class="btn photo cam"><span>${trText('Take a photo')}</span><input type="file" accept="image/*" capture="environment" hidden data-photo></label><label class="btn photo"><span>${trText('Choose photos')}</span><input type="file" accept="image/*" multiple hidden data-photo></label></span>
         <label class="audwho" ${failedA(a) ? '' : 'hidden'}>${trText('Who does it')} <select data-who><option value="">${esc(trText(/^audit_(kitchen|pastry)/.test(e.form_templates?.key || e.key || '') ? 'The head chef' : 'A manager'))}</option>${(people || []).map((p) => `<option value="${p.id}"${ans[f.id + '_who'] === p.id ? ' selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>` : `<span data-raw>${esc(ans[f.id + '_note'] || '')}</span>`}
-        <div class="audphs">${photoStrip(f.id)}</div>
+        <div class="audphs">${photoStrip(f.id)}</div>${editable ? '<div class="audai" aria-live="polite" hidden></div>' : ''}
         ${x ? ` <span class="pill ${x.status === 'done' ? 'approved' : 'pending'}">${trText(x.status === 'done' ? 'Fixed' : x.status === 'verify' ? 'Waiting for verification' : x.status === 'cancelled' ? 'Cancelled: audit voided' : 'To fix')}</span>${x.is_repeat ? ` <span class="pill declined">${trText('Repeat failure')}</span>` : ''}${proof(x)}` : ''}</div></div>`; };
   const head = () => { const s = auditScore(e.fields || [], ans);
     const score = done ? e.score : s.score, failed = done ? e.crit_fail : s.failed, low = done ? e.low_coverage : s.low;
@@ -8603,7 +8634,7 @@ async function showAuditForm(e) {
     ${lists.map((l) => `<tr><td>${dayLabel(l.day)}</td><td>${trText(CHECK_TITLE[l.which])}<br>${l.done ? `<span class="muted">${auditWhen(l.at)} · <span data-raw>${esc(l.by_name || '')}</span></span>` : `<b class="bad">${trText('Not done')}</b>`}${l.readings ? `<br><small>${readings(l)}</small>` : ''}</td><td class="${l.noes + l.out_of_range ? 'bad' : ''}">${l.done || l.out_of_range ? `${l.noes ? `${trText('No')}: ${l.noes}` : ''}${l.noes && l.out_of_range ? '<br>' : ''}${l.out_of_range ? outText(l.out_of_range) : ''}${!l.noes && !l.out_of_range ? '–' : ''}` : '–'}</td></tr>`).join('')}</tbody></table></div></details>` : '';
   view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(auditTitle(e.form_templates))}</h1>
     <p class="muted"><span class="pill ${e.independent ? 'approved' : ''}">${auditKind(e.independent)}</span>${e.is_short ? ` <span class="pill">${trText('Short audit')}</span>` : ''} <span data-raw>${esc(rname)}</span> · ${fullDate(e.due_on)}${done ? ` · <span data-raw>${esc(e.filler?.full_name || who(e.filled_by))}</span>` : ''}</p>
-    <div id="ahead">${head()}</div>${look ? `<details class="card fold" open><summary>${trText('Look here first')}</summary><ul class="audwatch">${look}</ul></details>` : ''}${done && checks.some((f) => ans[f.id + '_photo']) ? `<p class="noprint"><button type="button" id="aud-photos">${trText('Show the photos')} (${checks.reduce((n, f) => n + photos(f.id).length, 0)})</button></p>` : ''}${history}
+    <div id="ahead">${head()}</div>${done && !e.voided_at ? `<div class="card audsum${e.ai_summary ? '' : ' noprint'}" id="aud-sum"><h2>${trText('One-minute summary')}</h2><div>${e.ai_summary ? sumHtml(e.ai_summary) : `<p>${trText('What got better, what is still weak and what needs you.')}</p><button type="button">${trText('Let Claude write it')}</button>`}</div></div>` : ''}${look ? `<details class="card fold" open><summary>${trText('Look here first')}</summary><ul class="audwatch">${look}</ul></details>` : ''}${done && checks.some((f) => ans[f.id + '_photo']) ? `<p class="noprint"><button type="button" id="aud-photos">${trText('Show the photos')} (${checks.reduce((n, f) => n + photos(f.id).length, 0)})</button></p>` : ''}${history}
     ${sections.map((s, si) => `<section class="audsec"><div class="row"><h2 data-raw style="margin-right:auto">${esc(secName(s))}</h2>${editable ? `<button type="button" class="link" data-allyes="${si}">${trText('All the rest: Yes')}</button>` : ''}</div>${checks.filter((f) => f.section === s).map(item).join('')}</section>`).join('')}
     <section class="audsec">${texts.map((f) => `<label for="f-${esc(f.id)}">${esc(fLabel(f))}</label><textarea id="f-${esc(f.id)}" rows="2" maxlength="2000" ${editable ? '' : 'disabled'}>${esc(ans[f.id] || '')}</textarea>`).join('')}</section>
     <p class="error" id="fm-m" role="alert"></p><p class="muted" id="fm-s" aria-live="polite" style="font-size:13px"></p>
@@ -8611,6 +8642,12 @@ async function showAuditForm(e) {
     ${editable ? `<div class="row end"><button type="button" id="discard">${trText('Discard this audit')}</button><span class="spacer"></span><button class="primary" id="finish">${trText('Finish audit')}</button></div>` : ''}`;
   const bindPhotos = (root) => root.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
   bindPhotos(view);
+  const sumB = view.querySelector('#aud-sum button');
+  if (sumB) sumB.onclick = async () => {
+    const box = sumB.parentElement; sumB.disabled = true; sumB.textContent = trText('Claude is writing…'); box.querySelector('.error')?.remove();
+    try { e.ai_summary = (await askAudit({ what: 'summary', entry: e.id })).summary; box.innerHTML = sumHtml(e.ai_summary); box.parentElement.classList.remove('noprint'); }
+    catch (err) { sumB.disabled = false; sumB.textContent = trText('Let Claude write it'); box.insertAdjacentHTML('beforeend', `<p class="error" role="alert">${esc(trText(plainError(err)))}</p>`); }
+  };
   view.querySelectorAll('[data-jump]').forEach((b) => { b.onclick = () => { const row = view.querySelector(`.auditem[data-id="${CSS.escape(b.dataset.jump)}"]`); row?.scrollIntoView({ block: 'center' }); row?.querySelector('[data-a]')?.focus({ preventScroll: true }); }; });
   // The report with its photos: each one is fetched once (and logged as opened), then shown and printed under its question.
   const loadPhotos = async (say) => {
@@ -8661,7 +8698,24 @@ async function showAuditForm(e) {
     const drawPhotos = () => {
       strip.innerHTML = photoStrip(id); bindPhotos(strip);
       strip.querySelectorAll('[data-phx]').forEach((x) => { x.onclick = () => { setPhotos(id, photos(id).filter((p) => p !== x.dataset.phx)); drawPhotos(); later(); }; });
-      $('.audphadd', row).hidden = photos(id).length >= MAXPH;
+      $('.audphadd', row).hidden = photos(id).length >= MAXPH; drawAi();
+    };
+    // Claude reads the newest photo of this question when it is asked to, and drafts the note. The answer stays with the auditor.
+    let ai = null;
+    const drawAi = () => {
+      const box = $('.audai', row), p = photos(id).at(-1); box.hidden = !p; if (!p) { ai = null; return; }
+      if (ai && ai.path !== p) ai = null;
+      const x = ai?.out;
+      box.innerHTML = ai?.busy ? `<p class="muted">${trText('Claude is looking at the photo…')}</p>` : !x ? `<button type="button" class="link" data-ai>${trText('Let Claude check the photo and write the note')}</button>${ai?.err ? `<p class="error">${esc(trText(ai.err))}</p>` : ''}`
+        : `${x.person ? `<p class="bad">${trText('Someone can be recognised. Better take it again without people.')}</p>` : ''}${x.clear ? `<p data-raw>${esc(inLang(x, 'note_'))}</p><p class="muted" data-raw>${esc(srLang() ? x.note_en : x.note_sr)}</p><p><button type="button" data-use>${trText('Use this note')}</button></p>` : `<p><b>${trText('The photo is not clear enough.')}</b> <span data-raw>${esc(inLang(x, 'problem_'))}</span></p>`}`;
+      const b = box.querySelector('[data-ai]'), use = box.querySelector('[data-use]');
+      if (b) b.onclick = async () => {
+        ai = { path: p, busy: true }; const mine = ai; drawAi();
+        try { mine.out = (await askAudit({ what: 'photo', entry: e.id, item: id, path: p })).photo; } catch (err) { mine.err = plainError(err); }
+        mine.busy = false; if (ai === mine && row.isConnected) drawAi();
+      };
+      if (use) use.onclick = () => { const both = srLang() ? [x.note_sr, x.note_en] : [x.note_en, x.note_sr]; n.value = [n.value.trim(), both.join(' / ')].filter(Boolean).join(' · ').slice(0, 500); ai = { path: p, used: true }; box.hidden = true; n.oninput(); n.focus({ preventScroll: true }); };
+      if (ai?.used) box.hidden = true;
     };
     drawPhotos();
     row.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => {
@@ -14245,7 +14299,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 244;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 245;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
