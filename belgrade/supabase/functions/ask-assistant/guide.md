@@ -12,7 +12,7 @@ Names of pages and buttons are given as «English / Serbian». Use only the one 
 - Add a person: [[People]] (#/people), pick one restaurant, then [[Add a person]]. Many at once: [[Import from a spreadsheet]]. PIN slips for the team: [[Print PIN slips]].
 - Everything about one person (position, contract, hours, documents, access, pay, last day) is on their page: #/people, tap the name. After a change press [[Save]].
 - Staff sign in with their name and a PIN: person's page, part [[Sign-in]], [[Make one up]] or type one, then [[Set PIN]] or [[Reset PIN]]. The same place unlocks a locked PIN.
-- Managers and head office sign in with email, password and a 2-step code. A forgotten password: person's page, [[Sign-in]], give a temporary password in person. A lost phone: the same place takes off the old 2-step code. Only owners and group HR can do this.
+- Managers, head chefs, sous chefs and head office sign in with email, password and a 2-step code. A forgotten password: person's page, [[Sign-in]], give a temporary password in person. A lost phone: the same place takes off the old 2-step code. Only owners and group HR can do this.
 - Every restaurant has three equal managers. An acting manager is set on the person's page, always with an end date ([[Make acting manager]]).
 - Move somebody: person's page, [[Transfer to another restaurant]] (same company). To another company: put in a last day, then use [[New start]] on the same page, so that their history stays. Working in two restaurants: [[Also works at]].
 - Somebody leaves: fill in [[Last day (when someone leaves)]] on their page. Their records stay.
@@ -24,7 +24,7 @@ Names of pages and buttons are given as «English / Serbian». Use only the one 
 - What a person's page holds: contract and working days, [[Sign-in]], [[Access]], [[Acting manager]], [[Also works at]], [[Pay]], [[Advances and deductions]], [[Leave and sickness]], [[Documents]], the starter list, procedures read, [[History]] of every change.
 - Starter list: contract signed, registration (CROSO), safety training, health certificate. Until the contract and the registration are ticked, the person cannot be put on the rota or clock in; group HR can allow it with a reason.
 - Documents: person's page, [[Documents]]: the kind, a title, valid until, the file (PDF or photo up to 10 MB), [[Add document]]. Only group HR and the person see them. If somebody else set the PIN, the person needs a code from group HR, given in person.
-- Access: person's page, [[Access]], one level: staff, department lead, manager and so on. Who sees what: [[Settings]] (#/settings), part [[People]].
+- Access: person's page, [[Access]], one level for each person. Head office: owner, group HR, corporate executive chef, admin. Restaurants: manager, head chef, sous chef, staff. A manager, a head chef and a sous chef need an email first. On [[People]] there are two tabs: [[Restaurants]] and [[Head office]]. Who sees what: [[Settings]] (#/settings), part [[People]].
 - Somebody who left: [[Show people who left]] on [[People]]; coming back: [[New start]] on the old page.
 
 ## Leave and sickness
@@ -53,7 +53,7 @@ Names of pages and buttons are given as «English / Serbian». Use only the one 
 ## Signing in and first steps (everyone)
 - The first screen asks where you work: tap the restaurant; head office taps the Lafayette Group line.
 - Staff: name as on the PIN slip and the PIN. A new PIN from a manager works once and the person then chooses their own; unused, it stops after 7 days. Five wrong tries lock it for 15 minutes.
-- Managers and head office: email, password and the 2-step code from the authenticator app, or a passkey (Face ID, Touch ID). They set these under [[Sign-in and security]] (#/security).
+- Managers, chefs and head office: email, password and the 2-step code from the authenticator app, or a passkey (Face ID, Touch ID). They set these under [[Sign-in and security]] (#/security).
 - The app works in any browser. On a phone it can be added to the home screen; then it opens like an app and can show messages on the screen.
 - Everyone is signed out after a quiet spell on a shared device: 30 minutes for managers and head office, 10 for staff. On their own phone staff stay signed in.
 - Own photo, phone number, payslips and documents: [[Me]] (#/me). What the app keeps about a person, and [[Download my data]]: [[Your data]] (#/privacy).
@@ -80,7 +80,7 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - End of day, first part [[Takings and cash]]: photo of the Z report, Z number, sales and covers; the POS cash and cards, the batch total and a photo of the card slip; float, paid-outs, tips, voids if there are any; count the cash. A difference needs a reason, and above the limit a witness who confirms in their own app. Notes for service, kitchen, team and repairs. Then [[Save the close]]. A day without guests: [[Closed all day?]].
 - End of day, second part [[Confirm hours]]: rota, clock and paid hours side by side. [[Use clock times]] or type the hours with a reason, [[No-show]] when somebody did not come. Nobody confirms their own hours; another manager does. The whole week: [[Hours for the week]] (#/weekhours), confirm the clean rows at once, then [[Lock the week]].
 - A close that is wrong: open that day, [[Correct]]; a second manager approves and a reason is kept. After 7 days an open day can be closed only by group HR or an owner.
-- [[Team]] (#/staff): [[New PIN]], [[Fix clock times]], [[Add a starter]] (name, position, department, first day, date of birth). Group HR then completes the contract and the pay.
+- [[Team]] (#/staff): [[New PIN]], [[Fix clock times]], [[Add a starter]] (name, position, department, first day, date of birth). Group HR then completes the contract and the pay. Managers see when a contract, probation or paper ends, never the contract itself or its papers; group HR and owners open and change contracts.
 - [[Tasks]]: [[+ New task]] for the team, [[Recurring]], then [[Add a recurring task]] (title in both languages, department, [[Who does it]], [[How often]], [[Time due]]) for tasks that come back by themselves (made at 05:00 on their day; [[Stop]] ends one), tab [[Team]] for what the team still has open. A person who cannot finish taps [[Stuck]] and says why; [[Hand over]] gives a task to somebody else.
 - Checklists: [[Checklists]] (#/checklists), opening and closing, for the floor and the kitchen. An answer outside the limits tells the managers. Managers change the questions with [[Edit items]]; the corporate chef does it for all kitchens on [[Kitchen checklists]] (#/kitchen-lists). There: [[Add item]], [[Add fridge]] or [[Add freezer]] (give each one its own name; the limits are filled in), then [[Save items]]. A list already started today keeps its items.
 - Incidents: [[Incidents and repairs]] (#/issues), [[Incident (accident, security, anything serious)]], no health details. A repair is closed with a word on what was done; food safety needs a second check.
@@ -89,11 +89,12 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - Managers see total labour cost and hours by department, but no pay rates, no advances and no payroll.
 
 ## What the head chef, sous chef and department leads do
-- The head chef plans and publishes the kitchen and stewarding rota on [[My department]] (#/lead): type start and end for each day, [[Save the day]], then [[Publish the kitchen rota]]. The sous chef can plan it too. [[Copy last week to the empty days]] saves typing.
-- The head chef also confirms the kitchen's hours, decides kitchen days off and sees daily sales; no pay figures.
+- The head chef plans and publishes the kitchen and stewarding rota on [[My department]] (#/lead): type start and end for each day, [[Save the day]], then [[Publish the kitchen rota]]. The sous chef opens and does the same. [[Copy last week to the empty days]] saves typing.
+- The head chef and the sous chef also confirm the kitchen's hours, decide kitchen days off and see daily sales; no pay figures. Nobody confirms their own hours or days off; those of the head chef go to a manager.
+- Managers, head chefs and sous chefs can write to everybody in head office: in the group for leaders, in a new group, or with [[New private message]].
 - A department lead plans the rota of their own department only. No pay, cash or sales, and they do not confirm hours.
 - A shift lead can, for the day, clock people out, mark a no-show and open the labour inspection page.
-- The corporate chef: [[Kitchens]] (#/kitchens) for all kitchens, kitchen checklists, audits, procedures and training of the kitchens. No pay and no people's papers.
+- The corporate executive chef: [[Kitchens]] (#/kitchens) for all kitchens, [[Kitchen rota]] (#/lead) to see and change the rota of each kitchen, kitchen checklists, audits, procedures and training of the kitchens. No pay and no people's papers.
 
 ## Repairs and incidents
 - [[Incidents and repairs]] (#/issues). Everybody reports repairs; incidents only managers, the head chef, group HR and owners. No health details in the text. [[List by dates, to print]] gives the register.
@@ -135,7 +136,7 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 
 ## Rewards and the cup
 - [[Rewards admin]] (#/rewards-admin): what is in the shop, points, and the monthly budget per restaurant. Without a budget nobody can take a reward that costs money.
-- The Lafayette Cup (#/cup) compares the restaurants each quarter: audits 40%, finished training 40%, learning 20%. Owners and group HR write the prize there.
+- The Lafayette Cup (#/cup) compares the restaurants each quarter: independent audits 40%, finished training 40%, learning 20%. Owners and group HR write the prize there.
 
 ## Settings
 - [[Settings]] (#/settings): one restaurant (clock-in place, card terminals, float), companies, a new restaurant (only a group owner), labour rules, public and religious holidays, minimum wage. Labour rules can be switched only by group HR; switching one off only stops the app's warning, the law still applies.

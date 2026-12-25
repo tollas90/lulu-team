@@ -960,6 +960,7 @@ select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
 select pg_temp.check(public.leave_left('10000000-0000-0000-0000-00000000000d', 2027) is not null, 'staff can see their leave balance');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 update public.people set work_days = '{2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check((select work_days = '{2,3,4,5,6}' from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'HR can save usual working days');
 reset role;
@@ -969,10 +970,14 @@ set role authenticated;
 select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
 -- Art. 70: a full week of leave counts as 5 days, also for a six-day week
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 update public.people set work_days = '{1,2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-00000000000d', '2027-06-07', '2027-06-13', 2027) = 5, 'a week of leave is 5 days for a six-day week');
 select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-00000000000d', '2027-06-07', '2027-06-20', 2027) = 10, 'two weeks of leave are 10 days');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 update public.people set work_days = '{2,3,4,5,6}' where id = '10000000-0000-0000-0000-00000000000d';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check(app.annual_leave_days('10000000-0000-0000-0000-00000000000d', '2027-06-07', '2027-06-13', 2027) = 5, 'a week of leave is 5 days for Tuesday to Saturday');
 -- carry-over: none before 2028 unless HR enters an opening balance; HR can't set their own
 select pg_temp.check(app.carry_in('10000000-0000-0000-0000-00000000000d', 2027) = 0, 'no automatic carry-over into 2027');
@@ -1510,8 +1515,8 @@ insert into public.people (restaurant_id, full_name, week_hours, off_rota, emplo
 update public.people set week_hours = 32, employer_id = employer_id where full_name = 'Board Starter';
 select pg_temp.check((select week_hours from public.people where full_name = 'Board Starter') = 32, 'HR adds and saves a person with contracted hours and employer');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
-select pg_temp.check(pg_temp.refused_with($$insert into public.people (restaurant_id, full_name, week_hours) select id, 'Not HR', 20 from public.restaurants where code = 'BOTTEGA-GAL'$$, 'changed by HR'),
-  'only HR sets contracted hours, also on a new person');
+insert into public.people (restaurant_id, full_name, week_hours) select id, 'Not HR', 20 from public.restaurants where code = 'BOTTEGA-GAL';
+select pg_temp.check((select week_hours is null and hr_pending from public.people where full_name = 'Not HR'), 'only HR sets contracted hours; a new person of a manager waits for HR (378)');
 insert into public.people (restaurant_id, full_name, off_rota) select id, 'Manager Starter', false from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check(exists (select 1 from public.people where full_name = 'Manager Starter'), 'a manager adds a person with the form''s fields');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -3348,6 +3353,7 @@ select pg_temp.check((select extras_json is not null and people_json is not null
                       where restaurant_id = (select id from public.restaurants where code = 'BOTTEGA-GAL') and month = '2026-11-01'),
   'closing payroll freezes the extra columns, šifra, maternity data and pay items');
 create temp table j_adj as select for_month, person_id, cost from app.payroll_adj_calc((select id from public.restaurants where code = 'BOTTEGA-GAL'), date '2026-12-01');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 update public.people set week_hours = 31 where id = '10000000-0000-0000-0000-00000000000d';
 select pg_temp.check(app.wh_on('10000000-0000-0000-0000-00000000000d', date '2026-11-15', 31) is distinct from 31
                      and app.wh_on('10000000-0000-0000-0000-00000000000d', (now() at time zone 'Europe/Belgrade')::date, 31) = 31,
@@ -8379,7 +8385,9 @@ insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at
 insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, swap_person_id, status) values
   ('20000000-0000-0000-0000-000000000411', pg_temp.r(), pg_temp.p('0d'), 'swap', '2031-03-11', '2031-03-11', pg_temp.p('0b'), 'pending');
 set local session_replication_role = origin;
+select set_config('t.was378', current_setting('request.jwt.claim.sub', true), true), pg_temp.u('0a');
 update public.people set contract_type = 'indefinite' where id = '70000000-0000-0000-0000-0000000009c1';
+select set_config('request.jwt.claim.sub', current_setting('t.was378'), true);
 select pg_temp.check((select contract_end is null from public.people where id = '70000000-0000-0000-0000-0000000009c1'), 'a permanent contract keeps no end date (321)');
 set local role authenticated; select pg_temp.u('0b');
 select pg_temp.check((select times from public.swap_times(array['20000000-0000-0000-0000-000000000411']::uuid[])) = '10:00–14:00 + 18:00–23:00', 'the colleague asked sees both halves (321)');
@@ -8630,6 +8638,7 @@ insert into public.shifts (restaurant_id, person_id, department_id, work_date, s
 insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, clock_in, clock_out, break_min) select ('33400000-0000-0000-0000-0000000000' || i)::uuid, pg_temp.r(), ('10000000-0000-0000-0000-0000000009' || x)::uuid, current_date - 1, (current_date - 1) + time '09:00', (current_date - 1) + time '17:00', (current_date - 1) + time '09:00', (current_date - 1) + time '17:00', 0
   from (values ('c1', 'e1'), ('c3', 'e3'), ('c5', 'e5')) v(i, x);
 set session_replication_role = origin;
+set session_replication_role = replica; update public.people set email = right(id::text, 2) || '@chef.test' where id::text ~ '^10000000-.*09e[12]$'; set session_replication_role = origin;
 select pg_temp.u('fc'); set local role authenticated;
 do $$ begin perform public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c3'::uuid]); raise exception 'FAIL 334: a department lead confirmed hours';
 exception when insufficient_privilege then null; end $$;
@@ -8664,6 +8673,7 @@ insert into public.restaurants (id, code, name, kind, active) values ('33500000-
 insert into public.people (id, restaurant_id, full_name, start_date, job_title, user_id, department_id, lead_department) select '10000000-0000-0000-0000-0000000009ba'::uuid, '33500000-0000-0000-0000-0000000000aa'::uuid, 'Korpo Kuvar', '2020-01-01'::date, 'Corporate chef', '00000000-0000-0000-0000-0000000000fa'::uuid, null::uuid, null::uuid
   union all select '10000000-0000-0000-0000-0000000009bb', pg_temp.r(), 'Su Kuvar', '2020-01-01', 'Sous chef', '00000000-0000-0000-0000-0000000000fb', dd.k, dd.k from dd;
 insert into public.role_assignments (person_id, role, restaurant_id) values ('10000000-0000-0000-0000-0000000009bb', 'staff', pg_temp.r());
+update public.people set email = right(id::text, 2) || '@chef.test' where id::text ~ '^10000000-.*09b[ab]$';
 update public.restaurants set active = true where id = pg_temp.r();
 insert into public.sops (id, title, dept, status, version, required_version, steps, published_at) values ('33500000-0000-0000-0000-000000000001', 'Floor 335', 'floor', 'published', 1, 1, '[{"en": "x"}]', now());
 select set_config('t.r335', pg_temp.r()::text, true);
@@ -8697,10 +8707,48 @@ select pg_temp.check((select count(*) from public.people where user_id is distin
 reset role;
 select pg_temp.check(not app.takes_part('10000000-0000-0000-0000-0000000009ba'), '335: the corporate chef takes no part in Academy and rewards');
 select pg_temp.u('fb'); set local role authenticated;
-select pg_temp.check((public.whoami() ->> 'sous_chef')::boolean and not (public.whoami() ->> 'head_chef')::boolean and (select count(*) from jsonb_array_elements(public.lead_week('2033-08-15') -> 'people') x where x ->> 'id' like '10000000-%09e_') = 3, '335: the sous chef plans kitchen and stewarding');
-select pg_temp.check(public.chef_day() -> 'share' = 'null' and public.chef_day() -> 'sales' = '[]' and public.chef_day() -> 'requests' = '[]', '335: the sous chef sees no sales and no requests');
-do $$ begin perform public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c3'::uuid]); raise exception 'FAIL 335: the sous chef confirmed hours'; exception when insufficient_privilege then null; end $$;
-do $$ begin perform public.lead_decide('33400000-0000-0000-0000-0000000000a4', true); raise exception 'FAIL 335: the sous chef decided leave'; exception when insufficient_privilege then null; end $$;
+select pg_temp.check((public.whoami() ->> 'sous_chef')::boolean and (public.whoami() ->> 'head_chef')::boolean and (select count(*) from jsonb_array_elements(public.lead_week('2033-08-15') -> 'people') x where x ->> 'id' like '10000000-%09e_') = 3, '335: the sous chef plans kitchen and stewarding');
+select pg_temp.check(public.chef_day() -> 'share' = 'null' and public.chef_day() -> 'sales' = '[]' and public.chef_day() -> 'requests' = '[]', '335: nothing waits for the sous chef: the day off of the head chef goes to the manager (378)');
+-- 378 (Zsolt, 25 Dec): the sous chef opens what the head chef opens, signs in by email; nobody judges themselves or the head chef
+select pg_temp.check((public.whoami() ->> 'by_email')::boolean, '378: a sous chef signs in like a manager');
+reset role; set session_replication_role = replica;
+update public.hours set confirmed_by = null, confirmed_at = null where id in ('33400000-0000-0000-0000-0000000000c1', '33400000-0000-0000-0000-0000000000c3');
+insert into public.hours (id, restaurant_id, person_id, work_date, start_at, end_at, clock_in, clock_out, break_min) select '33400000-0000-0000-0000-0000000000c8', restaurant_id, '10000000-0000-0000-0000-0000000009bb', work_date, start_at, end_at, clock_in, clock_out, break_min from public.hours where id = '33400000-0000-0000-0000-0000000000c3';
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind) select restaurant_id, person_id, (select k from dd), work_date, start_at, end_at, 'work' from public.hours where id = '33400000-0000-0000-0000-0000000000c8';
+set session_replication_role = origin;
+select pg_temp.u('fb'); set local role authenticated;
+select pg_temp.check(public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c1', '33400000-0000-0000-0000-0000000000c3', '33400000-0000-0000-0000-0000000000c8']::uuid[]) = 1, '378: the sous chef confirms the cook, not themselves, not the head chef');
+select pg_temp.u('fc');
+select pg_temp.check(public.lead_confirm_hours(array['33400000-0000-0000-0000-0000000000c1', '33400000-0000-0000-0000-0000000000c8']::uuid[]) = 1, '378: the head chef confirms the sous chef, not themselves');
+select set_config('request.jwt.claims', '{"aal": "aal1"}', true);
+do $$ begin perform public.chef_day(); raise exception 'FAIL 378: the kitchen opened without the code'; exception when insufficient_privilege then null; end $$;
+do $$ begin perform public.dm_people(); raise exception 'FAIL 378: messages opened without the code'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('fc');
+select pg_temp.check((select bool_and(x ->> 'office' is not null) and count(*) filter (where (x ->> 'office')::boolean and x ->> 'role' = 'Owner') > 0 and count(*) filter (where x ->> 'role' = 'Group HR') > 0
+  and count(*) filter (where x ->> 'role' = 'Corporate executive chef') > 0 from jsonb_array_elements(public.dm_people()) x), '378: a head chef writes to owners, group HR and the corporate chef');
+do $$ begin perform public.kitchen_rota(current_setting('t.r335')::uuid, 'lead_week', '{"week": "2033-08-15"}'); raise exception 'FAIL 378: a head chef used the corporate rota'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('0c');
+select pg_temp.check((select count(*) from jsonb_array_elements(public.dm_people()) x where (x ->> 'office')::boolean) >= 3, '378: so does a manager');
+select pg_temp.check((select count(*) from public.contract_terms) = 0, '378: a manager reads no contract terms');
+do $$ begin update public.people set contract_type = 'part_time', week_hours = 20 where id = '10000000-0000-0000-0000-0000000009e3'; raise exception 'FAIL 378: a manager changed a contract'; exception when insufficient_privilege then null; end $$;
+do $$ begin update public.people set probation_end = current_date + 9 where id = '10000000-0000-0000-0000-0000000009e3'; raise exception 'FAIL 378: a manager moved the end of the probation'; exception when insufficient_privilege then null; end $$;
+do $$ begin update public.people set app_admin = true where id = '10000000-0000-0000-0000-0000000009e3'; if (select app_admin from public.people where id = '10000000-0000-0000-0000-0000000009e3') then raise exception 'FAIL 378: a manager made an admin'; end if; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('0a');
+do $$ begin update public.people set app_admin = true where user_id = auth.uid(); if (select app_admin from public.people where user_id = auth.uid()) then raise exception 'FAIL 378: an owner made themselves admin'; end if; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('fa');
+select pg_temp.check((select count(*) from jsonb_array_elements(public.kitchen_rota(current_setting('t.r335')::uuid, 'lead_week', '{"week": "2033-08-15"}') -> 'people') x where x ->> 'id' like '10000000-%09e_') = 3, '378: the corporate chef opens the kitchen rota, not the floor');
+select public.kitchen_rota(current_setting('t.r335')::uuid, 'lead_save_shift', '{"p_pid": "10000000-0000-0000-0000-0000000009e3", "p_day": "2033-08-18", "p_start": "10:00", "p_end": "18:00", "p_break": 30}');
+do $$ begin perform public.kitchen_rota(current_setting('t.r335')::uuid, 'lead_save_shift', '{"p_pid": "10000000-0000-0000-0000-0000000009e5", "p_day": "2033-08-18", "p_start": "10:00", "p_end": "18:00", "p_break": 30}'); raise exception 'FAIL 378: planned a waiter'; exception when insufficient_privilege or check_violation then null; end $$;
+do $$ begin perform public.lead_week('2033-08-15'); raise exception 'FAIL 378: the corporate chef opened a rota without a restaurant'; exception when insufficient_privilege then null; end $$;
+reset role;
+select pg_temp.check((select count(*) from public.shifts where person_id = '10000000-0000-0000-0000-0000000009e3' and work_date = '2033-08-18') = 1, '378: and changes it');
+select pg_temp.u('99'), set_config('request.jwt.claim.sub', '', true); update public.people set app_admin = true where user_id = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.u('0a'); set local role authenticated;
+select pg_temp.check((public.whoami() ->> 'admin')::boolean and (public.whoami() ->> 'hr_role')::boolean, '378: the admin sees what group HR sees, for now');
+select set_config('request.jwt.claims', '{"aal": "aal1"}', true);
+select pg_temp.check(not (public.whoami() ->> 'admin')::boolean, '378: never without the 2-step code');
+reset role; select set_config('request.jwt.claim.sub', '', true); update public.people set app_admin = false where app_admin;
+delete from public.shifts where person_id = '10000000-0000-0000-0000-0000000009bb' and work_date = current_date - 1;
 reset role;
 
 -- 336 (Tamara, 24 Dec): a closed day is paid 60% to hourly staff on the rota; not on a holiday, not when they work elsewhere, not casual

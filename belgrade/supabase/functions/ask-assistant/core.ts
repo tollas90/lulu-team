@@ -63,13 +63,17 @@ export function masker(people: { id: string; full_name: string }[]) {
   const L = '\\p{L}\\p{M}', plain = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'dj').replace(/Đ/g, 'Dj').toLowerCase();
   const all = people.filter((p) => (p.full_name || '').trim().length > 2).sort((a, b) => a.id.localeCompare(b.id)).map((p, i) => ({ m: `P${i + 1}`, name: p.full_name.trim().replace(/\s+/g, ' ') }));
   // the forms of one word of a name: without its last vowel, plus a short ending
-  const word = (w: string) => { const p = plain(w); return /[aeo]$/.test(p) && p.length > 3 ? { stem: p.slice(0, -1), v: true } : { stem: p, v: false }; };
-  const fits = (typed: string, w: { stem: string; v: boolean }) => { const t = plain(typed); return t.startsWith(w.stem) && (w.v ? /^(a|e|i|o|u|om|em|in|ina|ino|inu|ine|ov|ova|ove|ovu)$/ : /^(|a|e|u|i|om|em|ov|ova|ovo|ovu|ove|ev|eva|evu)$/).test(t.slice(w.stem.length)); };
+  // Petar becomes Petra, Petru; Lovrenac becomes Lovrenca: the short stem always has an ending.
+  const word = (w: string) => { const p = plain(w), v = /[aeo]$/.test(p) && p.length > 3; return { full: p, stem: v ? p.slice(0, -1) : p, v, short: /[td]ar$/.test(p) ? p.slice(0, -2) + 'r' : /[^aeiou]ac$/.test(p) && p.length > 4 ? p.slice(0, -2) + 'c' : '' }; };
+  type W = ReturnType<typeof word>;
+  const fits = (typed: string, w: W) => { const t = plain(typed);
+    if (t.startsWith(w.stem) && (w.v ? /^(a|e|i|o|u|om|em|in|ina|ino|inu|ine|ov|ova|ove|ovu)$/ : /^(|a|e|u|i|om|em|ov|ova|ovo|ovu|ove|ev|eva|evu)$/).test(t.slice(w.stem.length))) return true;
+    return !!w.short && t.startsWith(w.short) && /^(a|e|u|i|om|em|ov|ova|ovo|ovu|ove|ev|eva|evu)$/.test(t.slice(w.short.length)); };
   const rows = all.map((p) => ({ ...p, words: p.name.split(' ').map(word) }));
-  const first = new Map<string, typeof rows>();
-  for (const r of rows) { const k = r.words[0].stem; first.set(k, [...(first.get(k) || []), r]); }
   // Everyday words that are also names count as a name only with a capital letter in the middle of a sentence, or with a surname.
   const COMMON = new Set(['dan', 'luk', 'vuk', 'mil', 'zor', 'nad', 'ver', 'sar', 'an', 'mark', 'in', 'may', 'ros', 'sunc', 'ljub', 'drag', 'nov', 'mir', 'slav', 'san', 'bog', 'petr', 'tar', 'on', 'le', 'slobodan', 'rad', 'zlat', 'ves', 'cvet', 'jasn', 'star', 'stan', 'mlad', 'svetl', 'vid', 'ziv', 'gran', 'iv', 'zvezd', 'dus', 'sen', 'mai', 'prav', 'neb']);
+  // At the start of a sentence every word has a capital: there only the name itself counts ("Marko", "Luka"), and never these words.
+  const PLAIN = new Set(['dan', 'nada', 'vera', 'slava', 'rada', 'zora', 'may', 'star', 'rose', 'sala', 'kuvar', 'pekar', 'mesar', 'sef', 'bar']);
   const re = new RegExp(`[${L}]+`, 'gu');
   const hide = (text: string) => {
     const src = String(text ?? ''), ws = [...src.matchAll(re)].map((m) => ({ t: m[0], i: m.index!, e: m.index! + m[0].length }));
@@ -82,12 +86,12 @@ export function masker(people: { id: string; full_name: string }[]) {
         if (part.every((w, j) => fits(w.t, r.words[j])) || part.every((w, j) => fits(w.t, r.words[n - 1 - j]))) { hit = r.m; end = k + n - 1; break; }
       }
       if (!hit) {
-        const w = ws[k], cap = /^\p{Lu}/u.test(w.t);
-        for (const [stem, l] of first) {
-          if (!fits(w.t, l[0].words[0]) || (COMMON.has(stem) && (!cap || /(^|[.!?\n]\s*)$/.test(src.slice(0, w.i))))) continue;
-          if (stem.length < 3 && !cap) continue;
-          hit = l.length === 1 ? l[0].m : l.length <= 8 ? `(${l.map((x) => x.m).join(' or ')})` : ''; break;
-        }
+        const w = ws[k], p = plain(w.t), cap = /^\p{Lu}/u.test(w.t), begins = /(^|[.!?\n:;•-]\s*)$/.test(src.slice(0, w.i));
+        const firsts = rows.filter((r) => { const f = r.words[0]; if (!fits(w.t, f) || (f.stem.length < 3 && !cap)) return false;
+          return !(COMMON.has(f.stem) || (f.short && COMMON.has(f.short))) || (cap && (!begins || (p === f.full && !PLAIN.has(p)))); });
+        // a surname alone: with a capital letter, or one that ends in -ić, which no everyday word does
+        const l = firsts.length ? firsts : rows.filter((r) => r.words.slice(1).some((f) => f.full.length > 3 && fits(w.t, f) && (cap ? !(begins && PLAIN.has(p)) : /ic$/.test(f.full) && f.full.length > 5)));
+        if (l.length) hit = l.length === 1 ? l[0].m : l.length <= 8 ? `(${l.map((x) => x.m).join(' or ')})` : '(someone)';
       }
       if (hit) { out += src.slice(pos, ws[k].i) + hit; pos = ws[end].e; k = end; }
     }
