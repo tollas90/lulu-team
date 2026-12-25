@@ -94,7 +94,7 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - Managers, head chefs and sous chefs can write to everybody in head office: in the group for leaders, in a new group, or with [[New private message]].
 - A department lead plans the rota of their own department only. No pay, cash or sales, and they do not confirm hours.
 - A shift lead can, for the day, clock people out, mark a no-show and open the labour inspection page.
-- The corporate executive chef: [[Kitchens]] (#/kitchens) for all kitchens, [[Kitchen rota]] (#/lead) to see and change the rota of each kitchen, kitchen checklists, audits, procedures and training of the kitchens. No pay and no people's papers.
+- The corporate executive chef: [[Kitchens]] (#/kitchens) for all kitchens: [[Needs you]] on top, then for each kitchen who is in, labour, the last audit and the cooks of the next 7 days (tap a day to see the names); [[Rota]] (#/lead) in the menu to see and change the rota of each kitchen: tap a time or an empty day in the week, pick the times, then [[Save]], kitchen checklists, audits, procedures and training of the kitchens. No pay and no people's papers.
 
 ## Repairs and incidents
 - [[Incidents and repairs]] (#/issues). Everybody reports repairs; incidents only managers, the head chef, group HR and owners. No health details in the text. [[List by dates, to print]] gives the register.

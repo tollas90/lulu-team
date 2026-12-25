@@ -8694,6 +8694,8 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000fa
 do $$ begin perform public.group_chef_day(); raise exception 'FAIL 335: open without the 2-step code'; exception when insufficient_privilege then null; end $$;
 select pg_temp.u('fa');
 select pg_temp.check((public.whoami() ->> 'group_chef')::boolean and jsonb_array_length(public.group_chef_day() -> 'kitchens') >= 1, '335: the corporate chef sees the kitchens');
+select pg_temp.check((select bool_and(jsonb_array_length(k -> 'days') = 7 and k ? 'published_next' and k ? 'warn' and k ? 'cover' and k ? 'share_prev') from jsonb_array_elements(public.group_chef_day() -> 'kitchens') k), '384: each kitchen brings seven days, next week and the warnings');
+select pg_temp.check((select bool_and(not (t ? 'phone') and not (t ? 'rate')) is not false from jsonb_array_elements(public.group_chef_day() -> 'kitchens') k, jsonb_array_elements(k -> 'days') g, jsonb_array_elements(g -> 'team') t), '384: no phone numbers and no pay with the names');
 select pg_temp.check((select public.save_sop('{"title": "Kitchen 335", "dept": "kitchen", "steps": [{"en": "Wash"}]}'::jsonb)) is not null, '335: writes a kitchen procedure for all');
 select pg_temp.check((select public.publish_sop(id) from public.sops where title = 'Kitchen 335') = 1, '335: and publishes it');
 do $$ begin perform public.save_sop('{"title": "Floor new", "dept": "floor", "steps": [{"en": "x"}]}'::jsonb); raise exception 'FAIL 335: wrote a floor procedure'; exception when insufficient_privilege then null; end $$;

@@ -558,7 +558,7 @@ function mainPages() {
   if (k === 'hr') return [['/people', 'People', 'people'], ['/tasks', 'Tasks', 'tasks'], ['/hr/payroll', 'Payroll', 'pay']];
   if (k === 'owner') return [['/g/today', 'Today', 'check'], ['/cc', 'Reports', 'chart'], ['/tasks', 'Tasks', 'tasks'], ['/people', 'People', 'people']]
     .filter(([h]) => h === '/g/today' ? groupPages().some(([x]) => x === h) : h === '/cc' ? reportRestaurants().length : h === '/people' ? groupHrRestaurants().length : true);
-  if (k === 'chef') return [['/kitchens', 'Kitchens', 'grid'], ['/audits', 'Audits', 'audit'], ['/academy', 'Academy', 'book'], ['/tasks', 'Tasks', 'tasks']];
+  if (k === 'chef') return [['/kitchens', 'Kitchens', 'hat'], ['/lead', 'Rota', 'grid'], ['/audits', 'Audits', 'audit'], ['/tasks', 'Tasks', 'tasks']];
   return [['/', 'Today', 'check'], plansKitchen() ? ['/lead', 'Kitchen', 'grid'] : hasOwnShifts() ? ['/team', 'My rota', 'cal'] : null, ['/tasks', 'Tasks', 'tasks'], me?.person_id ? ['/me', 'Me', 'me'] : null].filter(Boolean);
 }
 const homePath = () => mainPages()[0]?.[0] || '/';
@@ -615,7 +615,8 @@ const HUBS = {
     H_ACADEMY, H_ME, H_SETTINGS],
   owner: [['/g/today', 'Today', 'check', []], H_REPORTS, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PEOPLE, H_PAY, H_ME, H_SETTINGS],
   chef: [
-    ['/kitchens', 'Kitchens', 'grid', [['/kitchens', 'Kitchens'], ['/lead', 'Rota'], ['/kitchen-lists', 'Checklists']]],
+    ['/kitchens', 'Kitchens', 'hat', [['/kitchens', 'Kitchens'], ['/kitchen-lists', 'Checklists']]],
+    ['/lead', 'Rota', 'grid', []],
     ['/tasks', 'Tasks', 'tasks', []],
     ['/audits', 'Audits', 'audit', [['/audits', 'Audits'], ['/audit-templates', 'Audit templates']]],
     H_CHAT, H_ACADEMY, H_ME],
@@ -4868,12 +4869,17 @@ async function showLead(params) {
   const works = data.people.filter(inDay), free = data.people.filter((p) => !inDay(p));
   // The head chef sees the whole week at once and confirms the clocked hours; a tap on a day opens it below.
   const chef = !!kit || plansKitchen(), depts = [...new Set(data.people.map((p) => p.dept))];
-  const cellTxt = (pid, d) => { const ss = data.shifts.filter((x) => x.person_id === pid && x.day === d), off = (data.away || []).find((a) => a.person_id === pid && !a.pending && a.from <= d && a.to >= d);
+  // a tap on a day in the week changes that shift at once; what the kitchen may not change here opens the day below, as before
+  const canCell = (p, d) => { const ss = data.shifts.filter((x) => x.person_id === p.id && x.day === d);
+    return !(locked || d < today() || p.manager || p.guest || (p.id === me.person_id && data.status === 'published') || ss.length > 1 || (ss[0] && ss[0].kind !== 'work')
+      || (!ss.length && (data.away || []).some((a) => a.person_id === p.id && !a.pending && a.from <= d && a.to >= d))); };
+  const cellTxt = (pid, d) => { const dr = leadDrafts.get(`${me.person_id}|${rid}|${w}|${pid}|${d}`);
+    if (dr) return `<b class="ldnew">${dr.s || dr.e ? `${esc(dr.s || '?')}–${esc(dr.e || '?')}` : trText('No shift')}</b>`; const ss = data.shifts.filter((x) => x.person_id === pid && x.day === d), off = (data.away || []).find((a) => a.person_id === pid && !a.pending && a.from <= d && a.to >= d);
     const oth = atOther(pid, d).map((x) => `<span class="muted" data-raw>${esc(atTxt(x))}</span>`).join('<br>');
     return ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join('<br>') + (oth && `<br>${oth}`) : oth ? oth : off ? `<span class="muted">${trText({ leave: 'On leave', 'day off': 'Day off' }[off.what] || 'Away')}</span>` : '<span class="muted">–</span>'; };
   const onDay = (d) => new Set(data.shifts.filter((x) => x.day === d && x.kind === 'work').map((x) => x.person_id)).size;
   const weekTable = !chef || !data.people.length ? '' : `<div class="grid-wrap"><table class="board ldweek"><thead><tr><th>${trText('Name')}</th>${days.map((d) => `<th><button type="button" class="link" data-d="${d}">${dayLabel(d)}</button></th>`).join('')}<th class="n">${trText('Hours')}</th></tr></thead>
-      ${depts.map((dn) => `<tbody>${depts.length > 1 ? `<tr><th colspan="9" class="muted" style="text-align:left">${esc(trText(dn))}</th></tr>` : ''}${data.people.filter((p) => p.dept === dn).map((p) => `<tr><td><b data-raw>${esc(p.name)}</b>${p.guest ? `<br><small class="muted" data-raw>${esc(trText('From {x}').replace('{x}', p.guest))}</small>` : ''}</td>${days.map((d) => `<td data-d="${d}" class="${d === day ? 'on' : ''}">${cellTxt(p.id, d)}</td>`).join('')}<td class="n">${n2(weekH[p.id] || 0)}</td></tr>`).join('')}</tbody>`).join('')}
+      ${depts.map((dn) => `<tbody>${depts.length > 1 ? `<tr><th colspan="9" class="muted" style="text-align:left">${esc(trText(dn))}</th></tr>` : ''}${data.people.filter((p) => p.dept === dn).map((p) => `<tr><td><b data-raw>${esc(p.name)}</b>${p.guest ? `<br><small class="muted" data-raw>${esc(trText('From {x}').replace('{x}', p.guest))}</small>` : ''}</td>${days.map((d) => `<td data-d="${d}"${canCell(p, d) ? ` data-ed="${p.id}" tabindex="0" role="button" aria-label="${esc(`${p.name}, ${dayLabel(d)}`)}"` : ''} class="${d === day ? 'on' : ''}">${cellTxt(p.id, d)}</td>`).join('')}<td class="n">${n2(weekH[p.id] || 0)}</td></tr>`).join('')}</tbody>`).join('')}
       <tfoot><tr><th style="text-align:left">${trText('On shift')}</th>${days.map((d) => `<th>${onDay(d)}</th>`).join('')}<th></th></tr></tfoot></table></div>`;
   const canCopy = chef && !['published', 'locked'].includes(data.status) && days[6] >= businessDay();
   const clean = chef ? data.hours.filter((h) => h.can) : [];
@@ -4881,15 +4887,16 @@ async function showLead(params) {
       ${chef || data.status === 'published' ? `<p class="muted">${trText(data.status === 'published' ? 'Published: your changes go to the person at once and the managers see them.' : data.status === 'locked' ? 'This week is locked: hours and pay are final.' : 'Not published yet: the team does not see it. Publish it when it is ready, the managers get a message.')}</p>` : ''}
       ${data.kitchen_only ? `<p class="muted">${trText('The managers publish the other teams.')}</p>` : ''}
       ${canCopy ? `<div class="row"><button type="button" id="ld-copy">${trText('Copy last week to the empty days')}</button>${data.shifts.some((x) => x.kind === 'work') ? `<button type="button" class="primary" id="ld-pub">${trText('Publish the kitchen rota')}</button>` : ''}</div><p class="muted" id="ld-pubm" role="status"></p>` : ''}
-      ${weekTable && `<details class="more"${matchMedia('(min-width: 800px)').matches ? ' open' : ''}><summary>${trText('The whole week')}</summary>${weekTable}</details>`}
+      ${weekTable && `<details class="more"${matchMedia('(min-width: 800px)').matches ? ' open' : ''}><summary>${trText('The whole week')}</summary>${locked || days[6] < today() ? '' : `<p class="muted ldhint">${trText('Tap a time to change it, or an empty day to add a shift. Nothing is saved until you press Save.')}</p>`}${weekTable}</details>`}
       <div class="row ld-days">${days.map((d) => `<button type="button" class="chipbtn${d === day ? ' on' : ''}" data-d="${d}"${d === day ? ' aria-current="true"' : ''}>${dayLabel(d)}</button>`).join('')}</div>
       <div>${chef ? `<h3 id="ld-day" style="margin:18px 0 0">${dayLabel(day)}</h3>` : ''}<div class="list" style="margin-top:12px">${works.map(rowOf).join('') || `<div class="card">${trText(data.people.length ? 'Nobody is on the rota this day.' : 'Nobody in this department yet.')}</div>`}</div>
       ${free.length ? `<details class="more" id="ld-free"><summary>${trText(past || locked ? 'Not working this day ({n})' : 'Add someone ({n})').replace('{n}', free.length)}</summary><div class="list">${free.map(rowOf).join('')}</div></details>` : ''}
       <p class="muted" style="font-size:13px">${trText('Empty both times to remove a shift. Split shifts, days off and leave are changed by the manager.')} ${trText('The legal break is paid working time: add a break only when it is unpaid.')}</p>
       <p class="notice warn" id="ld-unsaved" role="status" hidden></p>
       <div id="ld-fails"></div>
-      <p class="error" id="ld-m" role="alert"></p>
-      ${!past && !locked && data.people.length ? `<div class="stickybar"><span class="muted" id="ld-sb"></span><button type="button" class="primary" id="ld-save">${trText('Save the day')}</button></div>` : ''}</div></section>`;
+      ${chef ? '' : `<p class="error" id="ld-m" role="alert"></p>
+      ${!past && !locked && data.people.length ? `<div class="stickybar"><span class="muted" id="ld-sb"></span><button type="button" class="primary" id="ld-save">${trText('Save the day')}</button></div>` : ''}`}</div>
+      ${!chef ? '' : !locked && days[6] >= today() && data.people.length ? `<div class="stickybar" id="ld-bar" hidden><div class="t"><span class="muted" id="ld-sb"></span><p class="error" id="ld-m" role="alert"></p></div><button type="button" id="ld-undo">${trText('Undo')}</button><button type="button" class="primary" id="ld-save">${trText('Save')}</button></div>` : '<p class="error" id="ld-m" role="alert"></p>'}</section>`;
   const offRota = (h) => `${h.late ? ` <span class="pill pending">${trText('{n} min late').replace('{n}', h.late)}</span>` : ''}${h.early ? ` <span class="pill pending">${trText('Left {n} min early').replace('{n}', h.early)}</span>` : ''}`;
   const hoursBox = `<section aria-labelledby="h-ld-h"><h2 id="h-ld-h">${trText('Hours this week')}</h2>
       ${clean.length ? `<div class="list" id="ld-clean">${[...new Set(clean.map((h) => h.day))].sort().map((d) => { const of = clean.filter((h) => h.day === d);
@@ -4903,11 +4910,11 @@ async function showLead(params) {
   const certBadOf = (c) => [[c.health_until, c.health_done], [c.hygiene_until, c.hygiene_done]].filter(([u, done]) => (u ? u < today() : !done)).length, certBad = certs.filter(certBadOf).length;
   certs.sort((a, b) => certBadOf(b) - certBadOf(a));
   view.className = chef && part === 'rota' ? '' : 'narrowpage';
-  view.innerHTML = `<p class="eyebrow" data-raw>${esc(chef ? (me.restaurants || []).find((r) => r.id === rid)?.name || '' : trText(data.department || ''))}</p><h1>${trText(chef ? 'Kitchen' : 'My department')}</h1>
+  view.innerHTML = `<p class="eyebrow" data-raw>${esc(chef ? (me.restaurants || []).find((r) => r.id === rid)?.name || '' : trText(data.department || ''))}</p><h1>${trText(kit ? 'Kitchen rota' : chef ? 'Kitchen' : 'My department')}</h1>
     <div class="row weeknav" style="margin:12px 0"><button id="ld-prev" aria-label="${esc(trText('Week before'))}">‹</button><b style="min-width:180px;text-align:center">${trText('Week of')} ${dayLabel(w)}</b>
       <button id="ld-next" aria-label="${esc(trText('Next week'))}">›</button></div>
     ${locked ? `<div class="notice">${trText('This week is locked: hours and pay are final.')}</div>` : ''}
-    ${kit && pickerCovers(kits.map((r) => r.id)) ? '' : `<p class="subtabs">${kit ? kits.map((r) => `<a href="#/lead?w=${w}&r=${r.id}" class="${r.id === kit ? 'on' : ''}"${r.id === kit ? ' aria-current="page"' : ''} data-raw>${esc(r.name)}</a>`).join('') : [['rota', 'Rota'], ['hours', 'Hours'], ['team', 'Team']].map(([k, l]) => `<a href="#/lead?w=${w}&t=${k}" class="${k === part ? 'on' : ''}"${k === part ? ' aria-current="page"' : ''}>${trText(l)}${k === 'hours' && clean.length ? ` (${clean.length})` : k === 'team' && certBad ? ` (${certBad})` : ''}</a>`).join('')}</p>`}
+    ${kit && kits.length < 2 ? '' : `<p class="subtabs">${kit ? kits.map((r) => `<a href="#/lead?w=${w}&r=${r.id}" class="${r.id === kit ? 'on' : ''}"${r.id === kit ? ' aria-current="page"' : ''} data-raw>${esc(r.name)}</a>`).join('') : [['rota', 'Rota'], ['hours', 'Hours'], ['team', 'Team']].map(([k, l]) => `<a href="#/lead?w=${w}&t=${k}" class="${k === part ? 'on' : ''}"${k === part ? ' aria-current="page"' : ''}>${trText(l)}${k === 'hours' && clean.length ? ` (${clean.length})` : k === 'team' && certBad ? ` (${certBad})` : ''}</a>`).join('')}</p>`}
     ${part === 'rota' ? `${warns.length ? `<div class="notice ldwarn"><b>${trText('Labour rule warnings')}</b><ul class="warnlist">${warns.map((x) => `<li>${x.full_name ? `<span data-raw>${esc(x.full_name)}</span>${x.work_date ? `, ${dayLabel(x.work_date)}` : ''}: ` : ''}<span>${esc(trText(x.warning))}</span></li>`).join('')}</ul></div>` : ''}
     ${gaps.length ? `<details class="notice warn" id="ld-gaps"><summary>${esc(trText('Shifts needing a skill the person does not have yet: {n}').replace('{n}', gaps.length))}</summary><ul class="plain">${gaps.map((x) => `<li><span data-raw>${esc(x.name)}</span> · ${esc(dayLabel(x.day))} · <span data-raw>${esc(x.skills)}</span></li>`).join('')}</ul></details>` : ''}
     ${rotaBox}` : part === 'hours' ? hoursBox : `${certs0 ? '' : loadFail('Certificates could not load.')}
@@ -4918,6 +4925,7 @@ async function showLead(params) {
   $('#ld-prev').onclick = () => to(addDays(w, -7));
   $('#ld-next').onclick = () => to(addDays(w, 7));
   view.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => { leadJump = !!b.closest('table'); to(w, b.dataset.d); }; });
+  view.querySelectorAll('[data-ed]').forEach((c) => { c.onclick = () => cellSheet(c); c.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cellSheet(c); } }; });
   view.querySelectorAll('.lbadd').forEach((b) => { b.onclick = () => { const l = b.previousElementSibling; l.hidden = false; b.remove(); $('input', l).focus(); }; });
   if (leadJump) { leadJump = false; setTimeout(() => $('#ld-day')?.scrollIntoView({ block: 'start' }), 60); }
   if ($('#ld-pub')) $('#ld-pub').onclick = async (e) => {
@@ -4953,6 +4961,9 @@ async function showLead(params) {
     const note = $('#ld-unsaved');
     if (!note) return;
     if ($('#ld-sb')) $('#ld-sb').textContent = ds.length ? trText('Not saved yet') : '';
+    const bar = $('#ld-bar');
+    if (bar) { const n = [...leadDrafts.keys()].filter((k) => k.startsWith(week)).length; bar.hidden = !n; if (n) $('#ld-sb').textContent = trText('Changes not saved yet: {n}').replace('{n}', n);
+      view.querySelectorAll('[data-ed]').forEach((c) => { const t = cellTxt(c.dataset.ed, c.dataset.d); if (c.dataset.t !== t) { c.innerHTML = t; c.dataset.t = t; } }); }
     note.hidden = !other.length; note.textContent = other.length ? `${trText('Not saved yet')}: ${other.map(dayLabel).join(', ')}. ${trText('Save keeps every day you changed.')}` : '';
   };
   // what could not be saved: which day, why, and a way to drop that draft (it does not hold back the others)
@@ -4977,6 +4988,45 @@ async function showLead(params) {
     };
     tr.addEventListener('input', keep); tr.addEventListener('focusout', () => setTimeout(keep, 0));
   });
+  // the small window of one shift: the usual times of this kitchen are one tap
+  function cellSheet(c) {
+    const pid = c.dataset.ed, d = c.dataset.d, key = `${week}${pid}|${d}`, old = savedOf(pid, d), v = leadDrafts.get(key) || old, had = !!(old.s || old.e);
+    const count = (list) => [...list.reduce((m, x) => { const k = `${x.start}–${x.end}`; return m.set(k, (m.get(k) || 0) + 1); }, new Map())].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    const work = data.shifts.filter((x) => x.kind === 'work'), usual = [...new Set([...count(work.filter((x) => x.person_id === pid)), ...count(work)])].slice(0, 5);
+    const asked = (data.away || []).find((a) => a.person_id === pid && a.pending && a.from <= d && a.to >= d), other = atOther(pid, d);
+    sheet.innerHTML = `<div class="card" role="dialog" aria-label="${esc(trText('Change the shift'))}"><div class="row"><strong data-raw>${esc(nm(pid))}</strong><span class="spacer"></span><span class="muted">${dayLabel(d)}</span></div>
+      <p class="muted" style="margin:4px 0 0">${trText('{n} h this week').replace('{n}', n2(weekH[pid] || 0))} · ${trText('On shift that day: {n}').replace('{n}', onDay(d))}</p>
+      ${asked ? `<p class="notice warn">${trText({ leave: 'Leave asked', 'day off': 'Day off asked' }[asked.what] || 'Away asked')}</p>` : ''}${other.length ? `<p class="notice warn" data-raw>${esc(other.map(atTxt).join(', '))}</p>` : ''}${lacks[pid] ? `<p class="muted">${esc(lackTxt(pid))}</p>` : ''}
+      ${usual.length ? `<p class="label" style="margin-bottom:6px">${trText('Usual shifts')}</p><div class="presets">${usual.map((x) => `<button type="button" class="chipbtn${x === `${v.s}–${v.e}` ? ' on' : ''}" data-pre="${x}">${x}</button>`).join('')}</div>` : ''}
+      <div class="two"><div><label for="cs-s">${trText('Start')}</label>${timeField('id="cs-s"', v.s)}</div><div><label for="cs-e">${trText('End')}</label>${timeField('id="cs-e"', v.e)}</div></div>
+      <label for="cs-b">${trText('Unpaid break, min')}</label><input id="cs-b" type="text" inputmode="numeric" value="${esc(v.b)}" placeholder="0">
+      <p class="error" id="cs-m" role="alert"></p>
+      <div class="row end">${had || v.s ? `<button type="button" id="cs-free">${trText('No shift')}</button>` : ''}<span class="spacer"></span><button type="button" class="link" id="cs-x">${trText('Cancel')}</button><button type="button" class="primary" id="cs-ok">${trText('Use these times')}</button></div></div>`;
+    sheet.hidden = false;
+    const close = () => { sheet.hidden = true; sheet.innerHTML = ''; c.focus(); };
+    const put = (n) => {
+      leadFails.delete(key);
+      if (n.s === old.s && n.e === old.e && n.b === old.b) leadDrafts.delete(key); else leadDrafts.set(key, n);
+      // the same person and day may be open in the list below: both show the same
+      const row = d === day && view.querySelector(`.leadrow[data-p="${pid}"]`);
+      if (row) { row.querySelector('.ls').value = n.s; row.querySelector('.le').value = n.e; row.querySelector('.lb').value = n.b; if (n.b) { $('.lbk', row).hidden = false; $('.lbadd', row)?.remove(); } }
+      close(); showDrafts(); showFails();
+    };
+    sheet.onclick = (e) => { if (e.target === sheet) close(); };
+    sheet.onkeydown = (e) => { if (e.key === 'Escape') close(); };
+    $('#cs-x', sheet).onclick = close;
+    if ($('#cs-free', sheet)) $('#cs-free', sheet).onclick = () => put({ s: '', e: '', b: old.s ? old.b : '' });
+    sheet.querySelectorAll('[data-pre]').forEach((b) => { b.onclick = () => { const [s, e] = b.dataset.pre.split('–'); put({ s, e, b: $('#cs-b', sheet).value.trim() }); }; });
+    $('#cs-ok', sheet).onclick = () => {
+      const rs = $('#cs-s', sheet).value.trim(), re = $('#cs-e', sheet).value.trim(), s = normTime(rs), e = normTime(re), b = $('#cs-b', sheet).value.trim(), say = (t) => { $('#cs-m', sheet).textContent = t; };
+      if (s === null || e === null) return say(trText('"{x}" is not a time. Use 24-hour time, e.g. 16:30.').replace('{x}', s === null ? rs : re));
+      if (!!s !== !!e) return say(trText('enter both a start and an end'));
+      if (b !== '' && !/^\d{1,3}$/.test(b)) return say(trText('the break is in whole minutes'));
+      put({ s, e, b });
+    };
+    $('.chipbtn', sheet)?.focus();
+  }
+  if ($('#ld-undo')) $('#ld-undo').onclick = () => { [...leadDrafts.keys()].filter((k) => k.startsWith(week)).forEach((k) => { leadDrafts.delete(k); leadFails.delete(k); }); render(); };
   showDrafts(); showFails();
   // leaving this page (not changing the day or week) asks first; closing the tab does too
   leaveGuard = (why) => [...leadDrafts.keys()].some((k) => k.startsWith(mine)) && !(why === 'nav' && location.hash.startsWith('#/lead'));
@@ -5025,7 +5075,7 @@ async function showLead(params) {
       }
       if (theirs.length) { stayNote(theirs.map(([x, t]) => trText('{x}: a colleague changed this shift meanwhile, and you see it as it is now. Yours was: {t}. If it is still needed, enter it again.').replace('{x}', x).replace('{t}', t)), 'notice warn'); render(); }
       else if (saved) { if (![...leadFails.keys()].some((k) => k.startsWith(week) && leadDrafts.has(k))) sessionStorage.setItem('flash', trText('Saved.')); render(); }
-      else { btn.disabled = false; showDrafts(); showFails(); }
+      else { btn.disabled = false; showDrafts(); showFails(); $('#ld-fails')?.firstElementChild?.scrollIntoView({ block: 'center' }); }
     } catch (err) { $('#ld-m').textContent = plainError(err); btn.disabled = false; showDrafts(); }
   };
 }
@@ -7950,30 +8000,77 @@ function checklistEditor(k, items0) {
 }
 
 // ------------------------------------------------------------------ the corporate chef: every kitchen side by side
+const kitDay = new Map();   // the day opened in each kitchen's week, kept while the page is redrawn
 async function showKitchens() {
   view.className = '';
   if (!me.group_chef) return noAccessPage('This page is for the corporate chef.');
-  const x = await q(sb.rpc('group_chef_day')), t = today();
+  const x = await q(sb.rpc('group_chef_day')), t = today(), hour = Number(nowBG().slice(11, 13)), dow = (new Date(`${x.day}T12:00:00Z`).getUTCDay() + 6) % 7;
   const share = (n, of) => (of ? Math.round(100 * n / of) : null);
+  const people = (g) => new Set(g.team.map((p) => p.id)).size;
+  const lead = (r, d) => `#/lead?r=${r.id}&w=${monday(d)}&d=${d}`;
+  // what needs the corporate chef, worst first; each line opens the place where it is settled
+  const needs = [];
+  const need = (r, w, txt, sub, href) => needs.push({ r, w, txt, sub, href });
+  for (const r of x.kitchens) {
+    const s = r.safety, out = s ? s.out.filter((o) => !o.fixed) : [], now = r.days[0], late = now.team.filter((p) => p.late);
+    if (out.length) need(r, 0, `${trText('Fridges and freezers')}: ${trText('Out of range: {n}').replace('{n}', out.length)}`, `<span data-raw>${esc(out.map((o) => (srLang() && o.title_sr) || o.title).join(', '))}</span>`, `#/checkhistory?r=${r.id}`);
+    if (r.fixes.late || r.fixes.critical) need(r, 1, trText('Corrective actions past their date or critical: {n}').replace('{n}', Math.max(r.fixes.late, r.fixes.critical)), trText('Open in total: {n}').replace('{n}', r.fixes.open), `#/audits?r=${r.id}`);
+    if (late.length) need(r, 2, trText('Not clocked in yet: {n}').replace('{n}', late.length), `<span data-raw>${esc(late.map((p) => `${p.name} ${p.start}`).join(', '))}</span>`, lead(r, x.day));
+    if (s && hour >= 12 && !now.closed && s.lists.some((l) => l.which === 'kitchen_opening' && l.status !== 'done')) need(r, 3, trText('The opening list is not done yet'), '', `#/checkhistory?r=${r.id}`);
+    if (r.cover) need(r, 3, trText('Shifts without a cook: {n}').replace('{n}', r.cover), trText('In the next 7 days'), lead(r, x.day));
+    if (r.warn) need(r, 4, trText('Labour rule warnings on this week\'s rota: {n}').replace('{n}', r.warn), '', lead(r, x.day));
+    if (r.plans && !r.published_next && dow >= 2) need(r, dow >= 4 ? 2 : 5, trText('Next week\'s kitchen rota is not published yet'), r.next_n ? trText('Shifts planned: {n}').replace('{n}', r.next_n) : trText('No shifts planned yet'), lead(r, addDays(r.week, 7)));
+    // a day with clearly more guests for each cook than the other days
+    const load = r.days.filter((g) => !g.closed && people(g) && g.guests).map((g) => ({ g, k: g.guests / people(g) })), mid = load.map((z) => z.k).sort((a, b) => a - b)[Math.floor(load.length / 2)];
+    if (load.length >= 4) load.filter((z) => z.k > mid * 1.35).forEach(({ g }) => need(r, 4, trText('{d}: few cooks for the guests expected').replace('{d}', dayLabel(g.day)), trText('{g} guests, {n} in the kitchen').replace('{g}', rsd(g.guests)).replace('{n}', people(g)), lead(r, g.day)));
+    r.days.filter((g) => !g.closed && !people(g) && (g.day < addDays(r.week, 7) ? r.published : r.published_next)).forEach((g) => need(r, 2, trText('{d}: nobody on the kitchen rota').replace('{d}', dayLabel(g.day)), '', lead(r, g.day)));
+    r.audits.forEach((a) => { const days = a.at ? Math.round((new Date(t) - new Date(belgradeTime(a.at).slice(0, 10))) / 864e5) : null, nm = `<span data-raw>${esc(srLang() && a.title_sr ? a.title_sr : a.title)}</span>`;
+      if (a.at && days > 31) need(r, 6, `${nm}: ${trText('last one {n} days ago').replace('{n}', days)}`, '', `#/audits?r=${r.id}`); else if (!a.at) need(r, 6, `${nm}: ${trText('Not done yet')}`, '', `#/audits?r=${r.id}`); });
+  }
+  needs.sort((a, b) => a.w - b.w);
+  const line = (n) => `<a class="card item todo" href="${n.href}"><span class="kdot${n.w <= 2 ? ' bad' : ''}" aria-hidden="true"></span><div class="t"><b>${n.txt}</b><span class="muted"><span data-raw>${esc(n.r.name)}</span>${n.sub ? ` · <span>${n.sub}</span>` : ''}</span></div><span class="chev">›</span></a>`;
+  // an arrow beside a number: against the time before. For labour lower is better.
+  const trend = (now, was, lower) => { if (now == null || was == null) return ''; const d = Math.round((now - was) * 10) / 10; if (!d) return '';
+    return `<small class="ktrend ${(d < 0) === !!lower ? 'good' : 'bad'}">${d > 0 ? '↑' : '↓'} ${n2(Math.abs(d))}</small>`; };
+  const dayBox = (r) => {
+    const g = r.days.find((y) => y.day === kitDay.get(r.id)) || r.days[0], by = new Map();
+    g.team.forEach((p) => { const k = `${p.start}–${p.end}`; by.set(k, [...(by.get(k) || []), p]); });
+    return `<div class="row"><b>${dayLabel(g.day)}</b><span class="muted">${trText('{n} people').replace('{n}', people(g))}${g.guests ? ` · ${trText('Guests expected')}: ${rsd(g.guests)}` : ''}</span><span class="spacer"></span><a href="${lead(r, g.day)}">${trText('Change this day')} ›</a></div>
+      ${[...by].map(([k, ps]) => `<div class="kshift"><span>${k}</span><div data-raw>${ps.map((p) => `<span class="${p.in ? 'in' : p.late ? 'late' : ''}">${esc(p.name)}</span>`).join(', ')}</div></div>`).join('') || `<p class="muted">${trText(g.closed ? 'Closed' : 'Nobody is on the rota this day.')}</p>`}`;
+  };
+  const strip = (r) => { const top = Math.max(1, ...r.days.map(people)), on = kitDay.get(r.id) || r.days[0].day;
+    return `<div class="kweek" role="group" aria-label="${esc(trText('Next 7 days'))}">${r.days.map((g) => `<button type="button" data-kr="${r.id}" data-kd="${g.day}" aria-pressed="${g.day === on}" class="${g.day === on ? 'on' : ''}" aria-label="${esc(`${dayLabel(g.day)}: ${trText('{n} people').replace('{n}', people(g))}`)}"><i style="height:${Math.round(44 * people(g) / top) + 2}px"></i><b>${people(g)}</b><small>${esc(dayLabel(g.day).split(' ')[0])}</small></button>`).join('')}</div>`; };
   const kitchen = (r) => {
-    const read = share(r.reading.done, r.reading.of), missed = r.checks.due - r.checks.done;
+    const read = share(r.reading.done, r.reading.of), missed = r.checks.due - r.checks.done, now = r.days[0], a0 = r.audits.find((a) => a.at);
     const row = (label, val, href, bad) => `<a class="kv kvlink" href="${href}"><span>${label}</span><b class="${bad ? 'bad' : ''}">${val}</b></a>`;
-    return `<section class="card" aria-label="${esc(r.name)}"><h2 style="margin:0" data-raw>${esc(r.name)}</h2>
-      <p class="muted" style="margin:2px 0 10px">${r.head_chef ? `${trText('Head chef')}: <span data-raw>${esc(r.head_chef)}</span>` : trText('No head chef yet')}</p>
-      ${safetyHtml(r.safety, r.id, () => `#/checkhistory?r=${r.id}`)}
+    const rows = `${safetyHtml(r.safety, r.id, () => `#/checkhistory?r=${r.id}`)}
       ${r.audits.map((a) => { const days = a.at ? Math.round((new Date(t) - new Date(belgradeTime(a.at).slice(0, 10))) / 864e5) : null;
         return row(`<span data-raw>${esc(srLang() && a.title_sr ? a.title_sr : a.title)}</span>${a.at ? ` <small class="muted">${dayLabel(belgradeTime(a.at).slice(0, 10))}</small>` : ''}`,
           a.at ? auditResult(a.score, a.crit, a.low) : trText('Not done yet'), a.id ? `#/form?id=${a.id}` : `#/audits?r=${r.id}`, a.crit || (a.at && a.score < 80) || days > 31); }).join('')}
-      ${row(trText('Kitchen rota'), trText('Open'), `#/lead?r=${r.id}`)}
       ${row(trText('Open corrective actions'), `${r.fixes.open}${r.fixes.late ? ` · ${trText('{n} late').replace('{n}', r.fixes.late)}` : ''}`, `#/audits?r=${r.id}`, r.fixes.late || r.fixes.critical)}
       ${row(trText('Kitchen checklists, 7 days'), r.checks.due ? trText('{a} of {n} done').replace('{a}', r.checks.done).replace('{n}', r.checks.due) : '–', `#/checkhistory?r=${r.id}`, missed > 0)}
-      ${row(trText('Kitchen procedures read'), read == null ? '–' : `${read}%`, '#/academy', read != null && read < 80)}
-      <div class="kv"><span>${trText('Kitchen labour')} <small class="muted">${trText('of sales, last 7 days')}</small></span><b>${r.share == null ? '–' : pct(r.share)}</b></div></section>`;
+      ${row(trText('Kitchen procedures read'), read == null ? '–' : `${read}%`, '#/academy', read != null && read < 80)}`;
+    const bad = (rows.match(/<b class="bad">/g) || []).length;
+    return `<section class="card kitcard" aria-label="${esc(r.name)}"><h2 style="margin:0" data-raw>${esc(r.name)}</h2>
+      <p class="muted" style="margin:2px 0 14px">${r.head_chef ? `${trText('Head chef')}: <span data-raw>${esc(r.head_chef)}</span>` : trText('No head chef yet')}</p>
+      <div class="gl-row"><div><span class="k">${trText('In the kitchen now')}</span><b>${now.team.filter((p) => p.in).length}</b><span class="muted">${trText('of {n} today').replace('{n}', people(now))}</span></div>
+        <div><span class="k">${trText('Kitchen labour')}</span><b>${r.share == null ? '–' : pct(r.share)} ${trend(r.share, r.share_prev, true)}</b><span class="muted">${trText('of sales, last 7 days')}</span></div>
+        <div><span class="k">${trText('Last audit')}</span><b>${a0 ? `${a0.crit ? '<span class="bad">' : ''}${pct(a0.score)}${a0.crit ? '</span>' : ''} ${trend(a0.score, a0.prev)}` : '–'}</b><span class="muted">${a0 ? dayLabel(belgradeTime(a0.at).slice(0, 10)) : ''}</span></div></div>
+      <p class="label">${trText('Cooks and stewards, next 7 days')}</p>${strip(r)}<div class="kday" data-kbox="${r.id}" aria-live="polite">${dayBox(r)}</div>
+      <div class="row kacts">${r.plans ? `<a class="btn primary" href="#/lead?r=${r.id}">${trText('Edit the rota')}</a>` : ''}<a class="btn" href="#/audits?r=${r.id}">${trText('Start an audit')}</a>${r.head_chef_id && r.head_chef_id !== me.person_id ? `<button type="button" data-kmsg="${r.head_chef_id}">${trText('Message the head chef')}</button>` : ''}</div>
+      <details class="more"><summary>${trText('Checks, audits and training')}${bad ? ` <span class="pill declined">${trText('To look at: {n}').replace('{n}', bad)}</span>` : ` <span class="pill approved">${trText('In order')}</span>`}</summary>${rows}</details></section>`;
   };
   view.innerHTML = `<p class="eyebrow">Lafayette Group · ${fullDate(t)}</p><h1>${trText('Kitchens')}</h1>
+    <section aria-labelledby="h-kneed"><h2 id="h-kneed">${trText('Needs you')}${needs.length ? ` <span class="muted">${needs.length}</span>` : ''}</h2>
+      ${needs.length ? `<div class="list kneeds">${needs.slice(0, 6).map(line).join('')}</div>${needs.length > 6 ? `<details class="more"><summary>${trText('{n} more').replace('{n}', needs.length - 6)}</summary><div class="list kneeds">${needs.slice(6).map(line).join('')}</div></details>` : ''}` : x.kitchens.length ? `<p class="ok">${trText('Every kitchen is in order. Nothing waits for you.')}</p>` : ''}</section>
     <div class="kitgrid">${x.kitchens.map(kitchen).join('') || `<div class="card">${trText('No restaurants yet.')}</div>`}</div>
     ${x.drafts ? `<p><a href="#/academy">${trText('Kitchen procedures with an unpublished draft: {n}').replace('{n}', x.drafts)} ›</a></p>` : ''}
-    <p class="row"><a class="btn" href="#/academy/edit">${trText('Write a procedure')}</a><a class="btn" href="#/kitchen-lists">${trText('Kitchen checklists')}</a><a class="btn" href="#/audit-templates">${trText('Audit templates')}</a></p>`;
+    <p class="row"><a class="btn" href="#/academy/edit">${trText('Write a procedure')}</a><a class="btn" href="#/kitchen-lists">${trText('Kitchen checklists')}</a><a class="btn" href="#/audit-templates">${trText('Audit templates')}</a></p><p class="error" id="kit-m" role="alert"></p>`;
+  view.querySelectorAll('[data-kd]').forEach((b) => { b.onclick = () => { const r = x.kitchens.find((y) => y.id === b.dataset.kr); kitDay.set(r.id, b.dataset.kd);
+    b.parentElement.querySelectorAll('button').forEach((y) => { y.classList.toggle('on', y === b); y.setAttribute('aria-pressed', String(y === b)); });
+    view.querySelector(`[data-kbox="${r.id}"]`).innerHTML = dayBox(r); }; });
+  view.querySelectorAll('[data-kmsg]').forEach((b) => { b.onclick = async () => { b.disabled = true; $('#kit-m').textContent = '';
+    try { go(`#/messages?d=${await q(sb.rpc('dm_start', { p_person: b.dataset.kmsg }))}`); } catch (err) { $('#kit-m').textContent = plainError(err); b.disabled = false; } }; });
 }
 async function showKitchenLists(params) {
   view.className = 'narrowpage';
@@ -9283,7 +9380,8 @@ async function myDocsInto(slot) {
   // agency and head-office staff have no HR documents here, but a PIN set by someone else is unlocked with HR's code too
   const codeOnly = me.agency || me.head_office;
   const st = await q(sb.rpc('my_documents_state'));
-  if (!st || (!st.hr_locked && (codeOnly || !st.count))) { slot.remove(); return; }
+  // the corporate chef signs nothing with a PIN and has no papers here: there is nothing for the code to open
+  if (!st || (!st.hr_locked && (codeOnly || !st.count)) || (me.group_chef && codeOnly && !st.count)) { slot.remove(); return; }
   const mineOk = hasManagerRole() || ownPhone();
   if (!mineOk && codeOnly) { slot.innerHTML = `<div class="card"><b>${trText('Code from HR')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('The code from HR is entered only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
   if (!mineOk) { slot.innerHTML = `<div class="card"><b>${trText('My documents')}</b><p class="muted" style="margin:6px 0 0">${esc(trText('Your contract and other HR documents open only on your own phone. Sign in on your phone and tick "This is my phone".'))}</p></div>`; return; }
@@ -14424,7 +14522,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 251;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 252;   // raise with app_min_version() in the database when an old app would break
 // Something typed on this page, or a message being written: the app does not reload by itself then, only at a later page.
 let didType = false;
 document.addEventListener('input', () => { didType = true; }, true);
