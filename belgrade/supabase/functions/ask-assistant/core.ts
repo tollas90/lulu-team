@@ -69,7 +69,7 @@ export function masker(people: { id: string; full_name: string }[]) {
   const first = new Map<string, typeof rows>();
   for (const r of rows) { const k = r.words[0].stem; first.set(k, [...(first.get(k) || []), r]); }
   // Everyday words that are also names count as a name only with a capital letter in the middle of a sentence, or with a surname.
-  const COMMON = new Set(['dan', 'luk', 'vuk', 'mil', 'zor', 'nad', 'ver', 'sar', 'an', 'mark', 'in', 'may', 'ros', 'sunc', 'ljub', 'drag', 'nov', 'mir', 'slav', 'san', 'bog', 'petr', 'tar', 'on', 'le']);
+  const COMMON = new Set(['dan', 'luk', 'vuk', 'mil', 'zor', 'nad', 'ver', 'sar', 'an', 'mark', 'in', 'may', 'ros', 'sunc', 'ljub', 'drag', 'nov', 'mir', 'slav', 'san', 'bog', 'petr', 'tar', 'on', 'le', 'slobodan', 'rad', 'zlat', 'ves', 'cvet', 'jasn', 'star', 'stan', 'mlad', 'svetl', 'vid', 'ziv', 'gran', 'iv', 'zvezd', 'dus', 'sen', 'mai', 'prav', 'neb']);
   const re = new RegExp(`[${L}]+`, 'gu');
   const hide = (text: string) => {
     const src = String(text ?? ''), ws = [...src.matchAll(re)].map((m) => ({ t: m[0], i: m.index!, e: m.index! + m[0].length }));
