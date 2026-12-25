@@ -89,7 +89,7 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - Managers see total labour cost and hours by department, but no pay rates, no advances and no payroll.
 
 ## What the head chef, sous chef and department leads do
-- The head chef plans and publishes the kitchen and stewarding rota on [[My department]] (#/lead): type start and end for each day, [[Save the day]], then [[Publish the kitchen rota]]. The sous chef opens and does the same. [[Copy last week to the empty days]] saves typing.
+- The head chef plans and publishes the kitchen and stewarding rota on [[My department]] (#/lead): the same page as the managers' rota, with only the kitchen teams. Tap a day of a person to add or change a shift, a second shift or a day off; [[Copy last week]] fills the week; [[Publish the kitchen rota]] sends it. The + on a day adds a note for the kitchen team, [[Groups in the kitchen]] makes groups such as hot line or pastry. Under the grid: expected guests and sales, hours and the kitchen's labour as a percent. The sous chef opens and does the same, and the corporate chef for every restaurant on [[Rota]].
 - The head chef and the sous chef also confirm the kitchen's hours, decide kitchen days off and see daily sales; no pay figures. Nobody confirms their own hours or days off; those of the head chef go to a manager.
 - Managers, head chefs and sous chefs can write to everybody in head office: in the group for leaders, in a new group, or with [[New private message]].
 - A department lead plans the rota of their own department only. No pay, cash or sales, and they do not confirm hours.
