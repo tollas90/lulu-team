@@ -8911,5 +8911,14 @@ insert into public.tasks (id, restaurant_id, kind, title, owner_id, created_by, 
 set session_replication_role = origin;
 select pg_temp.u('0c');
 select pg_temp.check(public.check_task('35800000-0000-0000-0000-000000000002', false, 'Still greasy') = 'open' and (select due_on from public.tasks where id = '35800000-0000-0000-0000-000000000002') = app.task_today() - 1, '358: sent back, keeps its own day');
+-- 359: in the opening month the whole budget sits on the days from the opening day
+reset role; set session_replication_role = replica;
+update public.restaurants set opening_date = '2033-05-15' where id = current_setting('t.r335')::uuid;
+insert into public.restaurant_budgets (restaurant_id, month, sales_budget) values (current_setting('t.r335')::uuid, '2033-05-01', 1700000), (current_setting('t.r335')::uuid, '2033-06-01', 3000000)
+  on conflict (restaurant_id, month) do update set sales_budget = excluded.sales_budget;
+set session_replication_role = origin;
+select pg_temp.u('0a');
+select pg_temp.check((select sum(budget_sales) = 1700000 and min(business_date) = '2033-05-15' and min(budget_sales) = 100000 from public.report('2033-05-01', '2033-05-31', current_setting('t.r335')::uuid)), '359: the opening month carries the whole budget');
+select pg_temp.check((select sum(budget_sales) = 3000000 and count(*) = 30 from public.report('2033-06-01', '2033-06-30', current_setting('t.r335')::uuid)), '359: the next month as before');
 rollback;
 \echo ALL TESTS PASSED
