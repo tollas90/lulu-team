@@ -1774,11 +1774,11 @@ async function showToday() {
   const found = todo ? todo.items.concat(borrowItems(borrowAsks).map((x) => ({ ...x, ctx: true })), glance.opsItems || [], own) : own;
   const chef = !managed.length && plansKitchen() ? await q(sb.rpc('chef_day')).catch((e) => { lostSrc(e); return null; }) : undefined;
   const todoHtml = topTasks((await taskView(found.concat(await leadItems(!!todo, own, chef)), { filter: managed.length > 0 || hrOnly, computes: managed })).mine);
-  // Notifications: offered once on Today (with the iPhone steps), not buried on the Me page.
-  const pushOffer = me.person_id && ('Notification' in window ? Notification.permission === 'default' : iosInBrowser()) && !localStorage.getItem('push_offer_seen')
-    ? `<div class="card pushoffer"><b>${trText('Get a message when the rota is out or a shift changes')}</b>
-      <p class="muted" style="margin:6px 0 10px">${/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone ? trText('On iPhone: tap Share, then Add to Home Screen. Open the app from there and tap Turn on.') : trText('One tap. You can turn it off on the Me page.')}</p>
-      <div class="row"><button type="button" class="link" id="po-no">${trText('Not now')}</button><a class="btn primary" href="#/me" id="po-yes">${trText('Turn on')}</a></div></div>` : '';
+  // Banners: offered once on Today, on phones only (Zsolt, 25 Dec), and turned on right there; a computer has the switch on the Me page.
+  const pushOffer = me.person_id && matchMedia('(pointer: coarse)').matches && ('Notification' in window && 'PushManager' in window ? Notification.permission === 'default' : iosInBrowser()) && !localStorage.getItem('push_offer_seen')
+    ? `<div class="card pushoffer"><b>${trText('Turn on banners on this phone')}</b>
+      <p class="muted" style="margin:6px 0 10px">${trText('You see at once when the rota is out, a shift changes or someone writes to you.')}${iosInBrowser() ? ` ${trText('On iPhone: tap Share, then Add to Home Screen. Open the app from there and tap Turn on.')}` : ''}</p>
+      <div class="row"><button type="button" class="link" id="po-no">${trText('Not now')}</button>${iosInBrowser() ? '' : `<button type="button" class="primary" id="po-yes">${trText('Turn on')}</button>`}</div><p class="error" id="po-err" role="alert"></p></div>` : '';
   // New for you: rota published, shift changed, request decided, swap asked. Already in both languages.
   const newsHtml = newsSection(news);
 
@@ -1839,7 +1839,11 @@ async function showToday() {
   bindSwapAnswers(view);
   if ($('#aud-mine')) bindActions($('#aud-mine'), audMine.list);
   if ($('#po-no')) $('#po-no').onclick = () => { localStorage.setItem('push_offer_seen', '1'); $('.pushoffer')?.remove(); };
-  if ($('#po-yes')) $('#po-yes').onclick = () => { localStorage.setItem('push_offer_seen', '1'); sessionStorage.setItem('push_now', '1'); };
+  if ($('#po-yes')) $('#po-yes').onclick = async (e) => {
+    e.target.disabled = true;
+    try { if (await pushOn()) calmToast(trText('Banners are on.')); $('.pushoffer')?.remove(); }
+    catch (x) { e.target.disabled = false; if ($('#po-err')) $('#po-err').textContent = trText(plainError(x)); }
+  };
 }
 
 // Ill today: who to call now. The manager on duty, else a manager; the app does not record sickness by itself.
@@ -9394,7 +9398,7 @@ async function showMe() {
     <p style="margin-top:28px"><button type="button" class="link" id="d-signout">${trText('Sign out')}</button></p>`;
   $('#d-signout').onclick = () => signOut();
   loadSurveys().then((l) => { if (l.length && $('#mysv')) $('#mysv').innerHTML = `<div class="list" style="margin-bottom:16px">${surveyCards(l)}</div>`; }).catch(intoFail($('#mysv')));
-  pushCard().then(() => { if (sessionStorage.getItem('push_now')) { sessionStorage.removeItem('push_now'); const b = $('#me-push'); b?.scrollIntoView({ block: 'center' }); b?.classList.add('hl'); } });
+  pushCard();
   const msg = (t) => { $('#me-msg').textContent = t; };
   $('#f-me').onsubmit = async (e) => {
     e.preventDefault();
