@@ -360,7 +360,7 @@ export const FIELDS = {
   "slip_ok": ["Slip is right", "Uplatnica je ispravna"],
   "sort": ["Order", "Redosled"],
   "sort_order": ["Order", "Redosled"],
-  "sous_chef": ["Sous chef", "Su-šef"],
+  "sous_chef": ["Sous chef", "Zamenik šefa kuhinje"],
   "standard_float": ["Standard float", "Redovni depozit"],
   "start_at": ["Start", "Početak"],
   "start_date": ["First day", "Prvi dan"],

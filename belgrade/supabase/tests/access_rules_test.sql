@@ -4181,7 +4181,7 @@ insert into public.people (id, user_id, full_name, restaurant_id, department_id,
 insert into public.rota_weeks (restaurant_id, week_start, status) select r1, date_trunc('week', current_date + 14)::date, 'published' from t_aud;
 set session_replication_role = origin;
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false); select set_config('request.jwt.claims', '{}', false);
-select pg_temp.check(pg_temp.refused_with($$select public.lead_save_shift('10000000-0000-0000-0000-0000000000e4', date_trunc('week', current_date + 14)::date, '10:00', '18:00')$$, 'changed by another manager'), 'a lead does not change their own published shift (R7)');
+select pg_temp.check(pg_temp.refused_with($$select public.lead_save_shift('10000000-0000-0000-0000-0000000000e4', date_trunc('week', current_date + 14)::date, '10:00', '18:00')$$, 'changed by a manager'), 'a lead does not change their own published shift (R7)');
 select public.lead_save_shift('10000000-0000-0000-0000-0000000007ee', date_trunc('week', current_date + 14)::date, '10:00', '18:00');
 reset role;
 select pg_temp.check(exists (select 1 from app.lead_stretch where person_id = '10000000-0000-0000-0000-0000000007ee'), 'a lengthened published shift is marked (R7)');
@@ -8748,9 +8748,22 @@ select public.kitchen_rota(current_setting('t.r335')::uuid, 'lead_save_shift', '
 select pg_temp.u('fc');
 select pg_temp.check(pg_temp.refused_with($q$select public.lead_save_seen('{"p_pid": "10000000-0000-0000-0000-0000000009e3", "p_day": "2033-08-18", "p_start": "12:00", "p_end": "20:00", "was": "10:00-18:00/30"}')$q$, 'Someone else changed'), '379: nor the head chef');
 select public.lead_save_seen('{"p_pid": "10000000-0000-0000-0000-0000000009e3", "p_day": "2033-08-18", "p_start": "12:00", "p_end": "20:00", "p_break": 30, "was": "11:00-19:00/30"}');
+-- 382: the same times sent again (the first answer was lost) are no change of a colleague
+select public.lead_save_seen('{"p_pid": "10000000-0000-0000-0000-0000000009e3", "p_day": "2033-08-18", "p_start": "12:00", "p_end": "20:00", "p_break": 30, "was": "11:00-19:00/30"}');
 select set_config('request.jwt.claims', '{"aal": "aal1"}', true);
 do $$ begin perform public.lead_week('2033-08-15'); raise exception 'FAIL 379: a password alone opened the kitchen week'; exception when insufficient_privilege then null; end $$;
 do $$ begin perform public.lead_save_shift('10000000-0000-0000-0000-0000000009e3', '2033-08-18', '09:00', '17:00', 0); raise exception 'FAIL 379: a password alone changed a shift'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused_with($q$select public.lead_save_seen('{"p_pid": "10000000-0000-0000-0000-0000000009e3", "p_day": "2033-08-18", "p_start": "12:00", "p_end": "21:00", "was": ""}')$q$, 'You plan only'), '382: no rights, a plain refusal');
+-- 382: a kitchen lead without the chef level: the kitchen published, so their own shift is closed to them
+reset role; set session_replication_role = replica;
+update public.people set lead_department = department_id, user_id = '00000000-0000-0000-0000-000000000382' where id = '10000000-0000-0000-0000-0000000009e3';
+insert into public.rota_weeks (restaurant_id, week_start, status, kitchen_published_at) values (current_setting('t.r335')::uuid, '2033-08-15', 'draft', now()) on conflict (restaurant_id, week_start) do update set status = 'draft', kitchen_published_at = now();
+set session_replication_role = origin;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000382', true); set local role authenticated;
+select pg_temp.check(public.lead_week('2033-08-15') ->> 'status' = 'published', '382: the kitchen week reads as published for its lead');
+select pg_temp.check(pg_temp.refused_with($q$select public.lead_save_shift('10000000-0000-0000-0000-0000000009e3', '2033-08-18', '12:00', '22:00', 30)$q$, 'Your own published shift'), '382: and their own shift is closed to them');
+reset role; set session_replication_role = replica; update public.people set lead_department = null, user_id = null where id = '10000000-0000-0000-0000-0000000009e3'; update public.rota_weeks set kitchen_published_at = null where week_start = '2033-08-15'; set session_replication_role = origin; set local role authenticated;
 -- 380: a manager's browser never gets the contract; group HR and owners do
 select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused_with('select contract_type, week_hours from public.people', 'permission denied'), '380: contract columns are closed');
@@ -8779,10 +8792,26 @@ select pg_temp.check(pg_temp.refused_with($q$delete from public.role_assignments
 select pg_temp.check(pg_temp.refused_with($q$update public.people set end_date = current_date where id = current_setting('t.adm')::uuid$q$, 'Only another admin'), '379: nor end their access');
 select pg_temp.check(pg_temp.refused_with($q$update public.people set app_admin = false where id = current_setting('t.adm')::uuid$q$, 'Only another admin'), '379: nor untick it');
 select pg_temp.u('0a');
-update public.people set app_admin = true where id = '37900000-0000-0000-0000-000000000001';
+select pg_temp.check(pg_temp.refused_with($q$update public.people set app_admin = true where id = '37900000-0000-0000-0000-000000000001'$q$, 'Say why'), '382: not without a reason');
+select pg_temp.check(pg_temp.refused_with($q$select public.set_admin('37900000-0000-0000-0000-000000000001', true, ' ')$q$, 'Say why'), '382: nor by the function');
+select public.set_admin('37900000-0000-0000-0000-000000000001', true, 'Second admin');
 select pg_temp.check((select app_admin from public.people where id = '37900000-0000-0000-0000-000000000001'), '379: an admin hands it on');
 select pg_temp.check(pg_temp.refused_with($q$update public.people set app_admin = false where user_id = auth.uid()$q$, 'Only another admin'), '379: not their own');
-reset role; select set_config('request.jwt.claim.sub', '', true); update public.people set app_admin = false where app_admin;
+reset role;
+select pg_temp.check((select count(*) > 0 and bool_and(body_en like '%Reason: Second admin%') and count(distinct person_id) = count(*) from public.notifications where kind = 'level_changed'), '382: every owner and group HR hears it once, with the reason');
+delete from public.notifications where kind = 'level_changed'; set local role authenticated;
+-- 382: an owner who is no admin can neither delete an admin nor make one
+reset role;
+select set_config('request.jwt.claim.sub', '', true); update public.people set app_admin = false where id = '37900000-0000-0000-0000-000000000001';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000379', true); set local role authenticated;
+select pg_temp.check(pg_temp.refused_with($q$delete from public.people where id = current_setting('t.adm')::uuid$q$, 'Only another admin'), '382: an owner cannot delete an admin');
+select pg_temp.check(pg_temp.refused_with($q$select public.set_admin('37900000-0000-0000-0000-000000000001', true, 'Me too')$q$, 'Only another admin'), '382: nor become one');
+select pg_temp.u('0a');
+insert into public.role_assignments (person_id, role, reason) values ('10000000-0000-0000-0000-0000000009e3', 'owner', 'Test of the notice');
+delete from public.role_assignments where person_id = '10000000-0000-0000-0000-0000000009e3' and role = 'owner' and restaurant_id is null;
+reset role;
+select pg_temp.check((select count(distinct title_en) = 2 and bool_or(body_en like '%Reason: Test of the notice%') from public.notifications where kind = 'level_changed'), '382: a new owner of the group, and one taken away, are told');
+select set_config('request.jwt.claim.sub', '', true); update public.people set app_admin = false where app_admin;
 update public.people set contract_type = 'fixed_term', contract_end = current_date + 20, probation_end = null where id = '10000000-0000-0000-0000-0000000009e3';
 -- 381: a swap inside the kitchen reaches its chefs too; a head chef may not be asked about their own
 set session_replication_role = replica;
@@ -8795,7 +8824,7 @@ select public.agree_swap('38100000-0000-0000-0000-000000000001');
 select set_config('request.jwt.claim.sub', '', true);
 select pg_temp.check((select count(*) >= 2 from public.notifications n join public.people c on c.id = n.person_id where n.kind = 'swap_approve' and n.ref = '38100000-0000-0000-0000-000000000001' and (c.head_chef or c.sous_chef)), '381: head chef and sous chef hear about the swap');
 select app.contract_end_tell();
-select pg_temp.check((select count(*) > 0 and bool_and(body_en like '%Tell group HR%') from public.notifications where kind = 'contract_ending' and ref like '10000000-0000-0000-0000-0000000009e3%'), '379: managers hear 30 days before a contract ends');
+select pg_temp.check((select count(*) filter (where body_en like '%Tell group HR%') > 0 and count(*) filter (where body_en like '%Extend it in time%') > 0 from public.notifications where kind = 'contract_ending' and ref like '10000000-0000-0000-0000-0000000009e3%'), '379: managers hear 30 days before a contract ends');
 delete from public.shifts where person_id = '10000000-0000-0000-0000-0000000009bb' and work_date = current_date - 1;
 reset role;
 

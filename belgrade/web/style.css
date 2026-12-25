@@ -665,7 +665,10 @@ ul.plain li { padding: 10px 0; border-bottom: 1px solid var(--line); }
 a.btn { display: inline-flex; align-items: center; min-height: 46px; padding: 0 18px; border: 1px solid var(--ink); color: var(--ink); text-decoration: none; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; }
 .dlt { display: block; margin: 6px 0 18px; font-size: 12px; }
 /* access matrix */
-.accm td.c, .accm th.c { text-align: center; }
+.accm td.c, .accm th.c { text-align: center; padding-left: 6px; padding-right: 6px; }
+.accm th:first-child, .accm td:first-child { position: sticky; left: 0; z-index: 1; background: var(--paper, #fff); width: 176px; min-width: 128px; white-space: normal; }
+.accm th.c small { font-size: 10.5px; }
+.accm th.c { font-size: 11px; letter-spacing: .02em; text-transform: none; white-space: normal; min-width: 62px; }
 .lvdot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #1a1916; vertical-align: middle; }
 .lvdot.l1 { background: linear-gradient(90deg, #1a1916 50%, transparent 50%); }
 .lvdot.l2 { background: #1a1916; }
