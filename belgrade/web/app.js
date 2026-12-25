@@ -475,6 +475,12 @@ async function loadMe() {
 
 function showNotOnList(email) {
   setChrome(false);
+  // A PIN sign-in whose record moved on: made a manager (email and password from then on) or no longer here (round 108).
+  if (/@pin\.lafayette\.rs$/i.test(email || '')) {
+    view.innerHTML = `<div class="narrow"><p class="eyebrow">Team</p><h1>${trText('This PIN no longer works')}</h1>
+      <p>${trText('If you are now a manager, you sign in with your email and a password. Ask group HR for a temporary password. Otherwise ask your manager for a new PIN.')}</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
+    $('#out').onclick = signOut; return;
+  }
   view.innerHTML = `<div class="narrow"><p class="eyebrow">Team</p><h1>Not on the staff list yet</h1>
     <p>${trText('You signed in as {x}, but no staff record uses this email. Ask your manager to add it, then sign in again.').replace('{x}', () => `<b data-raw>${esc(email)}</b>`)}</p><p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
   $('#out').onclick = signOut;
@@ -4324,12 +4330,14 @@ function deptBlock(rows, prev, report, vsLabel, showRest) {
   const pay = rows.some((r) => r.labour_cost != null);
   const salesOf = (rid) => sum(report.filter((r) => r.restaurant_id === rid && r.closed), 'net_sales');
   const totalCost = sum(rows, 'labour_cost'), totalHours = sum(rows, 'hours');
+  // Hours still waiting to be confirmed were worked too: without them a normal morning reads as 100% down (round 108).
+  const worked = (r) => Number(r.hours) + (Number(r.unconfirmed_hours) || 0), allHours = rows.reduce((a, r) => a + worked(r), 0);
   const before = (r) => prev.find((x) => x.restaurant_id === r.restaurant_id && x.department_id === r.department_id);
   const bar = (v) => `<span class="dbar"><i style="width:${Math.max(0, Math.min(100, v)).toFixed(1)}%"></i></span>`;
   const body = rows.map((r) => {
-    const b = before(r), share = pay ? (totalCost ? 100 * r.labour_cost / totalCost : null) : (totalHours ? 100 * r.hours / totalHours : null);
+    const b = before(r), share = pay ? (totalCost ? 100 * r.labour_cost / totalCost : null) : (allHours ? 100 * worked(r) / allHours : null);
     const sales = salesOf(r.restaurant_id), ofSales = pay && sales ? 100 * r.labour_cost / sales : null;
-    const d = pay ? delta(Number(r.labour_cost), b ? Number(b.labour_cost) : null) : delta(Number(r.hours), b ? Number(b.hours) : null);
+    const d = pay ? delta(Number(r.labour_cost), b ? Number(b.labour_cost) : null) : delta(worked(r), b ? worked(b) : null);
     return `<tr>${showRest ? `<td>${esc(r.restaurant)}</td>` : ''}<td>${esc(r.department)}${r.section ? ` <span class="muted">${r.section}</span>` : ''}</td>
       <td class="n">${rsd(r.people)}</td><td class="n">${Number(r.hours).toFixed(1)}${Number(r.unconfirmed_hours) > 0 ? ` <span class="muted" title="Not confirmed yet">+${Number(r.unconfirmed_hours).toFixed(1)}</span>` : ''}</td>
       ${pay ? `<td class="n">${rsd(r.labour_cost)}</td><td class="n">${pct(ofSales)}</td>` : ''}
@@ -4337,7 +4345,7 @@ function deptBlock(rows, prev, report, vsLabel, showRest) {
       <td class="n ${d == null || Math.abs(d) < 0.05 ? '' : d > 0 ? 'bad' : 'good'}">${d == null ? '–' : (d > 0 ? '+' : '') + d.toFixed(1) + '%'}</td></tr>`;
   }).join('');
   return `<h2>Labour by department</h2>
-    <p class="muted" style="margin-top:-8px">Confirmed hours${pay ? ' and labour cost (pay, premiums, salaries, paid absences and employer contributions)' : ''}, by each person's department. <span>${esc(changeVs(vsLabel))}</span></p>
+    <p class="muted" style="margin-top:-8px">Confirmed hours${pay ? ' and labour cost (pay, premiums, salaries, paid absences and employer contributions)' : ''}, by each person's department. <span>${esc(changeVs(vsLabel))}</span>${!pay && allHours > totalHours ? ` <span>${trText('Share and change also count the hours not confirmed yet.')}</span>` : ''}</p>
     <div class="grid-wrap"><table class="board dept"><thead><tr>${showRest ? '<th>Restaurant</th>' : ''}<th>Department</th><th class="n">People</th><th class="n">Hours</th>
       ${pay ? '<th class="n">Labour cost, RSD</th><th class="n">% of sales</th>' : ''}<th class="n">${pay ? 'Share of labour cost' : 'Share of hours'}</th><th class="n">vs before</th></tr></thead>
       <tbody>${body}</tbody>
@@ -6255,6 +6263,11 @@ async function showPerson(params) {
           || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())
           ? { pid: p.id, p_contract: ct, p_contract_end: row.contract_end, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value } : null;
         if (terms && !terms.p_from) throw new Error('Give the date the change starts');
+        // Nothing changed but the day: the last change itself would move, so that is asked, never done by the way (round 108).
+        const at = terms && (later.length ? termsOn(terms.p_from) : p), lastFrom = termsAll.length ? addDays(termsAll[0].valid_until, 1) : null;
+        const onlyDay = !!terms && ct === at.contract_type && (row.week_hours ?? null) === (at.week_hours == null ? null : Number(at.week_hours)) && [...row.work_days].sort().join() === [...(at.work_days || [1, 2, 3, 4, 5])].sort().join();
+        if (onlyDay && lastFrom && lastFrom !== terms.p_from && !planned.some((x) => x.from >= terms.p_from)
+          && !confirm(trText('The contract, hours and working days are the same. Only the day of their last change would move, from {a} to {b}. Move it?').replace('{a}', fullDate(lastFrom)).replace('{b}', fullDate(terms.p_from)))) { btn.disabled = false; return; }
         const over = terms ? planned.filter((x) => x.from >= terms.p_from) : [];
         if (over.length && !confirm(trText('A change is already planned: {t}. Saving this one from {d} takes its place. Go on?')
           .replace('{t}', over.map((x) => `${fullDate(x.from)}, ${termsTxt(x.t)}`).join('; ')).replace('{d}', fullDate(terms.p_from)))) { btn.disabled = false; return; }
@@ -6388,6 +6401,11 @@ async function showPerson(params) {
         $('#ghr-why').focus(); return;
       }
     }
+    // The database takes the PIN away at once: said before, not found out at the door on Monday (round 108).
+    const hadPin = role !== 'staff' && !byEmail && !!(pin?.has_pin || p.user_id);
+    if (hadPin && !confirm(trText('{x} signs in with a PIN now. It stops working at once: a {level} signs in with email and password. Right after this, make a temporary password and hand it over. Go on?').replace('{x}', p.full_name.split(' ')[0]).replace('{level}', trText(ROLE_LABEL[role])))) {
+      view.querySelectorAll('input[name=lvl]').forEach((x) => { x.checked = x.value === topRole; }); return;
+    }
     view.querySelectorAll('input[name=lvl]').forEach((x) => { x.disabled = true; });
     let given = false;
     try {
@@ -6403,7 +6421,8 @@ async function showPerson(params) {
         const gone = await q(del.select('id'));
         if (!gone.length) throw new Error(`${ROLE_LABEL[r.role]} could not be taken away: only someone above that level can.`);
       }
-      sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} is now ${ROLE_LABEL[role]}.`);
+      if (hadPin) stayNote([`${p.full_name.split(' ')[0]} is now ${ROLE_LABEL[role]}.`, trText('Their PIN no longer works. Under Sign-in, press Make a temporary password and hand it over.')], 'notice warn');
+      else sessionStorage.setItem('flash', `${p.full_name.split(' ')[0]} is now ${ROLE_LABEL[role]}.`);
       render();
     } catch (err) {
       console.error(err);
@@ -6563,7 +6582,7 @@ function unfold(box) {
     const sum = det.querySelector(':scope > summary'), sec = det.closest('.psec');
     const own = [...sum.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
     const same = [sec.dataset.title, trText(sec.dataset.title)].includes(own);
-    const div = document.createElement('div'); div.className = 'card psec-part';
+    const div = document.createElement('div'); div.className = 'card psec-part'; if (det.id) div.id = det.id;
     const head = document.createElement(same ? 'p' : 'h3');
     head.append(...[...sum.childNodes].filter((n) => !(same && n.nodeType === 3)));
     sum.remove();
@@ -6788,7 +6807,7 @@ function transferSheet(p, companies) {
     setTimeout(() => {
       const sec = el.closest('details.psec'); if (sec) sec.open = true;
       if (fold) fold.open = true;
-      ((fold && $('summary', fold)) || el).focus({ preventScroll: true });
+      ((fold && ($('summary', fold) || $('select', fold))) || el).focus({ preventScroll: true });
       el.scrollIntoView({ block: 'center' });
     }, 60);
   };
@@ -13472,7 +13491,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 210;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 211;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
