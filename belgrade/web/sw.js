@@ -2,8 +2,8 @@
 // background (stale-while-revalidate), so weak wifi never shows a white screen. A new version of this file brings a fresh copy.
 // Data (Supabase) is never cached: clock-ins, closes and hours always need the server.
 // app.js is not in the install list: the server gives it only to signed-in people, so it is kept once it has loaded.
-const CACHE = 'team-shell-v226';
-const SHELL = ['/', '/index.html', '/door.js', '/vendor/supabase-js-2.120.0.js', '/i18n.js', '/privacy.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
+const CACHE = 'team-shell-v227';
+const SHELL = ['/', '/index.html', '/door.js', '/vendor/supabase-js-2.120.0.js', '/i18n.js', '/privacy.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/icons/badge-96.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   // R: app.js is not in the install list (sign-in needed), so the last copy kept moves to the new cache before the old
@@ -60,7 +60,7 @@ self.addEventListener('push', (e) => {
   // One line on the phone per conversation, and it rings and buzzes again for every new message.
   const tag = d.tag || (String(d.url || '').startsWith('#/messages?') ? d.url : undefined);
   e.waitUntil(self.registration.showNotification(d.title || 'Lafayette', {
-    body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag, renotify: !!tag, silent: false, vibrate: [200, 100, 200], data: { url: d.url || '#/' },
+    body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/badge-96.png', tag, renotify: !!tag, silent: false, vibrate: [200, 100, 200], data: { url: d.url || '#/' },
   }));
 });
 self.addEventListener('notificationclick', (e) => {
