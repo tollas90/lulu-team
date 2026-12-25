@@ -2195,3 +2195,6 @@ body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:n
 
 /* a photo of an audit answer that did not get saved */
 .audupl { margin: 6px 0; font-size: 14px; } .audupl.error { border-left: 3px solid currentColor; padding: 6px 10px; } .audupl button { margin: 4px 6px 0 0; }
+/* The signed-out note on the doors: clear of the logo, centred, lines of even length (Zsolt, 25 Dec) */
+.nd .ndnote { margin: 36px auto 4px; max-width: 640px; text-align: center; text-wrap: balance; }
+@media (max-width: 720px) { .nd .ndnote { margin: 24px 20px 4px; } }
