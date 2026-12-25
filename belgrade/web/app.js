@@ -10094,14 +10094,24 @@ async function showCheckEdit(params) {
       <p class="muted" id="ck-aiw"></p>
       <button type="button" id="ck-aib">${trText('Suggest questions')}</button><p class="error" id="ck-aie" role="alert"></p></div>
     <div id="ck-qs"></div>
+    <div id="ck-new" hidden><button type="button" id="ck-newb"></button><p class="error" role="alert"></p></div>
     <p><button type="button" id="ck-add">${trText('+ Add question')}</button></p>
     <p class="error" id="ck-em" role="alert"></p>
     <div class="row end"><button type="submit" id="ck-save">${trText('Save draft')}</button>${mayPublish ? `<button type="button" class="primary" id="ck-pubs">${trText('Save and publish')}</button>` : ''}</div>
     ${mayPublish ? '' : `<p class="muted">${trText(o.chef && o.depts.some((d) => d === 'kitchen' || d === 'stewarding') ? 'The corporate chef publishes it.' : 'A manager or group HR publishes it.')}</p>`}</form>`;
   leaveGuard = () => dirty;
   const touch_ = () => { dirty = true; };
+  // A suggested question is open until it is locked; a locked one is small, stays as it is and opens again with one tap.
+  const open_ = () => qs.filter((x) => x.ai && !x.ai.lock);
+  const words = (x) => x.en.trim() || x.sr.trim();
+  const say = (a, b) => ((srLang() ? b : a) || a || b || '').trim();
+  let asking = false; const gone = [];   // gone: suggestions they did not want, so that Claude does not bring them back
+  const locked = (x, i) => `<div class="card sopedit ailock" data-i="${i}"><div class="row"><span class="pill">${ICON.lock}${trText('Locked')}</span><b>${esc(trText('Question {n}').replace('{n}', i + 1))}</b><span class="spacer"></span><button type="button" class="link" data-unlock>${trText('Unlock')}</button></div>
+    <p data-raw>${esc(say(x.en, x.sr))}</p><p class="muted">✓ <span data-raw>${x.type === 'tf' ? trText(x.correct ? 'False' : 'True') : esc(say(x.options[x.correct]?.en || '', x.options[x.correct]?.sr || ''))}</span></p></div>`;
   const draw = () => {
-    $('#ck-qs').innerHTML = qs.map((x, i) => `<div class="card sopedit${x.ai ? ' aiq' : ''}" data-i="${i}">
+    // The page can be drawn while somebody types in another question: put them back where they were.
+    const at = document.activeElement, back = at?.id && $('#ck-qs').contains(at) ? [at.id, at.selectionStart, at.selectionEnd] : null;
+    $('#ck-qs').innerHTML = qs.map((x, i) => x.ai?.lock ? locked(x, i) : `<div class="card sopedit${x.ai ? ' aiq' : ''}${x.ai?.busy ? ' busy' : ''}" data-i="${i}">
       ${x.ai ? `<div class="aifrom"><span class="pill pending">${trText('Suggested')}</span><p>${x.ai.step ? esc(trText('From step {n} of the procedure:').replace('{n}', x.ai.step)) : trText('From the PDF:')} <span class="muted" data-raw>${esc(x.ai.text)}</span></p></div>` : ''}
       <div class="row"><b>${esc(trText('Question {n}').replace('{n}', i + 1))}</b><span class="spacer"></span>${qs.length > 1 && !x.ai ? `<button type="button" class="link danger" data-del="${i}">${trText('Remove')}</button>` : ''}</div>
       <label for="ck-t${i}">${trText('Kind')}</label><select id="ck-t${i}" data-type>${[['single', 'One right answer'], ['tf', 'True or false'], ['photo', 'Photo question']].map(([k, l]) => `<option value="${k}"${k === x.type ? ' selected' : ''}>${trText(l)}</option>`).join('')}</select>
@@ -10110,14 +10120,17 @@ async function showCheckEdit(params) {
       ${x.type === 'photo' ? `<div class="row">${x.photo || x.file ? `<img class="sopthumb" alt="" ${x.file ? `src="${esc(x.url)}"` : `data-sop-photo="${esc(x.photo)}"`}><button type="button" class="link" data-nophoto>${trText('Remove photo')}</button>` : `<label class="btn photo">${trText('Add a photo')}<input type="file" accept="image/*" data-photo hidden></label>`}</div>` : ''}
       <fieldset class="sopset"><legend>${trText('Answers: mark the right one')}</legend>
         ${(x.type === 'tf' ? [{ label: 'True' }, { label: 'False' }] : x.options).map((y, k) => `<div class="ckans"><input type="radio" name="ck-c${i}" value="${k}" aria-label="${esc(trText('Right answer'))}"${x.correct === k ? ' checked' : ''}>
-          ${x.type === 'tf' ? `<span>${trText(y.label)}</span>` : `<div class="ckin"><input data-o="${k}" data-l="en" maxlength="300" placeholder="${esc(trText('English'))}" aria-label="${esc(trText('English'))}" value="${esc(y.en)}"><input data-o="${k}" data-l="sr" maxlength="300" placeholder="${esc(trText('Serbian'))}" aria-label="${esc(trText('Serbian'))}" value="${esc(y.sr)}"></div>
+          ${x.type === 'tf' ? `<span>${trText(y.label)}</span>` : `<div class="ckin"><input id="ck-o${i}-${k}-en" data-o="${k}" data-l="en" maxlength="300" placeholder="${esc(trText('English'))}" aria-label="${esc(trText('English'))}" value="${esc(y.en)}"><input id="ck-o${i}-${k}-sr" data-o="${k}" data-l="sr" maxlength="300" placeholder="${esc(trText('Serbian'))}" aria-label="${esc(trText('Serbian'))}" value="${esc(y.sr)}"></div>
           ${x.options.length > 2 ? `<button type="button" class="link danger" data-odel="${k}" aria-label="${esc(trText('Remove'))}">×</button>` : ''}`}</div>`).join('')}</fieldset>
       ${x.type !== 'tf' && x.options.length < 6 ? `<p><button type="button" class="link" data-oadd>${trText('+ Add answer')}</button></p>` : ''}
       <label class="check"><input type="checkbox" data-f="critical"${x.critical ? ' checked' : ''}> <span>${trText('Critical: must be right to pass')}</span></label>
-      ${x.ai ? `<div class="row aikeep"><button type="button" class="primary" data-keep>${trText('Keep it')}</button><button type="button" data-drop>${trText('Remove')}</button></div>` : ''}</div>`).join('');
+      ${x.ai ? `<div class="row aikeep">${x.ai.busy ? `<span class="muted" role="status">${trText('Claude is writing a new one…')}</span>` : `<button type="button" class="primary" data-keep>${trText('Lock it')}</button><button type="button" data-swap${asking ? ' disabled' : ''}>${trText('Another one')}</button><button type="button" class="link danger" data-drop>${trText('Remove')}</button>`}</div><p class="error" data-qe role="alert">${x.ai.err ? esc(trText(x.ai.err)) : ''}</p>` : ''}</div>`).join('');
+    if (back && document.getElementById(back[0])) { const b = document.getElementById(back[0]); b.focus({ preventScroll: true }); try { b.setSelectionRange(back[1], back[2]); } catch (e) { /* not a text field */ } }
     view.querySelectorAll('#ck-qs [data-sop-photo]').forEach(async (img) => { const u = await sopFileUrl(img.dataset.sopPhoto).catch(() => null); if (u) img.src = u; });
     view.querySelectorAll('#ck-qs .sopedit').forEach((el) => {
       const i = Number(el.dataset.i), x = qs[i];
+      if (x.ai?.lock) { el.querySelector('[data-unlock]').onclick = () => { x.ai.lock = false; draw(); aiState(); }; return; }
+      if (x.ai?.busy) { el.querySelectorAll('input,textarea,select,button').forEach((f) => { f.disabled = true; }); return; }
       el.querySelectorAll('[data-f]').forEach((f) => { f.oninput = f.onchange = () => { x[f.dataset.f] = f.type === 'checkbox' ? f.checked : f.value; touch_(); }; });
       el.querySelectorAll('[data-o]').forEach((f) => { f.oninput = () => { x.options[Number(f.dataset.o)][f.dataset.l] = f.value; touch_(); }; });
       el.querySelectorAll(`[name="ck-c${i}"]`).forEach((f) => { f.onchange = () => { x.correct = Number(f.value); touch_(); }; });
@@ -10127,38 +10140,66 @@ async function showCheckEdit(params) {
       if (el.querySelector('[data-photo]')) el.querySelector('[data-photo]').onchange = (e) => { const f = e.target.files[0]; if (!f) return; x.file = f; x.url = URL.createObjectURL(f); touch_(); draw(); };
       if (el.querySelector('[data-nophoto]')) el.querySelector('[data-nophoto]').onclick = () => { x.photo = null; delete x.file; delete x.url; touch_(); draw(); };
       if (x.ai) {
-        const next = () => { touch_(); draw(); const n = view.querySelector('#ck-qs .aiq'); if (n) n.scrollIntoView({ block: 'start' }); };
-        el.querySelector('[data-keep]').onclick = () => { delete x.ai; next(); };
-        el.querySelector('[data-drop]').onclick = () => { qs.splice(i, 1); if (!qs.length) qs.push(blank()); next(); };
+        const next = () => { touch_(); $('#ck-em').textContent = ''; draw(); aiState(); const n = view.querySelector('#ck-qs .aiq') || $('#ck-add'); n.scrollIntoView({ block: n.id ? 'center' : 'start' }); };
+        el.querySelector('[data-keep]').onclick = () => { const e = wrong(x); if (e) { el.querySelector('[data-qe]').textContent = trText(e); return; } x.ai.lock = true; delete x.ai.err; next(); };
+        el.querySelector('[data-swap]').onclick = () => renew([x]);
+        el.querySelector('[data-drop]').onclick = () => { gone.push(words(x)); qs.splice(i, 1); if (!qs.length) qs.push(blank()); next(); };
       }
       if (el.querySelector('[data-del]')) el.querySelector('[data-del]').onclick = () => { if ((x.en || x.sr) && !confirm(trText('Remove this question?'))) return; qs.splice(i, 1); touch_(); draw(); };
     });
   };
-  draw(); acRestBind();
-  let asking = false;
+  const wrong = (x) => (!x.en.trim() && !x.sr.trim() ? 'Every question needs a few words'
+    : x.type === 'photo' && !x.photo && !x.file ? 'A photo question needs a photo'
+    : x.type !== 'tf' && x.options.some((y) => !y.en.trim() && !y.sr.trim()) ? 'Every answer needs a few words'
+    : x.correct == null ? 'Mark the right answer for every question' : '');
   const aiState = () => {
-    const on = !!$('#ac-sop').value;
+    const on = !!$('#ac-sop').value, n = open_().length;
     $('#ck-aib').disabled = asking || !on; $('#ac-sop').disabled = asking;
     $('#ck-aib').textContent = trText(asking ? 'Claude is reading. This takes about half a minute.' : 'Suggest questions');
-    $('#ck-aiw').textContent = trText(on ? 'It reads the text and the PDF of the chosen procedure and writes questions in both languages. You keep or remove each one. Not for papers with personal data.' : 'First choose the procedure the questions are about.');
+    $('#ck-aib').hidden = !asking && n > 0;
+    $('#ck-aiw').textContent = trText(!on ? 'First choose the procedure the questions are about.' : n ? 'Lock the questions you like. Ask for another one where you do not.' : 'It reads the text and the PDF of the chosen procedure and writes questions in both languages. You lock the ones you like and ask for others. Not for papers with personal data.');
+    $('#ck-new').hidden = asking || n < 2 || !on; $('#ck-newb').textContent = trText('New ones for the {n} not locked').replace('{n}', n);
   };
   const own = () => { $('#ac-own').hidden = !!$('#ac-sop').value; aiState(); };
+  const ask = async (n, have) => {
+    const { data, error } = await sb.functions.invoke('suggest-questions', { body: { sop_id: $('#ac-sop').value, n, have, not: gone.slice(-20) } });
+    if (error || !data?.questions?.length) throw new Error(data?.error || (await error?.context?.json?.().catch(() => null))?.error || 'This did not work. Try again in a minute.');
+    return data.questions.map((x) => ({ ...blank(), en: x.en, sr: x.sr, critical: !!x.critical, options: x.options, correct: x.correct, ai: { step: x.step, text: (srLang() ? x.source_sr : '') || x.source || '' } }));
+  };
+  const here = view.querySelector('#ck-ai'), newErr = view.querySelector('#ck-new .error');
+  // New questions in the place of the ones they did not like. Until the answer is there the old ones stay.
+  const renew = async (old) => {
+    if (asking || !old.length) return;
+    asking = true; newErr.textContent = '';
+    old.forEach((x) => { x.ai.busy = true; delete x.ai.err; }); draw(); aiState();
+    const was = old.map(words); let err = '';
+    try {
+      gone.push(...was);
+      const got_ = await ask(old.length, qs.filter((x) => !old.includes(x) && !empty(x)).map(words));
+      old.forEach((x, k) => { const at = qs.indexOf(x); if (got_[k] && at >= 0) qs[at] = got_[k]; });
+      if (got_.length < old.length) err = 'Claude found no more good questions for the rest. Lock or remove them.';
+      touch_();
+    } catch (e) { err = plainError(e); gone.splice(-was.length); }
+    asking = false; if (!here.isConnected) return;
+    const left = old.filter((x) => qs.includes(x)); left.forEach((x) => { delete x.ai.busy; }); if (err && old.length === 1 && left[0]) left[0].ai.err = err;
+    draw(); aiState(); if (err && old.length > 1) newErr.textContent = trText(err);
+    if (old.length > 1 && !err) view.querySelector('#ck-qs .aiq')?.scrollIntoView({ block: 'start' });
+  };
+  $('#ck-newb').onclick = () => renew(open_());
+  draw(); acRestBind();
   $('#ck-aib').onclick = async () => {
     const full = () => qs.filter((x) => !empty(x));
     const room = 10 - full().length;
     $('#ck-aie').textContent = '';
     if (room < 1) { $('#ck-aie').textContent = trText('A check has 1 to 10 questions'); return; }
     asking = true; aiState();
-    const here = view.querySelector('#ck-ai');
     try {
-      const { data, error } = await sb.functions.invoke('suggest-questions', { body: { sop_id: $('#ac-sop').value, n: Math.min(8, room), have: full().map((x) => x.en || x.sr) } });
-      if (error || !data?.questions?.length) throw new Error(data?.error || (await error?.context?.json?.().catch(() => null))?.error || 'This did not work. Try again in a minute.');
+      const more = await ask(Math.min(8, room), full().map(words));
       if (!here.isConnected) return;   // they went to another page meanwhile
       const kept = full();
-      qs.splice(0, qs.length, ...kept, ...data.questions.slice(0, 10 - kept.length).map((x) => ({ ...blank(), en: x.en, sr: x.sr, critical: !!x.critical, options: x.options, correct: x.correct,
-        ai: { step: x.step, text: (srLang() ? x.source_sr : '') || x.source || '' } })));
+      qs.splice(0, qs.length, ...kept, ...more.slice(0, 10 - kept.length));
       if (!$('#ac-en').value.trim() && !$('#ac-sr').value.trim()) { const s = (got.sops || []).find((y) => y.id === $('#ac-sop').value); if (s) { $('#ac-en').value = s.title || ''; $('#ac-sr').value = s.title_sr || ''; } }
-      touch_(); draw(); view.querySelector('#ck-qs .aiq')?.scrollIntoView({ block: 'start' });
+      asking = false; touch_(); draw(); view.querySelector('#ck-qs .aiq')?.scrollIntoView({ block: 'start' });
     } catch (err) { if (here.isConnected) $('#ck-aie').textContent = trText(plainError(err)); }
     asking = false; if (here.isConnected) aiState();
   };
@@ -10170,7 +10211,7 @@ async function showCheckEdit(params) {
     if ($('#ac-en').value.trim().length < 2 && $('#ac-sr').value.trim().length < 2) throw new Error(trText('Give it a title'));
     if (!$('#ac-sop').value && rids && !rids.length) throw new Error(trText('Choose a restaurant'));
     if (asking) throw new Error(trText('Wait until Claude is done'));
-    if (qs.some((x) => x.ai)) throw new Error(trText('Keep or remove every suggested question first'));
+    if (open_().length) throw new Error(trText('Lock or remove every suggested question first'));
     for (const x of qs) {
       if (!x.en.trim() && !x.sr.trim()) throw new Error(trText('Every question needs a few words'));
       if (x.type === 'photo' && !x.photo && !x.file) throw new Error(trText('A photo question needs a photo'));
@@ -13829,7 +13870,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 236;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 237;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

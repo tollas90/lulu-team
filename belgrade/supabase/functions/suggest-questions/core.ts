@@ -3,10 +3,10 @@ import Anthropic from 'npm:@anthropic-ai/sdk';
 
 export type Step = { n: number; en: string; sr: string; critical: boolean };
 export type Proc = { title: string; title_sr?: string | null; dept: string; steps: Step[]; pdf?: string | null };   // pdf: base64
-export type Asked = { n: number; have: string[] };
+export type Asked = { n: number; have: string[]; not?: string[] };   // not: suggestions the manager did not want
 
 const MODEL = 'claude-sonnet-5-6';
-const PRICE = { in: 2 / 1e6, out: 10 / 1e6 };   // dollars for one token
+const PRICE = { in: 2 / 1e6, cached: 0.1 / 1e6, out: 10 / 1e6 };   // dollars for one token
 
 const SYSTEM = `You write short knowledge checks for the staff of upscale restaurants in Belgrade. A manager reads every question before staff see it.
 
@@ -57,20 +57,21 @@ export function clean(raw: any, p: Proc, asked: Asked) {
 }
 
 export async function suggest(key: string, p: Proc, asked: Asked) {
-  const text = `Write up to ${asked.n} questions about this procedure.
-
-<procedure>
+  const text = `<procedure>
 Title: ${p.title}${p.title_sr ? ` / ${p.title_sr}` : ''}
 For: ${p.dept === 'all' ? 'everyone' : p.dept}
 ${p.steps.map((s) => `Step ${s.n}${s.critical ? ' (critical)' : ''}: ${[s.en, s.sr].filter(Boolean).join(' / ')}`).join('\n')}${p.pdf ? '\nThe attached PDF belongs to it.' : ''}
-</procedure>${asked.have.length ? `\n\nThese questions are already in the check. Ask about something else:\n${asked.have.map((h) => `- ${h}`).join('\n')}` : ''}`;
-  const content: any[] = [...(p.pdf ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.pdf } }] : []), { type: 'text', text }];
+</procedure>`;
+  const wish = `Write up to ${asked.n} question${asked.n === 1 ? '' : 's'} about this procedure.${asked.have.length ? `\n\nThese questions are already in the check. Ask about something else:\n${asked.have.map((h) => `- ${h}`).join('\n')}` : ''}${asked.not?.length ? `\n\nThe manager did not want these. Do not write them again, nor a small change of one of them; use another moment or another part of the procedure:\n${asked.not.map((h) => `- ${h}`).join('\n')}` : ''}`;
+  // The procedure comes first and is kept for a few minutes, so that asking for another question costs little.
+  const content: any[] = [...(p.pdf ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.pdf } }] : []), { type: 'text', text, cache_control: { type: 'ephemeral' } }, { type: 'text', text: wish }];
   const m: any = await new Anthropic({ apiKey: key, maxRetries: 0, timeout: 130_000 }).messages.stream({
     model: MODEL, max_tokens: 16000, system: SYSTEM,
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
     messages: [{ role: 'user', content }],
   } as any).finalMessage();
-  const used = { in: m.usage.input_tokens, out: m.usage.output_tokens, cost: Math.round((m.usage.input_tokens * PRICE.in + m.usage.output_tokens * PRICE.out) * 1e4) / 1e4 };
+  const u = m.usage, wr = u.cache_creation_input_tokens ?? 0, rd = u.cache_read_input_tokens ?? 0;
+  const used = { in: u.input_tokens + wr + rd, out: u.output_tokens, cost: Math.round((u.input_tokens * PRICE.in + wr * PRICE.in * 1.25 + rd * PRICE.cached + u.output_tokens * PRICE.out) * 1e4) / 1e4 };
   if (m.stop_reason !== 'end_turn') return { questions: [], stop: m.stop_reason, used };
   let raw: any = null;
   try { raw = JSON.parse(m.content.filter((b: any) => b.type === 'text').at(-1)?.text ?? ''); } catch { /* cut short: nothing to show */ }

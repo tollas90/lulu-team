@@ -9080,9 +9080,9 @@ reset role; update public.group_settings set ai_monthly_usd = 0;
 set local role authenticated; select pg_temp.u('10');
 select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 The help of Claude is switched off%', '370: 0 switches it off');
 reset role; update public.group_settings set ai_monthly_usd = 500;
-insert into public.ai_runs (person_id, kind, status, cost_usd) select p.id, 'sop_questions', 'done', 0 from public.people p, generate_series(1, 20) where p.user_id is not null;
+insert into public.ai_runs (person_id, kind, status, cost_usd) select p.id, 'sop_questions', 'done', 0 from public.people p, generate_series(1, 80) where p.user_id is not null;
 set local role authenticated; select pg_temp.u('10');
-select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 That is enough%', '370: 20 a day');
+select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 That is enough%', '371: 80 a day');
 reset role; delete from public.ai_runs;
 do $x$ declare u uuid; begin
   select user_id into u from public.people p where p.user_id is not null and not p.group_chef and not p.head_chef and not p.sous_chef and p.lead_department is null and not exists (select 1 from public.role_assignments r where r.person_id = p.id and r.role <> 'staff') order by p.id limit 1;

@@ -38,7 +38,8 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
     const body = await req.json();
     if (typeof body?.sop_id !== 'string' || !/^[0-9a-f-]{36}$/.test(body.sop_id)) return reply({ error: 'Choose the procedure first.' }, 400);
     const n = Math.min(8, Math.max(1, Math.round(Number(body.n)) || 8));
-    const have = (Array.isArray(body.have) ? body.have : []).filter((x: unknown) => typeof x === 'string' && x.trim()).slice(0, 10).map((x: string) => x.slice(0, 300));
+    const list = (v: unknown, max: number) => (Array.isArray(v) ? v : []).filter((x: unknown) => typeof x === 'string' && x.trim()).slice(0, max).map((x: string) => x.slice(0, 300));
+    const have = list(body.have, 10), not = list(body.not, 20);
     const key = Deno.env.get('ANTHROPIC_API_KEY')?.trim();
     if (!key) return reply({ error: 'The Claude key is missing.' }, 503);
 
@@ -57,7 +58,7 @@ const handler = withSupabase({ auth: 'user' }, async (req: Request, ctx: any) =>
       if (file.size > MAX_PDF) { await done(null, false); return reply({ error: 'The PDF is too large. Up to 8 MB works.' }, 400); }
       pdf = encodeBase64(new Uint8Array(await file.arrayBuffer()));
     }
-    const r = await suggest(key, { title: s.title, title_sr: s.title_sr, dept: s.dept, steps: s.steps, pdf }, { n, have });
+    const r = await suggest(key, { title: s.title, title_sr: s.title_sr, dept: s.dept, steps: s.steps, pdf }, { n, have, not });
     await done(r.used, r.questions.length > 0);
     if (!r.questions.length) { console.error('no questions', r.stop); return reply({ error: 'Claude found nothing to ask. Add more detail to the procedure, or try again.' }, 422); }
     return reply({ questions: r.questions });
