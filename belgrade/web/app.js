@@ -8339,6 +8339,8 @@ function auditSheet(title, body, submit, done) {
     try { await done(); close(); render(); } catch (err) { $('#ax-m', sheet).textContent = trText(plainError(err)); b.disabled = false; }
   };
 }
+// Every photo of one finding: the first one and the further ones.
+const phLinks = (f) => [f.photo, ...(f.photos || [])].filter(Boolean).map((p, i, l) => ` <button type="button" class="link" data-ph="${esc(p)}">${trText('See photo')}${l.length > 1 ? ' ' + (i + 1) : ''}</button>`).join('');
 const actionLabel = (f) => (srLang() && f.label_sr) || f.label;
 const verifyWaiting = () => q(sb.rpc('my_audit_actions')).then((x) => (Array.isArray(x) ? x : []).filter((f) => f.status === 'verify')).catch(lostSrc);
 const movedHtml = (f) => (f.due_history || []).map((h) => `<span class="muted audmoved">${trText('Deadline moved')}: ${auditWhen(h.from)} → ${auditWhen(h.to)} · <span data-raw>${esc(h.by || '')}: ${esc(h.reason || '')}</span></span>`).join('');
@@ -8350,7 +8352,7 @@ function actionCard(f, can, who = '', extra = '') {
     <span class="muted">${who ? `<span data-raw>${esc(who)}</span> · ` : ''}${f.due_at ? `${trText('Deadline')} ${auditWhen(f.due_at)}` : ''}${f.note ? ` · <span data-raw>${esc(f.note)}</span>` : ''}</span>${movedHtml(f)}
     ${f.fix_note && f.status === 'verify' ? `<span class="muted" data-raw>${esc(f.fix_note)}</span>` : ''}
     ${f.verify_note && f.status === 'open' ? `<span class="bad">${trText('Sent back')}: <span data-raw>${esc(f.verify_note)}</span></span>` : ''}
-    ${f.photo ? `<button type="button" class="link" data-ph="${esc(f.photo)}">${trText('See photo')}</button>` : ''}${f.fix_photo ? `<button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</div>
+    ${phLinks(f)}${f.fix_photo ? `<button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</div>
     <div class="audbtns">${can.done && f.status === 'open' ? `<button class="primary" data-done="${f.id}">${trText('Mark done')}</button>` : ''}${can.verify && f.status === 'verify' ? `<button class="primary" data-ok="${f.id}">${trText('Verify')}</button><button data-back="${f.id}">${trText('Send back')}</button>` : ''}${can.change ? `<button class="link" data-change="${f.id}">${trText('Change')}</button>` : ''}${can.change && f.answer === 'no' ? `<button class="link" data-reread="${f.id}">${trText('Read a procedure again')}</button>` : ''}</div></div>`;
 }
 function bindActions(root, list, people = []) {
@@ -8413,7 +8415,7 @@ async function showAudits(params) {
   // an independent audit is voided only by an owner or its auditor; a self-assessment by group HR or an owner who did not do it
   const canVoid = (h) => !!(me.strong && (h.independent ? isOwner() || h.filled_by === me.person_id : (me.hr_role || isOwner()) && h.filled_by !== me.person_id));
   const entryCols = 'id, template_id, score, crit_fail, low_coverage, independent, started_by, filled_by, filled_at, voided_at, void_reason, form_templates(key, title, title_sr), filler:people!form_entries_filled_by_fkey(full_name)';
-  const fixCols = 'id, entry_id, restaurant_id, item_id, answer, label, label_sr, note, photo, fix_photo, fix_note, status, severity, assignee, due_at, due_history, is_repeat, fixed_by, fixed_at, verified_by, verified_at, verify_note';
+  const fixCols = 'id, entry_id, restaurant_id, item_id, answer, label, label_sr, note, photo, photos, fix_photo, fix_note, status, severity, assignee, due_at, due_history, is_repeat, fixed_by, fixed_at, verified_by, verified_at, verify_note';
   const lim = Math.min(Math.max(Number(params.get('n')) || 30, 30), 990);
   const [open, fixes, closed, hist, people, rec, auditors, anames] = await Promise.all([
     q(sb.from('form_entries').select('id, template_id, independent, started_by, created_at').eq('restaurant_id', rid).eq('kind', 'audit').eq('status', 'open').order('created_at')),
@@ -8453,7 +8455,7 @@ async function showAudits(params) {
     <div class="list">${auditsFor(rid).map(card).join('')}</div>
     <h2>${trText('Corrective actions')} <span class="muted" style="font-weight:300">${(fixes || []).length}</span></h2>
     ${(fixes || []).length ? `<div class="list">${fixes.map((f) => actionCard(f, canOf(f), name(f.assignee), from(f))).join('')}</div>` : `<div class="ok">${trText('Nothing to fix.')}</div>`}
-    ${(closed || []).length ? `<details class="card fold audclosed"><summary>${trText('Closed actions')} (${closed.length})</summary>${closed.map((f) => `<div class="audclosedrow"><b data-raw>${esc(actionLabel(f))}</b><br><span class="muted">${from(f)}${trText('Done by')} <span data-raw>${esc(name(f.fixed_by) || '–')}</span>${f.fixed_at ? ` · ${auditWhen(f.fixed_at)}` : ''}${f.verified_by ? ` · ${trText('verified by')} <span data-raw>${esc(name(f.verified_by) || '–')}</span>` : ''}</span>${f.fix_note ? `<br><span data-raw>${esc(f.fix_note)}</span>` : ''}${movedHtml(f)}${f.photo ? ` <button type="button" class="link" data-ph="${esc(f.photo)}">${trText('See photo')}</button>` : ''}${f.fix_photo ? ` <button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</div>`).join('')}</details>` : ''}
+    ${(closed || []).length ? `<details class="card fold audclosed"><summary>${trText('Closed actions')} (${closed.length})</summary>${closed.map((f) => `<div class="audclosedrow"><b data-raw>${esc(actionLabel(f))}</b><br><span class="muted">${from(f)}${trText('Done by')} <span data-raw>${esc(name(f.fixed_by) || '–')}</span>${f.fixed_at ? ` · ${auditWhen(f.fixed_at)}` : ''}${f.verified_by ? ` · ${trText('verified by')} <span data-raw>${esc(name(f.verified_by) || '–')}</span>` : ''}</span>${f.fix_note ? `<br><span data-raw>${esc(f.fix_note)}</span>` : ''}${movedHtml(f)}${phLinks(f)}${f.fix_photo ? ` <button type="button" class="link" data-ph="${esc(f.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</div>`).join('')}</details>` : ''}
     <h2>${trText('Done audits')}</h2>
     ${(hist || []).length ? `<div class="list audhist">${hist.map((h) => `<div class="card item${h.voided_at ? ' voided' : ''}"><a class="t" href="#/form?id=${h.id}"><b>${fullDate(belgradeTime(h.filled_at).slice(0, 10))} · <span data-raw>${esc(auditTitle(h.form_templates))}</span></b>
       <span class="audres">${auditResult(h.score, h.crit_fail, h.low_coverage)}</span><span class="muted">${auditKind(h.independent)} · <span data-raw>${esc(h.filler?.full_name || name(h.filled_by))}</span>${h.voided_at ? ` · ${esc(trText('voided'))}: <span data-raw>${esc(h.void_reason || '')}</span>` : ''}</span></a>${canVoid(h) && !h.voided_at ? `<button class="link" data-void="${h.id}">${trText('Void')}</button>` : ''}<span class="chev">›</span></div>`).join('')}</div>${older ? `<p><a href="#/audits?r=${rid}&n=${lim + 60}">${trText('Show older')}</a></p>` : ''}`
@@ -8504,14 +8506,21 @@ async function showAuditForm(e) {
   const failedA = (a) => a === 'partly' || a === 'no';
   const who = (id) => [...(people || []), ...(anames || [])].find((p) => p.id === id)?.full_name || (id === me.person_id ? me.full_name : '');
   const proof = (x) => `${x.fixed_at ? `<p class="muted audproof">${trText('Done by')} <span data-raw>${esc(who(x.fixed_by) || '–')}</span> · ${auditWhen(x.fixed_at)}${x.fix_note ? ` · <span data-raw>${esc(x.fix_note)}</span>` : ''}${x.verified_at ? `<br>${trText('verified by')} <span data-raw>${esc(who(x.verified_by) || '–')}</span> · ${auditWhen(x.verified_at)}` : ''}${x.fix_photo ? ` <button type="button" class="link" data-ph="${esc(x.fix_photo)}">${trText('Photo of the fix')}</button>` : ''}</p>` : ''}${movedHtml(x)}`;
+  // Up to six photos for one question: the first in <id>_photo, the others in <id>_more.
+  const MAXPH = 6, thumbs = {};
+  const photos = (id) => [ans[id + '_photo'], ...(ans[id + '_more'] || [])].filter(Boolean);
+  const setPhotos = (id, l) => { set(id + '_photo', l[0]); set(id + '_more', l.length > 1 ? l.slice(1) : undefined); };
+  const photoStrip = (id) => photos(id).map((p, i) => `<span class="audph"><button type="button" data-ph="${esc(p)}" aria-label="${esc(trText('See photo'))} ${i + 1}">${thumbs[p] ? `<img src="${thumbs[p]}" alt="">` : `${CAM}<small>${i + 1}</small>`}</button>${editable ? `<button type="button" class="audphx" data-phx="${esc(p)}" aria-label="${esc(trText('Remove photo'))} ${i + 1}">×</button>` : ''}</span>`).join('');
+  const noteHint = (f, a) => trText(a === 'na' ? 'Why is it not applicable? (needed)' : !failedA(a) ? 'Note (optional)' : f.critical ? 'What is wrong (needed for a critical item)' : 'What is wrong? (optional)');
+  const needsMore = (id) => failedA(ans[id]) || ans[id] === 'na' || !!ans[id + '_note'] || !!ans[id + '_photo'];
   const item = (f) => { const a = ans[f.id] || '', x = done ? (fixes || []).find((y) => y.item_id === f.id) : null;
-    return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl"><span data-raw>${esc(fLabel(f))}</span> <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}${f.photo_required && editable ? ` <small class="muted">${trText('photo needed if not right')}</small>` : ''}</div>
+    return `<div class="auditem${a ? ' a-' + a : ''}" data-id="${esc(f.id)}"><div class="lbl"><span data-raw>${esc(fLabel(f))}</span> <small class="muted">${f.points}</small>${f.critical ? ` <span class="pill declined">${trText('Critical')}</span>` : ''}${f.photo_required && editable ? ` <small class="muted">${trText('photo needed if not right')}</small>` : ''}${editable ? `<button type="button" class="audadd" data-more aria-expanded="${needsMore(f.id)}" aria-label="${esc(trText('Add a note or photo'))}" title="${esc(trText('Add a note or photo'))}">${CAM}</button>` : ''}</div>
       <div class="seg aseg" role="radiogroup" aria-label="${esc(fLabel(f))}">${AUD_ANS.filter(([k]) => !(f.critical && k === 'na') || a === 'na').map(([k, t]) => `<button type="button" role="radio" aria-checked="${a === k}" class="${a === k ? 'on' : ''}" data-a="${k}" ${editable ? '' : 'disabled'}>${trText(t)}</button>`).join('')}</div>
-      <div class="more" ${failedA(a) || a === 'na' || ans[f.id + '_note'] || ans[f.id + '_photo'] ? '' : 'hidden'}>
-        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(trText(a === 'na' ? 'Why is it not applicable? (needed)' : f.critical ? 'What is wrong (needed for a critical item)' : 'What is wrong? (optional)'))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
-        <label class="btn photo"><span>${trText(ans[f.id + '_photo'] ? 'Change photo' : 'Add photo')}</span><input type="file" accept="image/*" capture="environment" hidden data-photo></label>
+      <div class="more" ${needsMore(f.id) ? '' : 'hidden'}>
+        ${editable ? `<input type="text" maxlength="500" placeholder="${esc(noteHint(f, a))}" aria-label="${esc(noteHint(f, a))}" value="${esc(ans[f.id + '_note'] || '')}" data-note>
+        <span class="audphadd"><label class="btn photo cam"><span>${trText('Take a photo')}</span><input type="file" accept="image/*" capture="environment" hidden data-photo></label><label class="btn photo"><span>${trText('Choose photos')}</span><input type="file" accept="image/*" multiple hidden data-photo></label></span>
         <label class="audwho" ${failedA(a) ? '' : 'hidden'}>${trText('Who does it')} <select data-who><option value="">${esc(trText(/^audit_(kitchen|pastry)/.test(e.form_templates?.key || e.key || '') ? 'The head chef' : 'A manager'))}</option>${(people || []).map((p) => `<option value="${p.id}"${ans[f.id + '_who'] === p.id ? ' selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>` : `<span data-raw>${esc(ans[f.id + '_note'] || '')}</span>`}
-        ${ans[f.id + '_photo'] ? `<button type="button" class="link" data-ph="${esc(ans[f.id + '_photo'])}">${trText('See photo')}</button>` : ''}
+        <div class="audphs">${photoStrip(f.id)}</div>
         ${x ? ` <span class="pill ${x.status === 'done' ? 'approved' : 'pending'}">${trText(x.status === 'done' ? 'Fixed' : x.status === 'verify' ? 'Waiting for verification' : x.status === 'cancelled' ? 'Cancelled: audit voided' : 'To fix')}</span>${x.is_repeat ? ` <span class="pill declined">${trText('Repeat failure')}</span>` : ''}${proof(x)}` : ''}</div></div>`; };
   const head = () => { const s = auditScore(e.fields || [], ans);
     const score = done ? e.score : s.score, failed = done ? e.crit_fail : s.failed, low = done ? e.low_coverage : s.low;
@@ -8523,16 +8532,36 @@ async function showAuditForm(e) {
     ${lists.map((l) => `<tr><td>${dayLabel(l.day)}</td><td>${trText(CHECK_TITLE[l.which])}<br>${l.done ? `<span class="muted">${auditWhen(l.at)} · <span data-raw>${esc(l.by_name || '')}</span></span>` : `<b class="bad">${trText('Not done')}</b>`}${l.readings ? `<br><small>${readings(l)}</small>` : ''}</td><td class="${l.noes + l.out_of_range ? 'bad' : ''}">${l.done || l.out_of_range ? `${l.noes ? `${trText('No')}: ${l.noes}` : ''}${l.noes && l.out_of_range ? '<br>' : ''}${l.out_of_range ? outText(l.out_of_range) : ''}${!l.noes && !l.out_of_range ? '–' : ''}` : '–'}</td></tr>`).join('')}</tbody></table></div></details>` : '';
   view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(auditTitle(e.form_templates))}</h1>
     <p class="muted"><span class="pill ${e.independent ? 'approved' : ''}">${auditKind(e.independent)}</span> <span data-raw>${esc(rname)}</span> · ${fullDate(e.due_on)}${done ? ` · <span data-raw>${esc(e.filler?.full_name || who(e.filled_by))}</span>` : ''}</p>
-    <div id="ahead">${head()}</div>${history}
+    <div id="ahead">${head()}</div>${done && checks.some((f) => ans[f.id + '_photo']) ? `<p class="noprint"><button type="button" id="aud-photos">${trText('Show the photos')} (${checks.reduce((n, f) => n + photos(f.id).length, 0)})</button></p>` : ''}${history}
     ${sections.map((s, si) => `<section class="audsec"><div class="row"><h2 data-raw style="margin-right:auto">${esc(secName(s))}</h2>${editable ? `<button type="button" class="link" data-allyes="${si}">${trText('All the rest: Yes')}</button>` : ''}</div>${checks.filter((f) => f.section === s).map(item).join('')}</section>`).join('')}
     <section class="audsec">${texts.map((f) => `<label for="f-${esc(f.id)}">${esc(fLabel(f))}</label><textarea id="f-${esc(f.id)}" rows="2" maxlength="2000" ${editable ? '' : 'disabled'}>${esc(ans[f.id] || '')}</textarea>`).join('')}</section>
     <p class="error" id="fm-m" role="alert"></p><p class="muted" id="fm-s" aria-live="polite" style="font-size:13px"></p>
     ${done ? `<div class="row end noprint"><button type="button" id="aud-print">${trText('Print')}</button></div>` : ''}
     ${editable ? `<div class="row end"><button type="button" id="discard">${trText('Discard this audit')}</button><span class="spacer"></span><button class="primary" id="finish">${trText('Finish audit')}</button></div>` : ''}`;
-  view.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
-  if ($('#aud-print')) $('#aud-print').onclick = () => window.print();
+  const bindPhotos = (root) => root.querySelectorAll('[data-ph]').forEach((b) => { b.onclick = () => showAuditPhoto(b.dataset.ph); });
+  bindPhotos(view);
+  // The report with its photos: each one is fetched once (and logged as opened), then shown and printed under its question.
+  const loadPhotos = async (say) => {
+    const all = [...view.querySelectorAll('.audph [data-ph]')].filter((b) => !$('img', b) && !b.classList.contains('gone'));
+    let i = 0, n = 0, stop = null;
+    const one = async () => { while (i < all.length && !stop) { const b = all[i++], p = b.dataset.ph;
+      try { await logOpen('audit-photos', p); } catch (err) { stop = err; return; }
+      const { data, error } = await sb.storage.from('audit-photos').download(p).catch((err) => ({ error: err }));
+      if (error) { if (navigator.onLine === false) { stop = new Error(trText('No connection. Check wifi or mobile data, then try again.')); return; } b.classList.add('gone'); b.textContent = trText('This photo is no longer kept'); b.disabled = true; }
+      else { thumbs[p] = URL.createObjectURL(await shrinkImage(data, 900).catch(() => data)); const im = new Image(); im.alt = ''; im.src = thumbs[p]; await im.decode().catch(() => {}); b.replaceChildren(im); }
+      say(++n, all.length); } };
+    await Promise.all([one(), one(), one(), one()]);
+    view.classList.toggle('audfull', !stop);
+    if (stop) throw stop;
+  };
+  const withPhotos = (b, then) => { if (!b) return; const t = b.textContent; b.onclick = async () => {
+    b.disabled = true;
+    try { await loadPhotos((n, of) => { b.textContent = `${trText('Photos')} ${n} / ${of}`; }); b.textContent = t; then?.(b); } catch (err) { b.textContent = t; fail(err); }
+    b.disabled = false; }; };
+  withPhotos($('#aud-photos'), (b) => { b.hidden = true; });
+  withPhotos($('#aud-print'), () => window.print());
   if (!editable) return;
-  let timer = null, saving = Promise.resolve(), rev = e.rev || 0, edits = 0;
+  let timer = null, saving = Promise.resolve(), rev = e.rev || 0, edits = 0, uploads = 0;
   const collect = () => { texts.forEach((f) => { const box = $(`#f-${CSS.escape(f.id)}`); if (!box) return; const v = box.value.trim(); if (v !== (ans[f.id] || '')) set(f.id, v); }); return ans; };
   const keep = () => { try { localStorage.setItem(draftKey, JSON.stringify({ d: Object.fromEntries([...changed].map((k) => [k, ans[k] ?? null])) })); } catch { /* storage full */ } };
   const save = (finish = false) => {
@@ -8554,25 +8583,41 @@ async function showAuditForm(e) {
     b.closest('.audsec').querySelectorAll('.auditem').forEach((row) => { if (!ans[row.dataset.id]) row.querySelector('[data-a="yes"]')?.click(); });
   }; });
   view.querySelectorAll('.auditem').forEach((row) => {
-    const id = row.dataset.id, f = checks.find((x) => x.id === id), n = $('[data-note]', row), who = $('[data-who]', row);
+    const id = row.dataset.id, f = checks.find((x) => x.id === id), n = $('[data-note]', row), who = $('[data-who]', row), strip = $('.audphs', row);
+    const showMore = (on) => { $('.more', row).hidden = !on; $('[data-more]', row).setAttribute('aria-expanded', String(on)); };
+    $('[data-more]', row).onclick = () => { const on = $('.more', row).hidden; row.dataset.open = on ? '1' : ''; showMore(on || needsMore(id)); };
+    const drawPhotos = () => {
+      strip.innerHTML = photoStrip(id); bindPhotos(strip);
+      strip.querySelectorAll('[data-phx]').forEach((x) => { x.onclick = () => { setPhotos(id, photos(id).filter((p) => p !== x.dataset.phx)); drawPhotos(); later(); }; });
+      $('.audphadd', row).hidden = photos(id).length >= MAXPH;
+    };
+    drawPhotos();
     row.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => {
       set(id, b.dataset.a);
       row.querySelectorAll('[data-a]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
       row.className = `auditem a-${b.dataset.a}`;
-      $('.more', row).hidden = !failedA(b.dataset.a) && b.dataset.a !== 'na' && !ans[id + '_note'] && !ans[id + '_photo'];
+      showMore(needsMore(id) || row.dataset.open === '1');
       $('.audwho', row).hidden = !failedA(b.dataset.a);
       if (!failedA(b.dataset.a) && ans[id + '_who']) set(id + '_who');
-      n.placeholder = trText(b.dataset.a === 'na' ? 'Why is it not applicable? (needed)' : f.critical ? 'What is wrong (needed for a critical item)' : 'What is wrong? (optional)');
+      n.placeholder = noteHint(f, b.dataset.a); n.setAttribute('aria-label', n.placeholder);
       $('#ahead').innerHTML = head(); later();
     }; });
     if (n) n.oninput = () => { set(id + '_note', n.value.trim()); later(); };
     if (who) who.onchange = () => { set(id + '_who', who.value); later(); };
-    const p = $('[data-photo]', row); if (p) p.onchange = async () => {
-      const file = p.files[0]; if (!file) return;
-      $('#fm-s').textContent = trText('Saving the photo…');
-      try { set(id + '_photo', await uploadAuditPhoto(e.restaurant_id, e.id, id, file)); edits++; keep(); await save(); $('#fm-s').textContent = trText('Photo saved.'); p.parentElement.firstElementChild.textContent = trText('Change photo'); }
-      catch (err) { saveFail(err); $('#fm-s').textContent = ''; }
-    };
+    row.querySelectorAll('[data-photo]').forEach((p) => { p.onchange = async () => {
+      const files = [...p.files], fin = $('#finish'), room = MAXPH - photos(id).length; p.value = '';
+      if (!files.length) return;
+      uploads++; fin.disabled = true; $('#fm-m').textContent = '';
+      try {
+        for (const [k, file] of files.slice(0, room).entries()) {
+          $('#fm-s').textContent = `${trText('Saving the photo…')}${files.length > 1 ? ` ${k + 1} / ${Math.min(files.length, room)}` : ''}`;
+          const path = await uploadAuditPhoto(e.restaurant_id, e.id, id, file);
+          thumbs[path] = URL.createObjectURL(await shrinkImage(file, 200)); setPhotos(id, [...photos(id), path]); edits++; keep(); drawPhotos();
+        }
+        await save(); $('#fm-s').textContent = trText(files.length > room ? 'At most 6 photos for one question' : 'Photo saved.');
+      } catch (err) { saveFail(err); if ($('#fm-s')) $('#fm-s').textContent = ''; if (changed.size) later(); }
+      uploads--; if (!uploads) fin.disabled = false;
+    }; });
   });
   texts.forEach((f) => { $(`#f-${CSS.escape(f.id)}`).oninput = later; });
   // The same rules as the database, checked here first so the items are named in the screen's language and shown.
@@ -14125,7 +14170,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 241;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 242;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

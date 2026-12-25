@@ -3985,7 +3985,21 @@ set role authenticated; select set_config('request.jwt.claim.sub', '00000000-000
 select public.save_form(current_setting('t.v2')::uuid, '{"c01": "yes"}', false, 0);
 select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.v2')::uuid, '{"c03": "yes"}', false, 0)$$, 'Someone else saved'), 'a stale copy is not saved over a newer one (R6)');
 select set_config('t.ans', pg_temp.fill(current_setting('t.v2')::uuid, '{"c06": "no"}')::text, false);
+-- several photos on one question, also on one that is fine (375)
+select set_config('t.p', (select r1 from t_aud) || '/' || current_setting('t.v2') || '/', false);
+select set_config('t.ans', (current_setting('t.ans')::jsonb || jsonb_build_object('c01', 'yes', 'c01_note', 'very clean', 'c01_photo', current_setting('t.p') || 'c01-1.jpg',
+  'c06_photo', current_setting('t.p') || 'c06-1.jpg', 'c06_more', jsonb_build_array(current_setting('t.p') || 'c06-2.jpg', current_setting('t.p') || 'c06-3.jpg')))::text, false);
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb || '{"c06_more": ["other/place/c06-2.jpg"]}', false, 1)$$, 'does not belong'), 'a further photo from elsewhere is refused (375)');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb || '{"c06_more": [null]}', false, 1)$$, 'does not belong'), 'an empty further photo is refused (375)');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb || '{"c06_more": "x"}', false, 1)$$, 'At most 6'), 'further photos are a list (375)');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb || jsonb_build_object('c06_more', (select jsonb_agg(current_setting('t.p') || 'c06-' || n || '.jpg') from generate_series(2, 7) n)), false, 1)$$, 'At most 6'), 'seven photos are too many (375)');
 select public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb, true, 1);
+reset role;
+select pg_temp.check((select answers ->> 'c01_note' = 'very clean' and answers ? 'c01_photo' and jsonb_array_length(answers -> 'c06_more') = 2 from public.form_entries where id = current_setting('t.v2')::uuid), 'note and photo stay on a fine answer, further photos too (375)');
+select pg_temp.check((select jsonb_array_length(photos) = 2 and photo like '%c06-1.jpg' from public.audit_fixes where entry_id = current_setting('t.v2')::uuid and item_id = 'c06'), 'the action carries every photo (375)');
+select pg_temp.check(not app.file_expired('audit-photos', current_setting('t.p') || 'c06-3.jpg', now() - interval '100 days') and app.file_expired('audit-photos', current_setting('t.p') || 'c06-9.jpg', now() - interval '100 days')
+  and app.file_expired('audit-photos', current_setting('t.p') || 'c01-1.jpg', now() - interval '100 days') and not app.file_expired('audit-photos', current_setting('t.p') || 'c01-1.jpg', now() - interval '80 days'), 'photos of findings stay, unused and fine ones go after 90 days (375)');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
 select pg_temp.check(public.save_form(current_setting('t.v2')::uuid, current_setting('t.ans')::jsonb, true, 1) ->> 'status' = 'done', 'finishing again returns the saved audit (R6)');
 reset role;
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'audit_critical' and ref = current_setting('t.v2')), 'owners hear about a critical failure (R6)');
