@@ -111,6 +111,10 @@ Every restaurant has three equal managers. Their menu: [[Today]], [[Rota]], [[Ta
 - [[Look here first]] on top of an audit lists the weak spots with the reason (a late fix, not right in earlier audits, a warm fridge reading); tap one to jump to it. Under a question that went wrong before you see [[Last time]] with the answer, the note and the photos.
 - The same finding three times in half a year: the corrective action offers [[Choose a lasting fix]]: a line on a daily checklist, a task every week with a photo, read a procedure again, or report a repair. People see only the choices they are allowed to make.
 - [[Worth a second look]] (owners and group HR only, on the Audits page and in Reports, Audits): the restaurant's own audit was 10 points or more above the independent one, or an audit was answered very fast. It is a hint, not proof.
+- After a photo is added to a question answered No or Partly, [[Let Claude check the photo and write the note]] writes a short note in English and Serbian; read it and tap [[Use this note]], or write your own. If the photo is not clear it says what to photograph again. Photograph things, not people.
+- [[Before and after]] on a corrective action that waits to be verified shows both photos next to each other, with what Claude sees changed and what is still there. A person verifies the fix.
+- A finished audit has [[One-minute summary]]: tap [[Let Claude write it]] to get what needs you, what is still weak and what got better. It is kept with the audit and is in the print.
+- Claude never answers an audit question, never gives points and never closes a corrective action.
 - Questions of the audits: [[Audit templates]] (#/audit-templates). Kitchen checklists: [[Kitchen checklists]] (#/kitchen-lists), for the corporate chef.
 - An inspector is here: [[Labour inspection]] (#/inspect): who works today and their papers, read only, with print.
 

@@ -4049,6 +4049,30 @@ select template_id, template_version, fields, restaurant_id, 'x376' || i, due_on
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 select pg_temp.check((select count(*) filter (where kind = 'gap' and self_score = 97 and ind_score = 60) = 1 and count(*) filter (where kind = 'fast' and minutes = 1) >= 2 from public.audit_honest()), 'an owner sees the gap and the rushed audits (376)');
 reset role;
+-- ---------------------------------------------------------------- Claude in the audits (377)
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select set_config('t.o7', public.start_audit('audit_long', (select r1 from t_aud))::text, false);
+reset role;
+select set_config('t.p7', (select r1 from t_aud) || '/' || current_setting('t.o7') || '/l1-1.jpg', false);
+update public.audit_fixes set status = 'verify', fix_photo = current_setting('t.p7'), fixed_at = now(), photo = coalesce(photo, current_setting('t.p7')) where id = current_setting('t.f6')::uuid;
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check((select x::text like '%Question 1%' and x ? 'run' from public.ai_audit_photo_start(current_setting('t.o7')::uuid, 'l1', current_setting('t.p7')) x), 'the auditor asks Claude about a photo (377)');
+select pg_temp.check(pg_temp.refused_with($$select public.ai_audit_photo_start(current_setting('t.o7')::uuid, 'l2', current_setting('t.p7'))$$, 'does not belong'), 'a photo of another question is refused (377)');
+select set_config('t.r7', public.ai_audit_compare_start(current_setting('t.f6')::uuid) ->> 'run', false);
+select set_config('t.s7', public.ai_audit_summary_start(current_setting('t.sh')::uuid) ->> 'run', false);
+select pg_temp.check(pg_temp.refused_with($$select public.ai_audit_summary_start(current_setting('t.o7')::uuid)$$, 'Finish the audit first'), 'no summary before the end (377)');
+select pg_temp.check(pg_temp.refused_with($$select public.ai_audit_keep(current_setting('t.r7')::uuid, current_setting('t.f6')::uuid, null, '{}')$$, 'permission denied'), 'nobody writes the words of Claude (377)');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false);   -- a cook
+select pg_temp.check(pg_temp.refused_with($$select public.ai_audit_photo_start(current_setting('t.o7')::uuid, 'l1', current_setting('t.p7'))$$, 'cannot fill'), 'a cook does not (377)');
+select pg_temp.check(pg_temp.refused_with($$select public.ai_audit_summary_start(current_setting('t.sh')::uuid)$$, 'cannot open'), 'nor the summary (377)');
+select pg_temp.check(pg_temp.refused_with($$select public.ai_audit_compare_start(current_setting('t.f6')::uuid)$$, 'cannot open'), 'nor the photos (377)');
+reset role;
+select public.ai_audit_keep(current_setting('t.r7')::uuid, current_setting('t.f6')::uuid, null, jsonb_build_object('fix_photo', current_setting('t.p7'), 'clear', true));
+select public.ai_audit_keep(current_setting('t.s7')::uuid, null, current_setting('t.sh')::uuid, '{"better": []}');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
+select pg_temp.check(public.ai_audit_compare_start(current_setting('t.f6')::uuid) ? 'look' and public.ai_audit_summary_start(current_setting('t.sh')::uuid) ? 'summary', 'a second look costs nothing (377)');
+reset role;
+update public.audit_fixes set status = 'open', fix_photo = null, fixed_at = null, ai_look = null where id = current_setting('t.f6')::uuid;
 delete from public.form_entries where stage in ('x376true', 'x376false') or template_id = (select id from public.form_templates where key = 'audit_long');
 delete from public.form_templates where key = 'audit_long';
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e1', false);
@@ -4124,7 +4148,7 @@ select pg_temp.check(pg_temp.refused_with($$select public.person_export('1000000
 select public.log_photo_open('sick-notes', (select r1 from t_aud) || '/10000000-0000-0000-0000-0000000000e4/x.jpg');
 select pg_temp.check(pg_temp.refused_with($$select public.log_photo_open('sick-notes', (select r1 from t_aud) || '/10000000-0000-0000-0000-0000000000e1/x.jpg')$$, 'cannot open'), 'only files one may see (R7)');
 reset role;
-select pg_temp.check((select count(*) = 1 from public.photo_opens), 'the open is kept (R7)');
+select pg_temp.check((select count(*) = 1 from public.photo_opens where bucket = 'sick-notes'), 'the open is kept (R7)');
 select pg_temp.check(app.file_expired('clock-photos', 'a/b/c.jpg', now() - interval '91 days') and not app.file_expired('clock-photos', 'a/b/c.jpg', now() - interval '89 days'), 'clock photos expire after 90 days (R7)');
 select pg_temp.check(app.file_expired('audit-photos', 'a/b/c-1.jpg', now() - interval '91 days') and app.file_expired('issue-photos', 'a/b/c.jpg', now() - interval '6 years'), 'pass and old incident photos expire (R7)');
 -- Serbian numbers

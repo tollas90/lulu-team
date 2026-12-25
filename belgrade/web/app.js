@@ -8336,7 +8336,7 @@ async function askAudit(body) {
 }
 const inLang = (x, k = '') => x[k + (srLang() ? 'sr' : 'en')] || '';
 const lookHtml = (x) => (!x.clear ? `<p><b>${trText('The photos are hard to compare.')}</b> <span data-raw>${esc(inLang(x))}</span></p>` : `${x.same ? '' : `<p class="bad">${trText('The second photo seems to show another place.')}</p>`}
-  <p><b>${trText('Changed')}</b><br><span data-raw>${esc(inLang(x))}</span></p>${inLang(x, 'left_') ? `<p class="bad"><b>${trText('Still there')}</b><br><span data-raw>${esc(inLang(x, 'left_'))}</span></p>` : `<p class="muted">${trText('Nothing of the finding can be seen in the second photo.')}</p>`}`);
+  <p>${x.same ? `<b>${trText('Changed')}</b><br>` : ''}<span data-raw>${esc(inLang(x))}</span></p>${inLang(x, 'left_') ? `<p class="bad"><b>${trText('Still there')}</b><br><span data-raw>${esc(inLang(x, 'left_'))}</span></p>` : x.same ? `<p class="muted">${trText('Nothing of the finding can be seen in the second photo.')}</p>` : ''}`);
 // Before and after next to each other, with what Claude sees below.
 async function beforeAfterSheet(f) {
   const urls = [], close = () => { urls.forEach((u) => URL.revokeObjectURL(u)); sheet.hidden = true; sheet.innerHTML = ''; };
