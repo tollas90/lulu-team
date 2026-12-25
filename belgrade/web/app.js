@@ -1592,13 +1592,18 @@ const reqDays = (r) => (REQ_DAYS.includes(r.kind) && !noCome(r) && ['pending', '
 async function fillReqDays(root, own = false) {
   const els = [...root.querySelectorAll('[data-rdays]')];
   if (!els.length) return;
-  const rows = await q(sb.rpc('request_days', { reqs: [...new Set(els.map((x) => x.dataset.rdays))].slice(0, 500) })).catch((e) => { console.error(e); return []; }) || [];
+  const reqs = [...new Set(els.map((x) => x.dataset.rdays))].slice(0, 500), soft = (e) => { console.error(e); return []; };
+  const [rows, ends] = (await Promise.all([q(sb.rpc('request_days', { reqs })).catch(soft), own ? [] : q(sb.rpc('request_contract', { reqs })).catch(soft)])).map((x) => x || []);
+  contractPills(root, ends);
   for (const el of els) {
     const x = rows.find((y) => y.id === el.dataset.rdays); if (!x) continue;
     el.textContent = trText('Working days counted: {n}').replace('{n}', x.days);
     if (!own && x.planned > x.days) el.insertAdjacentHTML('afterend', `<span class="pill pending">${esc(trText('On the rota for {p} of these days, but {n} count: in every 7 days at most the working days of the contract count.').replace('{p}', x.planned).replace('{n}', x.days))}</span>`);
   }
 }
+// A contract that ends in the leave year: more days asked than are due until then (round 111).
+const contractPills = (root, ends) => ends.forEach((x) => root.querySelectorAll(`[data-rdays="${x.id}"], [data-cend="${x.id}"]`).forEach((el) => el.insertAdjacentHTML('afterend',
+  `<span class="pill pending">${esc(trText('The contract ends on {d}. If it is not extended, only {n} of these {a} days are due.').replace('{d}', fullDate(x.contract_end)).replace('{n}', srNums(String(Math.max(0, Number(x.days))))).replace('{a}', x.asked))}</span>`)));
 const swapPast = (r) => r.kind === 'swap' && r.start_date < businessDay();   // only declined now: the database refuses it too
 const requestCard = (r, name, extra = '', readOnly = false) => `<div class="card item req">
   <div class="t"><b>${esc(name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>${readOnly ? '' : reqDays(r)}${leaveWhy(r)}${extra || r.note ? `<span class="muted">${extra}${r.note ? esc(r.note) : ''}</span>` : ''}${readOnly ? '' : lateLeave(r)}</div>
@@ -1968,11 +1973,12 @@ async function managerGlance(managed) {
   }).join('');
   // Shifts open today (a no-show or sickness): the people free to take them, with a number to call.
   const openCards = await Promise.all((openToday || []).slice(0, 6).map(async (o) => {
-    const cands = await q(sb.rpc('cover_candidates', { oid: o.id })).then((x) => x || []).catch(soft);
+    const [cands, chk] = await Promise.all(['cover_candidates', 'cover_checks'].map((f) => q(sb.rpc(f, { oid: o.id })).then((x) => x || []).catch(soft)));
+    (cands || []).forEach((c) => { c.chk = (chk || []).find((x) => x.person_id === c.person_id); });
     const offered = (c) => (o.offered_by || []).includes(c.person_id);
-    const free = (cands || []).filter((c) => !c.blocked && c.phone).sort((a, b) => offered(b) - offered(a)).slice(0, 3);
+    const free = (cands || []).filter((c) => !c.blocked && c.phone).sort((a, b) => coverRisk(a) - coverRisk(b) || offered(b) - offered(a)).slice(0, 3);
     return `<div class="card item"><div class="t"><b>${trText('Shift to cover')} ${hhmm(o.start_at)}–${hhmm(o.end_at)}</b><span class="muted">${multi ? `<span data-raw>${esc(managed.find((r) => r.id === o.restaurant_id)?.name || '')}</span> · ` : ''}<span data-raw>${esc(o.job_title || '')}</span></span>
-      ${cands ? free.map((c) => `<a class="btn" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${trText('Call')} <span data-raw>${esc(c.full_name)}</span></a>${offered(c) ? ` <span class="pill approved">${trText('Can take it')}</span>` : ''}`).join(' ') : loadFail('Who could cover did not load.')}</div>
+      ${cands ? free.map((c) => `<a class="btn" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${trText('Call')} <span data-raw>${esc(c.full_name)}</span></a>${offered(c) ? ` <span class="pill approved">${trText('Can take it')}</span>` : ''}${coverNote(c.chk)}`).join(' ') : loadFail('Who could cover did not load.')}</div>
       <a class="btn golink" href="#/rota?r=${o.restaurant_id}&w=${monday(t)}&cover=${o.id}">${trText('Find cover')} ›</a></div>`;
   }));
   const lateHtml = noClock ? `<h2>${trText('Not clocked in yet')}</h2>${loadFail('Clock-ins could not load, so nobody is shown as late.')}` : lateCards.length ? `<section aria-labelledby="h-late"><h2 id="h-late">${trText('Not clocked in yet')}</h2><div class="list">${lateCards.join('')}</div><p class="error" id="lead-m" role="alert"></p></section>` : '';
@@ -1986,6 +1992,9 @@ function onceOnly() {
   view.querySelectorAll('.glance .daynote a[href]').forEach((a) => { if (said.has(a.getAttribute('href'))) a.closest('.daynote').remove(); });
   view.querySelectorAll('.glck').forEach((d) => { if (!d.querySelector('.daynote')) d.remove(); });
 }
+// Who could cover: what they already work that day, and the limit this shift would break (round 111). 2 = refused, 1 = over a limit.
+const coverRisk = (c) => (c.blocked ? 2 : c.chk?.over_day || c.chk?.short_rest ? 1 : 0);
+const coverNote = (k) => (!k ? '' : `${k.same_day ? `<span class="pill pending">${esc(trText('Already works {t} that day').replace('{t}', k.same_day))}</span>` : ''}${k.over_day ? `<span class="pill declined">${esc(trText('{n} h on one day with this shift: over the limit').replace('{n}', srNums(String(Number(k.day_hours)))))}</span>` : ''}${k.short_rest ? `<span class="pill declined">${esc(trText('Only {n} h rest next to this shift: at least 12 h is needed').replace('{n}', srNums(String(Number(k.rest_hours)))))}</span>` : ''}`);
 // A clock-in counts for a shift when they were in during it: still in, or out after it started.
 const clockedOn = (x, entries) => entries.some((c) => c.person_id === x.person_id && (!c.out_at || Date.parse(c.out_at) > tsMs(x.start_at)));
 // The shift lead's card on Today: who is on, who is in, who is late. Clock out and no-show in one tap each.
@@ -2033,11 +2042,13 @@ function chefToday(x) {
     ${x.open.length ? `<section aria-labelledby="h-copen"><h2 id="h-copen">${trText('Shifts to cover')}</h2><div class="list">${x.open.map((o) => `<details class="card fold"><summary><b>${esc(dayLabel(o.day))} ${o.start}–${o.end}</b> <span class="muted">${esc(trText(o.job_title || ''))}</span></summary>
         ${o.free.length ? `<div class="list">${o.free.map((f) => `<div class="card item"><div class="t"><b data-raw>${esc(f.name)}</b><span class="muted">${f.job_title ? `<span>${esc(trText(f.job_title))}</span> · ` : ''}${trText('{n} h this week').replace('{n}', n2(f.hours))}</span>${f.offered ? `<span class="pill approved">${trText('Can take it')}</span>` : ''}</div>${call(f.phone)}<button type="button" class="primary" data-cgive="${o.id}" data-p="${f.id}">${trText('Give the shift')}</button></div>`).join('')}</div>` : `<p class="muted">${trText('Nobody in the kitchen is free then. Ask the manager to look at other teams or restaurants.')}</p>`}</details>`).join('')}</div></section>` : ''}
     ${x.requests.length ? `<section aria-labelledby="h-creq"><h2 id="h-creq">${trText('Days off to decide')}</h2><div class="list">${x.requests.map((r) => `<div class="card item req"><div class="t"><b data-raw>${esc(r.name)}</b><span>${REQ_LABEL[r.kind]} · ${range(r)}</span>
-        ${r.swap_name ? `<span class="muted">${trText('Swap with {x}').replace('{x}', `<span data-raw>${esc(r.swap_name)}</span>`)}</span>` : ''}${r.note ? `<span class="muted" data-raw>${esc(r.note)}</span>` : ''}${r.also ? `<span class="pill pending">${trText('Also off in the kitchen then: {n}').replace('{n}', r.also)}</span>` : ''}${lateLeave(r)}</div>
+        ${r.swap_name ? `<span class="muted">${trText('Swap with {x}').replace('{x}', `<span data-raw>${esc(r.swap_name)}</span>`)}</span>` : ''}${r.note ? `<span class="muted" data-raw>${esc(r.note)}</span>` : ''}${r.also ? `<span class="pill pending">${trText('Also off in the kitchen then: {n}').replace('{n}', r.also)}</span>` : ''}<span hidden data-cend="${r.id}"></span>${lateLeave(r)}</div>
         <div class="row"><button type="button" data-cno="${r.id}">${trText('Decline')}</button>${swapPast(r) ? `<span class="pill pending">${trText('The day has passed')}</span>` : r.kind === 'swap' && !r.swap_agreed_at ? `<span class="pill pending">${trText('Colleague has not agreed')}</span>` : `<button type="button" class="primary" data-cyes="${r.id}">${trText('Approve')}</button>`}</div></div>`).join('')}</div></section>` : ''}`;
 }
 function bindChef() {
   const tap = (sel, run) => view.querySelectorAll(sel).forEach((b) => { b.onclick = async () => { b.disabled = true; try { await run(b); render(); } catch (e) { fail(e); b.disabled = false; } }; });
+  const cends = [...view.querySelectorAll('[data-cend]')].map((x) => x.dataset.cend);
+  if (cends.length) q(sb.rpc('request_contract', { reqs: cends })).then((x) => contractPills(view, x || [])).catch((e) => console.error(e));
   tap('[data-cyes]', async (b) => { await q(sb.rpc('lead_decide', { req: b.dataset.cyes, yes: true })); sessionStorage.setItem('flash', 'Approved. The person can see it now.'); });
   tap('[data-cgive]', async (b) => { await q(sb.rpc('lead_cover', { oid: b.dataset.cgive, pid: b.dataset.p })); sessionStorage.setItem('flash', 'Shift covered. They see it on their rota.'); });
   view.querySelectorAll('[data-cno]').forEach((b) => { b.onclick = () => askDecline(async (why) => { await q(sb.rpc('lead_decide', { req: b.dataset.cno, yes: false, why }));
@@ -3471,16 +3482,17 @@ async function showRota(params) {
       const o = openShifts.find((x) => x.id === oid);
       if (b) b.disabled = true;
       let cands;
-      try { cands = await q(sb.rpc('cover_candidates', { oid: o.id })); } catch (e) { fail(e); if (b) b.disabled = false; return; }
+      let chk = [];
+      try { [cands, chk] = await Promise.all([q(sb.rpc('cover_candidates', { oid: o.id })), q(sb.rpc('cover_checks', { oid: o.id })).then((x) => x || []).catch((e) => { console.error(e); return null; })]); } catch (e) { fail(e); if (b) b.disabled = false; return; }
       // who said "I can take it" comes first
-      cands = cands.map((c) => ({ ...c, offered: (o.offered_by || []).includes(c.person_id) })).sort((x, y) => y.offered - x.offered);
+      cands = cands.map((c) => ({ ...c, offered: (o.offered_by || []).includes(c.person_id), chk: (chk || []).find((x) => x.person_id === c.person_id) })).sort((x, y) => coverRisk(x) - coverRisk(y) || y.offered - x.offered);
       const candCard = (c) => `<div class="card item row">
             <div class="t" style="flex:1"><b data-raw>${esc(c.full_name)}</b><span class="muted">${esc([c.department, c.job_title].filter(Boolean).join(' · '))} · ${Number(c.week_hours).toFixed(1)} h this week</span>
             ${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${trText('Call')} <span data-raw>${esc(c.phone)}</span></a>` : ''}
-            ${c.offered ? `<span class="pill approved">${trText('Can take it')}</span>` : ''}${c.blocked ? `<span class="pill declined">${esc(c.blocked)}</span>` : ''}</div>
-            ${missLine(c)}${c.blocked ? '' : c.missing ? (mayOverride ? `<button type="button" data-cover="${c.person_id}">${trText('Give with a reason')}</button>` : '') : `<button type="button" class="primary" data-cpick="${c.person_id}">Give the shift</button>`}</div>`;
+            ${c.offered ? `<span class="pill approved">${trText('Can take it')}</span>` : ''}${c.blocked ? `<span class="pill declined">${esc(c.blocked)}</span>` : coverNote(c.chk)}</div>
+            ${missLine(c)}${c.blocked ? '' : c.missing ? (mayOverride ? `<button type="button" data-cover="${c.person_id}">${trText('Give with a reason')}</button>` : '') : `<button type="button"${coverRisk(c) ? '' : ' class="primary"'} data-cpick="${c.person_id}">Give the shift</button>`}</div>`;
       openSheet(`Who covers ${dayLabel(o.work_date)} ${hhmm(o.start_at)}–${hhmm(o.end_at)}?`, (cands.length
-        ? `<p class="muted">Free at that time, not on leave. Same department first, then fewest hours this week.</p>${coverList(cands, candCard)}`
+        ? `${chk ? '' : loadFail('Rest and hours of the day could not be checked.')}<p class="muted">Free at that time, not on leave. Same department first, then fewest hours this week.</p>${coverList(cands, candCard)}`
         : '<p class="muted">Nobody here is free at that time. Ask another restaurant of the group, or change the shift.</p>') + `<div class="row end" style="margin-top:12px"><button type="button" id="c-else">${trText('Ask another restaurant')}</button></div>`, () => {
         sheet.querySelectorAll('[data-cover]').forEach((x) => { x.onclick = () => askReason('Give the shift without the skill', 'Why this person? The managers see it.', async (why) => {
           await q(sb.rpc('fill_open_shift_anyway', { oid: o.id, pid: x.dataset.cover, p_reason: why })); sessionStorage.setItem('flash', trText('Shift covered. They see it on their rota.')); sheet.hidden = true; sheet.innerHTML = ''; nav(week); }); });
@@ -4030,6 +4042,8 @@ function periodRange(p, params = new URLSearchParams(), vs = 'prev') {
   else if (p === 'y') { pFrom = pTo = addDays(y, -7); vsLabel = 'same day last week'; }
   else if (p === 'lw') { pFrom = addDays(from, -7); pTo = addDays(to, -7); vsLabel = 'the week before'; }
   else if (p === 'mtd' || p === 'lm') { pFrom = addMonths(from, -1); const e = monthEnd(pFrom); pTo = addDays(pFrom, len - 1) > e ? e : addDays(pFrom, len - 1); vsLabel = p === 'lm' ? 'the month before' : 'same days last month'; }
+  // chosen dates: the same weekdays, whole weeks earlier, so a Monday to Thursday is not held against a weekend (round 111)
+  else if (label === 'Chosen dates') { const w = Math.ceil(len / 7); pFrom = addDays(from, -7 * w); pTo = addDays(to, -7 * w); vsLabel = w === 1 ? 'the same days a week before' : `the same weekdays ${w} weeks before`; }
   else { pTo = addDays(from, -1); pFrom = addDays(from, -len); vsLabel = `the ${len} days before`; }
   return [from, to, pFrom, pTo, label, vsLabel];
 }
@@ -4085,7 +4099,7 @@ async function showCC(params) {
     kpi('Covers', rsd(t.covers), delta(mt.covers, mp.covers)),
     kpi('Average spend, RSD', rsd(t.avg), delta(mt.avg, mp.avg)),
     seesPay ? kpi('Labour cost', pct(t.labourPct), t.labourPct != null && tp.labourPct != null ? t.labourPct - tp.labourPct : null, 'down', `${trText('Target {p}%').replace('{p}', LABOUR_TARGET)}${t.provisional ? ` · ${trText('provisional')}` : ''}${t.incomplete ? ` · ${trText('Incomplete days')}: ${t.incomplete}` : ''}`)
-      .replace(/% vs/, ' pts vs') : kpi('Labour hours', rsd(t.hours), delta(mt.hours, mp.hours), 'down'),
+      .replace(/% vs/, ' pts vs').replace(/% u odnosu/, ' p.p. u odnosu') : kpi('Labour hours', rsd(t.hours), delta(mt.hours, mp.hours), 'down'),
     kpi('Sales per labour hour, RSD', rsd(t.splh), delta(mt.splh, mp.splh)),
   ].join('') + (m.n < m.of ? `<p class="muted kpi-note">${trText('Changes compare only days closed on both sides')}: ${closedNote(m)}.</p>` : '');
 
@@ -4323,11 +4337,11 @@ function salesChart(days) {
 // Labour by department: hours and (for pay roles) cost, share of labour, % of that restaurant's sales, and the change.
 // The comparison period as a whole sentence each, so Serbian gets the right case.
 const CHANGE_VS = { 'same weekdays last year': 'Change is against the same weekdays last year.', 'same day last week': 'Change is against the same day last week.',
-  'the week before': 'Change is against the week before.', 'same days last month': 'Change is against the same days last month.', 'the month before': 'Change is against the month before.' };
-const changeVs = (v) => { const n = /^the (\d+) days before$/.exec(v)?.[1]; return n ? trText('Change is against the {n} days before.').replace('{n}', n) : trText(CHANGE_VS[v] || `Change is against ${v}.`); };
+  'the same days a week before': 'Change is against the same days a week before.', 'the week before': 'Change is against the week before.', 'same days last month': 'Change is against the same days last month.', 'the month before': 'Change is against the month before.' };
+const changeVs = (v) => { const w = /^the same weekdays (\d+) weeks before$/.exec(v)?.[1]; if (w) return trText('Change is against the same weekdays {n} weeks before.').replace('{n}', w); const n = /^the (\d+) days before$/.exec(v)?.[1]; return n ? trText('Change is against the {n} days before.').replace('{n}', n) : trText(CHANGE_VS[v] || `Change is against ${v}.`); };
 const COMPARED = { 'same weekdays last year': 'Compared with the same weekdays last year.', 'same day last week': 'Compared with the same day last week.',
-  'the week before': 'Compared with the week before.', 'same days last month': 'Compared with the same days last month.', 'the month before': 'Compared with the month before.' };
-const comparedWith = (v) => { const n = /^the (\d+) days before$/.exec(v)?.[1]; return n ? trText('Compared with the {n} days before.').replace('{n}', n) : trText(COMPARED[v] || `Compared with ${v}.`); };
+  'the same days a week before': 'Compared with the same days a week before.', 'the week before': 'Compared with the week before.', 'same days last month': 'Compared with the same days last month.', 'the month before': 'Compared with the month before.' };
+const comparedWith = (v) => { const w = /^the same weekdays (\d+) weeks before$/.exec(v)?.[1]; if (w) return trText('Compared with the same weekdays {n} weeks before.').replace('{n}', w); const n = /^the (\d+) days before$/.exec(v)?.[1]; return n ? trText('Compared with the {n} days before.').replace('{n}', n) : trText(COMPARED[v] || `Compared with ${v}.`); };
 function deptBlock(rows, prev, report, vsLabel, showRest) {
   if (!rows.length) return '';
   const pay = rows.some((r) => r.labour_cost != null);
@@ -6528,12 +6542,13 @@ async function showPerson(params) {
   // Board 3: the change history on the record, for group HR and owners (from the audit log; HR, pay and closes kept 5 years).
   if (!isNew && me.strong && (me.is_group_hr || isGroupOwner())) {
     view.insertAdjacentHTML('beforeend', `<details class="card fold" id="hist" style="margin-top:16px"><summary>${trText('History of changes')} <span class="muted">${trText('who changed what, and when')}</span></summary><div id="hist-b"><p class="muted">${trText('Loading…')}</p></div></details>`);
-    const HT = { people: 'Record', pay_rates: 'Pay rate', pay_changes: 'Pay item', requests: 'Leave or absence', role_assignments: 'Access', person_checks: 'Starter checks', hours: 'Hours', contract_terms: 'Contract' };
-    const val = (v) => (v == null ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 60);
     $('#hist').addEventListener('toggle', async () => {
       if (!$('#hist').open || $('#hist').dataset.done) return; $('#hist').dataset.done = '1';
       try {
-        const rows = (await q(sb.rpc('person_history', { pid: p.id, lim: 200 }))) || [];
+        const [all, words] = await Promise.all([q(sb.rpc('person_history', { pid: p.id, lim: 200 })), import(`./loglabels.js?v=${APP_V}`)]);
+        const { TABLES, FIELDS } = words, L = srLang() ? 1 : 0, { say } = logWords(words, L);
+        const keysOf = (h) => Object.keys({ ...h.old_row, ...h.new_row }).filter((k) => FIELDS[k] && (h.action !== 'UPDATE' || JSON.stringify(h.old_row?.[k] ?? null) !== JSON.stringify(h.new_row?.[k] ?? null)));
+        const rows = (all || []).filter((h) => h.action !== 'UPDATE' || keysOf(h).length);
         // A pay row says its amount and first day, also when it is new or approved (round 64).
         const ids = [...new Set(rows.flatMap((h) => [h.old_row, h.new_row].flatMap((x) => Object.entries(x || {}).filter(([k, v]) => /(_by|_person|^actor)$/.test(k) && v).map(([, v]) => v))))];
         const hn = ids.length ? await inChunks(ids, (c) => sb.from('people').select('id, full_name').in('id', c)).catch(() => []) : [];
@@ -6542,12 +6557,14 @@ async function showPerson(params) {
           if (h.table_name === 'pay_changes' && x.amount != null) return `${trText(PAY_KIND[x.kind] || x.kind || '')} ${rsdL(x.amount)} RSD${x.effective_date ? `, ${fullDate(x.effective_date)}` : ''}`;
           if (h.table_name === 'contract_terms' && x.valid_until) return trText('Until {d}: {t}').replace('{d}', fullDate(x.valid_until)).replace('{t}', x.contract_type ? `${trText(CONTRACT_LABEL[x.contract_type] || x.contract_type)}, ${srNums(String(x.week_hours ?? 40))} h` : '…');
           return ''; };
-        const hv = (k, v) => (/(_by|_person)$/.test(k) && hn.find((n) => n.id === v)?.full_name) || val(v);
-        $('#hist-b').innerHTML = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('When')}</th><th>${trText('What')}</th><th>${trText('Change')}</th><th>${trText('By')}</th></tr></thead><tbody>
-          ${rows.map((h) => { const keys = Object.keys(h.new_row || h.old_row || {}).slice(0, 5);
-            const what = h.action === 'UPDATE' ? keys.map((k) => `${esc(k)}: ${esc(hv(k, h.old_row?.[k]))} → ${esc(hv(k, h.new_row?.[k]))}`).join('<br>')
+        const place = async (t, k) => { const want = [...new Set(rows.flatMap((h) => [h.old_row?.[k], h.new_row?.[k]]).filter(Boolean))]; return want.length ? q(sb.from(t).select('id, name').in('id', want)).catch(() => []) : []; };
+        const names = Object.fromEntries([...hn.map((n) => [n.id, n.full_name]), ...(await Promise.all([place('departments', 'department_id'), place('companies', 'employer_id')])).flat().map((n) => [n.id, n.name])]);
+        const hv = (k, v) => say(v, k, names);
+        $('#hist-b').innerHTML = rows.length ? `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('When')}</th><th>${trText('What')}</th><th>${trText('What changed')}</th><th>${trText('By')}</th></tr></thead><tbody>
+          ${rows.map((h) => { const keys = keysOf(h);
+            const what = h.action === 'UPDATE' ? keys.map((k) => `${esc(FIELDS[k][L])}: ${esc(hv(k, h.old_row?.[k]))} → ${esc(hv(k, h.new_row?.[k]))}`).join('<br>')
               : `${trText(({ INSERT: 'Added', DELETE: 'Removed', TRANSFER: 'Transferred', CORRECT: 'Corrected', CANCEL: 'Cancelled' })[h.action] || h.action)}`;
-            return `<tr><td>${new Date(h.at).toLocaleString('en-GB', { timeZone: 'Europe/Belgrade', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td>${trText(HT[h.table_name] || h.table_name)}</td><td class="wrap" data-raw>${payLine(h) ? `<b>${esc(payLine(h))}</b><br>` : ''}${what}</td><td data-raw>${esc(h.actor_name || trText('System'))}</td></tr>`; }).join('')}</tbody></table></div>`
+            return `<tr><td>${new Date(h.at).toLocaleString('en-GB', { timeZone: 'Europe/Belgrade', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td>${esc(TABLES[h.table_name] ? TABLES[h.table_name][L + 1] : trText('Other'))}</td><td class="wrap" data-raw>${payLine(h) ? `<b>${esc(payLine(h))}</b><br>` : ''}${what}</td><td data-raw>${esc(h.actor_name || trText('System'))}</td></tr>`; }).join('')}</tbody></table></div>`
           : `<p class="muted">${trText('No changes recorded yet.')}</p>`;
       } catch (err) { $('#hist-b').innerHTML = `<p class="error">${esc(plainError(err))}</p>`; }
     });
@@ -6888,7 +6905,7 @@ async function showLeave(params) {
   const t = today();
   // Fresh board G: from November, leave asked now is mostly for next year, so that balance is shown too.
   const nextToo = new Date().getMonth() >= 10;
-  const [left, mine, askedOfMe, myShiftsAhead, allMates, leftNext, boss] = await Promise.all([
+  const [left, mine, askedOfMe, myShiftsAhead, allMates, leftNext, boss, ends] = await Promise.all([
     q(sb.rpc('leave_left', { pid: me.person_id, yr })).catch((e) => { console.error(e); return undefined; }),
     q(sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, note, reason, status, decline_reason, swap_person_id, swap_agreed_at, created_at')
       .eq('person_id', me.person_id).order('start_date', { ascending: false }).limit(30)).then(withFaith),
@@ -6897,6 +6914,7 @@ async function showLeave(params) {
     me.restaurant_id ? q(sb.from('colleagues').select('id, full_name, department_id').eq('restaurant_id', me.restaurant_id).order('full_name')) : [],
     nextToo ? q(sb.rpc('leave_left', { pid: me.person_id, yr: yr + 1 })).catch((e) => { console.error(e); return undefined; }) : null,
     me.restaurant_id ? dutyManager() : null,
+    q(sb.rpc('my_contract_leave')).catch((e) => { console.error(e); return []; }),
   ]);
   await withHealth(mine);
   const unsigned = new Set((await q(sb.from('leave_letters').select('request_id').eq('person_id', me.person_id).is('received_at', null).is('voided_at', null))).map((x) => x.request_id));
@@ -6923,7 +6941,8 @@ async function showLeave(params) {
     <p class="lead">Your manager sees your request the next time they open the app, and the answer shows here.</p>
     ${me.agency ? `<div class="notice">${trText('Your agency gives you your leave. Here you ask for a day off, so the rota is right.')}</div>` : `<div class="card stat"><span class="n">${left === undefined ? '…' : left ?? '–'}</span><span>${left === undefined ? `${trText('Your leave balance could not load.')} <button type="button" class="link" onclick="location.reload()">${trText('Try again')}</button>` : `${trText('annual leave days left in')} ${yr}`}</span></div>
     ${leftNext === undefined ? loadFail('Next year\'s leave balance could not load.') : ''}
-    ${leftNext != null ? `<div class="card stat"><span class="n">${leftNext}</span><span>${trText('annual leave days for')} ${yr + 1}</span></div>` : ''}`}
+    ${leftNext != null ? `<div class="card stat"><span class="n">${leftNext}</span><span>${trText('annual leave days for')} ${yr + 1}</span></div>` : ''}
+    ${(ends || []).filter((x) => x.yr === yr || leftNext != null).slice(0, 1).map((x) => `<p class="muted">${esc(trText('Your contract ends on {d}. If it is not extended, you have {n} of the days for {y}.').replace('{d}', fullDate(x.contract_end)).replace('{n}', srNums(String(Math.max(0, Number(x.days))))).replace('{y}', x.yr))}</p>`).join('')}`}
     ${askedOfMe.length ? `<h2>Swaps asked of you</h2><div class="list">${askedOfMe.map((r) => swapCard(r, mateName(r.person_id))).join('')}</div>` : ''}
     <h2>New request</h2>
     <form id="f-req" class="card">
@@ -8893,7 +8912,7 @@ async function showInspect(params) {
       : `<div class="card"><p style="margin:0">${trText('No leave decisions in the last 12 months.')}</p></div>`;
   }
   view.innerHTML = `<p class="eyebrow noprint"><a href="#/">${trText('Today')}</a></p><h1>${trText('Labour inspection')}</h1>
-    <p class="muted" data-raw>${esc(name)} · ${fullDate(today())}</p>
+    <p class="muted" data-raw>${esc(name)} · ${fullDate(tab === 'today' ? businessDay() : today())}</p>
     ${mine.length > 1 ? placePick(mine.map((r) => [r.id, r.name]), rid, (id) => `#/inspect?r=${id}&t=${tab}`) : ''}
     ${full ? `<p class="subtabs noprint"><a href="${link('today')}" class="${tab === 'today' ? 'on' : ''}">${trText('Here today')}</a> · <a href="${link('certs')}" class="${tab === 'certs' ? 'on' : ''}">${trText('Certificates')}</a> · <a href="${link('hours', '&m=' + month)}" class="${tab === 'hours' ? 'on' : ''}">${trText('Hours record (evidencija)')}</a> · <a href="${link('rota', '&m=' + month)}" class="${tab === 'rota' ? 'on' : ''}">${trText('Rota (raspored)')}</a> · <a href="${link('leave')}" class="${tab === 'leave' ? 'on' : ''}">${trText('Leave decisions')}</a></p>` : ''}
     <div class="row noprint">${canSeeHistory(rid) ? `<a href="#/checkhistory?r=${rid}">${trText('Checklist history')}</a><a href="#/issues?r=${rid}">${trText('Incidents and repairs')}</a>` : ''}<span class="spacer"></span><button id="print">${trText('Print or save as PDF')}</button></div>
@@ -11983,18 +12002,9 @@ async function showCompanySettings(params, slot, restPage = false) {
 // ------------------------------------------------------------------ change log (Zsolt, 24 Dec): who changed what, and when.
 // Owners see the restaurants they own, group HR sees all. Nobody can change or remove a line.
 const canSeeLog = () => !!me?.strong && (isOwner() || !!me.is_group_hr);
-async function showChangeLog(params) {
-  if (!canSeeLog()) return noAccessPage('The change log is for owners and Group HR.');
-  view.className = 'narrowpage logpage';
-  const { TABLES, FIELDS, ACTIONS, VALUES, PARTS } = await import(`./loglabels.js?v=${APP_V}`);
-  const L = srLang() ? 1 : 0, now = today(), okDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : null);
-  const to = okDay(params.get('to')) || now, from = okDay(params.get('from')) || addDays(to, -6);
-  const rid = params.get('r') || '', area = params.get('a') || '', find = params.get('q') || '', auto = params.get('auto') === '1';
-  const places = (me.restaurants || []).filter((r) => me.is_group_hr || isGroupOwner() || me.roles.some((x) => x.role === 'owner' && x.restaurant_id === r.id));
-  const areas = [...new Set(Object.values(TABLES).map((x) => x[0]))];
-  const ask = (before) => q(sb.rpc('change_log', { p_from: from, p_to: to, p_rid: rid || null, p_tables: area ? Object.keys(TABLES).filter((k) => TABLES[k][0] === area) : null, p_find: find || null, p_auto: auto, p_before: before }));
+// Values of the change log in the person's language; the history on a person's page uses the same words (round 111).
+function logWords({ FIELDS, VALUES, PARTS }, L) {
   const isId = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(v);
-  const tName = (t) => (TABLES[t] ? TABLES[t][L + 1] : trText('Other'));
   // one line of a list: its text in this language, with the amount or limits it carries
   const itemName = (x, names) => {
     if (x == null || typeof x !== 'object') return say(x, '', names);
@@ -12015,6 +12025,20 @@ async function showChangeLog(params) {
     if (/^[a-z][a-z_]*$/.test(v)) { const c = (v[0].toUpperCase() + v.slice(1)).replace(/_/g, ' '); return ROLE_LABEL[v] ? trText(ROLE_LABEL[v]) : VALUES[c] ? (L ? VALUES[c] : c) : trText(c); }
     return v.length > 300 ? `${v.slice(0, 300)}…` : v;
   };
+  return { isId, itemName, say };
+}
+async function showChangeLog(params) {
+  if (!canSeeLog()) return noAccessPage('The change log is for owners and Group HR.');
+  view.className = 'narrowpage logpage';
+  const { TABLES, FIELDS, ACTIONS, VALUES, PARTS } = await import(`./loglabels.js?v=${APP_V}`);
+  const L = srLang() ? 1 : 0, now = today(), okDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : null);
+  const to = okDay(params.get('to')) || now, from = okDay(params.get('from')) || addDays(to, -6);
+  const rid = params.get('r') || '', area = params.get('a') || '', find = params.get('q') || '', auto = params.get('auto') === '1';
+  const places = (me.restaurants || []).filter((r) => me.is_group_hr || isGroupOwner() || me.roles.some((x) => x.role === 'owner' && x.restaurant_id === r.id));
+  const areas = [...new Set(Object.values(TABLES).map((x) => x[0]))];
+  const ask = (before) => q(sb.rpc('change_log', { p_from: from, p_to: to, p_rid: rid || null, p_tables: area ? Object.keys(TABLES).filter((k) => TABLES[k][0] === area) : null, p_find: find || null, p_auto: auto, p_before: before }));
+  const { isId, itemName, say } = logWords({ FIELDS, VALUES, PARTS }, L);
+  const tName = (t) => (TABLES[t] ? TABLES[t][L + 1] : trText('Other'));
   const line = (x, names) => {
     const up = x.action === 'UPDATE', keys = Object.keys({ ...x.old, ...x.new }).filter((k) => FIELDS[k] && k !== 'person_id' && !(k === 'key' && /^law_/.test(x.table)) && !(k === 'restaurant_id' && (!up || x.old?.[k] === x.new?.[k])));
     const moved = up ? keys.filter((k) => JSON.stringify(x.old?.[k] ?? null) !== JSON.stringify(x.new?.[k] ?? null)) : keys.filter((k) => { const v = (x.new || x.old)[k]; return v != null && v !== '' && v !== false; });
@@ -13497,7 +13521,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 213;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 214;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
