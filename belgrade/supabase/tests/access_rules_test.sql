@@ -8734,6 +8734,11 @@ select pg_temp.u('fc');
 select pg_temp.check((select bool_and(x ->> 'office' is not null) and count(*) filter (where (x ->> 'office')::boolean and x ->> 'role' = 'Owner') > 0 and count(*) filter (where x ->> 'role' = 'Group HR') > 0
   and count(*) filter (where x ->> 'role' = 'Corporate executive chef') > 0 from jsonb_array_elements(public.dm_people()) x), '378: a head chef writes to owners, group HR and the corporate chef');
 do $$ begin perform public.kitchen_rota(current_setting('t.r335')::uuid, 'lead_week', '{"week": "2033-08-15"}'); raise exception 'FAIL 378: a head chef used the corporate rota'; exception when insufficient_privilege then null; end $$;
+-- 388: only the corporate chef compares kitchens; no money in it
+do $$ begin perform public.kitchens_compare(); raise exception 'FAIL 388: a head chef compared kitchens'; exception when insufficient_privilege then null; end $$;
+select pg_temp.u('fa');
+select pg_temp.check((select jsonb_array_length(j -> 'kitchens') >= 1 and (select bool_and(jsonb_array_length(k -> 'weeks') = 8) from jsonb_array_elements(j -> 'kitchens') k) and not (j::text ~ '"(cost|sales|covers|hours)"') from public.kitchens_compare() j), '388: eight weeks for each kitchen, no amounts');
+select pg_temp.u('fc');
 -- 387: the same page for a head chef, their own kitchen only; not for another lead
 select pg_temp.check((select jsonb_array_length(j -> 'kitchens') = 1 and j -> 'kitchens' -> 0 ->> 'id' = current_setting('t.r335') and (j -> 'kitchens' -> 0 ->> 'plans')::boolean and j ->> 'drafts' = '0' and j ->> 'group_chef_id' is not null from public.group_chef_day() j), '387: a head chef sees their own kitchen');
 select pg_temp.u('fd');
