@@ -2188,3 +2188,6 @@ body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:n
 .audpair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .audpair figure { margin: 0; min-width: 0; } .audpair figcaption { font-size: 14px; color: var(--muted); margin-bottom: 4px; }
 .audpair figure > div { min-height: 120px; background: var(--soft); font-size: 14px; } .audpair img { width: 100%; display: block; }
 .card.audsum { background: var(--green-soft); border-color: transparent; } .audsum h2 { margin-top: 0; } .audsum h3 { margin: 12px 0 4px; font-size: 15px; } .audsum ul { margin: 0; padding-left: 18px; } .audsum li { margin: 4px 0; }
+
+/* a photo of an audit answer that did not get saved */
+.audupl { margin: 6px 0; font-size: 14px; } .audupl.error { border-left: 3px solid currentColor; padding: 6px 10px; } .audupl button { margin: 4px 6px 0 0; }
