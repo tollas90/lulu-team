@@ -9059,5 +9059,37 @@ do $x$ declare r public.chat_rooms; m public.chat_messages; a uuid; b uuid; begi
   perform set_config('t.a366', a::text, true); perform set_config('t.r366', r.id::text, true);
 end $x$;
 select pg_temp.check(exists (select 1 from public.notifications where person_id = current_setting('t.a366')::uuid and kind = 'chat' and ref = current_setting('t.r366') and read_at is null), '366: it rings even with the old sound-off mark');
+-- 370: Claude's test questions: who may ask, and the limits
+insert into public.sops (title, dept, steps) values ('Ask 370', 'all', jsonb_build_array(jsonb_build_object('en', 'Tell the manager on duty at once and stay with the guest until someone comes. Never leave alone.', 'sr', '', 'critical', true))), ('Short 370', 'all', '[{"en":"Smile"}]');
+update public.sops set steps = jsonb_set(steps, '{0,en}', to_jsonb((steps -> 0 ->> 'en') || ' Call ' || (select full_name from public.people where position(' ' in full_name) > 0 and length(full_name) >= 5 order by id limit 1))) where title = 'Ask 370';
+select set_config('t.s370', (select id::text from public.sops where title = 'Ask 370'), true), set_config('t.s370b', (select id::text from public.sops where title = 'Short 370'), true),
+  set_config('t.n370', (select full_name from public.people where position(' ' in full_name) > 0 and length(full_name) >= 5 order by id limit 1), true);
+create function pg_temp.err370(q text) returns text language plpgsql as $x$ begin execute q; return 'ok'; exception when others then return sqlstate || ' ' || sqlerrm; end $x$;
+set local role authenticated; select pg_temp.u('10');
+select set_config('t.o370', public.ai_sop_start(current_setting('t.s370')::uuid)::text, true);
+select pg_temp.check((current_setting('t.o370')::jsonb -> 'steps' -> 0 ->> 'critical')::boolean and position(current_setting('t.n370') in current_setting('t.o370')) = 0 and position('[name]' in current_setting('t.o370')) > 0, '370: the steps come without full names');
+select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370b'))) like '22023 The procedure is too short%', '370: too short');
+select pg_temp.check(pg_temp.err370(format('select public.ai_run_done(%L, 1, 1, 0, true)', current_setting('t.o370')::jsonb ->> 'run')) like '42501%', '370: a person cannot write the cost');
+select pg_temp.check(pg_temp.err370('select * from public.ai_runs') like '42501%', '370: a person cannot read the log');
+reset role;
+select public.ai_run_done((current_setting('t.o370')::jsonb ->> 'run')::uuid, 1000, 2000, 49.6, true);
+select pg_temp.check((select status = 'done' and cost_usd = 49.6 from public.ai_runs where id = (current_setting('t.o370')::jsonb ->> 'run')::uuid), '370: the cost is kept');
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 Claude has reached the limit%', '370: the monthly limit holds');
+reset role; update public.group_settings set ai_monthly_usd = 0;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 The help of Claude is switched off%', '370: 0 switches it off');
+reset role; update public.group_settings set ai_monthly_usd = 500;
+insert into public.ai_runs (person_id, kind, status, cost_usd) select p.id, 'sop_questions', 'done', 0 from public.people p, generate_series(1, 20) where p.user_id is not null;
+set local role authenticated; select pg_temp.u('10');
+select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '22023 That is enough%', '370: 20 a day');
+reset role; delete from public.ai_runs;
+do $x$ declare u uuid; begin
+  select user_id into u from public.people p where p.user_id is not null and not p.group_chef and not p.head_chef and not p.sous_chef and p.lead_department is null and not exists (select 1 from public.role_assignments r where r.person_id = p.id and r.role <> 'staff') order by p.id limit 1;
+  perform set_config('request.jwt.claim.sub', u::text, true);
+end $x$;
+set local role authenticated;
+select pg_temp.check(pg_temp.err370(format('select public.ai_sop_start(%L)', current_setting('t.s370'))) like '42501%', '370: a waiter cannot ask');
+reset role;
 rollback;
 \echo ALL TESTS PASSED
