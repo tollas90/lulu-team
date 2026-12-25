@@ -2103,3 +2103,14 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 .ailock p { margin: 8px 0 0; overflow-wrap: anywhere; }
 #ck-new { margin-bottom: 14px; }
 .aikeep { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* Izi, the assistant of head office (v238) */
+.chav.k-izi { background: linear-gradient(160deg, #efe3cd, #e2cfae); color: #6d4f22; } .chav.k-izi { font: italic 500 23px/1 Georgia, 'Times New Roman', serif; }
+.chizi { padding: 10px 0 0; }
+.tx.izi { overflow-wrap: anywhere; } .tx.izi > * { margin: 0 0 8px; } .tx.izi > :last-child { margin-bottom: 0; } .tx.izi ol, .tx.izi ul { padding-left: 20px; } .tx.izi li { margin: 3px 0; } .tx.izi b { font-weight: 600; }
+.izihi { max-width: 420px; margin: 40px auto; text-align: center; } .izihi .chav { width: 56px; height: 56px; font-size: 33px; } .izihi .lead { margin: 16px 0 6px; }
+.iziq { display: flex; flex-direction: column; gap: 8px; margin-top: 22px; } .iziq button { border: 1px solid var(--line2); background: #fff; border-radius: 22px; padding: 11px 18px; min-height: 44px; font: inherit; color: var(--ink); } .iziq button:hover { background: var(--soft); }
+.izinote { font-size: 12.5px; margin: 8px 6px 0; } .izierr { margin: 14px 0 0 48px; }
+.izidots { display: inline-flex; gap: 5px; align-items: center; min-height: 40px; } .izidots i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: izidot 1.2s ease-in-out infinite; } .izidots i:nth-of-type(2) { animation-delay: .15s; } .izidots i:nth-of-type(3) { animation-delay: .3s; }
+@keyframes izidot { 0%, 60%, 100% { opacity: .3; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .izidots i { animation: none; } }
