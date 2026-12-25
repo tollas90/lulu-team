@@ -629,7 +629,7 @@ function roleMenu() {
   const can = (p) => open.has(p) || (p.startsWith('/cc/') && open.has('/cc')) || (['/hr/pay', '/hr/payslips'].includes(p) && open.has('/hr/payroll') && (p !== '/hr/payslips' || docsHr()));
   const seen = new Set(), hubs = [];
   for (const [first, name, icon, tabs] of HUBS[kind]) {
-    const mine = tabs.filter(([p]) => can(p) && !seen.has(p)), h = can(first) ? first : mine[0]?.[0];
+    const mine = tabs.filter(([p]) => can(p) && !seen.has(p)).map(([p, n]) => [p, p === '/issues' ? issuesName() : n]), h = can(first) ? first : mine[0]?.[0];
     if (!h || seen.has(h)) continue;
     [h, ...mine.map(([p]) => p)].forEach((p) => seen.add(p));
     hubs.push({ h, name: open.get(h)?.name && !tabs.length ? open.get(h).name : name, icon, tabs: mine });
@@ -767,7 +767,7 @@ function moreGroups() {
       me.lead_department ? t('/lead', 'My department', 'grid', 'Plan the rota of your department') : null,
       mgr ? t('/requests', 'Days off requests', 'leave', 'Approve requests and record sickness') : null,
       mgr ? t('/borrow', 'Cover for others', 'swap', 'Lend someone for a shift') : null,
-      staffHere ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : (hr || k === 'owner' ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : null),
+      staffHere ? t('/issues', issuesName(), 'alert', writesIncidents() ? 'Report something broken or an accident' : 'Report something broken') : (hr || k === 'owner' ? t('/issues', 'Incidents and repairs', 'alert', 'Report something broken or an accident') : null),
     ]),
     g('Learning', [
       me.person_id ? t('/academy', 'Academy', 'book', 'Step by step procedures, and who has read them') : null,
@@ -7502,7 +7502,10 @@ const actNow = (i) => i.details_due || i.injury || (i.urgent && (i.kind === 'mai
 const checkHref = (c) => `#/checklists?r=${c.restaurant_id}&k=${c.which}`;
 const ISSUE_CAT = { food_safety: 'Food safety', accident: 'Accident or injury', security: 'Security', equipment: 'Equipment or building', other: 'Other' };
 const issuePills = (i) => `<span class="pill ${i.injury ? 'declined' : 'pending'}">${trText(i.kind === 'maintenance' ? 'Repair' : 'Incident')}</span>${i.injury ? `<span class="pill declined">${trText('Injury')}</span>` : ''}${i.urgent && i.status === 'open' ? `<span class="pill declined">${trText('Act now')}</span>` : ''}<span class="pill">${trText(ISSUE_CAT[i.category] || 'Other')}</span>`;
-const issuesLink = () => `<a class="card item linkcard" href="#/issues"><div class="t"><b>${trText('Incidents and repairs')}</b><span class="muted">${trText('Report something broken or an accident')}</span></div><span class="chev">›</span></a>`;
+// Zsolt, 25 Dec: the team reports what is broken; an incident is written down by a manager (or the head chef).
+const writesIncidents = () => isManagerUser() || groupHrRestaurants().length > 0 || isOwner() || !!me?.is_ceo || !!me?.head_chef;
+const issuesName = () => (writesIncidents() ? 'Incidents and repairs' : 'Repairs');
+const issuesLink = () => `<a class="card item linkcard" href="#/issues"><div class="t"><b>${trText(issuesName())}</b><span class="muted">${trText(writesIncidents() ? 'Report something broken or an accident' : 'Report something broken')}</span></div><span class="chev">›</span></a>`;
 // Inbox lines: today's checklists not done, open incidents (injury: act now), open repairs (this week).
 function opsItems(lists, issues, ids) {
   const bd = businessDay(), h = Number(nowBG().slice(11, 13)), many = ids.length > 1, out = [];
@@ -7848,11 +7851,11 @@ async function showCheckHistory(params) {
 async function showIssues(params) {
   view.className = 'narrowpage';
   const { places, issues, hidden } = await loadIssues();
-  const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText('Incidents and repairs')}</h1>`;
+  const head = `<p class="eyebrow"><a href="#/">${trText('Today')}</a></p><h1>${trText(issuesName())}</h1>`, inc = writesIncidents();
   if (!places.length && !issues.length && !Object.keys(hidden).length) { view.innerHTML = `${head}<div class="notice">${trText('There is no restaurant for you to report about.')}</div>`; return; }
   // Someone lent to another restaurant reports about the place they are working in now, not their home (round 106).
   const at = params.get('r') || groupKind() || places.length < 2 ? null : await q(sb.rpc('clock_status')).then((c) => c?.open?.restaurant_id || c?.shift_at).catch((e) => { console.error(e); return null; });
-  const want = places.length ? oneRestaurant(places, params.get('r') || at, 'Incidents and repairs') : undefined;
+  const want = places.length ? oneRestaurant(places, params.get('r') || at, issuesName()) : undefined;
   if (want === null) return;
   const rid = places.find((p) => p.id === want)?.id || places.find((p) => p.id === currentRestaurant()?.id)?.id || places[0]?.id;
   const list = issues.filter((i) => !rid || i.restaurant_id === rid);
@@ -7871,10 +7874,10 @@ async function showIssues(params) {
       : mgr || i.can_close ? `<form data-close="${i.id}" class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${i.needs_reading ? `<label style="flex-basis:100%">${trText('New reading')} <span class="muted" data-raw>${esc(rangeText(i))}</span><input type="text" inputmode="text" maxlength="9" required data-reading></label>` : ''}<input type="text" data-done required minlength="${i.category === 'food_safety' ? 10 : 2}" maxlength="500" style="flex:1;min-width:0" aria-label="${esc(trText('What was done?'))}" placeholder="${esc(trText(i.delivery ? 'What was done? E.g. refused and sent back' : 'What was done?'))}"><button type="submit">${trText('Close')}</button></form>` : ''}</div>`;
   view.innerHTML = `${head}
     ${placePick(places.map((p) => [p.id, p.name]), rid, (id) => `#/issues?r=${id}`)}
-    ${rid ? `<form id="is-f" class="card"><fieldset style="border:0;padding:0;margin:0 0 8px"><label class="check"><input type="radio" name="is-k" value="maintenance" checked> <span>${trText('Something is broken')}</span></label>
-      <label class="check"><input type="radio" name="is-k" value="incident"> <span>${trText('Incident (accident, security, anything serious)')}</span></label></fieldset>
+    ${rid ? `<form id="is-f" class="card">${inc ? `<fieldset style="border:0;padding:0;margin:0 0 8px"><label class="check"><input type="radio" name="is-k" value="maintenance" checked> <span>${trText('Something is broken')}</span></label>
+      <label class="check"><input type="radio" name="is-k" value="incident"> <span>${trText('Incident (accident, security, anything serious)')}</span></label></fieldset>` : `<p class="notice" style="margin:0 0 12px">${trText('Someone is hurt, or something serious happened? Tell the manager on duty right away. The manager writes it down.')}</p>`}
       <p class="muted" style="font-size:13px;margin:0 0 8px">${trText('Do not write health details or names of colleagues here.')}</p>
-      <label for="is-c">${trText('What kind?')}</label><select id="is-c">${Object.entries(ISSUE_CAT).map(([v, t]) => `<option value="${v}" ${v === 'equipment' ? 'selected' : ''}>${trText(t)}</option>`).join('')}</select>
+      <label for="is-c">${trText('What kind?')}</label><select id="is-c">${Object.entries(ISSUE_CAT).filter(([v]) => inc || !['accident', 'security'].includes(v)).map(([v, t]) => `<option value="${v}" ${v === 'equipment' ? 'selected' : ''}>${trText(t)}</option>`).join('')}</select>
       <fieldset style="border:0;padding:0;margin:8px 0"><legend>${trText('How urgent?')}</legend><label class="check"><input type="radio" name="is-u" value="now"> <span>${trText('Act now (food or safety)')}</span></label>
       <label class="check"><input type="radio" name="is-u" value="week" checked> <span>${trText('This week')}</span></label></fieldset>
       <label for="is-t">${trText('What happened?')}</label><input id="is-t" type="text" required minlength="2" maxlength="120">
@@ -7938,7 +7941,7 @@ async function showIssues(params) {
         if (error) throw new Error(`${trText('The photo could not be saved')}: ${error.message}`);
         photoPath = path;
       }
-      await q(sb.rpc('report_issue', { p_rid: rid, p_kind: view.querySelector('input[name="is-k"]:checked').value, p_title: $('#is-t').value.trim(), p_detail: $('#is-d').value.trim() || null, p_injury: $('#is-i').checked,
+      await q(sb.rpc('report_issue', { p_rid: rid, p_kind: view.querySelector('input[name="is-k"]:checked')?.value || 'maintenance', p_title: $('#is-t').value.trim(), p_detail: $('#is-d').value.trim() || null, p_injury: $('#is-i').checked,
         p_category: $('#is-c').value, p_urgent: view.querySelector('input[name="is-u"]:checked').value === 'now', p_photo: photoPath, p_key: key }));
       sessionStorage.setItem('flash', trText('Reported. Thank you.')); render();
     } catch (err) { $('#is-m').textContent = trText(plainError(err)); b.disabled = false; }
@@ -13751,7 +13754,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 229;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 230;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
