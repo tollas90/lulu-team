@@ -8586,6 +8586,12 @@ select pg_temp.u('0a');
 select pg_temp.check((select days from public.closed_pay_days(current_setting('t.r335')::uuid, '2032-03-01') where person_id = '33600000-0000-0000-0000-000000000001') = 1, '336: and the day is in the payroll file');
 insert into public.public_holidays (country, day, name) select country, '2032-03-10', 'Test' from public.restaurants where id = current_setting('t.r335')::uuid;
 select pg_temp.check((select count(*) from v336) = 0, '336: a public holiday has its own pay');
+-- 356: a closed holiday on a Saturday: whoever was on the rota is paid for it, once
+insert into public.public_holidays (country, day, name) select country, '2032-03-13', 'Test 2' from public.restaurants where id = current_setting('t.r335')::uuid;
+insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, kind) select restaurant_id, id, '2032-03-13', '2032-03-13 09:00', '2032-03-13 17:00', 'work' from public.people where full_name in ('Zatvoren 1', 'Zatvoren 2', 'Zatvoren 3');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, card_payments, closed_all_day, closed_reason, closed_by) values (current_setting('t.r335')::uuid, '2032-03-13', 0, 0, 0, 0, 0, true, 'Holiday', '33600000-0000-0000-0000-000000000003');
+select pg_temp.check((select string_agg(right(p.full_name, 1), '' order by p.full_name) from app.absence_cost(array[current_setting('t.r335')::uuid], '2032-03-13', '2032-03-13') a join public.people p on p.id = a.person_id where a.kind = 'holiday' and p.full_name like 'Zatvoren _') = '1', '356: only the hourly employee on the rota, not the student or the salaried one');
+delete from public.daily_closes where business_date = '2032-03-13'; delete from public.shifts where work_date = '2032-03-13'; delete from public.public_holidays where day = '2032-03-13';
 delete from public.public_holidays where day = '2032-03-10';
 insert into public.law_overrides (restaurant_id, key, is_on) values (current_setting('t.r335')::uuid, 'closed60', false);
 insert into public.law_override_history (restaurant_id, key, is_on, valid_from) values (current_setting('t.r335')::uuid, 'closed60', false, '2032-01-01');

@@ -6276,14 +6276,16 @@ async function showPerson(params) {
         if (newEnd !== undefined && newEnd !== (p.end_date || null) && !(await confirmLastDay(p, newEnd))) { btn.disabled = false; return; }
         // The contract, its hours and working days are dated (fresh board J, round 64): saved from the chosen day, earlier days keep the old terms.
         // Only another first day: the day of the last change moves (round 65).
-        const terms = !hrOnly && !ho && (($('#pwf').value !== today() && termsAll.length) || ct !== p.contract_type || (row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
+        let terms = !hrOnly && !ho && (($('#pwf').value !== today() && termsAll.length) || ct !== p.contract_type || (row.week_hours ?? null) !== (p.week_hours == null ? null : Number(p.week_hours))
           || [...row.work_days].sort().join() !== [...(p.work_days || [1, 2, 3, 4, 5])].sort().join())
           ? { pid: p.id, p_contract: ct, p_contract_end: row.contract_end, p_week_hours: row.week_hours, p_work_days: row.work_days, p_from: $('#pwf').value } : null;
         if (terms && !terms.p_from) throw new Error('Give the date the change starts');
         // Nothing changed but the day: the last change itself would move, so that is asked, never done by the way (round 108).
         const at = terms && (later.length ? termsOn(terms.p_from) : p), lastFrom = termsAll.length ? addDays(termsAll[0].valid_until, 1) : null;
         const onlyDay = !!terms && ct === at.contract_type && (row.week_hours ?? null) === (at.week_hours == null ? null : Number(at.week_hours)) && [...row.work_days].sort().join() === [...(at.work_days || [1, 2, 3, 4, 5])].sort().join();
-        if (onlyDay && lastFrom && lastFrom !== terms.p_from && !planned.some((x) => x.from >= terms.p_from)
+        // A renewal: the same contract, hours and days with another end date. The end date is saved and no earlier change moves (round 112).
+        if (onlyDay && at === p && ct === p.contract_type && (row.contract_end || null) !== (p.contract_end || null)) terms = null;
+        else if (onlyDay && lastFrom && lastFrom !== terms.p_from && !planned.some((x) => x.from >= terms.p_from)
           && !confirm(trText('The contract, hours and working days are the same. Only the day of their last change would move, from {a} to {b}. Move it?').replace('{a}', fullDate(lastFrom)).replace('{b}', fullDate(terms.p_from)))) { btn.disabled = false; return; }
         const over = terms ? planned.filter((x) => x.from >= terms.p_from) : [];
         if (over.length && !confirm(trText('A change is already planned: {t}. Saving this one from {d} takes its place. Go on?')
@@ -11524,8 +11526,8 @@ async function showHrPayroll(params) {
   const salGaps = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.salaried_gaps || []);
   const hourGaps = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => x.w?.hourly_gaps || []);
   const ofOpen = (k) => warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.[k] || []).map((g) => ({ ...g, rn: x.r.name })));
-  const shutBy = (paid) => ofOpen('closed_gaps').map((g) => ({ ...g, people: (g.people || []).filter((p) => !!p.paid === paid) })).filter((g) => g.people.length);
-  const shutPaid = shutBy(true), shutNot = shutBy(false), offDays = ofOpen('uncounted');
+  const shutBy = (how) => ofOpen('closed_gaps').map((g) => ({ ...g, people: (g.people || []).filter((p) => (p.holiday ? 'holiday' : p.paid ? 'paid' : 'none') === how) })).filter((g) => g.people.length);
+  const shutPaid = shutBy('paid'), shutHol = shutBy('holiday'), shutNot = shutBy('none'), offDays = ofOpen('uncounted');
   const pendingRaise = warns.flatMap((x) => (x.w?.pending || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const waitItems = warns.filter((x) => openHere.some((r) => r.id === x.r.id)).flatMap((x) => (x.w?.pending_items || []).map((p) => ({ ...p, rn: x.r.name, rid: x.r.id })));
   const itemTxt = (p) => `${p.name} (${trText(ALLOW_KIND[p.allowance_type] || PAY_KIND[p.kind] || p.kind)} ${rsdL(p.amount)})`;
@@ -11565,6 +11567,7 @@ async function showHrPayroll(params) {
     ${lateHours.length ? `<div class="notice warn" id="pm-latehours">${trText('Hours corrected after an earlier month was closed still wait to be confirmed. Their correction is not in the list below, and this month cannot be closed until then. A manager or an owner confirms them:')} ${lateHours.map((h) => `<a href="#/end?r=${encodeURIComponent(h.restaurant_id)}&d=${h.work_date}&at=hours" data-raw>${esc(h.full_name)}, ${fullDate(h.work_date)}, ${esc(h.restaurant)}</a>`).join('; ')}</div>` : ''}
     ${hourGaps.length ? `<div class="notice warn" id="pm-hourgaps">${trText('Paid by the hour, on the rota, but no hours and no absence. These days are not paid. A manager adds the hours, the absence or a no-show:')} ${hourGaps.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${(g.days || []).map((d) => dayLabel(d)).join(', ')}</span>)`).join(', ')}</div>` : ''}
     ${[[shutPaid, '', 'pm-shutpaid', 'The restaurant was closed all day. These people were on the rota and get 60% of their average pay for it (Labour Law, Art. 116):'],
+      [shutHol, '', 'pm-shuthol', 'The restaurant was closed on a public holiday. These people were on the rota and are paid for it as a public holiday. Nothing to add:'],
       [shutNot, ' warn', 'pm-shut', 'The restaurant was closed all day. These people were on the rota and get no pay for it. If something is owed, add it as a pay item. Do not use their leave or a no-show:']]
       .map(([list, cls, id, txt]) => (list.length ? `<div class="notice${cls}" id="${id}">${trText(txt)} ${list.map((g) => `<div style="margin-top:6px"><b data-raw>${esc(g.rn)}, ${fullDate(g.day)}</b>${g.reason ? ` (<span data-raw>${esc(g.reason)}</span>)` : ''}: ${g.people.map((p) => `<a href="#/person?id=${p.person_id}" data-raw>${esc(p.name)}</a>`).join(', ')}</div>`).join('')}</div>` : '')).join('')}
     ${offDays.length ? `<div class="notice warn" id="pm-offdays">${trText('Paid by the hour: leave covered more planned shifts than the days paid, because in every 7 days at most the working days of the contract count:')} ${offDays.map((g) => `<a href="#/person?id=${g.person_id}" data-raw>${esc(g.name)}</a> (<span>${range({ start_date: g.from, end_date: g.to })}</span>: ${esc(trText('{p} planned, {n} counted').replace('{p}', g.planned).replace('{n}', g.days))})`).join(', ')}</div>` : ''}
@@ -13521,7 +13524,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 214;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 215;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
