@@ -1594,7 +1594,7 @@ button b, button strong, .on b, .on strong, a.btn b { color: inherit; }
 :root { --serif: "Source Serif 4", Georgia, "Times New Roman", serif; --sans: "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
   --paper: #fdfaf5; --bg: #fdfaf5; --card: transparent; --ink: #2b2a28; --text: #3b3935; --muted: #6b665e; --line: #dcd5c9; --line2: #cfc6b7; --soft: #f4efe6; --warm: #f7f2e9; --boh: transparent; --foh: transparent; }
 body { font-family: var(--sans); font-size: 16.5px; line-height: 1.5; letter-spacing: 0; }
-body *:not(.dot):not(.lvdot):not(.lt):not(input[type=radio]):not(.avatar):not(.av):not(.avatar *):not(.stepper *) { border-radius: 0 !important; }
+body *:not(.dot):not(.lvdot):not(.lt):not(input[type=radio]):not(.avatar):not(.av):not(.avatar *):not(.stepper *):not(.chatpage *):not([id=chdock] *) { border-radius: 0 !important; }
 b, strong { font-weight: 600; }
 h1 { font-weight: 400; letter-spacing: -.005em; line-height: 1.18; }
 h2 { font-family: var(--sans); font-weight: 600; font-size: 17px; line-height: 1.4; margin: 38px 0 8px; }
@@ -1913,8 +1913,7 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 /* Messages, new look (v205): faces, quiet tools, one field to write in; and the panel on the right of a computer */
 .chav { flex: none; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--soft); color: var(--text); font-size: 13px; font-weight: 500; }
 .chav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; }
-.chrow { align-items: center; gap: 12px; } .chrow.new .chav { background: var(--hl); color: var(--ink); }
-.chrow.on .chav { background: var(--card, #fff); }
+.chrow { align-items: center; gap: 12px; }
 .chside section h2 { padding-top: 22px; }
 .chm { position: relative; padding: 12px 0 0 48px; max-width: 76ch; } .chm > .chav { position: absolute; left: 0; top: 12px; }
 .chm.cont { padding-top: 2px; } .chm.cont > header, .chm.cont > .chav { display: none; }
@@ -1943,7 +1942,8 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
   .chdo .chmore > div { left: auto; right: -7px; top: 100%; }
 }
 .chmore > div { background: #fff; } .chm:has(.chmore[open]) { z-index: 5; }
-#chdock { display: none; }
+#chdock, #ch-small { display: none; }
+@media (min-width: 1024px) { #ch-small { display: grid; place-items: center; width: 44px; padding: 0; } #ch-small svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.4; } }
 @media screen and (min-width: 1024px) {
   body.docked { --dock: clamp(340px, 27vw, 420px); padding-right: var(--dock); }
   #chdock { display: flex; flex-direction: column; position: fixed; top: 0; right: 0; bottom: 0; width: var(--dock); z-index: 11; background: var(--paper); border-left: 1px solid var(--line); animation: dockin .32s cubic-bezier(.2,.7,.2,1); }
@@ -1964,3 +1964,63 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
 @keyframes dockin { from { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { #chdock { animation: none; } }
 @media print { body.docked { padding-right: 0 !important; } #chdock { display: none !important; } }
+
+/* Messages look and read like a messaging app (v223): the phone's own font, bubbles, coloured round icons. Only inside Messages. */
+.chatpage, #chdock { --msg: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; --mine: #ead9b6; --theirs: #efebe4; }
+.chatpage, #chdock, .chatpage :is(button, input, textarea, h1, h2, b), #chdock :is(button, input, textarea, h1, h2, b) { font-family: var(--msg); }
+.chatpage h1 { font-weight: 700; font-size: 32px; letter-spacing: -.02em; }
+#chdock > header h2 { font-family: var(--msg); font-weight: 700; font-size: 26px; letter-spacing: -.02em; }
+.chatpage .chhd h2, #chdock .chhd h2 { font-family: var(--msg); font-weight: 600; font-size: 17px; letter-spacing: -.01em; }
+.chhd .muted { font-size: 13px; }
+.chrow b { font-weight: 600; font-size: 16px; } .chrow.new b { font-weight: 700; } .chrow .t .muted { font-size: 14.5px; }
+.chrow .cnt { border-radius: 999px; }
+.chav { width: 40px; height: 40px; font-weight: 600; } .chav svg { width: 20px; height: 20px; stroke-width: 1.5; }
+.chrow .chav { width: 44px; height: 44px; }
+.chav.hue0, .chav.k-news { background: #f6dfc6; color: #83480f; } .chav.hue1, .chav.k-shift { background: #d9e6f2; color: #28547c; }
+.chav.hue2, .chav.k-menu { background: #dcebd9; color: #31622f; } .chav.hue3, .chav.k-kitchen { background: #f5d9d3; color: #8d3524; }
+.chav.hue4, .chav.k-service { background: #e6def1; color: #594085; } .chav.hue5, .chav.k-managers, .chav.k-leaders { background: #d5e9e6; color: #1f5f58; }
+.chav.k-team { background: #f7e6b4; color: #6d5206; } .chav.k-office, .chav.k-group { background: #e5e2dc; color: #4a453e; } .chav.k-ask { background: #f5d9e4; color: #8a2f55; }
+.chside input[type=search], #chdock .chside input[type=search] { border: 0; border-radius: 12px; min-height: 42px; padding: 8px 14px 8px 40px; background: var(--theirs) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b665e' stroke-width='1.8'%3E%3Ccircle cx='11' cy='11' r='6'/%3E%3Cpath d='M15.500 15.500L20 20'/%3E%3C/svg%3E") 12px 50% / 20px no-repeat; }
+.chtop button, #ch-news, #ch-dm { display: inline-flex; align-items: center; gap: 8px; } .chtop button svg, #ch-news svg, #ch-dm svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; }
+.chatpage .chtop button, #ch-news { border-radius: 999px; }
+#ch-pins button { display: flex; align-items: center; gap: 6px; } #ch-pins button b { font-weight: 600; } #ch-pins span { overflow: hidden; text-overflow: ellipsis; } #ch-pins svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.chday { font-weight: 600; font-size: 12.5px; }
+/* bubbles: theirs on the left, mine on the right; the last corner points to the writer */
+.chm { width: fit-content; max-width: min(88%, 60ch); } .chm > header { padding-left: 14px; font-size: 13px; } .chm > header b { font-weight: 600; color: var(--muted); } .chm header time { font-size: 12px; }
+.chm > .tx { width: fit-content; margin: 2px 0 0; padding: 8px 14px 9px; border-radius: 19px 19px 19px 6px; background: var(--theirs); font-size: 16px; line-height: 1.36; color: #1f1e1c; }
+.chm > .tx.muted { background: none; border: 1px solid var(--line); color: var(--muted); font-size: 14.5px; }
+.chm.urgent > .tx { border-left: 0; padding-left: 14px; box-shadow: inset 0 0 0 1.5px var(--bad); }
+.chm .acts { padding-left: 12px; }
+.chm.me { background: none; padding: 0; min-width: 0; } .chm.me > header { justify-content: flex-end; padding: 0 12px 0 0; }
+.chm.me > .tx { margin-left: auto; background: var(--mine); border-radius: 19px 19px 6px 19px; } .chm.me > .tx.muted { background: none; } .chm.me > .acts { justify-content: flex-end; padding: 0 10px 0 0; }
+.chm > .tx.big, .chm.me > .tx.big { background: none; padding: 0 4px; font-size: 44px; line-height: 1.15; }
+.chm.hit { background: none; } .chm.hit > .tx { box-shadow: 0 0 0 2px var(--em); }
+.chm mark { background: none; padding: 0; font-weight: 600; color: #7a4d0c; } .chm .tx a { color: inherit; }
+.chth .chm, #chdock .chth .chm { width: fit-content; max-width: 100%; padding: 6px 0 0 14px; } .chth .chm.me { margin: 0; } .chth .chm.me > header { justify-content: flex-start; padding: 0 0 0 14px; } .chth .chm.me > .tx { margin-left: 0; border-radius: 19px 19px 19px 6px; }
+.chlike.on { color: #a0660f; }
+.chmore > div button { display: flex; align-items: center; gap: 10px; } .chmore > div svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; }
+/* the writing line: emoji, a round field, a round send button */
+.chfoot > .row, .chfoot > .row:focus-within { border: 0; background: none; gap: 6px; align-items: flex-end; }
+.chfoot > .row textarea, .chfoot > .row textarea:focus { border: 1px solid var(--line2); border-radius: 22px; background: #fff; padding: 10px 16px; min-height: 44px; line-height: 1.36; } .chfoot > .row textarea:focus { border-color: var(--em); }
+#ch-emo { border: 0; background: none; color: var(--muted); width: 44px; height: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; flex: none; border-radius: 50%; } #ch-emo svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.4; } #ch-emo:hover:not(:disabled), #ch-emo[aria-expanded=true] { background: var(--theirs); color: var(--ink); }
+#ch-send { background: var(--mine); border-radius: 50%; width: 44px; height: 44px; min-height: 44px; } #ch-send:hover:not(:disabled) { background: #dfc998; } #ch-send svg { stroke-width: 2; }
+#ch-emos { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 2px; max-height: 190px; overflow-y: auto; padding: 8px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 18px; background: #fff; } #ch-emos[hidden] { display: none; }
+#ch-emos button { border: 0; background: none; padding: 0; min-height: 42px; font-size: 25px; line-height: 1; border-radius: 10px; } #ch-emos button:hover { background: var(--theirs); }
+@media (min-width: 1024px) { #ch-small { border-radius: 50%; } #chdock .chm { padding-left: 46px; } #chdock .chm.me { padding-left: 0; } #chdock .chm > .chav { width: 34px; height: 34px; } }
+@media (hover: hover) and (min-width: 1024px) {
+  .chm:not(.me) { max-width: min(calc(100% - 100px), 60ch); } .chth .chm:not(.me) { max-width: 100%; }
+  .chdo { border-radius: 999px; }
+  .chm:not(.me) > .acts > .chdo { left: calc(100% + 6px); right: auto; top: 28px; } .chm.cont:not(.me) > .acts > .chdo { top: 0; }
+  .chm:not(.me) > .acts > .chdo::after { content: ""; position: absolute; right: 100%; top: 0; width: 8px; height: 100%; }
+  .chm.me > .acts > .chdo { top: 18px; } .chm.me.cont > .acts > .chdo { top: 0; }
+  .chth .chm > .acts > .chdo { left: auto; right: 0; top: -8px; }
+}
+@media (min-width: 1024px) { .chatpage .ch { border-radius: 18px; } }
+.chatpage .chrow, #chdock .chrow { border-radius: 14px; }
+.chhd { min-height: 64px; } .chhd .t .muted { display: block; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) and (min-width: 1024px) {
+  .chm:not(.me) { max-width: min(calc(100% - 124px), 60ch); }
+  #chdock .chm:not(.me), #chdock .chm.me { max-width: 90%; }
+  #chdock .chm > .acts > .chdo, #chdock .chm:not(.me) > .acts > .chdo { left: auto; right: 0; top: -12px; } #chdock .chm.cont > .acts > .chdo { top: -30px; }
+  #chdock .chm > .acts > .chdo::after { display: none; }
+}
