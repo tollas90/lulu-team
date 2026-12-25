@@ -4512,6 +4512,22 @@ insert into public.daily_closes (restaurant_id, business_date, net_sales, covers
   select b, app.business_day() - 45, 150000, 10, 150000, 155000, 5000, 'none today', b || '/r12.jpg', app.me(), 'GM was away' from t9;
 reset role; select pg_temp.as_('');
 select pg_temp.check(exists (select 1 from public.notifications where kind = 'late_close' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%150000%GM was away'), 'owner told of late takings (R12)');
+-- round 120: two days late with a shortage is told, without one it is not
+set local session_replication_role = replica;
+delete from public.daily_closes where restaurant_id = (select b from t9) and business_date in (app.business_day() - 2, app.business_day() - 3);
+set local session_replication_role = origin;
+set local role authenticated; select pg_temp.as_('0c');
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by, diff_reason, witness_id)
+  select b, app.business_day() - 2, 150000, 10, 150000, 135000, 5000, 'none today', b || '/r120.jpg', app.me(), 'short till', '10000000-0000-0000-0000-00000000000b' from t9;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, cash_expected, cash_counted, float_amount, float_reason, report_file, closed_by)
+  select b, app.business_day() - 3, 150000, 10, 150000, 155000, 5000, 'none today', b || '/r120b.jpg', app.me() from t9;
+reset role; select pg_temp.as_('');
+select pg_temp.check((select count(*) = 1 and bool_and(body_en like '%-20000 RSD%short till') from public.notifications n join public.daily_closes c on c.id::text = n.ref where n.kind = 'late_close' and n.person_id = '10000000-0000-0000-0000-00000000000a' and c.business_date >= app.business_day() - 3), '361: a shortage two days late reaches the owner');
+set local role authenticated; select pg_temp.as_('0c');
+update public.daily_closes set cash_expected = 180000, net_sales = 180000, diff_reason = 'one bill missing', witness_id = '10000000-0000-0000-0000-00000000000b', edit_reason = 'typed wrong', edit_approver_id = '10000000-0000-0000-0000-00000000000b'
+ where restaurant_id = (select b from t9) and business_date = app.business_day() - 3;
+reset role; select pg_temp.as_('');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'close_lowered' and person_id = '10000000-0000-0000-0000-00000000000a' and body_en like '%cash difference%-30,000%typed wrong%'), '361: a correction that creates a shortage reaches the owner');
 insert into public.rota_weeks (restaurant_id, week_start, status) select b, date '2026-09-07', 'draft' from t9 on conflict (restaurant_id, week_start) do nothing;
 update public.rota_weeks set status = 'locked' where week_start = '2026-09-07' and restaurant_id = (select b from t9);
 set local role authenticated; select pg_temp.as_('10');
@@ -8942,5 +8958,14 @@ reset role;
 select pg_temp.check((select string_agg(person_id::text, ',') from public.staff_pins where pin_hash = 'x') = '36000000-0000-0000-0000-000000000002', '360: the PIN goes with them');
 select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused($$select public.connect_old_record('36000000-0000-0000-0000-000000000002', '36000000-0000-0000-0000-000000000001')$$), '360: a manager cannot connect records');
+-- 361: a 4-day week adds up over the year, in the request and in the balance
+reset role; set session_replication_role = replica;
+insert into public.people (id, restaurant_id, full_name, start_date, work_days, annual_leave_days, contract_type) values ('36100000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'Four Days', '2020-01-01', '{1,2,3,4}', 21, 'indefinite'),
+  ('36100000-0000-0000-0000-000000000002', current_setting('t.r335')::uuid, 'Four Days Two', '2020-01-01', '{1,2,3,4}', 21, 'indefinite');
+insert into public.requests (person_id, restaurant_id, kind, status, start_date, end_date)
+  select '36100000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'annual_leave', 'approved', d, d + 1 from unnest(array['2033-02-07', '2033-02-21']::date[]) d;
+set session_replication_role = origin; select pg_temp.u('10');
+select pg_temp.check((select array_agg(app.annual_leave_days(person_id, start_date, end_date, 2033) order by start_date) from public.requests where person_id = '36100000-0000-0000-0000-000000000001') = '{3,2}', '361: two pairs of a 4-day week cost 5');
+select pg_temp.check((select max(days_left) - min(days_left) = 5 and count(*) = 2 from public.leave_left_many(array['36100000-0000-0000-0000-000000000001', '36100000-0000-0000-0000-000000000002']::uuid[], 2033)), '361: and the balance says the same');
 rollback;
 \echo ALL TESTS PASSED
