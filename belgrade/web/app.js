@@ -341,6 +341,7 @@ function showSetPassword(after) {
   view.className = 'narrowpage';
   view.innerHTML = `<div class="narrow"><p class="eyebrow">Manager · step 1 of 2</p><h1>Set your password</h1>
     <p class="lead">Use a password you do not use anywhere else.</p>
+    ${(me?.roles || []).some((x) => x.role === 'manager' && x.valid_until) ? `<p class="muted">${trText('Just named acting manager? You sign in with your email from now on: ask for a temporary password. If you are clocked in, the manager on duty clocks you out.')}</p>` : ''}
     <form id="f-new">
       <input type="email" autocomplete="username" value="${esc(me?.email || '')}" hidden>
       <label for="p1">New password</label><input id="p1" type="password" autocomplete="new-password" required>
@@ -379,7 +380,7 @@ async function showSecondStep() {
         <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
         <p class="error" id="msg" role="alert"></p>
         <button class="primary" type="submit" style="width:100%">Continue</button></form>
-      <p class="muted" style="font-size:13px;margin-top:18px">${trText('New or lost phone? Group HR takes off the old code, then you set up a new one here.')}</p>
+      <p class="muted" style="font-size:13px;margin-top:18px">${trText(me?.is_group_hr || (me?.roles || []).some((x) => x.role === 'owner') ? 'New or lost phone? An owner takes off the old code (for an owner: another owner), then you set up a new one here.' : 'New or lost phone? Group HR takes off the old code, then you set up a new one here.')}</p>
       <p style="margin-top:24px"><button class="link" id="out">Sign out</button></p></div>`;
     $('#code').focus();
     $('#out').onclick = () => signOut();
@@ -895,7 +896,7 @@ const CHAT = {
   news: ['Announcements', 'Obaveštenja', 'Managers and head office write, everyone reads', 'Pišu menadžeri i uprava, čitaju svi'],
   shift: ['Today’s shift', 'Današnja smena', 'Who works today. Starts empty every morning.', 'Ko danas radi. Svakog jutra kreće prazna.'],
   menu: ['Menu today', 'Meni danas', 'Sold out, specials and allergens. The kitchen and managers write.', 'Rasprodato, specijaliteti i alergeni. Pišu kuhinja i menadžeri.'],
-  kitchen: ['Kitchen', 'Kuhinja', 'Cooks, stewards, chefs and the managers', 'Kuvari, stjuardi, šefovi kuhinje i menadžeri'],
+  kitchen: ['Kitchen', 'Kuhinja', 'Cooks, stewards, chefs and the managers', 'Kuvari, pranje i higijena, šefovi kuhinje i menadžeri'],
   service: ['Service', 'Sala i bar', 'Floor, bar and the managers', 'Sala, bar i menadžeri'],
   managers: ['Managers', 'Menadžeri', 'The managers, the head chef and the sous chefs', 'Menadžeri, šef kuhinje i zamenici šefa kuhinje'],
   team: ['Team room', 'Ekipa', 'Everything that is not work', 'Sve što nije posao'],
@@ -2404,13 +2405,13 @@ const clockedOn = (x, entries) => entries.some((c) => c.person_id === x.person_i
 async function shiftLeadCard(rid) {
   const nowMs = Date.now();
   // Today only: names, shift times and the clock (board 3, decision 2). No personal details, no other days.
-  const day = await q(sb.rpc('lead_today', { rid }));
+  const [day, entered] = await Promise.all([q(sb.rpc('lead_today', { rid })), q(sb.rpc('lead_entered', { rid })).then((x) => x || []).catch(() => [])]);
   const shifts = day.filter((x) => x.start_at).map((x) => ({ person_id: x.person_id, start_at: x.start_at, end_at: x.end_at }));
   const clocks = day.filter((x) => x.entry_id).map((x) => ({ id: x.entry_id, person_id: x.person_id, in_at: x.in_at, out_at: x.out_at }));
   const hrs = day.filter((x) => x.no_show).map((x) => ({ person_id: x.person_id, no_show: true }));
   const nm = (id) => day.find((p) => p.person_id === id)?.full_name || trText('A colleague');
   const inNow = clocks.filter((c) => !c.out_at && c.person_id !== me.person_id);
-  const late = [...new Set(shifts.map((x) => x.person_id))].filter((pid) => pid !== me.person_id).map((pid) => shifts.find((x) => x.person_id === pid))
+  const late = [...new Set(shifts.map((x) => x.person_id))].filter((pid) => pid !== me.person_id && !entered.includes(pid)).map((pid) => shifts.find((x) => x.person_id === pid))
     .filter((sh) => tsMs(sh.start_at) < nowMs - 10 * 60e3 && !clockedOn(sh, clocks) && !hrs.some((h) => h.person_id === sh.person_id && h.no_show));
   return `<section aria-labelledby="h-lead"><h2 id="h-lead">${trText('Shift lead')}</h2><div class="card glance">
     <div class="gl-row"><div><span class="k">${trText('On today')}</span><b>${new Set(shifts.map((x) => x.person_id)).size}</b></div>
@@ -2468,7 +2469,7 @@ function bindShiftLead() {
   view.querySelectorAll('[data-nsp]').forEach((b) => { b.onclick = () => askReason(trText('No-show'), trText('What happened'), async (why) => {
     const nsr = b.dataset.nsr, manages = managedRestaurants().some((r) => r.id === nsr);
     await q(sb.rpc('mark_no_show', { pid: b.dataset.nsp, rid: nsr, day: businessDay(), why: why || null }));
-    sessionStorage.setItem('flash', trText('Marked as a no-show. The manager sees it on End of day.')); render();
+    sessionStorage.setItem('flash', trText(manages ? 'Marked as a no-show. It is on End of day.' : 'Marked as a no-show. The manager sees it on End of day.')); render();
     // askReason closes its sheet after this returns, so the offer opens on the next tick.
     if (manages) setTimeout(() => offerCover(nsr, businessDay()), 0);
   }); });
@@ -3066,7 +3067,7 @@ function cashChecks(x, tol) {
 }
 // What stops someone working, for owners' Today: one call shared by the brief and the attention list (fresh board F).
 let seriousP = null;
-const alertText = (w) => { const i = w.indexOf(': '); return i < 0 ? trText(w) : `${trText(w.slice(0, i))}: ${trText(w.slice(i + 2))}`; };
+const alertText = (w) => { if (trText(w) !== w) return trText(w); const i = w.indexOf(': '); return i < 0 ? trText(w) : `${trText(w.slice(0, i))}: ${trText(w.slice(i + 2))}`; };
 function seriousAlerts() {
   if (!seriousP || Date.now() - seriousP.t > 30000) seriousP = { t: Date.now(), p: q(sb.rpc('hr_alerts_serious')).then((x) => x || []).catch((e) => { seriousP = null; return soft(e); }) };
   return seriousP.p;
@@ -4129,7 +4130,7 @@ async function showRota(params) {
         <div class="row end" style="margin-top:12px"><button class="link" id="cancel">Cancel</button><button id="another">+ Add another shift</button></div></div>`;
       sheet.hidden = false;
       $('#cancel', sheet).onclick = () => { sheet.hidden = true; sheet.innerHTML = ''; };
-      $('#another', sheet).onclick = () => editCell({ ...base, existing: null });
+      $('#another', sheet).onclick = () => editCell({ ...base, existing: null, second: true });
       sheet.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => editCell({ ...base, existing: list[Number(b.dataset.i)] }); });
     };
   });
@@ -4146,7 +4147,7 @@ async function saveShift(was, row) {
   if (!done?.length && (await q(sb.from('shifts').select('id').eq('id', was.id)))?.length) throw new Error('Someone else changed this shift while you had it open. Refresh the page to see it.');
   if (!done?.length) throw new Error('This shift is no longer there: someone else changed the rota. Refresh the page');
 }
-function editCell({ rid, pid, day, dept, name, title = '', existing, after, canAdd = false, presets = [], restOfWeek = [], saved = false }) {
+function editCell({ rid, pid, day, dept, name, title = '', existing, after, canAdd = false, presets = [], restOfWeek = [], saved = false, second = false }) {
   let kind = existing?.kind || 'work';
   sheet.innerHTML = `<div class="card" role="dialog" aria-label="Edit shift">
     <div class="row"><strong>${esc(name)}</strong><span class="spacer"></span><span class="muted">${dayLabel(day)}</span></div>
@@ -4234,12 +4235,16 @@ function editCell({ rid, pid, day, dept, name, title = '', existing, after, canA
       && row.break_min === (existing.break_min || 0) && (row.job_title || '') === (existing.job_title || $('#pos', sheet).defaultValue.trim());
     let wrote = false;
     run(async () => { const row = build(day); if (!same(row)) { await saveShift(existing, row); wrote = true; } },
-      () => editCell({ rid, pid, day, dept, name, existing: null, after, presets, saved: wrote }));
+      () => editCell({ rid, pid, day, dept, name, existing: null, after, presets, saved: wrote, second: true }));
   };
   $('#save', sheet).onclick = () => run(async () => {
     const row = build(day);
     if (existing) await saveShift(existing, row);
-    else await q(sb.from('shifts').insert(row));
+    else {
+      // the cell was empty when the page opened: a chef or another manager may have filled it since (round 127)
+      if (!canAdd && !second && (await q(sb.from('shifts').select('id').eq('restaurant_id', rid).eq('person_id', pid).eq('work_date', day).limit(1)))?.length) throw new Error('Someone else changed this shift while you had it open. Refresh the page to see it.');
+      await q(sb.from('shifts').insert(row));
+    }
     toldRow(row);
   });
   if ($('#saveall', sheet)) $('#saveall', sheet).onclick = () => run(async () => { await q(sb.from('shifts').insert([day, ...restOfWeek].map(build))); toldRow(build(day), restOfWeek.length); });
@@ -4389,7 +4394,7 @@ const rsdRate = (n) => (n == null || Number.isInteger(Number(n)) ? rsd(n) : Numb
 const pct = (n, d = 1) => n == null || !isFinite(n) ? '–' : n.toFixed(d) + '%';
 const delta = (now, before) => (now == null || !Number.isFinite(Number(now)) || !before) ? null : ((now - before) / before) * 100;
 const sum = (rows, k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
-let LABOUR_TARGET = 28;   // % of net sales; the group setting from the report replaces it
+let LABOUR_TARGET = 28;   // % of net sales; the report replaces it with the target of the restaurants it shows, so never print it as the group's
 
 // R (decision 5): labour cost counts only from a restaurant's first close in the app (days before that have
 // salaries but no sales). FIRST_CLOSE is filled by loadFirstCloses() before reports are drawn.
@@ -4840,6 +4845,8 @@ async function showLead(params) {
   const rid = data.restaurant_id, locked = data.status === 'locked', past = day < today();
   const nm = (id) => data.people.find((p) => p.id === id)?.name || '';
   const part = kit ? 'rota' : ['rota', 'hours', 'team'].includes(params.get('t')) ? params.get('t') : data.hours.some((h) => h.can) && !params.get('d') ? 'hours' : 'rota';
+  const away2 = data.elsewhere || [], atOther = (pid, d) => away2.filter((x) => x.person_id === pid && x.day === d);
+  const atTxt = (x) => `${trText('At {x}').replace('{x}', x.at)}${x.start ? ` ${x.start}–${x.end}` : ''}`;
   const lacks = data.missing || {}, gaps = data.gaps || [];
   const lackTxt = (pid) => trText('Lacks: {x}').replace('{x}', lacks[pid]);
   const net = (h) => { const m = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)); let d = m(h.end) - m(h.start); if (d <= 0) d += 1440; return Math.max(0, d - (h.break_min || 0)) / 60; };
@@ -4849,9 +4856,9 @@ async function showLead(params) {
     const off = (data.away || []).filter((a) => a.person_id === p.id);
     const today_ = off.filter((a) => a.from <= day && a.to >= day), okOff = today_.find((a) => !a.pending), asked = today_.find((a) => a.pending);
     const offTxt = (a) => trText({ leave: a.pending ? 'Leave asked' : 'On leave', 'day off': a.pending ? 'Day off asked' : 'Day off', away: a.pending ? 'Away asked' : 'Away' }[a.what] || 'Away');
-    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || p.manager || (okOff && !s);
-    const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted">${esc(trText(p.job_title))}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}${okOff ? ` <span class="pill declined">${offTxt(okOff)}</span>` : ''}${asked ? ` <span class="pill pending">${offTxt(asked)}</span>` : ''}${lacks[p.id] ? `<small class="ldlack" style="display:block;color:var(--warn)" data-raw>${esc(lackTxt(p.id))}</small>` : ''}${off.length ? `<small class="muted" style="display:block">${off.map((a) => `${offTxt(a)}: ${dayLabel(a.from)}${a.to !== a.from ? ` – ${dayLabel(a.to)}` : ''}`).join(' · ')}</small>` : ''}`;
-    if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by another manager')}` : p.manager && !past && !locked ? ` · ${trText('The managers plan their own shifts')}` : ''}</span></div></div>`;
+    const fixed = ss.length > 1 || (s && s.kind !== 'work') || past || locked || own || p.manager || p.guest || (okOff && !s);
+    const who = `<b data-raw>${esc(p.name)}</b>${p.job_title ? ` <span class="muted">${esc(trText(p.job_title))}</span>` : ''} <span class="muted">${trText('{n} h this week').replace('{n}', n2(weekH[p.id] || 0))}</span>${warns.some((x) => x.person_id === p.id) ? ` <span class="pill declined">${trText('Warning')}</span>` : ''}${okOff ? ` <span class="pill declined">${offTxt(okOff)}</span>` : ''}${p.guest ? ` <span class="pill" data-raw>${esc(trText('From {x}').replace('{x}', p.guest))}</span>` : ''}${atOther(p.id, day).map((x) => ` <span class="pill pending" data-raw>${esc(atTxt(x))}</span>`).join('')}${asked ? ` <span class="pill pending">${offTxt(asked)}</span>` : ''}${lacks[p.id] ? `<small class="ldlack" style="display:block;color:var(--warn)" data-raw>${esc(lackTxt(p.id))}</small>` : ''}${off.length ? `<small class="muted" style="display:block">${off.map((a) => `${offTxt(a)}: ${dayLabel(a.from)}${a.to !== a.from ? ` – ${dayLabel(a.to)}` : ''}`).join(' · ')}</small>` : ''}`;
+    if (fixed) return `<div class="card item"><div class="t">${who}<span class="muted">${ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join(', ') : trText('No shift')}${own && !past && !locked ? ` · ${trText('Your own published shift is changed by another manager')}` : p.manager && !past && !locked ? ` · ${trText('The managers plan their own shifts')}` : p.guest && !past && !locked ? ` · ${trText('The managers plan people from another restaurant')}` : ''}</span></div></div>`;
     return `<div class="card item leadrow" data-ask="${asked ? esc(offTxt(asked)) : ''}" data-p="${p.id}" data-s="${s?.start || ''}" data-e="${s?.end || ''}" data-b="${s?.break_min ?? ''}"><div class="t">${who}</div>
       <div class="row leadtimes"><label>${trText('Start')}${timeField('', s?.start || '', 'ls')}</label><label>${trText('End')}${timeField('', s?.end || '', 'le')}</label>
       <label class="lbk"${s?.break_min ? '' : ' hidden'}>${trText('Unpaid break, min')}<input type="text" inputmode="numeric" class="lb" value="${s?.break_min ?? ''}" placeholder="0"></label>${s?.break_min ? '' : `<button type="button" class="link lbadd">${trText('+ Break')}</button>`}</div></div>`;
@@ -4862,15 +4869,16 @@ async function showLead(params) {
   // The head chef sees the whole week at once and confirms the clocked hours; a tap on a day opens it below.
   const chef = !!kit || plansKitchen(), depts = [...new Set(data.people.map((p) => p.dept))];
   const cellTxt = (pid, d) => { const ss = data.shifts.filter((x) => x.person_id === pid && x.day === d), off = (data.away || []).find((a) => a.person_id === pid && !a.pending && a.from <= d && a.to >= d);
-    return ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join('<br>') : off ? `<span class="muted">${trText({ leave: 'On leave', 'day off': 'Day off' }[off.what] || 'Away')}</span>` : '<span class="muted">–</span>'; };
+    const oth = atOther(pid, d).map((x) => `<span class="muted" data-raw>${esc(atTxt(x))}</span>`).join('<br>');
+    return ss.length ? ss.map((x) => (x.kind === 'work' ? `${x.start}–${x.end}` : trText(KIND_LABEL[x.kind] || x.kind))).join('<br>') + (oth && `<br>${oth}`) : oth ? oth : off ? `<span class="muted">${trText({ leave: 'On leave', 'day off': 'Day off' }[off.what] || 'Away')}</span>` : '<span class="muted">–</span>'; };
   const onDay = (d) => new Set(data.shifts.filter((x) => x.day === d && x.kind === 'work').map((x) => x.person_id)).size;
   const weekTable = !chef || !data.people.length ? '' : `<div class="grid-wrap"><table class="board ldweek"><thead><tr><th>${trText('Name')}</th>${days.map((d) => `<th><button type="button" class="link" data-d="${d}">${dayLabel(d)}</button></th>`).join('')}<th class="n">${trText('Hours')}</th></tr></thead>
-      ${depts.map((dn) => `<tbody>${depts.length > 1 ? `<tr><th colspan="9" class="muted" style="text-align:left">${esc(trText(dn))}</th></tr>` : ''}${data.people.filter((p) => p.dept === dn).map((p) => `<tr><td><b data-raw>${esc(p.name)}</b></td>${days.map((d) => `<td data-d="${d}" class="${d === day ? 'on' : ''}">${cellTxt(p.id, d)}</td>`).join('')}<td class="n">${n2(weekH[p.id] || 0)}</td></tr>`).join('')}</tbody>`).join('')}
+      ${depts.map((dn) => `<tbody>${depts.length > 1 ? `<tr><th colspan="9" class="muted" style="text-align:left">${esc(trText(dn))}</th></tr>` : ''}${data.people.filter((p) => p.dept === dn).map((p) => `<tr><td><b data-raw>${esc(p.name)}</b>${p.guest ? `<br><small class="muted" data-raw>${esc(trText('From {x}').replace('{x}', p.guest))}</small>` : ''}</td>${days.map((d) => `<td data-d="${d}" class="${d === day ? 'on' : ''}">${cellTxt(p.id, d)}</td>`).join('')}<td class="n">${n2(weekH[p.id] || 0)}</td></tr>`).join('')}</tbody>`).join('')}
       <tfoot><tr><th style="text-align:left">${trText('On shift')}</th>${days.map((d) => `<th>${onDay(d)}</th>`).join('')}<th></th></tr></tfoot></table></div>`;
   const canCopy = chef && !['published', 'locked'].includes(data.status) && days[6] >= businessDay();
   const clean = chef ? data.hours.filter((h) => h.can) : [];
   const rotaBox = `<section aria-labelledby="h-ld-r"><h2 id="h-ld-r">${trText('Rota')}</h2>
-      ${chef ? `<p class="muted">${trText(data.status === 'published' ? 'Published: your changes go to the person at once and the managers see them.' : data.status === 'locked' ? 'This week is locked: hours and pay are final.' : 'Not published yet: the team does not see it. Publish it when it is ready, the managers get a message.')}</p>` : ''}
+      ${chef || data.status === 'published' ? `<p class="muted">${trText(data.status === 'published' ? 'Published: your changes go to the person at once and the managers see them.' : data.status === 'locked' ? 'This week is locked: hours and pay are final.' : 'Not published yet: the team does not see it. Publish it when it is ready, the managers get a message.')}</p>` : ''}
       ${data.kitchen_only ? `<p class="muted">${trText('The managers publish the other teams.')}</p>` : ''}
       ${canCopy ? `<div class="row"><button type="button" id="ld-copy">${trText('Copy last week to the empty days')}</button>${data.shifts.some((x) => x.kind === 'work') ? `<button type="button" class="primary" id="ld-pub">${trText('Publish the kitchen rota')}</button>` : ''}</div><p class="muted" id="ld-pubm" role="status"></p>` : ''}
       ${weekTable && `<details class="more"${matchMedia('(min-width: 800px)').matches ? ' open' : ''}><summary>${trText('The whole week')}</summary>${weekTable}</details>`}
@@ -4995,6 +5003,12 @@ async function showLead(params) {
       if (ask.length && btn.dataset.sure !== askKey) {
         btn.dataset.sure = askKey; btn.disabled = false;
         $('#ld-m').textContent = `${ask.map((y) => `${y.t.who}: ${trText({ leave: 'Leave asked', 'day off': 'Day off asked' }[y.a.what] || 'Away asked')}`).join(', ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
+      }
+      // someone lent to another restaurant that day: say so once before saving
+      const lent = todo.filter((t) => t.x.p_start && atOther(t.x.p_pid, t.x.p_day).length), lentKey = lent.map((t) => t.key).join();
+      if (lent.length && btn.dataset.lent !== lentKey) {
+        btn.dataset.lent = lentKey; btn.disabled = false;
+        $('#ld-m').textContent = `${lent.map((t) => `${t.who}: ${atOther(t.x.p_pid, t.x.p_day).map(atTxt).join(', ')}`).join('; ')}. ${trText('Tap Save again to plan the shift anyway.')}`; return;
       }
       // someone without a needed skill: say so once before saving
       const lack = todo.filter((t) => t.x.p_start && lacks[t.x.p_pid]), lackKey = lack.map((t) => t.key).join();
@@ -5911,8 +5925,10 @@ async function showEnd(params) {
     // The row these times belong to; a half of a split day with no hours yet gets its own row (round 59).
     const own = rows.filter((x) => x.person_id === f.person_id && !x.no_show), asked = ss && se && ss !== se ? (([start_at, end_at]) => ({ start_at, end_at }))(stamps(ss, se, null)) : null;
     const hit = asked && own.find((x) => cuts(x, asked));
-    const h = hit || (asked && notIn.some((x) => x.person_id === f.person_id && cuts(x, asked)) ? null : own[0]);
-    const tr = h && view.querySelector(`tr[data-id="${h.id}"]`);
+    // marked as a no-show by mistake: the same row becomes worked hours (round 127)
+    const ns = !hit && asked && rows.find((x) => x.person_id === f.person_id && x.no_show && cuts(x, asked));
+    const h = hit || ns || (asked && notIn.some((x) => x.person_id === f.person_id && cuts(x, asked)) ? null : own[0]);
+    const tr = h && !ns && view.querySelector(`tr[data-id="${h.id}"]`);
     b.disabled = true; $('#h-msg').textContent = '';
     try {
       let s1 = tr ? timeOf(tr.querySelector('.hs')) : '', e1 = tr ? timeOf(tr.querySelector('.he')) : '';
@@ -5926,11 +5942,15 @@ async function showEnd(params) {
       }
       if (changed) {
         const [start_at, end_at] = stamps(s1, e1, h?.start_at);
-        if (h) {
+        if (ns) {
+          const back = await q(sb.from('hours').update({ no_show: false, note: null, start_at, end_at, source: 'changed' }).eq('id', ns.id).eq('no_show', true).select('id'));
+          if (!back?.length) throw new Error('Someone else changed these hours. Refresh the page and look again.');
+        }
+        else if (h) {
           const res = await q(sb.rpc('confirm_hours_v2', { rows: [{ id: h.id, seen: seenOf(h), start_at, end_at, break_min: brk }] }));
           if ((res?.waiting || []).some((w) => w.saved === false)) throw new Error(waitText(res.waiting));
         }
-        else await q(sb.from('hours').insert({ restaurant_id: rid, person_id: f.person_id, work_date: day, start_at, end_at, break_min: 0, source: 'changed' }));
+        else await q(sb.from('hours').insert({ restaurant_id: rid, person_id: f.person_id, work_date: day, start_at, end_at, break_min: planned.find((x) => x.person_id === f.person_id && cuts(x, { start_at, end_at }))?.break_min ?? 0, source: 'changed' }));
         if (tr) hourInputs(tr).forEach((el) => { el.defaultValue = el.value; });
         stashHours();
         return await answerFix(f.id, true, null);
@@ -6002,7 +6022,7 @@ async function showEnd(params) {
       if (day === businessDay()) setTimeout(() => offerCover(rid, day), 300);
     }); }; });
   if ($('#fill')) $('#fill').onclick = async (e) => { if (!okToLeave()) return;
-    if (!confirm(trText('Fill {n} people with their rota times? Only shifts that have ended, for people who did not clock in.').replace('{n}', fillable))) return;
+    if (!confirm(trText(fillable === 1 ? 'Fill 1 person with their rota times? Only shifts that have ended, for people who did not clock in.' : 'Fill {n} people with their rota times? Only shifts that have ended, for people who did not clock in.').replace('{n}', fillable))) return;
     e.target.disabled = true; try { await q(sb.rpc('hours_from_rota', { rid, d: day }));
       // two shifts of one person at the same time: the others are filled, this one is named (round 90)
       const twice = [...new Set(notIn.filter(twin).map((a) => nameOf(a.person_id)))];
@@ -6081,11 +6101,13 @@ async function showBudget(params) {
   if (!mine.length) return noAccess();
   const want = params.get('r') || pickedRest()?.id, shown = mine.some((r) => r.id === want) ? mine.filter((r) => r.id === want) : mine;
   const m0 = monthStart(today()), months = [0, 1, 2, 3].map((k) => addMonths(m0, k));
-  const budgets = await q(sb.from('restaurant_budgets').select('restaurant_id, month, sales_budget, labour_target_pct').in('restaurant_id', shown.map((r) => r.id)).gte('month', m0));
+  const [budgets, gset] = await Promise.all([q(sb.from('restaurant_budgets').select('restaurant_id, month, sales_budget, labour_target_pct').in('restaurant_id', shown.map((r) => r.id)).gte('month', m0)),
+    q(sb.from('group_settings').select('labour_target_pct')).catch(() => [])]);
+  const groupTgt = Number(gset?.[0]?.labour_target_pct ?? 28);
   const shut = (m) => !isOwner() && m <= m0;   // board R11: this month is the owner's
   view.className = 'narrowpage';
   view.innerHTML = `<p class="eyebrow">${shown.length === 1 ? `<span data-raw>${esc(shown[0].name)}</span>` : trText('All restaurants')}</p><h1>${trText('Budget')}</h1>
-    <p class="muted">Monthly sales budget without VAT, and the labour target for the month. The control centre and the rota compare against them. Leave the target empty to use the group's ${LABOUR_TARGET}%.</p>
+    <p class="muted">Monthly sales budget without VAT, and the labour target for the month. The control centre and the rota compare against them. Leave the target empty to use the group's ${groupTgt}%.</p>
     ${isOwner() ? '' : `<p class="muted">${trText('Only an owner can change this month. Owners are told when you change a later month.')}</p>`}
     ${shown.map((r) => `<section>${shown.length > 1 ? `<h2 data-raw>${esc(r.name)}</h2>` : ''}<div class="grid-wrap"><table class="board budtab" data-dl="1"><thead><tr><th>Month</th><th class="n">Sales budget, RSD</th><th class="n">Labour target %</th></tr></thead><tbody>
       ${months.map((m) => { const b = budgets.find((x) => x.restaurant_id === r.id && x.month === m); return `<tr data-m="${m}" data-r="${r.id}"><td>${monthName(m)}</td>
@@ -6339,7 +6361,7 @@ function importPeople(rid, depts, existing) {
     const ok = rows.filter((r) => !r.problems.length);
     // Rates imported by group HR or an owner are marked as one import, so the second person can approve them together.
     const importId = me.is_group_hr || isGroupOwner() ? crypto.randomUUID() : null;
-    // A rate cannot be dated before 2020 or into a week locked for payroll: it then starts at the first day allowed.
+    // A rate cannot be dated before 2020, nor far back into weeks locked for payroll: it then starts at the first day allowed.
     const locked = ok.some((r) => r.rate) ? await q(sb.from('rota_weeks').select('week_start').eq('restaurant_id', rid).eq('status', 'locked').order('week_start', { ascending: false }).limit(1)).catch(() => []) : [];
     const after = locked?.[0] ? addDays(locked[0].week_start, 7) : '2020-01-01';
     const first = after > '2020-01-01' ? after : '2020-01-01';
@@ -6364,8 +6386,10 @@ function importPeople(rid, depts, existing) {
         .catch((err) => { console.error(err); notes.push(`${r.full_name}: ${trText('Imported, but not added to the team:')} ${why(err)}`); });
       if (r.rate && !isPayOf(rid)) { if (!notes.includes(trText('Group HR adds the pay rate.'))) notes.push(trText('Group HR adds the pay rate.')); }
       else if (r.rate) {
-        const start = r.start_date, from = start > first ? start : first;
-        await q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: from, [r.pay === 'monthly' ? 'monthly_gross' : 'hourly_rate']: r.rate, ...(importId ? { import_id: importId } : {}) }))
+        const start = r.start_date; let from = start > '2020-01-01' ? start : '2020-01-01';
+        const put = () => q(sb.from('pay_rates').insert({ restaurant_id: rid, person_id: made.id, effective_from: from, [r.pay === 'monthly' ? 'monthly_gross' : 'hourly_rate']: r.rate, ...(importId ? { import_id: importId } : {}) }));
+        // from the first working day, also in a locked week (round 127); only if the database refuses that, from the first day not locked
+        await put().catch((err) => { if (from >= first || !/locked with its week|already closed for that month/.test(err?.message || '')) throw err; from = first; return put(); })
           .then(() => { rated++; if (from !== start) moved++; })
           .catch((err) => { console.error(err); notes.push(`${r.full_name}: ${trText('Imported, but the pay rate was not set:')} ${why(err)}`); });
       }
@@ -6552,8 +6576,8 @@ async function showPerson(params) {
   // Owners and group HR take off the 2-step code of someone below them (an owner: anyone but themself).
   const myTop = me.roles.some((r) => r.role === 'owner' && (r.restaurant_id === null || r.restaurant_id === p.restaurant_id)) ? 'owner' : me.is_group_hr ? 'group_hr' : '';
   const canPhone = !isNew && !!myTop && !!p.user_id && p.id !== me.person_id && (isGroupOwner() || above.every((r) => !(myTop === 'owner' ? ['owner'] : ['group_hr', 'ceo', 'owner']).includes(r.role)));
-  // The same rule as the server: group HR and owners for those below them; a manager only for the chefs of their own restaurant.
-  const canLogin = hr && p.id !== me.person_id && !(above.some((r) => r.role === 'owner') && !isOwner()) && (!!me.is_group_hr || isOwner() || (!above.length && !p.group_chef));
+  // The same rule as the server: group HR and owners for those below them; a manager for the chefs and the acting manager of their own restaurant.
+  const canLogin = hr && p.id !== me.person_id && !(above.some((r) => r.role === 'owner') && !isOwner()) && (!!me.is_group_hr || isOwner() || (!p.group_chef && above.every((r) => r.role === 'manager' && r.valid_until && r.restaurant_id === rid)));
   const rate = rates.filter((r) => (r.status || 'approved') === 'approved').find((r) => r.effective_from <= today()) || rates.filter((r) => (r.status || 'approved') === 'approved').slice(-1)[0];
   const nextRate = rates.filter((r) => (r.status || 'approved') === 'approved').find((r) => r.effective_from > today());
   const ORDER = ['staff', 'supervisor', 'manager', 'gm', 'area_manager', 'group_hr', 'ceo', 'owner'];
@@ -14400,12 +14424,12 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 249;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 250;   // raise with app_min_version() in the database when an old app would break
 // Something typed on this page, or a message being written: the app does not reload by itself then, only at a later page.
 let didType = false;
 document.addEventListener('input', () => { didType = true; }, true);
 window.addEventListener('hashchange', () => { didType = false; });
-const stillTyping = () => didType || !!leaveGuard?.() || [...document.querySelectorAll('textarea')].some((t) => t.value.trim() && t.value !== t.defaultValue);
+const stillTyping = () => didType || restoring || !!leaveGuard?.() || leadDrafts.size > 0 || [...chat.drafts.values()].some((t) => t?.trim()) || [...document.querySelectorAll('textarea')].some((t) => t.value.trim() && t.value !== t.defaultValue);
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
@@ -14414,7 +14438,8 @@ if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol ===
   let fresh = false;
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) fresh = true; });
-  window.addEventListener('hashchange', () => { if (fresh) location.reload(); });
+  // not after "stay on the page", nor with a rota change or a message half done: then at the next page after that (round 127)
+  window.addEventListener('hashchange', () => { if (fresh && !stillTyping()) location.reload(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (fresh) { if (!stillTyping()) location.reload(); return; }

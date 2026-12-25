@@ -6939,7 +6939,7 @@ select pg_temp.check(pg_temp.refused_with(format('select public.fix_delivery(%L,
 reset role; select pg_temp.be(0);
 select pg_temp.check((select count(*) from public.audit_log where table_name = 'deliveries' and action in ('CORRECT', 'REMOVE')) = 2, 'in the change log (192)');
 -- the report a delivery raised is closed without a new reading
-select pg_temp.check((select (check_item ->> 'delivery')::boolean from public.ops_issues where restaurant_id = pg_temp.k(90) and check_item ->> 'id' = 'k05' and status = 'open'), 'marked as a delivery (192)');
+select pg_temp.check((select (check_item ->> 'delivery')::boolean from public.ops_issues where restaurant_id = pg_temp.k(90) and check_item ->> 'id' like 'k05%' and status = 'open' limit 1), 'marked as a delivery (192)');
 set local role authenticated; select pg_temp.be(1);
 select pg_temp.check(public.close_issue((select (x ->> 'id')::uuid from jsonb_array_elements(public.issues_list() -> 'issues') x where x ->> 'restaurant_id' = pg_temp.k(90)::text and (x ->> 'delivery')::boolean limit 1),
   'Refused and sent back to the supplier') in ('check', 'done'), 'closed with what was done (192)');
@@ -7001,9 +7001,12 @@ select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L,
 select public.add_delivery(pg_temp.k(90), 'Frozen Fish', '12:05', '-4', 'half thawed', false, null, 'frozen');
 select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Cold Co'', ''12:00'', ''-2'')', pg_temp.k(90)), 'Add a short note'), 'chilled is 0 to 5 (193)');
 select pg_temp.check(pg_temp.refused_with(format('select public.add_delivery(%L, ''Cold Co'', ''12:00'', null)', pg_temp.k(90)), 'Type a number'), 'chilled needs a temperature (193)');
+select public.add_delivery(pg_temp.k(90), 'Frozen Fish', '12:06', '-5', 'also soft', false, null, 'frozen');
+reset role; select pg_temp.check((select count(*) = 2 and count(distinct check_item ->> 'id') = 2 from public.ops_issues where restaurant_id = pg_temp.k(90) and check_item ->> 'id' like 'k05:%' and detail like 'Frozen Fish%'), '383: a second bad delivery has its own report');
+select pg_temp.check((select count(distinct n.ref) = 2 from public.notifications n join public.ops_issues i on i.id::text = n.ref where n.kind = 'checklist_out' and i.restaurant_id = pg_temp.k(90) and i.detail like 'Frozen Fish%'), '383: and its own message'); set local role authenticated;
 select public.add_delivery(pg_temp.k(90), 'Dry Co', '12:10', '', 'two bags torn', true, null, 'dry');
 select pg_temp.check((select temp is null and refused and max_temp is null from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where supplier = 'Dry Co')
-  and (select count(*) = 2 and max(max_temp) = -15 from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where kind = 'frozen'), 'frozen and dry recorded (193)');
+  and (select count(*) = 3 and max(max_temp) = -15 from public.delivery_list(pg_temp.k(90), app.business_day(), app.business_day()) where kind = 'frozen'), 'frozen and dry recorded (193)');
 reset role; select pg_temp.be(0);
 select pg_temp.check(exists (select 1 from public.notifications where person_id = pg_temp.k(1) and kind = 'delivery_refused' and body_en like '%Dry Co%'), 'the GM is told of a refusal (193)');
 select pg_temp.check(not has_function_privilege('anon', 'public.hours_not_mine(uuid[])', 'execute') and not has_function_privilege('anon', 'public.add_delivery(uuid,text,text,text,text,boolean,uuid,text)', 'execute')
@@ -8764,6 +8767,33 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000382
 select pg_temp.check(public.lead_week('2033-08-15') ->> 'status' = 'published', '382: the kitchen week reads as published for its lead');
 select pg_temp.check(pg_temp.refused_with($q$select public.lead_save_shift('10000000-0000-0000-0000-0000000009e3', '2033-08-18', '12:00', '22:00', 30)$q$, 'Your own published shift'), '382: and their own shift is closed to them');
 reset role; set session_replication_role = replica; update public.people set lead_department = null, user_id = null where id = '10000000-0000-0000-0000-0000000009e3'; update public.rota_weeks set kitchen_published_at = null where week_start = '2033-08-15'; set session_replication_role = origin; set local role authenticated;
+-- 383: a cook lent for two days: the kitchen that borrows sees them, the kitchen that lends sees the days away, both chefs hear it
+reset role; select set_config('t.o383', (select id::text from public.restaurants where kind = 'restaurant' and active and id <> current_setting('t.r335')::uuid limit 1), true); set session_replication_role = replica;
+insert into public.departments (id, restaurant_id, name, section) values ('38300000-0000-0000-0000-0000000000d1', current_setting('t.o383')::uuid, 'Kitchen 383', 'BOH');
+insert into public.people (id, full_name, restaurant_id, department_id, user_id, head_chef, lead_department) values
+  ('38300000-0000-0000-0000-000000000001', 'Chef Other', current_setting('t.o383')::uuid, '38300000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-000000000383', true, '38300000-0000-0000-0000-0000000000d1');
+insert into public.role_assignments (person_id, role, restaurant_id) values ('38300000-0000-0000-0000-000000000001', 'staff', current_setting('t.o383')::uuid);
+set session_replication_role = origin; select pg_temp.u('10');
+insert into public.role_assignments (person_id, role, restaurant_id, valid_from, valid_until) values ('10000000-0000-0000-0000-0000000009e3', 'staff', current_setting('t.o383')::uuid, '2033-08-16', '2033-08-17');
+select pg_temp.check((select count(*) >= 2 and bool_or(person_id = '38300000-0000-0000-0000-000000000001') from public.notifications where kind = 'cook_lent'), '383: the chefs of both kitchens hear about the loan');
+set session_replication_role = replica;
+insert into public.shifts (restaurant_id, person_id, department_id, work_date, start_at, end_at, kind) values (current_setting('t.o383')::uuid, '10000000-0000-0000-0000-0000000009e3', '38300000-0000-0000-0000-0000000000d1', '2033-08-16', '2033-08-16 17:00', '2033-08-16 23:00', 'work');
+set session_replication_role = origin; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000383', true); set local role authenticated;
+select pg_temp.check((select x ->> 'guest' is not null from jsonb_array_elements(public.lead_week('2033-08-15') -> 'people') x where x ->> 'id' = '10000000-0000-0000-0000-0000000009e3'), '383: the lent cook is on the week');
+select pg_temp.check((select count(*) = 1 from jsonb_array_elements(public.lead_week('2033-08-15') -> 'shifts') x where x ->> 'person_id' = '10000000-0000-0000-0000-0000000009e3'), '383: with the shift here only');
+select pg_temp.check(pg_temp.refused_with($q$select public.lead_save_shift('10000000-0000-0000-0000-0000000009e3', '2033-08-17', '12:00', '20:00', 0)$q$, 'You plan only'), '383: the managers plan them');
+select pg_temp.u('fc');
+select pg_temp.check((select count(*) = 2 and count(*) filter (where x ->> 'start' = '17:00') = 1 from jsonb_array_elements(public.lead_week('2033-08-15') -> 'elsewhere') x where x ->> 'person_id' = '10000000-0000-0000-0000-0000000009e3'), '383: the home kitchen sees both days away');
+select pg_temp.check(not has_function_privilege('authenticated', 'app.lead_guests(uuid, uuid, date)', 'execute') and not has_function_privilege('anon', 'public.lead_entered(uuid)', 'execute'), '383: helpers are closed');
+reset role; set session_replication_role = replica;
+delete from public.shifts where restaurant_id = current_setting('t.o383')::uuid and person_id = '10000000-0000-0000-0000-0000000009e3'; delete from public.role_assignments where person_id = '38300000-0000-0000-0000-000000000001' or (person_id = '10000000-0000-0000-0000-0000000009e3' and valid_until = '2033-08-17');
+delete from public.notifications where kind = 'cook_lent'; delete from public.people where id = '38300000-0000-0000-0000-000000000001'; delete from public.departments where id = '38300000-0000-0000-0000-0000000000d1';
+set session_replication_role = origin; set local role authenticated;
+-- 383: with the password alone a manager reads nobody's sick notes or injuries
+select pg_temp.u('0c');
+select pg_temp.check(app.gm_or_manager(current_setting('t.r335')::uuid) or (select count(*) from public.role_assignments where person_id = app.me() and role::text in ('gm', 'manager') and restaurant_id = current_setting('t.r335')::uuid) = 0, '383: a manager with the code');
+select set_config('request.jwt.claims', '{"aal": "aal1"}', true);
+select pg_temp.check((select bool_and(not app.gm_or_manager(id)) from public.restaurants), '383: not with the password alone');
 -- 380: a manager's browser never gets the contract; group HR and owners do
 select pg_temp.u('0c');
 select pg_temp.check(pg_temp.refused_with('select contract_type, week_hours from public.people', 'permission denied'), '380: contract columns are closed');

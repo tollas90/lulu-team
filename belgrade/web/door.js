@@ -284,7 +284,7 @@ async function showManagerLogin(note = '', params = null) {
       <button class="primary go" type="submit">Sign in</button>
     </form>
     ${passkeysOn() ? '<button id="pk" class="go2">Sign in with a passkey</button>' : ''}
-    <p class="hint">Then a code from your authenticator app. First time, or forgot your password? Ask HR for a temporary password.</p>`);
+    <p class="hint">Then a code from your authenticator app. First time, or forgot your password? Ask HR for a temporary password; an owner asks another owner.</p>`);
   const where = () => { if (r.code === 'group') sessionStorage.setItem('after_login', '#/g'); else localStorage.setItem('restaurant', r.code); };
   const em = $('#em');
   (em.value ? $('#pw') : em).focus();
