@@ -2181,3 +2181,10 @@ details.fold > .audwatch li, .audstart .audwatch li { border-color: color-mix(in
 .audlast { border-left-color: var(--green); }
 .audlasting > button { border-color: var(--green); color: var(--green); }
 body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:not(:disabled) { background: var(--green); border-color: var(--green); color: #fff; }
+
+/* v245: Claude in the audits. Green, because it is help. */
+.auditem .audai { flex-basis: 100%; } .auditem .audai:has(p):not(:has([data-ai])) { padding: 12px 14px; background: var(--green-soft); } .audai p { margin: 0 0 6px; } .audai p:last-child { margin-bottom: 0; }
+#ba-ai { margin: 14px 0; padding: 12px 14px; background: var(--green-soft); }
+.audpair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .audpair figure { margin: 0; min-width: 0; } .audpair figcaption { font-size: 14px; color: var(--muted); margin-bottom: 4px; }
+.audpair figure > div { min-height: 120px; background: var(--soft); font-size: 14px; } .audpair img { width: 100%; display: block; }
+.card.audsum { background: var(--green-soft); border-color: transparent; } .audsum h2 { margin-top: 0; } .audsum h3 { margin: 12px 0 4px; font-size: 15px; } .audsum ul { margin: 0; padding-left: 18px; } .audsum li { margin: 4px 0; }
