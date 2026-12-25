@@ -12155,7 +12155,7 @@ async function showExports(params) {
       const rates = await inChunks(ps.map((p) => p.id), (c) => sb.from('pay_rates').select('person_id, effective_from, hourly_rate, monthly_gross').in('person_id', c).eq('status', 'approved').lte('effective_from', per.to).order('effective_from', { ascending: false }));
       const rate = (id) => rates.find((r) => r.person_id === id);
       downloadCsv(`staff-${tag}.csv`, ['Restaurant', 'Name', 'Department', 'Position', 'Contract', 'Employee or casual', 'Start date', 'End date', 'Probation ends', 'Contract ends', 'Date of birth', 'Email', 'Phone', 'Leave days a year', 'Hourly rate', 'Monthly gross', 'Rate from'],
-        ps.map((p) => [pick.rn(p.restaurant_id), p.full_name, dn(p.department_id), p.job_title, CONTRACT_LABEL[p.contract_type] || p.contract_type, p.employment_type, p.start_date, p.end_date, p.probation_end, p.contract_end, p.date_of_birth,
+        ps.map((p) => [pick.rn(p.restaurant_id), p.full_name, dn(p.department_id), p.job_title, p.agency ? 'Agency' : CONTRACT_LABEL[p.contract_type] || p.contract_type, p.agency ? 'Agency' : p.employment_type, p.start_date, p.end_date, p.probation_end, p.contract_end, p.date_of_birth,
           /@(pin\.lafayette\.rs|test\.bottega\.invalid)$/.test(p.email || '') ? '' : p.email, p.phone, p.annual_leave_days == null ? '' : Number(p.annual_leave_days),
           rate(p.id)?.hourly_rate == null ? '' : Number(rate(p.id).hourly_rate), rate(p.id)?.monthly_gross == null ? '' : Number(rate(p.id).monthly_gross), rate(p.id)?.effective_from]));
     },
@@ -12174,13 +12174,13 @@ async function showExports(params) {
         allRows(() => sb.from('hours').select('id, restaurant_id, person_id, work_date, start_at, end_at, break_min, source, confirmed_by, no_show, note').in('restaurant_id', ids).gte('work_date', per.from).lte('work_date', per.to).order('work_date').order('id')),
         allRows(() => sb.from('hours_detail').select('id, hours, night_hours, holiday_hours').in('restaurant_id', ids).gte('work_date', per.from).lte('work_date', per.to).order('id')),
       ]);
-      const [ps, dn] = await Promise.all([inChunks([...new Set(h.map((x) => x.person_id))], (c) => sb.from('people').select('id, full_name, department_id, job_title').in('id', c)), deptNames()]);
+      const [ps, dn] = await Promise.all([inChunks([...new Set(h.map((x) => x.person_id))], (c) => sb.from('people').select('id, full_name, department_id, job_title, agency').in('id', c)), deptNames()]);
       const pp = (id) => ps.find((p) => p.id === id) || {}, dd = (id) => d.find((x) => x.id === id) || {};
       const tm = (t) => (t ? String(t).slice(11, 16) : '');
-      downloadCsv(`hours-${tag}.csv`, ['Restaurant', 'Date', 'Name', 'Department', 'Position', 'Start', 'End', 'Unpaid break, min', 'Hours', 'Night hours', 'Holiday hours', 'Confirmed', 'No-show', 'From', 'Note'],
+      downloadCsv(`hours-${tag}.csv`, ['Restaurant', 'Date', 'Name', 'Department', 'Position', 'Start', 'End', 'Unpaid break, min', 'Hours', 'Night hours', 'Holiday hours', 'Confirmed', 'No-show', 'From', 'Note', 'Agency'],
         h.map((x) => [pick.rn(x.restaurant_id), x.work_date, pp(x.person_id).full_name, dn(pp(x.person_id).department_id), pp(x.person_id).job_title, tm(x.start_at), tm(x.end_at), x.break_min,
           dd(x.id).hours == null ? '' : Number(dd(x.id).hours), dd(x.id).night_hours == null ? '' : Number(dd(x.id).night_hours), dd(x.id).holiday_hours == null ? '' : Number(dd(x.id).holiday_hours),
-          x.confirmed_by ? 'Yes' : 'No', x.no_show ? 'Yes' : '', x.source, x.note]));
+          x.confirmed_by ? 'Yes' : 'No', x.no_show ? 'Yes' : '', x.source, x.note, pp(x.person_id).agency ? 'Yes' : '']));
     },
     async leave() {
       const rs = await withHealth(await allRows(() => sb.from('requests').select('id, restaurant_id, person_id, kind, start_date, end_date, status, note, reason, decline_reason, created_at, decided_at').in('restaurant_id', ids).neq('kind', 'swap').lte('start_date', per.to).gte('end_date', per.from).order('start_date')));
@@ -13527,7 +13527,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 216;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 217;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
