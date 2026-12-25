@@ -311,6 +311,7 @@ input[type=number] { -moz-appearance: textfield; }
   .board.hours tr { border-bottom: 1px solid var(--line); padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
   .board.hours td { border: 0; padding: 0; white-space: normal; }
   .board.hours td.who, .board.hours td.st { grid-column: 1 / -1; }
+  .board.hours td.st { white-space: normal; min-width: 0; }
   .board.hours td[data-l]::before { content: attr(data-l); display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
   .board.hours td.n { text-align: left; }
   .board.hours input { max-width: none !important; }
@@ -393,6 +394,7 @@ details.more.note textarea { margin-top: 6px; }
   .board.hours tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); gap: 6px 10px; align-items: start; padding: 12px; border-bottom: 1px solid var(--line); }
   .board.hours td { border: 0; padding: 0; min-width: 0; white-space: normal; } .board.hours .useclock { text-align: left; font-size: 13.5px; white-space: normal; }
   .board.hours td.who, .board.hours td.st { grid-column: 1 / -1; }
+  .board.hours td.st { white-space: normal; min-width: 0; }
   .board.hours td[data-l]::before { content: attr(data-l); display: block; min-height: 30px; font-size: 11px; line-height: 15px; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
   .board.hours td.n { text-align: left; }
   .board.hours td.cmp, .board.hours td[data-l] small { white-space: normal !important; }
