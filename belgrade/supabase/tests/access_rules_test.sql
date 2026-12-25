@@ -6562,8 +6562,8 @@ select pg_temp.be(4); select pg_temp.check(exists (select 1 from public.parent_d
 select pg_temp.be(3); select pg_temp.check(not exists (select 1 from public.parent_details(pg_temp.k(4))), 'a colleague does not (189)');
 reset role; select pg_temp.be(0);
 select pg_temp.check(not has_function_privilege('anon', 'public.parent_details(uuid)', 'execute') and not has_function_privilege('anon', 'public.report(date,date,uuid)', 'execute'), 'nothing for anon (189)');
-select pg_temp.check((select count(*) = 4 from pg_attribute a where a.attrelid = 'public.people'::regclass and a.attnum > 0 and not a.attisdropped
-  and not has_column_privilege('authenticated', 'public.people', a.attname, 'select')), 'exactly the four columns are hidden: a new column needs its grant (189, 192)');
+select pg_temp.check((select count(*) = 5 from pg_attribute a where a.attrelid = 'public.people'::regclass and a.attnum > 0 and not a.attisdropped
+  and not has_column_privilege('authenticated', 'public.people', a.attname, 'select')), 'exactly five columns are hidden: a new column needs its grant (189, 192)');
 
 -- closed all day: no budget, no last-year figure, no forecast sample
 set local session_replication_role = replica;
@@ -8995,5 +8995,42 @@ select pg_temp.check((select count(*) = 1 from public.form_entries e join public
 -- 364: small findings: readings counted, real years, the acting manager hears it
 select pg_temp.check((app.kitchen_safety(current_setting('t.r335')::uuid) ->> 'read')::int >= 0, 'number readings of the day are counted (364)');
 select pg_temp.check((select count(*) = 1 from pg_constraint where conname = 'people_real_dates'), 'a mistyped year is refused (364)');
+-- 365: ten choices: access ends at once, owners and HR give tasks, messages always ring
+reset role; set session_replication_role = replica;
+insert into auth.users (id, email) values ('36500000-0000-0000-0000-0000000000aa', 'staff-365@pin.lafayette.rs');
+insert into public.people (id, user_id, restaurant_id, full_name, start_date) values
+  ('36500000-0000-0000-0000-000000000001', '36500000-0000-0000-0000-0000000000aa', current_setting('t.r335')::uuid, 'Leaves Now', '2020-01-01');
+set session_replication_role = origin;
+select pg_temp.u('0c');
+select pg_temp.check(pg_temp.refused($$select public.end_access_now('36500000-0000-0000-0000-000000000001')$$), '365: a manager cannot end access');
+select pg_temp.u('10');
+select pg_temp.check(pg_temp.refused_with($$select public.end_access_now('36500000-0000-0000-0000-000000000001')$$, 'last day first'), '365: only on the last day');
+select public.set_last_day('36500000-0000-0000-0000-000000000001', (now() at time zone 'Europe/Belgrade')::date, 'Dismissed at once, test');
+select public.end_access_now('36500000-0000-0000-0000-000000000001');
+reset role;
+select pg_temp.check((select user_id is null and ended_login = '36500000-0000-0000-0000-0000000000aa' and app.shut_out(access_ended_at, end_date, ended_login) from public.people where id = '36500000-0000-0000-0000-000000000001'), '365: the sign-in is off at once');
+select app.notify('36500000-0000-0000-0000-000000000001', 'task', 'x365', 'a', 'a', 'a', 'a', '#/');
+select pg_temp.check(not exists (select 1 from public.notifications where ref = 'x365'), '365: no notice reaches them');
+select app.give_back_logins();
+select pg_temp.check((select user_id is null from public.people where id = '36500000-0000-0000-0000-000000000001'), '365: not back on the same day');
+select pg_temp.u('10');
+select public.set_last_day('36500000-0000-0000-0000-000000000001', (now() at time zone 'Europe/Belgrade')::date + 5, 'Dismissed at once, test');
+reset role;
+select pg_temp.check((select user_id = '36500000-0000-0000-0000-0000000000aa' and ended_login is null and access_ended_at is null from public.people where id = '36500000-0000-0000-0000-000000000001'), '365: a later last day opens it again');
+set session_replication_role = replica;
+update public.people set end_date = (now() at time zone 'Europe/Belgrade')::date - 1, access_ended_at = now() - interval '1 day', ended_login = user_id, user_id = null where id = '36500000-0000-0000-0000-000000000001';
+set session_replication_role = origin;
+select app.give_back_logins();
+select pg_temp.check((select user_id is not null and not app.shut_out(access_ended_at, end_date, ended_login) from public.people where id = '36500000-0000-0000-0000-000000000001'), '365: the day after they open their own documents');
+select pg_temp.u('10');
+select public.create_task(jsonb_build_object('restaurant_id', current_setting('t.r335'), 'owner_id', '36100000-0000-0000-0000-000000000001', 'title', 'From HR 365', 'due_now', true));
+select pg_temp.check((select count(*) = 1 from public.tasks where title = 'From HR 365'), '365: group HR gives a task');
+reset role;
+select pg_temp.check(not app.chat_ring_again('36100000-0000-0000-0000-000000000001', 'room365', 'a', 'a'), '365: nothing to ring again');
+insert into public.notifications (person_id, kind, ref, title_en, body_en, title_sr, body_sr, url, push_state) values ('36100000-0000-0000-0000-000000000001', 'chat', 'room365', 'a', 'a', 'a', 'a', '#/messages', 'sent');
+select pg_temp.check(app.chat_ring_again('36100000-0000-0000-0000-000000000001', 'room365', 'b', 'b'), '365: it is found');
+select pg_temp.check((select push_state = 'waiting' and body_en = 'b' from public.notifications where ref = 'room365'), '365: the same line rings again');
+update public.notifications set read_at = now() where ref = 'room365'; select count(*) from public.claim_push_notices(1);
+select pg_temp.check((select push_state = 'none' from public.notifications where ref = 'room365'), '365: a message already read does not ring');
 rollback;
 \echo ALL TESTS PASSED

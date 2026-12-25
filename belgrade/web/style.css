@@ -2024,3 +2024,19 @@ div.chfoot p { margin: 0 0 10px; } div.chfoot .error { margin: 8px 0 0; }
   #chdock .chm > .acts > .chdo, #chdock .chm:not(.me) > .acts > .chdo { left: auto; right: 0; top: -12px; } #chdock .chm.cont > .acts > .chdo { top: -30px; }
   #chdock .chm > .acts > .chdo::after { display: none; }
 }
+
+/* v224: public holidays on the rota, and the rota on one A4 page for the staff wall */
+.holmark { display: block; font-size: 12px; font-weight: 400; color: var(--muted); white-space: normal; }
+.holline { margin: 0 0 8px; font-size: 14px; color: var(--muted); } .holline .holmark { display: inline; font-size: inherit; }
+@media print {
+  body.printing-only footer.foot { display: none !important; }
+  body.printing-only .rotapaper { color: #000; font-size: var(--rf); line-height: 1.15; letter-spacing: 0; margin: 0; }
+  .rotapaper .rp-h { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 2mm; } .rotapaper h1 { font-size: 17pt; margin: 0; } .rotapaper .rp-h p { margin: 0; font-size: 10.5pt; }
+  .rotapaper table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .rotapaper th:first-child { width: 23%; }
+  .rotapaper th, .rotapaper td { height: var(--rh); padding: 0 1mm; border-bottom: .2mm solid #bbb; text-align: center; vertical-align: middle; white-space: nowrap; overflow: hidden; font-size: inherit; color: #000; }
+  .rotapaper td:first-child { text-align: left; } .rotapaper i { color: #999; font-style: normal; }
+  .rotapaper .dp td { font-weight: 700; border-bottom: .3mm solid #000; vertical-align: bottom; text-align: left; }
+  .rotapaper .rp-f { margin-top: 2mm; font-size: 8pt; }
+}
+#rota-print svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; vertical-align: middle; }
