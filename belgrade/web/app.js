@@ -273,6 +273,7 @@ function calmVars(t, acc) {
     : { hero, 'hero-fg': '#ffffff', 'hero-k': kicker, cta: sec || '#ffffff',
       'cta-fg': sec ? (lum(sec) > 0.18 ? '#1d1b18' : '#ffffff') : acc, em: dark ? '#5c5852' : acc,
       hl: dark ? '#ebe7df' : mixHex(acc, '#ffffff', 0.12), bar: dark ? '#cfcac2' : mixHex(acc, '#ffffff', 0.35) };
+  v.menu = group || dark ? '#80602f' : acc;   // the side menu's icons: warm bronze where the brand is black
   v['acc-fg'] = '#ffffff';
   for (const [k, x] of Object.entries(v)) document.documentElement.style.setProperty('--' + k, x);
 }
@@ -550,7 +551,7 @@ function mainPages() {
   if (k === 'hr') return [['/people', 'People', 'people'], ['/tasks', 'Tasks', 'tasks'], ['/hr/payroll', 'Payroll', 'pay']];
   if (k === 'owner') return [['/g/today', 'Today', 'check'], ['/cc', 'Reports', 'chart'], ['/tasks', 'Tasks', 'tasks'], ['/people', 'People', 'people']]
     .filter(([h]) => h === '/g/today' ? groupPages().some(([x]) => x === h) : h === '/cc' ? reportRestaurants().length : h === '/people' ? groupHrRestaurants().length : true);
-  if (k === 'chef') return [['/kitchens', 'Kitchens', 'grid'], ['/audits', 'Audits', 'audit'], ['/academy', 'Procedures', 'book'], ['/tasks', 'Tasks', 'tasks']];
+  if (k === 'chef') return [['/kitchens', 'Kitchens', 'grid'], ['/audits', 'Audits', 'audit'], ['/academy', 'Academy', 'book'], ['/tasks', 'Tasks', 'tasks']];
   return [['/', 'Today', 'check'], plansKitchen() ? ['/lead', 'Kitchen', 'grid'] : hasOwnShifts() ? ['/team', 'My rota', 'cal'] : null, ['/tasks', 'Tasks', 'tasks'], me?.person_id ? ['/me', 'Me', 'me'] : null].filter(Boolean);
 }
 const homePath = () => mainPages()[0]?.[0] || '/';
@@ -574,49 +575,90 @@ function sideFold(f) {
   b.title = trText(f ? 'Open the menu' : 'Fold the menu');
   $('#tabs').querySelectorAll('a').forEach((a) => { if (f) a.title = trText(a.querySelector('span')?.textContent || ''); else a.removeAttribute('title'); });
 }
-// Zsolt, 25 Dec: the team's menu had 14 lines. Pages that belong together are now one line with small tabs inside.
+// Zsolt, 25 Dec: the menus had 13 to 18 lines. Pages that belong together are one line with small tabs inside, for every
+// role, and lines and tabs stand in the order of how often that role uses them.
 // [first page, name in the menu, icon, [[page, tab name]]]
-const HUBS = [
-  ['/team', 'My rota', 'cal', [['/team', 'My shifts'], ['/myhours', 'My hours'], ['/leave', 'Days off']]],
-  ['/tasks', 'Tasks', 'tasks', [['/tasks', 'My tasks'], ['/checklists', 'Checklists'], ['/issues', 'Incidents and repairs']]],
-  ['/messages', 'Messages', 'chat', []],
-  ['/academy', 'Academy', 'book', []],
-  ['/journey', 'Recognition', 'star', [['/journey', 'My journey'], ['/team-wall', 'Team wall'], ['/rewards', 'Rewards']]],
-  ['/me', 'Me', 'me', [['/me', 'My details'], ['/privacy', 'Your data']]],
-];
-const HUB_OF = { '/thanks': '/journey', '/cup': '/journey', '/challenges': '/journey', '/checkhistory': '/tasks' };
-// The team's menu: only pages this person can open. A page in no group (a department lead's own) keeps its own line.
-function staffMenu() {
-  if (roleKind() !== 'staff') return null;
-  const main = mainPages(), open = new Map(main.map(([h, n, ic]) => [h, { h, name: n, icon: ic }]));
-  for (const [, l] of moreGroups()) for (const x of l) open.set(x.h.split('?')[0], x);
-  const hubs = HUBS.map(([h, name, icon, tabs]) => ({ h, name, icon, tabs: tabs.filter(([p]) => open.has(p)) })).filter((x) => open.has(x.h));
-  const inHub = new Set(hubs.flatMap((x) => [x.h, ...x.tabs.map(([p]) => p)]));
-  const own = [...open.values()].filter((x) => !inHub.has(x.h.split('?')[0]));
-  const lines = [...own.filter((x) => x.h === '/' || x.h === '/lead'), ...hubs.slice(0, -1), ...own.filter((x) => x.h !== '/' && x.h !== '/lead'), ...hubs.slice(-1)];
-  return { hubs, lines, open };
+const H_ACADEMY = ['/academy', 'Academy', 'book', []], H_CHAT = ['/messages', 'Messages', 'chat', []];
+const H_REPORTS = ['/cc', 'Reports', 'chart', [['/cc', 'Overview'], ['/cc/labour', 'Labour'], ['/cc/cash', 'Cash'], ['/cc/audits', 'Audits'], ['/exports', 'Exports']]];
+const H_PAY = ['/hr/payroll', 'Payroll', 'pay', [['/hr/payroll', 'Payroll'], ['/hr/pay', 'Pay items'], ['/hr/payslips', 'Payslips'], ['/exports', 'Exports']]];
+const H_PEOPLE = ['/people', 'People', 'people', [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/checks', 'Contracts and checks'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/hr/forms', 'Manager feedback']]];
+const H_ME = ['/me', 'Me', 'me', [['/me', 'My details'], ['/security', 'Sign-in and security'], ['/privacy', 'Your data']]];
+const H_SETTINGS = ['/settings', 'Settings', 'gear', [['/settings', 'Settings'], ['/audit-templates', 'Audit templates'], ['/rewards-admin', 'Rewards admin'], ['/log', 'Change log']]];
+const HUBS = {
+  staff: [
+    ['/', 'Today', 'check', []], ['/lead', 'My department', 'grid', []],
+    ['/team', 'My rota', 'cal', [['/team', 'My shifts'], ['/myhours', 'My hours'], ['/leave', 'Days off']]],
+    ['/tasks', 'Tasks', 'tasks', [['/tasks', 'My tasks'], ['/checklists', 'Checklists'], ['/issues', 'Incidents and repairs'], ['/audits', 'Audits'], ['/inspect', 'Labour inspection']]],
+    H_CHAT, H_ACADEMY,
+    ['/journey', 'Recognition', 'star', [['/journey', 'My journey'], ['/team-wall', 'Team wall'], ['/rewards', 'Rewards']]],
+    H_ME],
+  mgr: [
+    ['/', 'Today', 'check', []],
+    ['/rota', 'Rota', 'grid', [['/rota', 'Rota'], ['/requests', 'Days off requests'], ['/borrow', 'Cover for others']]],
+    ['/tasks', 'Tasks', 'tasks', [['/tasks', 'Tasks'], ['/checklists', 'Checklists'], ['/issues', 'Incidents and repairs'], ['/audits', 'Audits']]],
+    ['/end', 'End of day', 'moon', [['/end', 'End of day'], ['/weekhours', 'Hours for the week']]],
+    H_CHAT,
+    ['/staff', 'Team', 'people', [['/staff', 'Team'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/inspect', 'Labour inspection']]],
+    H_REPORTS, H_ACADEMY,
+    ['/team-wall', 'Recognition', 'star', [['/team-wall', 'Team wall'], ['/shout', 'Shout-out'], ['/challenges', 'Challenges'], ['/journey', 'My journey'], ['/rewards', 'Rewards']]],
+    ['/me', 'Me', 'me', [['/me', 'My details'], ['/team', 'My rota'], ['/myhours', 'My hours'], ['/leave', 'Days off'], ['/security', 'Sign-in and security'], ['/privacy', 'Your data']]],
+    H_SETTINGS],
+  hr: [H_PEOPLE, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PAY, H_REPORTS,
+    ['/audits', 'Audits', 'audit', [['/audits', 'Audits'], ['/audit-templates', 'Audit templates'], ['/inspect', 'Labour inspection']]],
+    H_ACADEMY, H_ME, H_SETTINGS],
+  owner: [['/g/today', 'Today', 'check', []], H_REPORTS, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PEOPLE, H_PAY, H_ME, H_SETTINGS],
+  chef: [
+    ['/kitchens', 'Kitchens', 'grid', [['/kitchens', 'Kitchens'], ['/kitchen-lists', 'Checklists']]],
+    ['/tasks', 'Tasks', 'tasks', []],
+    ['/audits', 'Audits', 'audit', [['/audits', 'Audits'], ['/audit-templates', 'Audit templates']]],
+    H_CHAT, H_ACADEMY, H_ME],
+};
+// Pages that open from another one: the line of that one stays lit.
+const HUB_OF = { '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/journey', '/checkhistory': '/checklists', '/handhours': '/weekhours' };
+// These draw their own tabs, with the chosen dates in the links.
+const OWN_TABS = /^\/(cc(\/|$)|hr\/pay)/;
+// This person's menu: only pages they can open, each on one line. A page in no group keeps its own line if the role works
+// with it (MENU_FOR), and is otherwise on All pages.
+let menuMemo = null;
+function roleMenu() {
+  const kind = roleKind(), main = mainPages(), groups = moreGroups();
+  const key = kind + me.person_id + JSON.stringify([main, groups.map(([, l]) => l.map((x) => x.h))]);
+  if (menuMemo?.key === key) return menuMemo;
+  const open = new Map(main.map(([h, n, icon]) => [h, { h, name: n, icon, desc: '' }]));
+  for (const [, l] of groups) for (const x of l) open.set(x.h.split('?')[0], x);
+  const can = (p) => open.has(p) || (p.startsWith('/cc/') && open.has('/cc')) || (['/hr/pay', '/hr/payslips'].includes(p) && open.has('/hr/payroll') && (p !== '/hr/payslips' || docsHr()));
+  const seen = new Set(), hubs = [];
+  for (const [first, name, icon, tabs] of HUBS[kind]) {
+    const mine = tabs.filter(([p]) => can(p) && !seen.has(p)), h = can(first) ? first : mine[0]?.[0];
+    if (!h || seen.has(h)) continue;
+    [h, ...mine.map(([p]) => p)].forEach((p) => seen.add(p));
+    hubs.push({ h, name: open.get(h)?.name && !tabs.length ? open.get(h).name : name, icon, tabs: mine });
+  }
+  const keep = MENU_FOR[kind], own = [...open.entries()].filter(([p]) => !seen.has(p));
+  const lines = own.filter(([p]) => !keep || keep.includes(p) || main.some(([h]) => h === p)).map(([p, x]) => ({ ...x, h: p, tabs: [] }));
+  const at = hubs.findIndex((x) => x.h === '/me');
+  return (menuMemo = { key, hubs, open, lines: [...hubs.slice(0, at), ...lines, ...hubs.slice(at)], rest: own.some(([p]) => !lines.some((x) => x.h === p)), has: (p) => seen.has(p) });
 }
-const hubFor = (menu, path) => menu.hubs.find((x) => x.h === path || x.tabs.some(([p]) => p === path));
+const hubFor = (menu, path) => path && menu.hubs.find((x) => x.h === path || x.tabs.some(([p]) => p === path));
+const pageLink = (menu, p) => menu.open.get(p)?.h || p;   // with the restaurant, where the page wants one
 function renderHub(menu, path) {
-  const bar = $('#hubbar'), hub = menu && hubFor(menu, path), tabs = hub && hub.tabs.length > 1 ? hub.tabs : [];
+  const bar = $('#hubbar'), hub = hubFor(menu, path), tabs = hub && hub.tabs.length > 1 && !OWN_TABS.test(path) ? hub.tabs : [];
   bar.hidden = !tabs.length; document.body.classList.toggle('inhub', !!tabs.length);
   bar.setAttribute('aria-label', hub ? trText(hub.name) : '');
-  bar.innerHTML = tabs.map(([h, n]) => `<a href="#${h}"${h === path ? ' class="on" aria-current="page"' : ''}>${esc(trText(n))}</a>`).join('');
+  bar.innerHTML = tabs.map(([h, n]) => `<a href="#${esc(pageLink(menu, h))}"${h === path ? ' class="on" aria-current="page"' : ''}>${esc(trText(n))}</a>`).join('');
   bar.querySelector('a.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 function renderNav(path) {
   setChrome(true);
   const main = mainPages();
-  const team = staffMenu(), wide = matchMedia('(min-width: 1024px)').matches;
-  renderHub(team, path);
-  const root = team && (hubFor(team, path)?.h || HUB_OF[path] || (path.startsWith('/academy') ? '/academy' : ''));
-  const here = root ? (wide || main.some(([h]) => h === root) ? root : '/more') : path.startsWith('/academy') && main.some(([h]) => h === '/academy') ? '/academy' : SECTION_OF[path] && main.some(([h]) => h === SECTION_OF[path]) ? SECTION_OF[path] : path;
-  // On a desktop the side menu shows every page this role works with; on a phone the last tab, Menu, opens the same list.
-  const side = team ? [] : menuPages().mine.flatMap(([, l]) => l);
-  $('#tabs').classList.toggle('short', !!team);
-  const items = team ? team.lines.map((x) => [x.h, x.name, x.icon, ...(main.some(([h]) => h === x.h) ? [] : ['side'])]).concat([['/more', 'All pages', 'more', 'tab-more']]) : main.concat(me?.person_id ? [['/messages', 'Messages', 'chat', 'side']] : [], side.filter((x) => x.h !== '/messages').map((x) => [x.h, x.name, x.icon, 'side']), [['/more', 'All pages', 'more', 'tab-more']]);
+  const menu = roleMenu(), wide = matchMedia('(min-width: 1024px)').matches;
+  renderHub(menu, path);
+  const root = (path.startsWith('/academy') ? hubFor(menu, '/academy') : hubFor(menu, path) || hubFor(menu, HUB_OF[path]) || hubFor(menu, SECTION_OF[path]) || (path === '/person' && hubFor(menu, '/staff')))?.h || path;
+  // On a phone the last tab, Menu, holds the lines that are not in the bar.
+  const here = wide || main.some(([h]) => h === root) || !menu.hubs.some((x) => x.h === root) ? root : '/more';
+  $('#tabs').classList.toggle('norest', !menu.rest);
+  const items = menu.lines.map((x) => [x.h, x.name, x.icon, ...(main.some(([h]) => h === x.h) ? [] : ['side'])]).concat([['/more', 'All pages', 'more', 'tab-more']]);
   const tabs = $('#tabs'), key = items.map(([h, t]) => h + ':' + t).join('|');
-  const inSide = team ? null : path === '/messages' ? { h: '/messages' } : side.find((x) => x.h.split('?')[0] === path);
   // The same tabs as before: only the chosen one changes, so the indicator slides to it.
   if (tabs.dataset.key !== key) {
     tabs.dataset.key = key;
@@ -631,7 +673,7 @@ function renderNav(path) {
     $('#side-fold').onclick = () => { const f = !document.body.classList.contains('sfold'); localStorage.setItem('side_fold', f ? '1' : '0'); if (!f && dockEl() && !matchMedia('(min-width: 1500px)').matches) dockClose(); sideFold(f); calmIndicator(); };
   }
   sideFold(localStorage.getItem('side_fold') === '1');
-  tabs.querySelectorAll('a').forEach((a) => { const on = a.getAttribute('href') === '#' + (wide && inSide ? inSide.h : here); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  tabs.querySelectorAll('a').forEach((a) => { const on = a.getAttribute('href') === '#' + here; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (wide) tabs.querySelector('a.on')?.scrollIntoView({ block: 'nearest' });   // a long menu on a low screen: the current page stays in sight
   calmIndicator();
   $('#more-btn').hidden = true; $('#msg-btn').hidden = !me?.person_id; $('#msg-btn').classList.toggle('on', path === '/messages'); $('#msg-btn').setAttribute('aria-label', trText('Messages'));
@@ -778,19 +820,15 @@ function moreGroups() {
   ].filter(([, list]) => list.length);
 }
 // Who works with which page. Nothing is taken away: a page this role rarely needs is folded at the end of All pages.
+// Named here: a page outside the groups above (HUBS) that this role still wants as its own line.
 // Owners follow results, decisions and serious risks; the daily work belongs to a manager and group HR.
 const MENU_FOR = {
-  owner: ['/messages', '/audits', '/hr/surveys', '/hr/payroll', '/exports', '/settings', '/log', '/me'],
-  hr: ['/messages', '/hr/leave', '/hr/checks', '/doc-dates', '/hr/forms', '/hr/surveys', '/academy', '/audits', '/audit-templates', '/inspect', '/exports', '/settings', '/log', '/me'],
-  mgr: ['/messages', '/end', '/weekhours', '/requests', '/checklists', '/audits', '/issues', '/borrow', '/academy', '/cc', '/exports', '/settings', '/me'],
-  chef: ['/messages', '/kitchen-lists', '/audit-templates', '/me', '/security', '/privacy'],
+  owner: [],
+  hr: [],
+  mgr: [],
+  chef: [],
   staff: null,   // everything a team member can open is theirs
 };
-function menuPages() {
-  const keep = MENU_FOR[roleKind()], path = (x) => x.h.split('?')[0];
-  const pick = (f) => moreGroups().map(([n, l]) => [n, l.filter(f)]).filter(([, l]) => l.length);
-  return { mine: pick((x) => !keep || keep.includes(path(x))), rest: keep ? pick((x) => !keep.includes(path(x))) : [] };
-}
 // The words people use for a page, in both languages: only for Find a page (round 107).
 const PAGE_WORDS = {
   '/leave': 'holiday vacation leave sick absence bolovanje odmor odsustvo godisnji', '/requests': 'holiday vacation leave swap odmor odsustvo zamena', '/hr/leave': 'holiday vacation sick maternity bolovanje odmor porodiljsko',
@@ -801,10 +839,10 @@ const PAGE_WORDS = {
 };
 function showMore() {
   view.className = '';
-  const team = staffMenu();
-  // The team's Menu follows the same groups as the menu on a computer.
-  const { mine, rest } = !team ? menuPages() : { rest: [], mine: team.lines.filter((x) => x.h !== '/').map((x) => [x.name, (x.tabs?.length ? x.tabs.map(([p]) => p) : [x.h.split('?')[0]])
-    .filter((p) => !mainPages().some(([h]) => h === p)).map((p) => team.open.get(p)).filter(Boolean)]).filter(([, l]) => l.length) };
+  // The same groups, in the same order, as the menu on a computer.
+  const menu = roleMenu(), inBar = new Set(mainPages().map(([h]) => h));
+  const mine = menu.lines.map((x) => [x.name, (x.tabs.length ? x.tabs.map(([p]) => p) : [x.h]).filter((p) => !inBar.has(p)).map((p) => menu.open.get(p)).filter(Boolean)]).filter(([, l]) => l.length);
+  const rest = moreGroups().map(([n, l]) => [n, l.filter((x) => { const p = x.h.split('?')[0]; return !menu.has(p) && !menu.lines.some((y) => y.h === p); })]).filter(([, l]) => l.length);
   const tile = (x) => `<a class="tile" href="#${x.h}"><span class="ic">${ICON[x.icon]}</span><span class="t"><b>${trText(x.name)}</b><span>${trText(x.desc)}</span></span></a>`;
   const block = ([name, list]) => `<section>${list.length === 1 && list[0].name === name ? '' : `<h2>${trText(name)}</h2>`}<div class="tiles small">${list.map(tile).join('')}</div></section>`;
   const tabs = mainPages().map(([h, name, icon]) => ({ h, name, icon, desc: '' }));
@@ -5765,7 +5803,7 @@ async function showPeople(params) {
       ${rid && mine.length > 1 && !pickerCovers(mine.map((r) => r.id)) ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
       <span class="spacer"></span>${rid ? `${isHrOf(rid) ? '<button id="imp">Import from a spreadsheet</button><button id="slips">Print PIN slips</button>' : ''}<button class="primary" id="add">Add a person</button>` : ''}</div>
     ${rid ? '' : `<p class="muted">${trText('Pick one restaurant to add a person, import a list or print PIN slips.')}</p>`}
-    ${hrRestaurants().length ? `<div class="row peoplelinks noprint"><a class="btn" href="#/hr/checks${rq}">${trText('Contracts and checks')}</a><a class="btn" href="#/hr/leave${rq}">${trText('Leave and absence')}</a><a class="btn" href="#/hr/forms${rq}">${trText('Manager feedback')}</a>${canSurvey() ? `<a class="btn" href="#/hr/surveys">${trText('Staff surveys')}</a>` : ''}<span class="spacer"></span>${exportsBtn(rid || 'all')}</div>` : ''}
+    ${hrRestaurants().length ? `<div class="row peoplelinks noprint">${roleMenu().has('/hr/checks') ? '' : `<a class="btn" href="#/hr/checks${rq}">${trText('Contracts and checks')}</a><a class="btn" href="#/hr/leave${rq}">${trText('Leave and absence')}</a><a class="btn" href="#/hr/forms${rq}">${trText('Manager feedback')}</a>${canSurvey() ? `<a class="btn" href="#/hr/surveys">${trText('Staff surveys')}</a>` : ''}`}<span class="spacer"></span>${exportsBtn(rid || 'all')}</div>` : ''}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
     ${noSifra ? `<div class="notice">${trText('Only people without a payroll number (šifra) are shown.')} <a href="#/people${rq}">${trText('Show everyone')}</a></div>` : ''}
@@ -7428,7 +7466,7 @@ async function showHrForms(params) {
   const table = (list) => `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Form')}</th><th>${trText('About')}</th>${pick.rsel === 'all' ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Due')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
     ${list.map((r) => `<tr><td><a href="#/form?id=${r.id}">${esc(trText(r.form_templates?.title || ''))}</a></td><td data-raw>${esc(r.people?.full_name || r.stage)}${FORM_STAGE[r.stage] ? ` <span class="muted">${esc(trText(FORM_STAGE[r.stage]))}</span>` : ''}</td>
       ${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.restaurant_id))}</td>` : ''}<td class="${r.status === 'open' && r.due_on < today() ? 'bad' : ''}">${fullDate(r.due_on)}</td><td class="wrap" data-raw>${esc(brief(r))}</td></tr>`).join('')}</tbody></table></div>`;
-  view.innerHTML = `${hrHead(trText('Manager feedback'), '/hr/forms', pick)}<p class="subtabs"><a href="#/people?r=${encodeURIComponent(pick.rsel || '')}">‹ ${trText('All people')}</a></p>
+  view.innerHTML = `${hrHead(trText('Manager feedback'), '/hr/forms', pick)}
     ${hrFilters('/hr/forms', pick, null, { periods: false })}
     <p class="muted">${esc(trText('New starter checks (30 days in and 14 days before probation ends) and the monthly HR feedback. Managers fill them in from Today.'))}</p>
     <h2>${trText('Waiting')} <span class="muted" style="font-weight:300">${open.length}</span></h2>${open.length ? table(open) : `<div class="card"><p style="margin:0">${trText('Nothing waiting.')}</p></div>`}
@@ -8891,7 +8929,7 @@ async function showHrSurveys(params) {
   const rests = (me.restaurants || []).filter((r) => r.kind !== 'head_office');
   const rn = (id) => (id ? rests.find((r) => r.id === id)?.name || '' : trText('All restaurants'));
   const sid = params.get('id');
-  const back = `<p class="subtabs"><a href="#/people">‹ ${trText('All people')}</a>${sid ? ` · <a href="#/hr/surveys">${trText('All surveys')}</a>` : ''}</p>`;
+  const back = sid ? `<p class="subtabs"><a href="#/hr/surveys">‹ ${trText('All surveys')}</a></p>` : '';
   const list = (await q(sb.rpc('survey_list'))) || [];
   if (sid) {
     const s = list.find((x) => x.id === sid);
@@ -9304,14 +9342,14 @@ async function showMe() {
   if (!p) { view.innerHTML = '<h1>Me</h1><div class="notice">Your profile is not linked yet. Ask HR.</div><p><a class="btn" href="#/">Go to Today</a></p>'; return; }
   const signsInWithEmail = hasManagerRole() || !!me.group_chef;
   const photo = p.photo_path ? await photoUrl(p.photo_path) : null;
-  const own = !!me.restaurant_id && !me.head_office, team = !!staffMenu();   // the team finds hours, days off, Academy and Recognition in the menu
-  const left = own && !team && !me.agency ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch((e) => { console.error(e); return undefined; }) : null;
+  const own = !!me.restaurant_id && !me.head_office, menu = roleMenu();   // what has its own place in the menu is not repeated here
+  const left = own && !menu.has('/leave') && !me.agency ? await q(sb.rpc('leave_left', { pid: me.person_id, yr: Number(today().slice(0, 4)) })).catch((e) => { console.error(e); return undefined; }) : null;
   view.innerHTML = `<p class="eyebrow">${esc(p.job_title || '')}</p><h1>${trText('Me')}</h1>
-    ${takesPart() && !team ? `<section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>` : ''}
-    ${own && !team ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
+    ${takesPart() && !menu.has('/journey') ? `<section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>` : ''}
+    ${own && !menu.has('/leave') ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
     <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${me.agency ? trText('Your agency gives you your leave.') : esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a>${left === undefined ? loadFail('Your leave balance could not load.') : ''}</section>` : ''}
     <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
-    ${takesPart() && !team ? `<section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
+    ${takesPart() && !menu.has('/academy') ? `<section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
       <a class="card item linkcard" href="#/academy/passport"><div class="t"><b>${trText('My passport')}</b><span class="muted">${trText('What you have learned and what is next')}</span></div><span class="chev">›</span></a></section>` : ''}
     <h2>${trText('My details')}</h2>
     <div class="card mephoto">
@@ -9329,8 +9367,8 @@ async function showMe() {
     <div class="card" id="me-push"><b>Notifications on this phone</b>
       <p class="muted" style="margin:4px 0 10px">A message when the rota is published, your shift changes or a request is decided.</p>
       <div id="push-st"></div></div>
-    ${ownSignIn() ? `<section><h2>${trText('Security')}</h2><a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a></section>` : ''}
-    ${team ? '' : `<section><h2>${trText('Privacy')}</h2><a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></section>`}
+    ${ownSignIn() && !menu.has('/security') ? `<section><h2>${trText('Security')}</h2><a class="card item todo" href="#/security"><div class="t"><b>${trText('Sign-in and security')}</b><span class="muted">${trText('Password, 2-step sign-in and devices')}</span></div><span class="chev">›</span></a></section>` : ''}
+    ${menu.has('/privacy') ? '' : `<section><h2>${trText('Privacy')}</h2><a class="card item todo" href="#/privacy"><div class="t"><b>${trText('Your data')}</b><span class="muted">${trText('What we keep about you and why')}</span></div><span class="chev">›</span></a></section>`}
     <p style="margin-top:28px"><button type="button" class="link" id="d-signout">${trText('Sign out')}</button></p>`;
   $('#d-signout').onclick = () => signOut();
   loadSurveys().then((l) => { if (l.length && $('#mysv')) $('#mysv').innerHTML = `<div class="list" style="margin-bottom:16px">${surveyCards(l)}</div>`; }).catch(intoFail($('#mysv')));
@@ -10693,7 +10731,7 @@ const PAY_TABS = [['/hr/payroll', 'Payroll'], ['/hr/pay', 'Pay items'], ['/hr/pa
 function payTabs(active, rid) {
   const cur = route().params; const keepP = ['p', 'f', 't'].filter((k) => cur.get(k)).map((k) => `&${k}=${encodeURIComponent(cur.get(k))}`).join('');
   const r = rid ? `?r=${encodeURIComponent(rid)}${keepP}` : keepP ? `?${keepP.slice(1)}` : '';
-  return `<nav class="hrtabs" aria-label="Payroll">${PAY_TABS.filter(([h]) => h !== '/hr/payslips' || docsHr()).map(([h, t]) => `<a href="#${h}${r}"${h === active ? ' class="on" aria-current="page"' : ''}>${trText(t)}</a>`).join('')}</nav>`;
+  return `<nav class="hrtabs" aria-label="Payroll">${PAY_TABS.filter(([h]) => h !== '/hr/payslips' || docsHr()).map(([h, t]) => `<a href="#${h}${r}"${h === active ? ' class="on" aria-current="page"' : ''}>${trText(t)}</a>`).join('')}${hubFor(roleMenu(), '/exports')?.h === '/hr/payroll' ? `<a href="#/exports${rid ? `?r=${encodeURIComponent(rid)}` : ''}">${trText('Exports')}</a>` : ''}</nav>`;
 }
 // Exports is one button on each page that has files (and one tile on More).
 const exportsBtn = (rid) => `<a class="btn expbtn noprint" href="#/exports${rid ? '?r=' + encodeURIComponent(rid) : ''}">${trText('Exports')}</a>`;
@@ -11163,7 +11201,7 @@ async function showHrChecks(params) {
   const groups = ['Contracts', 'Certificates and permits', 'Starters', 'Leavers', 'Missing details'];
   rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.p.full_name.localeCompare(b.p.full_name));
   const when = (r) => r.due == null ? '' : r.days === 0 ? 'Today' : r.days > 0 ? (r.days === 1 ? 'Tomorrow' : `In ${r.days} days`) : r.days === -1 ? 'Yesterday' : `${-r.days} days ago`;
-  view.innerHTML = `${hrHead('Contracts and checks', '/hr/checks', pick)}<p class="subtabs"><a href="#/people?r=${encodeURIComponent(pick.rsel || '')}">‹ ${trText('All people')}</a></p>
+  view.innerHTML = `${hrHead('Contracts and checks', '/hr/checks', pick)}
     ${hrFilters('/hr/checks', pick, null, { periods: false })}
     <div class="seg" role="group" aria-label="Looking ahead">${[['30', 'Next 30 days'], ['60', 'Next 60 days'], ['90', 'Next 90 days'], ['all', 'Everything']].map(([k, l]) => `<button type="button" data-w="${k}" class="${within === k ? 'on' : ''}" aria-pressed="${within === k}">${l}</button>`).join('')}</div>
     <div class="kpis" style="margin-top:20px">${groups.map((g) => `<div class="kpi"><span class="k">${g}</span><span class="v">${rows.filter((r) => r.group === g).length}</span></div>`).join('')}</div>
@@ -12460,7 +12498,7 @@ function ccHash(path, st, o = {}) {
   return `#${path}${qs ? '?' + qs : ''}`;
 }
 const savedViews = () => { try { return JSON.parse(localStorage.getItem('cc_views') || '[]').filter((v) => v && typeof v.n === 'string' && /^#\/cc/.test(v.h)); } catch { return []; } };
-const ccTabs = (path, st) => `<nav class="hrtabs" aria-label="Reports">${CC_TABS.map(([h, t]) => `<a href="${ccHash(h, st)}"${h === path ? ' class="on" aria-current="page"' : ''}>${trText(t)}</a>`).join('')}</nav>`;
+const ccTabs = (path, st) => `<nav class="hrtabs" aria-label="Reports">${CC_TABS.map(([h, t]) => `<a href="${ccHash(h, st)}"${h === path ? ' class="on" aria-current="page"' : ''}>${trText(t)}</a>`).join('')}${hubFor(roleMenu(), '/exports')?.h === '/cc' ? `<a href="#/exports">${trText('Exports')}</a>` : ''}</nav>`;
 function ccBar(path, st, { dept = false, only = true, compare = true } = {}) {
   const views = savedViews();
   return `${ccTabs(path, st)}
@@ -13713,7 +13751,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 228;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 229;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
