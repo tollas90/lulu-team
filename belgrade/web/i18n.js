@@ -3260,6 +3260,8 @@ const SR = {
   'Cash and card differences, RSD': 'Razlike gotovine i kartica, RSD',
   'Sales per labour hour, RSD': 'Promet po radnom satu, RSD',
   'Payroll is in HR › Payroll': 'Obračun zarada je u HR › Obračun',
+  "group HR or an owner, under Budget": "grupni HR ili vlasnik, pod Budžet",
+  "Monthly sales budget and labour target": "Mesečni budžet prodaje i cilj za trošak rada",
   "The most a restaurant spends on rewards in one month, at their real cost. Empty: nobody can take a reward that costs money.": "Najviše što restoran potroši na nagrade u jednom mesecu, po stvarnoj ceni. Prazno: niko ne može da uzme nagradu koja košta.",
   "People earn XP for learning, thanks and good work. Points are what they spend in the shop. 1 means: 10 XP gives 10 points.": "Zaposleni dobijaju XP za učenje, pohvale i dobar rad. Poene troše u prodavnici nagrada. 1 znači: 10 XP daje 10 poena.",
   "Eight numbers with a comma between them, from low to high. Spending points never lowers a level.": "Osam brojeva odvojenih zarezom, od manjeg ka većem. Trošenje poena nikad ne spušta nivo.",

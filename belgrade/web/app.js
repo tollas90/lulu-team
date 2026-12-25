@@ -298,7 +298,7 @@ function pageRestaurant(mine, want) {
   }
   return r?.id;
 }
-const GROUP_PATHS = /^\/(cc|people|person|hr|letter|g|exports|health|setup-left)(\/|$)/;
+const GROUP_PATHS = /^\/(cc|budget|people|person|hr|letter|g|exports|health|setup-left)(\/|$)/;
 // Group level: owners, the CEO, group HR and area managers.
 const groupRoles = () => (me?.strong ? me.roles.filter((r) => ['owner', 'ceo', 'group_hr', 'area_manager'].includes(r.role)) : []);
 const coversRole = (roles, rid) => me?.strong && me.roles.some((r) => roles.includes(r.role) && (r.restaurant_id === null || r.restaurant_id === rid));
@@ -533,6 +533,7 @@ const ICON = {
   flag: '<svg viewBox="0 0 24 24"><path d="M6 21V4M6 4.500c4-2 7 2 12 0v9c-5 2-8-2-12 0"/></svg>',
   pen: '<svg viewBox="0 0 24 24"><path d="M5 19l1-4L16.500 4.500l3 3L9 18zM14 7l3 3M12.500 20H20"/></svg>',
   card: '<svg viewBox="0 0 24 24"><rect x="5" y="3.500" width="14" height="17"/><circle cx="12" cy="10" r="2.500"/><path d="M8.500 16.500h7"/></svg>',
+  target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="4.500"/><path d="M12 11.800v.400"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg>',
 };
 // Simplify (22 Dec): at most four tabs per role; everything else is on the More page. One name per thing.
@@ -583,11 +584,11 @@ function sideFold(f) {
 // role, and lines and tabs stand in the order of how often that role uses them.
 // [first page, name in the menu, icon, [[page, tab name]]]
 const H_ACADEMY = ['/academy', 'Academy', 'book', []], H_CHAT = ['/messages', 'Messages', 'chat', []];
-const H_REPORTS = ['/cc', 'Reports', 'chart', [['/cc', 'Overview'], ['/cc/labour', 'Labour'], ['/cc/cash', 'Cash'], ['/cc/audits', 'Audits'], ['/exports', 'Exports']]];
+const H_REPORTS = ['/cc', 'Reports', 'chart', [['/cc', 'Overview'], ['/cc/labour', 'Labour'], ['/cc/cash', 'Cash'], ['/budget', 'Budget'], ['/cc/audits', 'Audits'], ['/exports', 'Exports']]];
 const H_PAY = ['/hr/payroll', 'Payroll', 'pay', [['/hr/payroll', 'Payroll'], ['/hr/pay', 'Pay items'], ['/hr/payslips', 'Payslips'], ['/exports', 'Exports']]];
 const H_PEOPLE = ['/people', 'People', 'people', [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/checks', 'Contracts and checks'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/hr/forms', 'Manager feedback']]];
 const H_ME = ['/me', 'Me', 'me', [['/me', 'My details'], ['/security', 'Sign-in and security'], ['/privacy', 'Your data']]];
-const H_SETTINGS = ['/settings', 'Settings', 'gear', [['/settings', 'Settings'], ['/audit-templates', 'Audit templates'], ['/rewards-admin', 'Rewards admin'], ['/log', 'Change log']]];
+const H_SETTINGS = ['/settings', 'Settings', 'gear', [['/settings', 'Settings'], ['/budget', 'Budget'], ['/audit-templates', 'Audit templates'], ['/rewards-admin', 'Rewards admin'], ['/log', 'Change log']]];
 const HUBS = {
   staff: [
     ['/', 'Today', 'check', []], ['/lead', 'My department', 'grid', []],
@@ -622,11 +623,11 @@ const HUB_OF = { '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/j
 // The small tabs on top of a page: one place and one look for all of them (Zsolt, 25 Dec), each with its icon.
 const TAB_ICON = { '/team': 'cal', '/myhours': 'clock', '/leave': 'leave', '/tasks': 'tasks', '/checklists': 'list', '/kitchen-lists': 'list', '/issues': 'alert', '/audits': 'audit', '/inspect': 'shield',
   '/journey': 'star', '/team-wall': 'heart', '/rewards': 'gift', '/shout': 'horn', '/challenges': 'flag', '/rota': 'grid', '/requests': 'leave', '/borrow': 'swap', '/end': 'moon', '/weekhours': 'clock',
-  '/staff': 'people', '/people': 'people', '/doc-dates': 'doc', '/hr/surveys': 'smile', '/hr/leave': 'leave', '/hr/checks': 'pen', '/hr/forms': 'ask', '/cc': 'chart', '/cc/labour': 'people', '/cc/cash': 'pay', '/cc/audits': 'audit', '/exports': 'down',
+  '/staff': 'people', '/people': 'people', '/doc-dates': 'doc', '/hr/surveys': 'smile', '/hr/leave': 'leave', '/hr/checks': 'pen', '/hr/forms': 'ask', '/cc': 'chart', '/cc/labour': 'people', '/cc/cash': 'pay', '/cc/audits': 'audit', '/budget': 'target', '/exports': 'down',
   '/hr/payroll': 'pay', '/hr/pay': 'list', '/hr/payslips': 'doc', '/me': 'me', '/security': 'lock', '/privacy': 'shield', '/settings': 'gear', '/audit-templates': 'audit', '/rewards-admin': 'gift', '/log': 'clock', '/kitchens': 'hat',
   '/academy': 'book', '/academy/checks': 'check', '/academy/skills': 'star', '/academy/paths': 'flag', '/academy/team': 'people', '/academy/register': 'list', '/academy/passport': 'card' };
 // Reports and Payroll keep the chosen restaurant and dates when you change tab.
-const KEEP_IN_TAB = [[/^\/cc(\/|$)/, ['p', 'r', 'vs', 'd', 'only', 'f', 't']], [/^\/hr\/pay/, ['r', 'p', 'f', 't']]];
+const KEEP_IN_TAB = [[/^\/cc(\/|$)/, ['p', 'r', 'vs', 'd', 'only', 'f', 't']], [/^\/hr\/pay/, ['r', 'p', 'f', 't']], [/^\/budget/, ['r']]];
 function tabLink(menu, h, path) {
   const set = KEEP_IN_TAB.find(([re]) => re.test(path)); if (!set) return pageLink(menu, h);
   const cur = route().params, qs = (set[0].test(h) ? set[1] : ['r']).filter((k) => cur.get(k)).map((k) => `${k}=${encodeURIComponent(cur.get(k))}`).join('&');
@@ -644,6 +645,7 @@ function roleMenu() {
   const can = (p) => open.has(p) || (p.startsWith('/cc/') && open.has('/cc')) || (['/hr/pay', '/hr/payslips'].includes(p) && open.has('/hr/payroll') && (p !== '/hr/payslips' || docsHr()));
   const seen = new Set(), hubs = [];
   for (const [first, name, icon, tabs] of HUBS[kind]) {
+    if (first === '/cc' && !can('/cc')) continue;   // group HR without sales: Budget is under Settings
     const mine = tabs.filter(([p]) => can(p) && !seen.has(p)).map(([p, n]) => [p, p === '/issues' ? issuesName() : n]), h = can(first) ? first : mine[0]?.[0];
     if (!h || seen.has(h)) continue;
     [h, ...mine.map(([p]) => p)].forEach((p) => seen.add(p));
@@ -658,7 +660,7 @@ const hubFor = (menu, path) => path && menu.hubs.find((x) => x.h === path || x.t
 const pageLink = (menu, p) => menu.open.get(p)?.h || p;   // with the restaurant, where the page wants one
 function renderHub(menu, path) {
   const bar = $('#hubbar'), academy = path.startsWith('/academy');
-  const hub = hubFor(menu, path) || [H_REPORTS, H_PAY].map(([h, name, , tabs]) => ({ h, name, tabs: tabs.filter(([p]) => p !== '/exports' && (p !== '/hr/payslips' || docsHr())) })).find((x) => menu.open.has(x.h) && x.tabs.some(([p]) => p === path));
+  const hub = hubFor(menu, path) || [H_REPORTS, H_PAY].map(([h, name, , tabs]) => ({ h, name, tabs: tabs.filter(([p]) => !['/exports', '/budget'].includes(p) && (p !== '/hr/payslips' || docsHr())) })).find((x) => menu.open.has(x.h) && x.tabs.some(([p]) => p === path));
   const all = academy ? academyTabs(path) : hub?.tabs || [], tabs = all.length > 1 ? all : [];
   bar.hidden = !tabs.length; document.body.classList.toggle('inhub', !!tabs.length);
   bar.setAttribute('aria-label', academy ? trText('Academy') : hub ? trText(hub.name) : '');
@@ -815,6 +817,7 @@ function moreGroups() {
     ]),
     g('Money and reports', [
       ccRestaurants().length ? t('/cc', 'Reports', 'chart', 'Sales, labour, cash and audits') : null,
+      hr ? t('/budget', 'Budget', 'target', 'Monthly sales budget and labour target') : null,
       hr ? t('/hr/payroll', 'Payroll', 'pay', 'Month payroll, pay items and payslips') : null,
       ccRestaurants().length || hr ? t('/exports', 'Exports', 'down', 'All the files to download') : null,
     ]),
@@ -854,7 +857,7 @@ const PAGE_WORDS = {
   '/me': 'payslip documents contract pin platni listic plata dokumenta ugovor', '/myhours': 'overtime clock prekovremeno sati', '/hr/payroll': 'salary wages pay payslip plata zarada platni listic', '/people': 'staff contract employee ugovor zaposleni osoblje',
   '/staff': 'people employee contract pin zaposleni osoblje ugovor', '/hr/checks': 'permit health certificate dozvola sanitarna ugovor', '/end': 'close day cash z report zatvaranje pazar kasa', '/weekhours': 'overtime confirm potvrda sati prekovremeno',
   '/rota': 'schedule shift raspored smena', '/team': 'schedule shift raspored smena', '/lead': 'schedule shift raspored smena', '/cc': 'sales labour budget prodaja promet budzet', '/exports': 'csv excel download izvoz', '/issues': 'broken fridge injury kvar popravka povreda',
-  '/academy': 'training procedure sop obuka procedura', '/messages': 'chat poruka caskanje', '/settings': 'budget float law budzet depozit pravila', '/security': 'password phone code lozinka telefon', '/checklists': 'fridge temperature delivery frizider temperatura isporuka',
+  '/academy': 'training procedure sop obuka procedura', '/messages': 'chat poruka caskanje', '/budget': 'target plan sales labour budzet cilj', '/settings': 'float law depozit pravila', '/security': 'password phone code lozinka telefon', '/checklists': 'fridge temperature delivery frizider temperatura isporuka',
 };
 function showMore() {
   view.className = '';
@@ -2244,7 +2247,7 @@ const byUrgency = (items) => TIERS.flatMap(([k]) => inTier(items, k));
 const GM_WORK = new Set(['close', 'cash', 'slip', 'other', 'papers', 'audit', 'health_cron', 'repair', 'checklist', 'late']);
 function ownerSplit(items) {
   if (roleKind() !== 'owner') return { own: items, gm: [] };
-  const gm = (x) => GM_WORK.has(x.kind) && !x.ctx && !x.overdue && !/budget=1/.test(x.href || '');
+  const gm = (x) => GM_WORK.has(x.kind) && !x.ctx && !x.overdue && !/^#\/budget/.test(x.href || '');
   return { own: items.filter((x) => !gm(x)), gm: items.filter(gm) };
 }
 const gmFold = (gm, card) => (gm.length ? `<details class="more gmwork"><summary>${trText('With your managers, inside their deadline ({n})').replace('{n}', gm.length)}</summary><div class="list">${gm.map(card).join('')}</div></details>` : '');
@@ -3048,7 +3051,7 @@ async function ownerAttention(managed) {
     const nm = addMonths(bd.slice(0, 8) + '01', 1);
     const set = await q(sb.from('restaurant_budgets').select('restaurant_id, sales_budget').eq('month', nm).in('restaurant_id', ids)).catch((e) => { lostSrc(e); return null; });
     const no = set ? managed.filter((r) => r.kind !== 'head_office' && !notYet(r.id, addDays(addMonths(nm, 1), -1)) && !set.some((x) => x.restaurant_id === r.id && x.sales_budget != null)) : [];
-    if (no.length) add('other', bd, `#/people?r=${no[0].id}&budget=1`, trText('Next month\'s sales budget is not set'), `<span data-raw>${no.map((r) => esc(r.name)).join(', ')}</span>`);
+    if (no.length) add('other', bd, `#/budget${no.length === 1 ? `?r=${no[0].id}` : ''}`, trText('Next month\'s sales budget is not set'), `<span data-raw>${no.map((r) => esc(r.name)).join(', ')}</span>`);
   }
   // Card slips nobody compared with the typed total for over two days (fresh board A).
   for (const id of ids) { const old = (slips || []).filter((x) => x.restaurant_id === id && x.business_date < addDays(bd, -1)); if (old.length) add('slip', addDays(old[0].business_date, 1), `#/end?r=${id}&d=${old[0].business_date}&at=takings`, `${rname(id)}: ${old.length === 1 ? trText('1 close not checked by a second person') : trText('{n} closes not checked by a second person').replace('{n}', old.length)}`, trText('A manager or the witness compares the slip and Z report photos with the typed figures')); }
@@ -5785,10 +5788,46 @@ const isOwner = () => me?.strong && me.roles.some((r) => r.role === 'owner');
 // pages for those, without the settings of the group.
 const isGroupOwner = () => !!me?.is_owner;
 
+// The month's sales budget and labour target (Zsolt, 25 Dec: not under People). One restaurant, or all of them below each other.
+async function showBudget(params) {
+  const mine = groupHrRestaurants().filter((r) => r.kind !== 'head_office' && !r.closed);
+  if (!mine.length) return noAccess();
+  const want = params.get('r') || pickedRest()?.id, shown = mine.some((r) => r.id === want) ? mine.filter((r) => r.id === want) : mine;
+  const m0 = monthStart(today()), months = [0, 1, 2, 3].map((k) => addMonths(m0, k));
+  const budgets = await q(sb.from('restaurant_budgets').select('restaurant_id, month, sales_budget, labour_target_pct').in('restaurant_id', shown.map((r) => r.id)).gte('month', m0));
+  const shut = (m) => !isOwner() && m <= m0;   // board R11: this month is the owner's
+  view.className = 'narrowpage';
+  view.innerHTML = `<p class="eyebrow">${shown.length === 1 ? `<span data-raw>${esc(shown[0].name)}</span>` : trText('All restaurants')}</p><h1>${trText('Budget')}</h1>
+    <p class="muted">Monthly sales budget without VAT, and the labour target for the month. The control centre and the rota compare against them. Leave the target empty to use the group's ${LABOUR_TARGET}%.</p>
+    ${isOwner() ? '' : `<p class="muted">${trText('Only an owner can change this month. Owners are told when you change a later month.')}</p>`}
+    ${shown.map((r) => `<section>${shown.length > 1 ? `<h2 data-raw>${esc(r.name)}</h2>` : ''}<div class="grid-wrap"><table class="board budtab" data-dl="1"><thead><tr><th>Month</th><th class="n">Sales budget, RSD</th><th class="n">Labour target %</th></tr></thead><tbody>
+      ${months.map((m) => { const b = budgets.find((x) => x.restaurant_id === r.id && x.month === m); return `<tr data-m="${m}" data-r="${r.id}"><td>${monthName(m)}</td>
+        <td class="n"><input class="bs" inputmode="decimal" aria-label="Sales budget" ${shut(m) ? 'disabled' : ''} value="${b?.sales_budget != null ? srNums(rsd(b.sales_budget)) : ''}"></td>
+        <td class="n"><input class="bt" inputmode="decimal" aria-label="Labour target" ${shut(m) ? 'disabled' : ''} value="${b?.labour_target_pct ?? ''}"></td></tr>`; }).join('')}</tbody></table></div></section>`).join('')}
+    <div class="row" style="margin-top:12px"><button type="button" class="primary" id="b-save">Save budgets</button></div><p class="error" id="b-msg" role="alert"></p>`;
+  $('#b-save').onclick = async (e) => {
+    e.target.disabled = true; $('#b-msg').textContent = '';
+    try {
+      const up = [], del = [];
+      for (const tr of view.querySelectorAll('tr[data-m]')) {
+        const { m, r } = tr.dataset; if (shut(m)) continue;
+        const bs = tr.querySelector('.bs').value.trim(), bt = tr.querySelector('.bt').value.trim().replace(',', '.');
+        const sales = bs ? parseMoney(bs) : null, tgt = bt ? Number(bt) : null, old = budgets.find((x) => x.restaurant_id === r && x.month === m);
+        if ((bs && !(sales >= 0)) || (bt && !(tgt > 0 && tgt < 100))) throw new Error(`Check the figures for ${tr.cells[0].textContent}`);
+        if (sales == null && tgt == null) { if (old) del.push([r, m]); }
+        else if (!old || Math.round(old.sales_budget ?? -1) !== Math.round(sales ?? -1) || Number(old.labour_target_pct ?? -1) !== (tgt ?? -1)) up.push({ restaurant_id: r, month: m, sales_budget: sales, labour_target_pct: tgt });
+      }
+      if (up.length) await q(sb.from('restaurant_budgets').upsert(up));
+      for (const [r, m] of del) await q(sb.from('restaurant_budgets').delete().eq('restaurant_id', r).eq('month', m));
+      sessionStorage.setItem('flash', 'Budgets saved.'); render();
+    } catch (err) { $('#b-msg').textContent = trText(plainError(err)); e.target.disabled = false; }
+  };
+}
+
 async function showPeople(params) {
   const mine = peopleRestaurants();
   if (!mine.length) { return noAccess(); }
-  // Board r19: the picker decides. "All restaurants" lists every one; adding, importing and budgets need one (rid null).
+  // Board r19: the picker decides. "All restaurants" lists every one; adding and importing need one (rid null).
   const sel = params.get('r') || (groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id);
   const rid = mine.find((r) => r.id === sel)?.id || (groupKind() && mine.length > 1 ? null : (mine.find((r) => r.id === me.restaurant_id) || mine[0]).id);
   const shown = rid ? mine.filter((r) => r.id === rid) : mine;
@@ -5810,15 +5849,6 @@ async function showPeople(params) {
   const doneStarter = async (id, b) => { b.disabled = true; try { await q(sb.from('people').update({ hr_pending: false }).eq('id', id)); render(); } catch (e) { b.disabled = false; b.textContent = plainError(e); } };
   view.className = '';
   const hr = rids.some((r) => isHrOf(r));
-  let place = null;
-  let budgets = [], budgetsLost = false;
-  if (rid && hr) [place, budgets] = await Promise.all([
-    q(sb.from('restaurants').select('id, name, latitude, clock_radius_m, clock_anywhere, card_terminals, standard_float').eq('id', rid)).then((r) => r[0] || null).catch(soft),
-    q(sb.from('restaurant_budgets').select('month, sales_budget, labour_target_pct').eq('restaurant_id', rid).gte('month', addDays(today().slice(0, 8) + '01', -62)).order('month')).catch(soft),
-  ]);
-  if (rid && hr && (!place || !budgets)) { budgetsLost = true; place = null; budgets = []; }
-  const months = [0, 1, 2, 3].map((k) => { const d = parseYmd(today().slice(0, 8) + '01'); return ymd(new Date(d.getFullYear(), d.getMonth() + k, 1)); });
-  const budgetShut = (m) => !isOwner() && m <= monthStart(today());   // board R11: this month is the owner's
   const rName = (id) => mine.find((r) => r.id === id)?.name || '';
   const rq = rid ? `?r=${encodeURIComponent(rid)}` : '';
   view.innerHTML = `<p class="eyebrow">${roleKind() === 'hr' ? 'HR · ' : ''}${rid ? esc(rName(rid)) : trText('All restaurants')}</p>
@@ -5847,34 +5877,7 @@ async function showPeople(params) {
       }).join('')}</div></section>` : '';
     }).join('')}
     <p class="muted" id="nomatch" hidden></p>
-    <section id="elsewhere" hidden></section>
-    ${!rid && hr ? `<h2>${trText('Budgets')}</h2><p class="muted">${trText('Budgets are set for one restaurant. Pick one.')}</p><div class="row">${shown.filter((r) => r.kind !== 'head_office').map((r) => `<a class="btn" href="#/people?r=${r.id}&budget=1" data-raw>${esc(r.name)}</a>`).join('')}</div>` : ''}
-    ${budgetsLost ? `<h2>${trText('Budgets')}</h2>${loadFail('The budgets could not load.')}` : ''}${hr && place ? `<h2>${trText('Budgets')}</h2><p class="muted">Clock-in location, card terminals and the float are set by a manager in <a href="#/settings">Settings</a> at restaurant level.</p>
-      <details class="card fold" id="bud" ${params.get('budget') === '1' ? 'open' : ''}><summary>Budget and labour target <span class="muted">${budgets.some((b) => b.month === months[0]) ? 'This month set' : 'This month not set'}</span></summary>
-        <p class="muted">Monthly sales budget without VAT, and the labour target for the month. The control centre and the rota compare against them. Leave the target empty to use the group's ${LABOUR_TARGET}%.</p>
-        ${isOwner() ? '' : `<p class="muted">${trText('Only an owner can change this month. Owners are told when you change a later month.')}</p>`}
-        <div class="grid-wrap"><table class="board"><thead><tr><th>Month</th><th class="n">Sales budget, RSD</th><th class="n">Labour target %</th></tr></thead><tbody>
-        ${months.map((m) => { const b = budgets.find((x) => x.month === m); return `<tr data-m="${m}"><td>${parseYmd(m).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</td>
-          <td class="n"><input class="bs" inputmode="decimal" aria-label="Sales budget" ${budgetShut(m) ? 'disabled' : ''} value="${b?.sales_budget != null ? Math.round(b.sales_budget) : ''}"></td>
-          <td class="n"><input class="bt" inputmode="decimal" aria-label="Labour target" ${budgetShut(m) ? 'disabled' : ''} value="${b?.labour_target_pct ?? ''}" style="max-width:90px"></td></tr>`; }).join('')}</tbody></table></div>
-        <div class="row" style="margin-top:12px"><button id="b-save">Save budgets</button></div><p class="error" id="b-msg" role="alert"></p></details>` : ''}`;
-  if ($('#b-save')) $('#b-save').onclick = async (e) => {
-    e.target.disabled = true; $('#b-msg').textContent = '';
-    try {
-      const up = [], del = [];
-      for (const tr of view.querySelectorAll('tr[data-m]')) {
-        if (budgetShut(tr.dataset.m)) continue;
-        const bs = tr.querySelector('.bs').value.trim(), bt = tr.querySelector('.bt').value.trim().replace(',', '.');
-        const sales = bs ? parseMoney(bs) : null, tgt = bt ? Number(bt) : null;
-        if ((bs && !(sales >= 0)) || (bt && !(tgt > 0 && tgt < 100))) throw new Error(`Check the figures for ${tr.cells[0].textContent}`);
-        if (sales == null && tgt == null) del.push(tr.dataset.m); else up.push({ restaurant_id: rid, month: tr.dataset.m, sales_budget: sales, labour_target_pct: tgt });
-      }
-      if (up.length) await q(sb.from('restaurant_budgets').upsert(up));
-      if (del.length) await q(sb.from('restaurant_budgets').delete().eq('restaurant_id', rid).in('month', del));
-      sessionStorage.setItem('flash', 'Budgets saved.'); render();
-    } catch (err) { $('#b-msg').textContent = plainError(err); e.target.disabled = false; }
-  };
-  if (params.get('budget') === '1') setTimeout(() => $('#bud')?.scrollIntoView({ block: 'start' }), 0);
+    <section id="elsewhere" hidden></section>`;
   if ($('#p-r')) $('#p-r').onchange = (e) => go(`#/people?r=${e.target.value}`);
   $('#left').onclick = () => go(`#/people${rq}${showLeft ? '' : `${rq ? '&' : '?'}left=1`}`);
   view.querySelectorAll('[data-done]').forEach((b) => { b.onclick = () => doneStarter(b.dataset.done, b); });
@@ -12182,7 +12185,7 @@ async function showCompanySettings(params, slot, restPage = false) {
     [heads.filter((h) => h.restaurant_id === r.id).length > 0, `Team added (${heads.filter((h) => h.restaurant_id === r.id).length})`, 'People'],
     [r.latitude != null, 'Clock-in location', 'a manager, in Settings'],
     [(r.card_terminals || []).length > 0 && r.standard_float != null, 'Card terminals and float', 'a manager, in Settings'],
-    [buds.some((b) => b.restaurant_id === r.id), 'Budget for this month', 'People, under Budgets'],
+    [buds.some((b) => b.restaurant_id === r.id), 'Budget for this month', 'group HR or an owner, under Budget', `#/budget?r=${encodeURIComponent(r.id)}`],
     ...(setup?.[r.id] ? more(setup[r.id]) : []),
     ...((n) => (n ? [[false, count('New starters who cannot clock in yet: {n}', n), 'group HR or an owner presses Done on People', `#/people?r=${encodeURIComponent(r.id)}`]] : []))(heads.filter((h) => h.restaurant_id === r.id && h.hr_pending).length),
   ];
@@ -13154,7 +13157,7 @@ async function showCCPayroll(params, slot) {
 }
 
 // ---- Restaurant settings, at restaurant level for a manager (decision 3): clock-in location, card terminals and the float.
-// Budgets and labour targets stay with the group (HR › People).
+// Budgets and labour targets stay with the group (Reports › Budget).
 async function showRestaurantSettings(params, slot) {
   const mine = (me?.restaurants || []).filter((r) => isHrOf(r.id));
   const want = oneRestaurant(mine.filter((r) => r.kind !== 'head_office'), params?.get('r'), 'Settings', slot);
@@ -13403,7 +13406,8 @@ async function renderOnce() {
     if (path === '/close' || path === '/hours') { go(`#/end?${params.toString()}${path === '/hours' ? '&at=hours' : ''}`); return; }
     if (path === '/report') { go(ccRestaurants().length ? `#/cc${currentRestaurant() && !groupKind() ? '?r=' + currentRestaurant().id : ''}` : '#/'); return; }
     if (path === '/cc/export' || path === '/hr/export') { go(`#/exports${params.toString() ? '?' + params.toString() : ''}`); return; }
-    const pages = { '/messages': showMessages, '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
+    if (path === '/people' && params.get('budget') === '1') { go(`#/budget${params.get('r') ? `?r=${params.get('r')}` : ''}`); return; }   // older links
+    const pages = { '/budget': showBudget, '/messages': showMessages, '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
       '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
@@ -13772,7 +13776,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 232;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 233;   // raise with app_min_version() in the database when an old app would break
 // Home screen app: works as an installed app, and opens with a clear message when there is no signal.
 if ('serviceWorker' in navigator && !window.__MOCK_SB__ && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
