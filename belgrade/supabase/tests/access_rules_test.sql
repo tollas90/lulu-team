@@ -8869,5 +8869,17 @@ select app.payroll_freeze(current_setting('t.r335')::uuid, '2034-01-01');
 select pg_temp.check((select string_agg(i ->> 'kind', ',' order by i ->> 'kind') from public.payroll_snapshots s, jsonb_array_elements(s.items_json) i
                        where s.restaurant_id = current_setting('t.r335')::uuid and s.month = '2034-01-01') = 'advance,bonus', '345: a later month keeps the new advance, not the loan already owed');
 
+-- 355: round 111: leave is counted to the end of a contract that has one; Find cover sees the shift already worked that day
+reset role; set session_replication_role = replica;
+insert into public.people (id, full_name, restaurant_id, start_date, contract_type, contract_end, annual_leave_days) values ('35500000-0000-0000-0000-000000000001', 'Season Worker', pg_temp.r(), '2030-01-01', 'fixed_term', '2032-01-31', 24);
+insert into public.person_homes (person_id, restaurant_id, valid_from) values ('35500000-0000-0000-0000-000000000001', pg_temp.r(), '2030-01-01');
+insert into public.shifts (restaurant_id, person_id, work_date, kind, start_at, end_at, break_min) values (pg_temp.r(), '35500000-0000-0000-0000-000000000001', '2031-03-03', 'work', '2031-03-03 06:30', '2031-03-03 15:00', 0);
+insert into public.open_shifts (id, restaurant_id, work_date, start_at, end_at, break_min) values ('35500000-0000-0000-0000-0000000000aa', pg_temp.r(), '2031-03-03', '2031-03-03 15:00', '2031-03-03 23:30', 0);
+set session_replication_role = origin;
+select pg_temp.check((select days = 14 + 2 and contract_end = '2032-01-31' from app.leave_to_contract('35500000-0000-0000-0000-000000000001', 2032)), '355: 14 days carried over and a twelfth of 24 for January');
+select pg_temp.check(not exists (select 1 from app.leave_to_contract('35500000-0000-0000-0000-000000000001', 2031)), '355: nothing to say in a full year');
+select pg_temp.u('0c'); set local role authenticated;
+select pg_temp.check((select same_day = '06:30–15:00' and day_hours = 17 from public.cover_checks('35500000-0000-0000-0000-0000000000aa') where person_id = '35500000-0000-0000-0000-000000000001'), '355: Find cover sees the morning shift');
+
 rollback;
 \echo ALL TESTS PASSED
