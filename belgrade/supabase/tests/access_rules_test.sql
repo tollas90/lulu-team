@@ -4939,7 +4939,7 @@ select pg_temp.check(app.pin_locked('10000000-0000-0000-0000-00000000000d', '100
   and not app.pin_locked('10000000-0000-0000-0000-00000000000d', '10000000-0000-0000-0000-000000000010'), 'standing level: exempt unless the closer gave it (R18)');
 -- the cover ends: the PIN works again
 set local session_replication_role = replica;
-update public.role_assignments set valid_from = current_date - 10, valid_until = current_date - 1 where person_id = '10000000-0000-0000-0000-00000000000d' and role = 'manager';
+update public.role_assignments set valid_from = current_date - 10, valid_until = app.business_day() - 1 where person_id = '10000000-0000-0000-0000-00000000000d' and role = 'manager';
 set local session_replication_role = origin;
 select pg_temp.check(public.pin_login((select code from public.restaurants r join t18 on r.id = t18.b), (select full_name from public.people where id = '10000000-0000-0000-0000-00000000000d'), '615283') ->> 'status' = 'ok', 'PIN sign-in works after the cover (R18)');
 set local role authenticated; select pg_temp.as_('0c');
@@ -8899,5 +8899,17 @@ select pg_temp.check((select string_agg(job_title, ',' order by work_date) from 
 select pg_temp.check(app.copied_now('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'job_title', 'Steward', current_date + 6) = 'Commis chef'
   and app.copied_now('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'job_title', 'Host', current_date + 6) = 'Host'
   and app.copied_now('35700000-0000-0000-0000-000000000001', current_setting('t.r335')::uuid, 'job_title', 'Steward', current_date + 60) = 'Steward', '357: the copied week carries the position of today');
+-- 358: an acting manager to the end of the working night; a recurring task sent back when the next one exists
+select pg_temp.check((select bool_and(app.role_live(jsonb_populate_record(null::public.role_assignments, jsonb_build_object('role', x.role, 'valid_until', x.d))) = x.want) from (values
+    ('manager', app.business_day(), true), ('manager', app.business_day() - 1, false), ('staff', (now() at time zone 'Europe/Belgrade')::date - 1, false), ('gm', (now() at time zone 'Europe/Belgrade')::date - 1, false)) x(role, d, want)), '358: the acting role lasts the working day, other roles the date');
+select pg_temp.check(app.role_live(jsonb_populate_record(null::public.role_assignments, jsonb_build_object('role', 'manager', 'valid_until', app.business_day(), 'days', format('{[%s,%s]}', app.business_day() - 2, app.business_day())))), '358: also with the days kept beside it');
+reset role; set session_replication_role = replica;
+insert into public.task_templates (id, restaurant_id, title, rule, person_id, sched, check_done, created_by) values ('35800000-0000-0000-0000-000000000001', pg_temp.r(), 'Grill hood', 'person', '70000000-0000-0000-0000-000000000992', 'daily', true, pg_temp.p('0c'));
+insert into public.tasks (id, restaurant_id, kind, title, owner_id, created_by, check_by, due_on, status, template_id) values
+  ('35800000-0000-0000-0000-000000000002', pg_temp.r(), 'recurring', 'Grill hood', '70000000-0000-0000-0000-000000000992', pg_temp.p('0c'), pg_temp.p('0c'), app.task_today() - 1, 'waiting_check', '35800000-0000-0000-0000-000000000001'),
+  ('35800000-0000-0000-0000-000000000003', pg_temp.r(), 'recurring', 'Grill hood', '70000000-0000-0000-0000-000000000992', pg_temp.p('0c'), pg_temp.p('0c'), app.task_today(), 'open', '35800000-0000-0000-0000-000000000001');
+set session_replication_role = origin;
+select pg_temp.u('0c');
+select pg_temp.check(public.check_task('35800000-0000-0000-0000-000000000002', false, 'Still greasy') = 'open' and (select due_on from public.tasks where id = '35800000-0000-0000-0000-000000000002') = app.task_today() - 1, '358: sent back, keeps its own day');
 rollback;
 \echo ALL TESTS PASSED
