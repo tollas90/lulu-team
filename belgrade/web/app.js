@@ -7957,19 +7957,22 @@ const goalVal = (k, v) => (v == null ? '–' : k === 'spend' ? rsdL(v) : k === '
 const goalWord = (s) => trText(s >= 105 ? 'Better than desired' : s >= 95 ? 'As desired' : s >= 70 ? 'Almost there' : 'Needs a talk');
 // Why a goal has no result yet.
 const goalWhy = (g, future) => (future ? trText('Starts with the quarter') : g.want == null ? trText('No desired score yet') : /^g/.test(g.key) ? (g.n > 0 && g.n < 20 ? trText('{n} new reviews so far, it counts from 20').replace('{n}', g.n) : trText('No reviews entered yet'))
-  : g.key === 'survey' ? trText('No survey closed in this quarter') : /^audit/.test(g.key) ? trText('No audit from outside the team yet') : g.key === 'lists_b' ? trText('No checklist with “bar” in the name') : trText('Not enough to measure yet'));
+  : g.key === 'labour' && g.n === -1 ? trText('Some people have no pay rate yet')
+  : g.key === 'survey' ? trText('No closed survey with five answers yet') : /^audit/.test(g.key) ? trText('No audit from outside the team yet') : g.key === 'lists_b' && !g.n ? trText('No checklist with “bar” in the name') : trText('Not enough to measure yet'));
 async function showGoals(params) {
   view.className = '';
   if (!me.goals) return noAccessPage(trText('Goals are for managers, chefs and department heads.'));
-  const x = await q(sb.rpc('goals_page', { p_rid: params.get('r') || (groupKind() ? pickedRest()?.id : currentRestaurant()?.id) || null, p_q: /^\d{4}-\d\d-\d\d$/.test(params.get('q') || '') ? params.get('q') : null }));
+  const x = await q(sb.rpc('goals_page', { p_rid: (/^[0-9a-f-]{36}$/i.test(params.get('r') || '') ? params.get('r') : null) || (groupKind() ? pickedRest()?.id : currentRestaurant()?.id) || null, p_q: /^\d{4}-\d\d-\d\d$/.test(params.get('q') || '') ? params.get('q') : null }));
   const rid = x.rid, place = x.places.find((p) => p.id === rid)?.name || '', Q0 = x.quarter, link = (o) => { const p = { r: rid, q: Q0, g: params.get('g') || '', ...o }; return `#/goals?${Object.entries(p).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('&')}`; };
   const R = x.roles.find((r) => r.role === params.get('g')) || x.roles[0], future = Q0 > x.current, step = (n) => { const d = parseYmd(Q0); d.setMonth(d.getMonth() + n); return ymd(d); };
   const editable = R?.right === 'edit' && Q0 >= x.current && !R.res.final, items = R?.res.items || [];
   const head = `<p class="eyebrow">Lafayette Group</p><h1>${trText('Goals')}</h1>${placePick(x.places.map((p) => [p.id, p.name]), rid, (id) => link({ r: id }))}
     <nav class="goalq noprint" aria-label="${esc(trText('Quarter'))}">${Q0 > x.first ? `<a class="btn" href="${link({ q: step(-3) })}" aria-label="${esc(trText('Quarter before'))}">‹</a>` : ''}<b>${quarterName(Q0)}</b>${Q0 <= x.current ? `<a class="btn" href="${link({ q: step(3) })}" aria-label="${esc(trText('Next quarter'))}">›</a>` : ''}
-      <span class="muted">${future ? trText('Next quarter') : R?.res.final ? trText('Final score') : x.to ? `${trText('Counted until')} ${fullDate(x.to)}` : trText('Starts today')}</span></nav>
+      <span class="muted">${future ? trText('Next quarter') : R?.res.final ? trText(R.res.firm ? 'Final score' : 'Counted. Corrections until the 15th.') : x.to ? `${trText('Counted until')} ${fullDate(x.to)}` : trText('Starts today')}</span></nav>
     ${x.roles.length > 1 ? `<p class="subtabs">${x.roles.map((r) => `<a href="${link({ g: r.role })}" class="${r === R ? 'on' : ''}"${r === R ? ' aria-current="true"' : ''}>${trText(GOAL_ROLE[r.role])}</a>`).join('')}</p>` : ''}`;
   if (!R) { view.innerHTML = `${head}<div class="card">${trText('Nobody has goals here yet.')}</div>`; return; }
+  // Somebody new in a role does not see the score of the person before.
+  if (R.hidden) { view.innerHTML = `${head}<div class="card">${trText('You did not have this role then, so this score is not shown.')}</div>`; return; }
   const mine = R.people.find((p) => p.me), score = R.res.score, focus = items.find((g) => g.key === R.res.focus), shown = items.filter((g) => g.weight > 0), measured = shown.filter((g) => g.pts != null).reduce((a, g) => a + g.weight, 0);
   const row = (g) => { const [name, src] = GOAL[g.key];
     return `<div class="goal"><div class="gn"><b>${trText(name)}</b><small class="muted">${trText(src)}</small></div>
@@ -7981,16 +7984,16 @@ async function showGoals(params) {
     <section class="card goalcard"><div class="gtop"><div><h2 style="margin:0">${trText(GOAL_ROLE[R.role])}</h2><p class="gpeople">${who}</p>${R.people.length > 1 ? `<p class="muted" style="margin:4px 0 0">${trText('One score for all of them.')}</p>` : ''}</div>
       <div class="gscore">${score == null ? `<b>–</b><small>${trText(future ? 'Starts with the quarter' : 'Too little measured for a score')}</small>` : `<b>${score}</b><small>${esc(goalWord(score))}</small>`}</div></div>
       ${score == null ? '' : `<p class="muted gscale">${trText('100 is as desired, 120 is the highest.')}${measured < 100 ? ` ${trText('{n}% of the weights are measured, the others wait.').replace('{n}', measured)}` : ''}</p>`}
-      ${R.res.crit ? `<p class="notice warn">${trText('A critical audit failure is open past its deadline: the score cannot go above 80.')} <a href="#/audits?r=${rid}">${trText('Audits')}</a></p>` : ''}
+      ${R.res.crit ? `<p class="notice warn">${trText('A critical audit failure is open past its deadline: the score cannot go above 80.')} ${mine && R.role === 'waiter' ? trText('Ask a manager to show you the service audit.') : `<a href="#/audits?r=${rid}">${trText('Audits')}</a>`}</p>` : ''}
       ${focus && !future ? `<p class="gfocus">${trText('Look first at')}: <b>${trText(GOAL[focus.key][0])}</b></p>` : ''}
       <div id="g-list">${shown.map(row).join('')}</div>
       <p class="error" id="g-m" role="alert"></p>
       <div class="row end">${mine && R.saved && !mine.agreed && !R.res.final ? `<button type="button" class="primary" id="g-ok">${trText('I agree with these goals')}</button>` : ''}${editable ? `<button type="button" id="g-edit">${trText('Change goals')}</button>` : ''}</div>
-      <p class="muted" style="font-size:14px;margin:6px 0 0">${R.saved ? `${trText('Set by')} <span data-raw>${esc(R.set_by || '')}</span>, ${fullDate(dayBG(R.set_at))}` : trText('Standard goals. The owners can change them and save.')}</p></section>
+      <p class="muted" style="font-size:14px;margin:6px 0 0">${mine && R.saved && !mine.agreed && !R.res.final ? `${trText('Something not right? Talk to the one who set them before you agree.')} ` : ''}${R.carried ? `${trText('The goals of last quarter go on.')} ` : ''}${R.saved ? `${trText('Set by')} <span data-raw>${esc(R.set_by || '')}</span>, ${fullDate(dayBG(R.set_at))}` : R.carried ? '' : trText('Standard goals. The owners can change them and save.')}</p></section>
     ${past.length ? `<section class="card"><h2 style="margin-top:0">${trText('Before')}</h2>${past.map(([n, s]) => `<div class="kv"><span>${esc(n)}</span><b>${s ?? '–'}</b></div>`).join('')}</section>` : ''}
     ${x.google?.length && !future ? googleForm(x) : ''}
     <details class="fold"><summary>${trText('How the score works')}</summary><ul class="muted"><li>${trText('The minimum gives half of the points, the desired score gives all of them, a great result up to 120. Under the minimum gives nothing.')}</li><li>${trText('A goal that cannot be measured leaves its weight to the others.')}</li>
-      <li>${trText('Closed days are left out. Someone on sick leave or maternity leave, or with a planned end of work, does not count as a person lost.')}</li><li>${trText('On the 5th the month before is counted. Numbers can be corrected until the 15th.')}</li></ul></details>`;
+      <li>${trText('Labour cost is counted as in Reports: closed days too.')} ${trText('A score belongs to those who had the role at the end of the month and for at least 30 days.')}</li><li>${trText('Someone on sick leave or maternity leave, or with a planned end of work, does not count as a person lost.')}</li><li>${trText('On the 5th the month before is counted. Numbers can be corrected until the 15th.')}</li></ul></details>`;
   if ($('#g-ok')) $('#g-ok').onclick = async (e) => { e.currentTarget.disabled = true;
     try { await q(sb.rpc('agree_goals', { p_rid: rid, p_role: R.role, p_q: Q0, p_rev: R.rev })); sessionStorage.setItem('flash', trText('Thank you.')); render(); } catch (err) { $('#g-m').textContent = plainError(err); $('#g-ok').disabled = false; } };
   if ($('#g-edit')) $('#g-edit').onclick = () => goalEdit(rid, R, Q0);
@@ -7998,7 +8001,7 @@ async function showGoals(params) {
 }
 // The sliders: how much a goal weighs and what is desired. Saved only when the weights make 100.
 function goalEdit(rid, R, Q0) {
-  const S = R.res.items.map((g) => ({ key: g.key, weight: g.weight, want: g.want ?? g.v })), was = JSON.stringify(S); let saved = false;
+  const S = R.res.items.map((g) => ({ key: g.key, weight: g.weight, want: g.want ?? g.v })); let saved = false;
   const range = (g) => { if (g.want == null) return null; if (g.key === 'spend') return [Math.round(g.want * .7 / 50) * 50, Math.round(g.want * 1.3 / 50) * 50, 50]; if (g.key === 'flow') return [Math.round(g.want * 14) / 20, Math.round(g.want * 26) / 20, .05]; return GOAL[g.key].slice(2); };
   const sl = (id, label, [lo, hi, st], v) => `<div class="gsl"><label for="${id}">${trText(label)}</label><output id="${id}-o" for="${id}"></output><input type="range" id="${id}" min="${Math.min(lo, v)}" max="${Math.max(hi, v)}" step="${st}" value="${v}"></div>`;
   $('#g-list').innerHTML = S.map((g, i) => { const r = range(g); if (r && g.want != null) { const f = Math.round(g.want / r[2]) * r[2]; g.want = Math.round(f * 100) / 100; }
@@ -8009,23 +8012,38 @@ function goalEdit(rid, R, Q0) {
     $('#g-sum').textContent = t === 100 ? trText('Weights: 100%') : t < 100 ? trText('{n}% still to give to a goal').replace('{n}', 100 - t) : trText('{n}% too much: take it from a goal').replace('{n}', t - 100);
     $('#g-sum').classList.toggle('bad', t !== 100); $('#g-save').disabled = t !== 100; };
   S.forEach((g, i) => { $(`#gw${i}`).oninput = (e) => { g.weight = Number(e.target.value); draw(); }; if ($(`#gd${i}`)) $(`#gd${i}`).oninput = (e) => { g.want = Number(e.target.value); draw(); }; });
-  draw(); leaveGuard = () => !saved && !!$('#g-save') && JSON.stringify(S) !== was;
+  // A finger that lands on a slider and then scrolls the page changes nothing.
+  for (const el of $('#g-list').querySelectorAll('input[type=range]')) {
+    let before = null;
+    el.addEventListener('pointerdown', () => { before = el.value; });
+    el.addEventListener('pointercancel', () => { if (before != null && el.value !== before) { el.value = before; el.dispatchEvent(new Event('input')); } });
+  }
+  draw(); const was = JSON.stringify(S), before = leaveGuard; leaveGuard = () => !!before?.() || (!saved && !!$('#g-save') && JSON.stringify(S) !== was);
   $('#g-no').onclick = () => { leaveGuard = null; render(); };
   $('#g-save').onclick = async (e) => { e.currentTarget.disabled = true; $('#g-m').textContent = '';
     try { await q(sb.rpc('save_goals', { p_rid: rid, p_role: R.role, p_q: Q0, p_goals: S, p_rev: R.rev })); saved = true; sessionStorage.setItem('flash', trText('Saved. They get a message and can agree here.')); render(); } catch (err) { $('#g-m').textContent = plainError(err); $('#g-save').disabled = false; } };
 }
-// Until Google approves the link, Group HR or an owner types in the new reviews of each month.
+// Until Google approves the link, Group HR or an owner types in the new reviews of each month. One Save for all months.
 function googleForm(x) {
   const f = (m, k, label, v, w) => `<div><label for="gg-${k}-${m}">${trText(label)}</label><input id="gg-${k}-${m}" data-gk="${k}" type="text" inputmode="${k === 'reviews' ? 'numeric' : 'decimal'}" autocomplete="off" value="${v ?? ''}"${w ? ` placeholder="${w}"` : ''}></div>`;
   return `<details class="fold" id="gg"><summary>${trText('Google reviews')} <span class="muted">${x.google.filter((m) => m.reviews != null).length}/${x.google.length}</span></summary><p class="muted">${trText('Only the new reviews of each month. The three shares are optional: of the reviews that mention it, how many are happy.')}</p>
-    ${x.google.map((m) => `<form class="ggm" data-gm="${m.month}"><b>${esc(monthName(m.month))}</b><div class="ggf">${f(m.month, 'rating', 'Average rating', m.rating, '4.6')}${f(m.month, 'reviews', 'New reviews', m.reviews, '40')}${f(m.month, 'food', 'Food, %', m.food)}${f(m.month, 'service', 'Service, %', m.service)}${f(m.month, 'drinks', 'Drinks, %', m.drinks)}<button type="submit">${trText('Save')}</button></div><p class="error" role="alert"></p></form>`).join('')}</details>`;
+    <form id="ggf">${x.google.map((m) => `<div class="ggm" data-gm="${m.month}"><b>${esc(monthName(m.month))}</b>${m.month.slice(0, 7) === businessDay().slice(0, 7) ? ` <small class="muted">${trText('This month is not over: correct it after the last day.')}</small>` : ''}<div class="ggf">${f(m.month, 'rating', 'Average rating', m.rating, '4.6')}${f(m.month, 'reviews', 'New reviews', m.reviews, '40')}${f(m.month, 'food', 'Food, %', m.food)}${f(m.month, 'service', 'Service, %', m.service)}${f(m.month, 'drinks', 'Drinks, %', m.drinks)}</div><p class="error" role="alert"></p></div>`).join('')}
+      <div class="row end"><button type="submit">${trText('Save')}</button></div></form></details>`;
 }
 function bindGoogle(rid) {
-  view.querySelectorAll('[data-gm]').forEach((fm) => { fm.onsubmit = async (e) => { e.preventDefault(); const b = fm.querySelector('button'), m = fm.querySelector('.error'); m.textContent = '';
-    const v = {}; for (const i of fm.querySelectorAll('[data-gk]')) { const t = i.value.trim().replace(',', '.').replace('%', ''); if (t && !/^\d+(\.\d+)?$/.test(t)) { m.textContent = trText('Only numbers here'); i.focus(); return; } v[i.dataset.gk] = t ? Number(t) : null; }
-    if (v.reviews == null || !Number.isInteger(v.reviews) || (v.reviews > 0 && v.rating == null)) { m.textContent = trText('Type the average rating and the number of new reviews'); return; }
+  const form = $('#ggf'); if (!form) return;
+  const box = [...form.querySelectorAll('[data-gm]')], raw = (d) => [...d.querySelectorAll('[data-gk]')].map((i) => i.value.trim()).join('|'), was = new Map(box.map((d) => [d, raw(d)])), changed = () => box.filter((d) => raw(d) !== was.get(d));
+  const before = leaveGuard; leaveGuard = () => !!before?.() || (!!$('#ggf') && changed().length > 0);
+  form.onsubmit = async (e) => { e.preventDefault(); const b = form.querySelector('button'), todo = []; box.forEach((d) => { d.querySelector('.error').textContent = ''; });
+    for (const d of changed()) { const m = d.querySelector('.error'), v = {};
+      for (const i of d.querySelectorAll('[data-gk]')) { const s = i.value.trim().replace(',', '.').replace('%', ''); if (s && !/^\d+(\.\d+)?$/.test(s)) { m.textContent = trText('Only numbers here'); i.focus(); return; } v[i.dataset.gk] = s ? Number(s) : null; }
+      if (v.reviews == null || !Number.isInteger(v.reviews) || (v.reviews > 0 && v.rating == null)) { m.textContent = trText('Type the average rating and the number of new reviews'); d.querySelector('input').focus(); return; }
+      todo.push([d, m, v]); }
+    if (!todo.length) return;
     b.disabled = true;
-    try { await q(sb.rpc('save_google', { p_rid: rid, p_month: fm.dataset.gm, p_rating: v.rating, p_reviews: v.reviews, p_food: v.food, p_service: v.service, p_drinks: v.drinks })); sessionStorage.setItem('flash', trText('Saved.')); render(); } catch (err) { m.textContent = plainError(err); b.disabled = false; } }; });
+    for (const [d, m, v] of todo) {
+      try { await q(sb.rpc('save_google', { p_rid: rid, p_month: d.dataset.gm, p_rating: v.rating, p_reviews: v.reviews, p_food: v.food, p_service: v.service, p_drinks: v.drinks })); was.set(d, raw(d)); } catch (err) { m.textContent = plainError(err); b.disabled = false; return; } }
+    sessionStorage.setItem('flash', trText('Saved.')); render(); };
 }
 // ------------------------------------------------------------------ package V: opening and closing checklists, incidents and maintenance
 const CHECK_TITLE = { opening: 'Opening checklist', closing: 'Closing checklist', kitchen_opening: 'Kitchen opening checklist', kitchen_closing: 'Kitchen closing checklist' };
@@ -14965,7 +14983,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 263;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 264;   // raise with app_min_version() in the database when an old app would break
 // The first open after a release can still be the old page with last release's style sheet: bring the one that belongs to this app.
 {
   const old = document.querySelector('link[rel="stylesheet"][href*="/style.css?v="]');
