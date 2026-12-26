@@ -8114,7 +8114,7 @@ async function showKitchensCompare() {
     return `<div class="kbars"><b data-raw>${esc(k.name)}</b><div>${vs.map(([d, v], i) => `<span class="${i > 3 ? 'new' : ''}" title="${esc(dayLabel(d))}"><small>${v == null ? '–' : esc(M[5](v))}</small><i style="height:${v == null ? 0 : Math.round(40 * v / max) + 2}px"></i><small class="muted">${Number(d.slice(8))}.${Number(d.slice(5, 7))}.</small></span>`).join('')}</div></div>`; };
   const row = (M) => { const top = best(M);
     return `<details class="kcmp"><summary><span class="kn">${trText(M[1])}</span>${ks.map((k) => { const v = val(k, M[0]); return `<span class="kc"><b>${v == null ? '–' : esc(M[5](v))}</b>${arrow(k, M)}${top != null && v === top ? `<small class="kbest">${trText('best')}</small>` : ''}</span>`; }).join('')}</summary>
-      <p class="muted">${trText(M[2])}</p>${M[0] === 'read' ? '' : ks.map((k) => bars(k, M)).join('')}</details>`; };
+      <p class="muted">${trText(M[2])}</p>${M[0] === 'read' ? '' : `<div class="kbarset">${ks.map((k) => bars(k, M)).join('')}</div>`}</details>`; };
   const nameOf = (id) => ks.find((k) => k.id === id)?.name || '';
   view.innerHTML = `${head}<p class="muted">${trText('The last 4 weeks. Arrows show the change against the 4 weeks before.')}</p>
     <div class="kitgrid">${ks.map(story).join('')}</div>
@@ -14581,7 +14581,18 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 255;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 256;   // raise with app_min_version() in the database when an old app would break
+// The first open after a release can still be the old page with last release's style sheet: bring the one that belongs to this app.
+{
+  const old = document.querySelector('link[rel="stylesheet"][href*="/style.css?v="]');
+  if (old && !old.getAttribute('href').endsWith(`?v=${APP_V}`)) {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = `/style.css?v=${APP_V}`;
+    css.addEventListener('load', () => old.remove());
+    css.addEventListener('error', () => css.remove());
+    old.after(css);
+  }
+}
 // Something typed on this page, or a message being written: the app does not reload by itself then, only at a later page.
 let didType = false;
 document.addEventListener('input', () => { didType = true; }, true);
