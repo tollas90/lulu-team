@@ -5160,7 +5160,7 @@ async function showWeekHours(params) {
       ${clean.length && !locked ? `<button class="primary" id="wh-ok">${trText('Confirm {n} clean rows').replace('{n}', clean.length)}</button>` : ''}
       ${canLock ? `<button id="wh-lock">${trText('Lock the week')}</button>` : ''}
       <span class="muted">${waiting.length ? trText('{n} rows still to confirm').replace('{n}', waiting.length) : gaps.length ? '' : rows.length ? trText('All hours confirmed') : trText('No hours this week')}</span></div>
-    ${gaps.length ? `<div class="notice warn">${trText('On the rota, but no hours and no absence. Nothing is paid for these shifts:')} ${gaps.map((g) => `<a href="#/end?r=${rid}&d=${g.work_date}&at=hours" data-raw>${esc(g.full_name)}, ${dayLabel(g.work_date)}</a>`).join(' · ')}</div>` : ''}
+    ${gaps.length ? `<div class="notice warn">${trText('On the rota, but no hours and no absence. Nothing is paid for these shifts:')} ${gaps.map((g) => `<a href="#/end?r=${rid}&d=${g.work_date}&at=hours"><span data-raw>${esc(g.full_name)}</span>, ${trText(dayLabel(g.work_date))}</a>`).join(' · ')}</div>` : ''}
     ${notMine.lost ? loadFail('Who can confirm these hours could not load.') : ''}${notMine.size && !locked ? `<p class="muted" data-raw>${esc(waitText([...notMine.values()]))}</p>` : ''}
     <p class="error" id="wh-m" role="alert"></p>
     ${rows.length ? `<div class="grid-wrap"><table class="board weekhours"><thead><tr><th>${trText('Name')}</th>${days.map((d) => `<th><a style="color:inherit" href="#/end?r=${rid}&d=${d}&at=hours">${dayLabel(d)}</a></th>`).join('')}<th class="n">${trText('Total')}</th></tr></thead><tbody>
@@ -6710,6 +6710,7 @@ async function showPerson(params) {
       <label for="px">Last day (when someone leaves)</label><input ${hrOnly} id="px" type="date" value="${p.end_date || ''}">
       ${!hrOnly && !isNew && p.id !== me.person_id && !p.access_ended_at ? `<label class="check" id="pxnow-l" hidden><input type="checkbox" id="pxnow"> <span>${trText('Dismissed with immediate effect: close the app for this person now')}</span></label>` : ''}
       ${p.access_ended_at && p.end_date >= today() ? `<p class="notice" id="px-ended">${esc(trText('Access ended at {t}. A new last day opens the app again.').replace('{t}', timeBG(p.access_ended_at)))}</p>` : ''}
+      ${!isNew && addsPeople() && !p.user_id && !p.previous_id && p.start_date && p.start_date >= addDays(today(), -14) ? `<p style="margin:6px 0 0"><button type="button" class="link danger" id="p-never">${trText('They will not start')}</button></p>` : ''}
       ${hrOnly ? '<p class="muted" style="font-size:13px;margin:4px 0 0">HR sets the last day. Tell HR when someone is leaving.</p>' : ''}
       <p class="error" id="msg"></p>
       <div class="row end"><button class="primary" type="submit">${isNew ? 'Add' : 'Save'}</button></div>
@@ -6846,6 +6847,16 @@ async function showPerson(params) {
   if (later.length && $('#pwf')) $('#pwf').onchange = (e) => { if (!e.target.value) return; const t = termsOn(e.target.value);
     $('#pt').value = t.contract_type || 'indefinite'; $('#pce').value = t.contract_end || ''; $('#pwh').value = t.week_hours ?? '';
     view.querySelectorAll('input[name=wd]').forEach((x) => { x.checked = (t.work_days || [1, 2, 3, 4, 5]).includes(Number(x.value)); }); };
+  // Accepted, but not coming after all: off the list, with pay and papers. The database refuses once there are hours.
+  if ($('#p-never')) $('#p-never').onclick = async (e) => {
+    if (!confirm(trText('Take {x} off the list? Their details, papers and pay are deleted. The managers are told.').replace('{x}', p.full_name))) return;
+    e.target.disabled = true;
+    try {
+      const gone = await q(sb.from('people').delete().eq('id', p.id).select('id'));
+      if (!gone?.length) throw new Error(trText('Nothing was deleted. Reload the page and try again.'));
+      sessionStorage.setItem('flash', trText('Deleted. The managers are told.')); go('#/hr/new');
+    } catch (err) { $('#msg').textContent = plainError(err); e.target.disabled = false; }
+  };
   if ($('#pxnow')) { const showNow = () => { const on = $('#px').value === today(); $('#pxnow-l').hidden = !on; if (!on) $('#pxnow').checked = false; }; $('#px').addEventListener('input', showNow); showNow(); }
   $('#f-p').onsubmit = async (e) => {
     e.preventDefault();
@@ -10306,15 +10317,12 @@ async function showPrivacy(signedIn = true) {
     $('#dr-l').innerHTML = !l ? esc(trText('Could not load the list.')) : !l.length ? esc(trText('Nobody has opened your documents yet.'))
       : `<div class="list">${l.map((r) => `<div class="item"><div class="t"><b data-raw>${esc(['Doctor\'s note', 'Incident photo'].includes(r.title) ? trText(r.title) : r.title || '')}</b><span class="muted">${fullDate(String(r.opened_at).slice(0, 10))} ${String(new Date(r.opened_at).toTimeString()).slice(0, 5)} · <span data-raw>${esc(r.by_name || '')}</span>${r.as_hr ? ` (${esc(trText('HR'))})` : ''}</span></div></div>`).join('')}</div>`;
   };
-  $('#mydata').onclick = async (e) => {
-    e.target.disabled = true;
-    try {
-      const [data, more] = await Promise.all([q(sb.rpc('my_data')), q(sb.rpc('my_data_more'))]);
-      const all = { ...(data || {}), ...(more || {}) };
-      downloadJson(all, `my-data-${today()}.json`);
-      e.target.disabled = false;
-    } catch (err) { $('#md-m').textContent = plainError(err); e.target.disabled = false; }
-  };
+  // The file holds the personal number, bank account and pay: it asks for the PIN like a payslip does (managers signed in with a code).
+  $('#mydata').onclick = () => askPinSign(trText('Download my data'), trText('Enter your PIN to download your data.'), async (pin) => {
+    const all = await q(sb.rpc('my_data_file', { pin }));
+    if (!all) throw new Error(trText('Wrong PIN.'));
+    downloadJson(all, `my-data-${today()}.json`);
+  });
 }
 
 // ------------------------------------------------------------------ router
@@ -13734,7 +13742,7 @@ const kpiBox = (k, v, d = '') => `<div class="kpi"><span class="k">${k}</span><s
 function forecastKpis(t, pay) {
   return `<div class="kpis">${kpiBox(trText('Sales so far, RSD'), rsd(t.mtd), t.budget ? [trText('Budget {x} RSD').replace('{x}', rsd(t.budget)), budgetCount(t.withBudget, t.of)].filter(Boolean).join('<br>') : trText('No budget'))
     + kpiBox(trText('Forecast to month end, RSD'), rsd(t.forecast), t.pctBudget != null ? trText('{p}% of budget').replace('{p}', Math.round(t.pctBudget)) : '')
-    + kpiBox(trText('Sales needed per day to hit budget, RSD'), needTxt(t))
+    + kpiBox(trText('Sales needed per day to hit budget, RSD'), needTxt({ ...t, gaps: 0 }), t.gaps ? (t.gaps === 1 ? trText('1 day not closed yet') : trText('{n} days not closed yet').replace('{n}', t.gaps)) : '')
     + (pay ? kpiBox(trText('Forecast labour'), pct(t.labourFc), t.labourPct != null ? trText('So far {p}').replace('{p}', pct(t.labourPct)) : '') : '')}</div>`;
 }
 const closedDaysNote = (t) => t.closedDays < t.elapsed
@@ -14274,14 +14282,17 @@ async function showNewPerson(id) {
   const w = await q(sb.rpc('welcome_pack', { p_id: id }));
   if (w.status === 'accepted') { go(`#/person?id=${w.person_id}`); return; }
   view.className = 'narrowpage';
+  // One name on the page: the one that goes on the list. What HR wrote first is shown when it is spelled another way.
+  const hrName = w.full_name; w.full_name = w.answers.full_name || hrName;
   const open = ['sent', 'filled'].includes(w.status), link = wpLinks.get(id), a = w.answers, fields = Object.keys(WP_FIELD);
   let lang = sessionStorage.getItem('wp-lang:' + id) || (w.abroad ? 'en' : 'sr');
   const asked = (k) => w.redo.includes(k), again = (k, has = true) => (open && (has || w.filled_at) ? `<button type="button" class="link" data-again="${k}" aria-pressed="${asked(k)}">${trText(asked(k) ? 'Asked' : has ? 'Ask again' : 'Ask for it')}</button>` : '');
   const val = (k) => (k === 'date_of_birth' && a[k] ? srDate(a[k]) : a[k] || '');
-  const some = w.filled_at || fields.some((k) => a[k]) || Object.keys(w.docs).length, dead = open && !link && w.dead, needsMsg = open && !dead && (link || wpNeed(w).length);
+  const some = w.filled_at || fields.some((k) => a[k]) || Object.keys(w.docs).length, dead = open && !link && w.dead && (w.status !== 'filled' || wpNeed(w).length > 0), needsMsg = open && !dead && (link || wpNeed(w).length);
   view.innerHTML = `<p class="eyebrow"><a href="#/hr/new">${trText('New people')}</a></p><h1 data-raw>${esc(w.full_name)}</h1>
     <p class="lead"><span data-raw>${esc(w.job_title)} · ${esc(w.restaurant)}</span> · ${trText('first day')} ${trText(dayLabel(w.first_day))}, ${esc(w.arrive)}${open ? ` · <button type="button" class="link" id="wp-edit">${trText('Change')}</button>` : ''}</p>
     ${w.status === 'closed' ? `<div class="notice">${trText('Closed. What they sent is deleted 30 days after the agreed first day.')}</div>` : ''}
+    ${open && hrName !== w.full_name ? `<div class="notice">${trText('You wrote {x}, they wrote {y}. The name above goes on the list. Press Change to correct it.').replace('{x}', `<b data-raw>${esc(hrName)}</b>`).replace('{y}', `<b data-raw>${esc(w.full_name)}</b>`)}</div>` : ''}
     ${w.before ? `<div class="notice">${trText('This person worked here before.')} <a href="#/person?id=${esc(w.before)}">${trText('Open the old record')}</a>. ${trText('You can connect it after you accept.')}</div>` : ''}
     ${w.works ? `<div class="notice">${trText('This person already works in')} <a href="#/person?id=${esc(w.works.id)}" data-raw>${esc(w.works.restaurant)}</a>. ${trText('Do not add them twice: lend or move them from their page.')}</div>` : ''}
     ${dead ? `<div class="notice">${trText('The link does not work any more. Make a new one and send it.')} <button type="button" class="primary" id="wp-link" style="display:block;margin-top:10px">${trText('Make a new link')}</button></div>` : ''}
@@ -14854,7 +14865,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 261;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 262;   // raise with app_min_version() in the database when an old app would break
 // The first open after a release can still be the old page with last release's style sheet: bring the one that belongs to this app.
 {
   const old = document.querySelector('link[rel="stylesheet"][href*="/style.css?v="]');
