@@ -606,7 +606,7 @@ const HUBS = {
     ['/tasks', 'Tasks', 'tasks', [['/tasks', 'Tasks'], ['/checklists', 'Checklists'], ['/issues', 'Incidents and repairs'], ['/audits', 'Audits']]],
     ['/end', 'End of day', 'moon', [['/end', 'End of day'], ['/weekhours', 'Hours for the week']]],
     H_CHAT,
-    ['/staff', 'Team', 'people', [['/staff', 'Team'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/inspect', 'Labour inspection']]],
+    ['/staff', 'Team', 'people', [['/staff', 'Team'], ['/hr/forms', 'Manager feedback'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/inspect', 'Labour inspection']]],
     H_REPORTS, H_ACADEMY,
     ['/team-wall', 'Recognition', 'star', [['/team-wall', 'Team wall'], ['/shout', 'Shout-out'], ['/challenges', 'Challenges'], ['/journey', 'My journey'], ['/rewards', 'Rewards']]],
     ['/me', 'Me', 'me', [['/me', 'My details'], ['/team', 'My rota'], ['/myhours', 'My hours'], ['/leave', 'Days off'], ['/security', 'Sign-in and security'], ['/privacy', 'Your data']]],
@@ -623,7 +623,7 @@ const HUBS = {
     H_CHAT, H_ACADEMY, H_ME],
 };
 // Pages that open from another one: the line of that one stays lit.
-const HUB_OF = { '/buddy': '/journey', '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/journey', '/checkhistory': '/checklists', '/handhours': '/weekhours' };
+const HUB_OF = { '/myreviews': '/me', '/form': '/hr/forms', '/buddy': '/journey', '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/journey', '/checkhistory': '/checklists', '/handhours': '/weekhours' };
 // The small tabs on top of a page: one place and one look for all of them (Zsolt, 25 Dec), each with its icon.
 const TAB_ICON = { '/lead': 'grid', '/team': 'cal', '/myhours': 'clock', '/leave': 'leave', '/tasks': 'tasks', '/checklists': 'list', '/kitchen-lists': 'list', '/issues': 'alert', '/audits': 'audit', '/inspect': 'shield',
   '/journey': 'star', '/team-wall': 'heart', '/rewards': 'gift', '/shout': 'horn', '/challenges': 'flag', '/rota': 'grid', '/requests': 'leave', '/borrow': 'swap', '/end': 'moon', '/weekhours': 'clock',
@@ -821,7 +821,7 @@ function moreGroups() {
       hr && !ccRestaurants().length ? t('/cc/team', 'Headcount and turnover', 'chart', 'Who started, who left, sickness and no-shows') : null,
       hr ? t('/hr/leave', 'Leave and absence', 'leave', 'Open requests and days used') : null,
       hr ? t('/hr/checks', 'Contracts and checks', 'check', 'Contracts, probation and certificates') : null,
-      hr ? t('/hr/forms', 'Manager feedback', 'doc', 'Starter checks and monthly feedback') : null,
+      hr || managedRestaurants().length ? t('/hr/forms', 'Manager feedback', 'doc', 'Talks after 30 days, probation and one year') : null,
       canSurvey() || isOwner() ? t('/hr/surveys', 'Staff surveys', 'ask', 'Anonymous surveys') : null,
       (mgr && isHrOf(rc?.id)) || hr ? t(`/doc-dates${rq}`, 'Documents: valid until', 'doc', 'Expiry dates of papers') : null,
     ]),
@@ -1552,7 +1552,7 @@ function iziRoom() {
 }
 // What waits for this person, for Izi: the same list as the Tasks page. Anything about one person's papers, absence, hours
 // or health goes only as its kind and a number, never with a name, a reason or a note.
-const IZI_KIND = { papers_today: 'People on today’s rota whose papers need a decision', papers: 'People whose papers need a decision', docs: 'Papers never recorded', probation: 'Probation ends', form: 'Check at 30, 60 or 90 days', request: 'Day-off or leave request to decide',
+const IZI_KIND = { papers_today: 'People on today’s rota whose papers need a decision', papers: 'People whose papers need a decision', docs: 'Papers never recorded', probation: 'Probation ends', form: 'Talk or monthly form to fill in', request: 'Day-off or leave request to decide',
   hours: 'Hours to confirm', person: 'Something to decide in Tasks', injury: null, incident: null, repair: null };   // null: the server counts these itself
 const IZI_OPEN = new Set(['close', 'cash', 'slip', 'other', 'late', 'audit', 'fix', 'signoff', 'approve', 'health', 'health_cron', 'pay_blocked', 'failed', 'soon', 'checklist']);
 function iziWaits(items, who) {
@@ -3419,8 +3419,8 @@ async function managerTodo(managed, hrOnly = false) {
     .gte('work_date', bd).lte('work_date', addDays(bd, 13)).order('work_date')).catch(lostSrc);
   const wolP = q(sb.rpc('worked_on_leave_list')).catch(lostSrc);
   const formsP = q(sb.rpc('forms_due')).catch(() => 0).then(() => q(sb.from('form_entries')
-    .select('id, restaurant_id, person_id, stage, due_on, form_templates(title), people!form_entries_person_id_fkey(full_name)')
-    .in('restaurant_id', ids).eq('kind', 'hr').eq('status', 'open').lte('due_on', addDays(bd, 3)).order('due_on'))).catch(lostSrc).then((r) => (hrOnly ? (r || []).filter((f) => f.stage === 'probation') : r || []));
+    .select('id, restaurant_id, person_id, stage, due_on, by_hq, form_templates(title, title_sr), people!form_entries_person_id_fkey(full_name)')
+    .in('restaurant_id', ids).eq('kind', 'hr').eq('status', 'open').lte('due_on', addDays(bd, 3)).order('due_on'))).catch(lostSrc).then((r) => (r || []).filter(formIsMine));
   const verifyP = hrOnly ? none : verifyWaiting();
   const audIds = hrOnly ? [] : ids.filter((id) => auditsFor(id).length);
   const audP = audIds.length ? Promise.all([
@@ -3527,11 +3527,10 @@ async function managerTodo(managed, hrOnly = false) {
   // HR phase 3: starter checks and monthly HR feedback due in the next 3 days (or late).
   const forms = await formsP;
   for (const f of forms) {
-    if (f.person_id === me.person_id) continue;
     const who = f.people?.full_name ? `: ${esc(f.people.full_name)}` : '';
-    const what = f.stage === 'day30' ? trText('30 days in') : f.stage === 'probation' ? trText('Probation ends in 14 days') : trText('This month');
-    line('form', f.due_on, `#/form?id=${f.id}`, `${rn(f.restaurant_id)}${esc(trText(f.form_templates?.title || 'Form'))}${who}`, `${what} · ${dayLabel(f.due_on)}`,
-      f.due_on < bd ? trText('Late') : trText('To fill in'), `form:${f.id}`);
+    const what = FORM_STAGE[f.stage] ? formStage(f.stage) : trText('This month');
+    line('form', f.due_on, `#/form?id=${f.id}`, `${rn(f.restaurant_id)}${esc((srLang() && f.form_templates?.title_sr) || f.form_templates?.title || trText('Form'))}${who}`, `${what} · ${dayLabel(f.due_on)}`,
+      f.due_on < bd ? trText('Late') : trText('To fill in'), f.by_hq ? undefined : `form:${f.id}`);
   }
   // Fixes that wait for my check (the server says whose turn it is).
   for (const f of await verifyP) line('approve', null, `#/audits?r=${f.restaurant_id}`, `${ids.includes(f.restaurant_id) ? rn(f.restaurant_id) : f.restaurant ? `${esc(f.restaurant)}: ` : ''}${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, trText(AUD_SEV[f.severity] || 'Minor'), trText('To check'), `auditfix:${f.id}`);
@@ -7825,29 +7824,38 @@ const pickHoliday = (sel, from, to) => { const o = sel.selectedOptions[0]; if (o
 // What was typed or stored, in its own element so the sentences around it still translate.
 const typed = (s) => (s ? `<span data-raw>${esc(s)}</span> ` : '');
 const fLabel = (f) => (srLang() && f.label_sr) || f.label;
-const FORM_STAGE = { day30: '30 days in', probation: 'Probation ends in 14 days' };
+const FORM_STAGE = { day30: '30 days in', probation: 'Probation ends in 14 days', year1: 'One year in' };
+const formStage = (s) => (FORM_STAGE[s] ? trText(FORM_STAGE[s]) : /^\d{4}-\d\d$/.test(s || '') ? monthName(`${s}-01`) : s || '');
+// Managers fill in the forms of their restaurant; the one about a manager is for group HR or an owner. Everybody else only reads.
+const formIsMine = (f) => (f.by_hq ? me.is_group_hr || isOwner() : me.roles.some((r) => ['gm', 'manager'].includes(r.role) && r.restaurant_id === f.restaurant_id)) && f.person_id !== me.person_id;
 async function showForm(params) {
   view.className = 'narrowpage';
   const id = params.get('id') || '';
-  const back = hrRestaurants().length ? ['#/hr/forms', 'Manager feedback'] : ['#/', 'Today'];
+  const back = hrRestaurants().length || managedRestaurants().length ? ['#/hr/forms', 'Manager feedback'] : ['#/', 'Today'];
   const [e] = await q(sb.from('form_entries').select('*, form_templates(key, title, title_sr), people!form_entries_person_id_fkey(full_name, job_title), filler:people!form_entries_filled_by_fkey(full_name)').eq('id', id)).catch(noSuchId);
   if (!e) return gonePage('This form is not available', 'It may be done already, or it is for another restaurant.', back);
   if (e.kind === 'audit') return showAuditForm(e);
   if (e.kind === 'checklist') return go(`#/checklists?r=${e.restaurant_id}`);
-  const done = e.status === 'done', canFix = isHrOf(e.restaurant_id);
-  const editable = !done || canFix;
-  const title = (srLang() && e.form_templates?.title_sr) || e.form_templates?.title || 'Form';
-  const sub = [e.people?.full_name, e.people?.job_title, FORM_STAGE[e.stage] ? trText(FORM_STAGE[e.stage]) : e.stage, (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name].filter(Boolean);
+  const done = e.status === 'done', editable = !!(await q(sb.rpc('form_right', { p_id: e.id })));
+  const title = (srLang() && e.form_templates?.title_sr) || e.form_templates?.title || 'Form', about = e.people?.full_name, copy = !!e.person_id && (e.fields || []).some((f) => f.hr_only);
+  const sub = [about, e.people?.job_title, formStage(e.stage), (me.restaurants || []).find((r) => r.id === e.restaurant_id)?.name].filter(Boolean);
+  const only = (f) => (f.hr_only && f.id !== 'hr_note' ? ` <span class="muted">(${trText('not in their copy')})</span>` : '');
   const field = (f) => { const v = e.answers?.[f.id] ?? ''; const req = f.required ? ' <span class="muted">*</span>' : '';
-    if (f.type === 'choice') return `<fieldset class="choice" style="border:0;padding:0;margin:0 0 14px"><legend class="lbl" data-raw style="padding:0;margin-bottom:6px">${esc(fLabel(f))}${req}</legend>${f.options.map((o) =>
-      `<label class="check"><input type="radio" name="f-${esc(f.id)}" value="${esc(o)}" ${v === o ? 'checked' : ''} ${editable ? '' : 'disabled'}> ${esc(trText(o))}</label>`).join('')}</fieldset>`;
-    return `<label for="f-${esc(f.id)}" data-raw>${esc(fLabel(f))}${req}</label><textarea id="f-${esc(f.id)}" rows="3" maxlength="2000" ${editable ? '' : 'disabled'}>${esc(v)}</textarea>`; };
+    if (!editable) return v ? `<div class="fread"><span class="lbl"><span data-raw>${esc(fLabel(f))}</span>${only(f)}</span><p data-raw>${esc(f.type === 'choice' ? trText(v) : v)}</p></div>` : '';
+    if (f.type === 'choice') return `<fieldset class="choice" style="border:0;padding:0;margin:0 0 14px"><legend class="lbl" style="padding:0;margin-bottom:6px"><span data-raw>${esc(fLabel(f))}</span>${req}${only(f)}</legend>${f.options.map((o) =>
+      `<label class="check"><input type="radio" name="f-${esc(f.id)}" value="${esc(o)}" ${v === o ? 'checked' : ''}> ${esc(trText(o))}</label>`).join('')}</fieldset>`;
+    return `<label for="f-${esc(f.id)}"><span data-raw>${esc(fLabel(f))}</span>${req}${only(f)}</label><textarea id="f-${esc(f.id)}" rows="3" maxlength="2000">${esc(v)}</textarea>`; };
+  const who = e.by_hq ? trText('Group HR or an owner fills this in.') : trText('The managers fill this in.');
   view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(title)}</h1>
     <p class="muted" data-raw>${sub.map(esc).join(' · ')}</p>
-    ${done ? `<div class="ok">${esc(trText('Done'))}: ${esc(e.filler?.full_name || '')}, ${fullDate((e.filled_at || '').slice(0, 10))}</div>` : `<p class="muted">${esc(trText('Due'))} ${fullStop(fullDate(e.due_on))} ${esc(trText('Only you, the managers and HR see the answers.'))}</p>`}
-    <form id="fm" class="card">${(e.fields || []).map(field).join('')}
+    ${done ? `<div class="ok">${esc(trText('Done'))}: <span data-raw>${esc(e.filler?.full_name || '')}</span>, ${fullDate((e.filled_at || '').slice(0, 10))}${e.shared_at ? ` · ${e.read_at ? `${trText('read by the person')} ${fullDate(e.read_at.slice(0, 10))}` : trText('the person has not read it yet')}` : ''}</div>`
+      : `<p class="muted">${esc(trText('Due'))} ${fullStop(fullDate(e.due_on))}${editable ? '' : ` ${who}`}</p>`}
+    ${editable && copy ? `<p class="muted">${trText('Talk first, then fill it in together. They get a copy, without the lines for HR.')}</p>` : ''}
+    ${editable && !e.person_id ? `<p class="muted">${trText('Owners, the Admin and Group HR read this.')}</p>` : ''}
+    ${editable ? `<form id="fm" class="card">${(e.fields || []).map(field).join('')}
       <p class="error" id="fm-m" role="alert"></p>
-      ${editable ? `<div class="row end"><button class="primary" type="submit">${esc(trText(done ? 'Save correction' : 'Done'))}</button></div>` : ''}</form>`;
+      <div class="row end"><button class="primary" type="submit">${esc(trText(done ? 'Save correction' : 'Done'))}</button></div></form>`
+      : done ? `<div class="card">${(e.fields || []).map(field).join('')}</div>` : ''}`;
   if (!editable) return;
   $('#fm').onsubmit = async (ev) => {
     ev.preventDefault(); const b = $('#fm button[type=submit]'); b.disabled = true; $('#fm-m').textContent = '';
@@ -7860,25 +7868,41 @@ async function showForm(params) {
     catch (err) { $('#fm-m').textContent = plainError(err); b.disabled = false; }
   };
 }
+// The tracker: who gets a talk or a form, when, who fills it in and what came of it. Managers see their restaurant, head office all of theirs.
 async function showHrForms(params) {
-  if (!hrGuard()) return;
-  const pick = hrPick(params);
-  const ids = pick.chosen.map((r) => r.id);
+  const office = hrRestaurants().length > 0, mine = managedRestaurants();
+  if (!office && !mine.length) return void hrGuard();
+  const cur = currentRestaurant(), own = office ? null : mine.find((r) => r.id === params.get('r')) || mine.find((r) => r.id === cur?.id) || mine[0];
+  const pick = office ? hrPick(params) : { rsel: own.id, rn: () => own.name, mine: [own], chosen: [own] };
   await q(sb.rpc('forms_due')).catch(() => 0);
-  const rows = await allRows(() => sb.from('form_entries').select('id, restaurant_id, stage, due_on, status, filled_at, answers, form_templates(key, title), people!form_entries_person_id_fkey(full_name)')
-    .in('restaurant_id', ids).eq('kind', 'hr').gte('due_on', addDays(today(), -365)).order('due_on', { ascending: false }).order('id'));
-  const open = rows.filter((r) => r.status === 'open'), done = rows.filter((r) => r.status === 'done');
-  const brief = (r) => r.form_templates?.key === 'starter_check' ? [r.answers?.meets && `${trText('Meets expectations?')} ${trText(r.answers.meets)}`, r.answers?.decision && trText(r.answers.decision)].filter(Boolean).join(' · ')
-    : (r.answers?.issues || '').slice(0, 90);
-  const table = (list) => `<div class="grid-wrap"><table class="board"><thead><tr><th>${trText('Form')}</th><th>${trText('About')}</th>${pick.rsel === 'all' ? `<th>${trText('Restaurant')}</th>` : ''}<th>${trText('Due')}</th><th>${trText('Answer')}</th></tr></thead><tbody>
-    ${list.map((r) => `<tr><td><a href="#/form?id=${r.id}">${esc(trText(r.form_templates?.title || ''))}</a></td><td data-raw>${esc(r.people?.full_name || r.stage)}${FORM_STAGE[r.stage] ? ` <span class="muted">${esc(trText(FORM_STAGE[r.stage]))}</span>` : ''}</td>
-      ${pick.rsel === 'all' ? `<td>${esc(pick.rn(r.restaurant_id))}</td>` : ''}<td class="${r.status === 'open' && r.due_on < today() ? 'bad' : ''}">${fullDate(r.due_on)}</td><td class="wrap" data-raw>${esc(brief(r))}</td></tr>`).join('')}</tbody></table></div>`;
+  const all = (await q(sb.rpc('review_tracker', { p_rid: pick.rsel === 'all' ? null : pick.rsel }))).filter((x) => pick.chosen.some((r) => r.id === x.restaurant_id)), t = today();
+  const up = (l) => [...l].sort((a, b) => a.due_on.localeCompare(b.due_on));
+  const late = up(all.filter((x) => x.status === 'open' && x.due_on < t)), open = up(all.filter((x) => x.status === 'open' && x.due_on >= t)), soon = up(all.filter((x) => x.status === 'soon')), done = all.filter((x) => x.status === 'done');
+  const pill = (x) => (x.status === 'done' ? `<span class="pill approved">${trText('Done')}</span>` : x.status === 'soon' ? '' : x.due_on < t ? `<span class="pill declined">${trText('Late')}</span>` : `<span class="pill pending">${trText('Waiting')}</span>`);
+  const line = (x) => { const inner = `<div class="t"><b data-raw>${esc(x.person || formStage(x.stage))}</b><span class="muted"><span data-raw>${esc((srLang() && x.title_sr) || x.title)}</span>${x.person && x.stage !== 'year1' ? ` · ${esc(formStage(x.stage))}` : ''}${pick.rsel === 'all' ? ` · <span data-raw>${esc(x.restaurant)}</span>` : ''}</span>
+      <span class="muted">${x.status === 'done' ? `<span data-raw>${esc(x.filled_by || '')}</span>, ${fullDate((x.filled_at || '').slice(0, 10))}${x.shared_at ? ` · ${x.read_at ? trText('read by the person') : trText('the person has not read it yet')}` : ''}` : `${trText('Due')} ${fullDate(x.due_on)} · ${x.by_hq ? trText('Group HR or owner') : trText('Managers')}`}</span>
+      ${x.status === 'done' && x.meets ? `<span class="muted">${trText('Meets expectations?')} ${trText(x.meets)}</span>` : ''}${x.brief ? `<span class="muted" data-raw>${esc(x.brief)}</span>` : ''}</div>${pill(x)}`;
+    return x.id ? `<a class="card item linkcard" href="#/form?id=${x.id}">${inner}<span class="chev">›</span></a>` : `<div class="card item">${inner}</div>`; };
+  const part = (name, l, more) => (l.length ? (more ? `<details class="fold trk"><summary>${trText(name)} <span class="muted">${l.length}</span></summary><div class="list">${l.map(line).join('')}</div></details>` : `<h2>${trText(name)} <span class="muted" style="font-weight:300">${l.length}</span></h2><div class="list">${l.map(line).join('')}</div>`) : '');
   view.innerHTML = `${hrHead(trText('Manager feedback'), '/hr/forms', pick)}
-    ${hrFilters('/hr/forms', pick, null, { periods: false })}
-    <p class="muted">${esc(trText('New starter checks (30 days in and 14 days before probation ends) and the monthly HR feedback. Managers fill them in from Today.'))}</p>
-    <h2>${trText('Waiting')} <span class="muted" style="font-weight:300">${open.length}</span></h2>${open.length ? table(open) : `<div class="card"><p style="margin:0">${trText('Nothing waiting.')}</p></div>`}
-    <h2>${trText('Done')} <span class="muted" style="font-weight:300">${done.length}</span></h2>${done.length ? table(done) : `<div class="card"><p style="margin:0">${trText('None yet.')}</p></div>`}`;
-  bindHrFilters('/hr/forms', pick, hrPeriod(params), '');
+    ${office ? hrFilters('/hr/forms', pick, null, { periods: false }) : ''}
+    <p class="muted">${trText(office ? 'The managers talk with each person after 30 days, before probation ends and after one year, and send a monthly form. You read the results here.' : 'Talk with each person after 30 days, before probation ends and after one year. Once a month, a short form for the owners and Group HR.')}</p>
+    ${late.length + open.length ? part('Late', late) + part('Waiting', open) : `<div class="card"><p style="margin:0">${trText('Nothing waiting.')}</p></div>`}
+    ${part('Next 60 days', soon, true)}${part('Done', done, true)}`;
+  if (office) bindHrFilters('/hr/forms', pick, hrPeriod(params), '');
+}
+// The person's own talks: what comes, and a copy of what was written.
+async function showMyReviews() {
+  view.className = 'narrowpage';
+  const l = await q(sb.rpc('my_reviews')), next = l.filter((x) => !x.done), done = l.filter((x) => x.done), name = (x) => esc((srLang() && x.title_sr) || x.title);
+  view.innerHTML = `<p class="eyebrow"><a href="#/me">${trText('Me')}</a></p><h1>${trText('Talks about my work')}</h1>
+    ${l.length ? '' : `<div class="card"><p style="margin:0">${trText('Nothing here yet. You hear a week before each talk.')}</p></div>`}
+    ${next.map((x) => `<section class="card"><b data-raw>${name(x)}</b><p style="margin:6px 0 0">${trText('Your manager will talk with you by')} ${fullStop(fullDate(x.due_on))}</p><p class="muted" style="margin:6px 0 0">${trText('Think about what goes well, what is hard and what you need.')}</p></section>`).join('')}
+    ${done.map((x) => `<section class="card"><h2 style="margin-top:0" data-raw>${name(x)}</h2><p class="muted"><span data-raw>${esc(x.by || '')}</span>, ${fullDate((x.filled_at || '').slice(0, 10))}</p>
+      ${(x.lines || []).map((f) => `<div class="fread"><span class="lbl" data-raw>${esc(fLabel(f))}</span><p data-raw>${esc(f.type === 'choice' ? trText(f.answer) : f.answer)}</p></div>`).join('')}
+      ${x.read_at ? `<p class="ok">${trText('You read this on')} ${fullStop(fullDate(x.read_at.slice(0, 10)))}</p>` : `<p class="muted">${trText('Reading it does not mean you agree. Talk to your manager or HR if something is not right.')}</p><button class="primary" data-read="${x.id}">${trText('I have read it')}</button><p class="error" role="alert"></p>`}</section>`).join('')}`;
+  view.querySelectorAll('[data-read]').forEach((b) => { b.onclick = async () => { b.disabled = true;
+    try { await q(sb.rpc('read_review', { p_id: b.dataset.read })); sessionStorage.setItem('flash', trText('Thank you.')); render(); } catch (err) { b.nextElementSibling.textContent = plainError(err); b.disabled = false; } }; });
 }
 // ------------------------------------------------------------------ package V: opening and closing checklists, incidents and maintenance
 const CHECK_TITLE = { opening: 'Opening checklist', closing: 'Closing checklist', kitchen_opening: 'Kitchen opening checklist', kitchen_closing: 'Kitchen closing checklist' };
@@ -10151,7 +10175,7 @@ async function showMe() {
     ${takesPart() && !menu.has('/journey') ? `<section id="me-journey">${rcCard('#/journey', trText('My journey'), trText('Level, badges, thanks and points'))}</section>` : ''}
     ${own && !menu.has('/leave') ? `<section id="me-hours"><h2>${trText('Hours')}</h2>${myHoursLink()}</section>
     <section id="me-leave"><h2>${trText('Days off and leave')}</h2><a class="card item linkcard" href="#/leave"><div class="t"><b>${trText('Days off')}</b><span class="muted">${me.agency ? trText('Your agency gives you your leave.') : esc(trText('{n} annual leave days left this year').replace('{n}', left ?? '–'))}</span></div><span class="chev">›</span></a>${left === undefined ? loadFail('Your leave balance could not load.') : ''}</section>` : ''}
-    <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
+    <section id="me-docs"><h2>${trText('Payslips and documents')}</h2><div id="mysv"></div><div id="myrev"></div><div id="mycert"></div><div id="mydocs"></div><div id="myletters"></div><div id="mypc"></div></section>
     ${takesPart() && !menu.has('/academy') ? `<section id="me-academy"><h2>${trText('Academy')}</h2><a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Procedures (SOPs)')}</b><span class="muted">${trText('Step by step procedures, and what you still have to read')}</span></div><span class="chev">›</span></a>
       <a class="card item linkcard" href="#/academy/passport"><div class="t"><b>${trText('My passport')}</b><span class="muted">${trText('What you have learned and what is next')}</span></div><span class="chev">›</span></a></section>` : ''}
     <h2>${trText('My details')}</h2>
@@ -10185,6 +10209,8 @@ async function showMe() {
       sessionStorage.setItem('flash', 'Your details are saved.'); render();
     } catch (err) { msg(plainError(err)); b.disabled = false; }
   };
+  q(sb.rpc('my_reviews')).then((l) => { if (!l.length || !$('#myrev')) return; const n = l.filter((x) => x.done && !x.read_at).length, nx = l.filter((x) => !x.done).pop();
+    $('#myrev').innerHTML = `<a class="card item linkcard" href="#/myreviews"><div class="t"><b>${trText('Talks about my work')}</b><span class="muted">${n ? trText('A copy waits for you to read') : nx ? `${trText('Next talk by')} ${fullDate(nx.due_on)}` : trText('Your copies')}</span></div><span class="chev">›</span></a>`; }).catch(intoFail($('#myrev')));
   myDocsInto($('#mydocs')).catch(intoFail($('#mydocs')));
   q(sb.rpc('my_certificates')).then((rows) => {
     if (!Array.isArray(rows) || !rows.length || !$('#mycert')) return;
@@ -14445,7 +14471,7 @@ async function renderOnce() {
     if (path === '/people' && params.get('budget') === '1') { go(`#/budget${params.get('r') ? `?r=${params.get('r')}` : ''}`); return; }   // older links
     const pages = { '/budget': showBudget, '/messages': showMessages, '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/new': showNewPeople, '/buddy': showBuddy, '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchens/compare': showKitchensCompare, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/new': showNewPeople, '/buddy': showBuddy, '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/myreviews': showMyReviews, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchens/compare': showKitchensCompare, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !ownSignIn()) || path === '/' ? showToday : pages[path])(params);
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
@@ -14812,7 +14838,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 258;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 259;   // raise with app_min_version() in the database when an old app would break
 // The first open after a release can still be the old page with last release's style sheet: bring the one that belongs to this app.
 {
   const old = document.querySelector('link[rel="stylesheet"][href*="/style.css?v="]');

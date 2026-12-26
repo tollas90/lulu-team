@@ -18,7 +18,7 @@ Names of pages and buttons are given as «English / Serbian». Use only the one 
 - Somebody leaves: fill in [[Last day (when someone leaves)]] on their page. Their records stay.
 - Pay rates are entered on the person's page; a second person (group HR or an owner) approves them. Managers do not see pay.
 - Contracts, probation and certificates that end soon: [[Contracts and checks]] (#/hr/checks). Dates of documents: [[Documents: valid until]] (#/doc-dates).
-- New starter checks and monthly feedback from managers: [[Manager feedback]] (#/hr/forms).
+- Talks after 30 days, before probation ends and after one year, and the monthly form: [[Manager feedback]] (#/hr/forms). The managers fill them in; head office reads who is late, who is done and the answers. A form about a manager is filled in by Group HR or an owner. The person hears a week before and gets a copy under [[Talks about my work]] on their [[Me]] page, without the lines for HR.
 - Staff survey: [[Staff surveys]] (#/hr/surveys): name, who gets it, closing day, tick the questions, [[Send]]. Answers are anonymous; results show after closing and only for groups of 5 or more.
 
 - What a person's page holds: contract and working days, [[Sign-in]], [[Access]], [[Acting manager]], [[Also works at]], [[Pay]], [[Advances and deductions]], [[Leave and sickness]], [[Documents]], the starter list, procedures read, [[History]] of every change.

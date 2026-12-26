@@ -1772,14 +1772,40 @@ select public.save_form((select id from public.form_entries where stage = 'day30
                         '{"training": "Yes", "meets": "Partly", "improve": "Speed at the pass", "hack": "x"}');
 select pg_temp.check((select status from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d') = 'done', 'the manager finishes the check');
 select pg_temp.check(not ((select answers from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d') ? 'hack'), 'unknown answers are dropped');
-select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d'), '{"training": "No", "meets": "No", "improve": "x"}')$$, 'already done'),
-                     'a done form is not changed by the manager');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d'), '{"training": "No"}')$$, 'Please answer'),
+                     'the manager who filled it in can correct it, with every answer');
 select pg_temp.check(pg_temp.refused($$update public.form_templates set title = 'x' where key = 'starter_check'$$)
                      or (select title from public.form_templates where key = 'starter_check') <> 'x', 'only HR sets the questions');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant
 select pg_temp.check((select count(*) from public.form_entries where person_id = '10000000-0000-0000-0000-00000000000d') = 0, 'another restaurant sees none');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR
 select pg_temp.check((select answers ->> 'improve' from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d') = 'Speed at the pass', 'group HR reads the answers');
+select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where stage = 'probation' and person_id = '10000000-0000-0000-0000-00000000000d'), '{"training": "Yes", "meets": "Yes", "improve": "x"}')$$, 'cannot fill in'), '394: head office does not fill in a manager''s form');
+select pg_temp.check(pg_temp.refused($$select public.save_form((select id from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d'), '{"training": "Yes", "meets": "Yes", "improve": "x"}')$$), '394: head office does not change the answers');
+select pg_temp.check((select count(*) from jsonb_array_elements(public.review_tracker()) x where x ->> 'stage' = 'day30' and x ->> 'status' = 'done') = 1, '394: head office sees the tracker');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000f', false);   -- other restaurant
+select pg_temp.check(not exists (select 1 from jsonb_array_elements(public.review_tracker()) x where x ->> 'stage' = 'day30'), '394: another restaurant does not');
+-- the person gets a copy without the lines for HR, and confirms it
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select public.save_form((select id from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d'), '{"training": "Yes", "meets": "Partly", "improve": "Speed", "decision": "Keep", "hr_note": "secret"}');   -- the manager's own correction
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
+select pg_temp.check((select count(*) from public.form_entries) = 0 and public.review_tracker() = '[]', '394: the person sees no table and no tracker');
+select pg_temp.check(public.my_reviews() -> 0 -> 'lines' @> '[{"answer": "Speed"}]' and public.my_reviews()::text !~ 'secret|Keep', '394: the copy leaves out what is only for HR');
+select public.read_review((public.my_reviews() -> 0 ->> 'id')::uuid);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d'), '{"training": "Yes", "meets": "Yes", "improve": "x"}')$$, 'already done'), '394: read means closed');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+update public.people set start_date = (current_date + 5 - interval '1 year')::date, probation_end = null where id = '10000000-0000-0000-0000-00000000000d';
+select app.forms_daily();
+select pg_temp.check(pg_get_functiondef('app.key_info(text)'::regprocedure) !~ 'i.stage = ''probation''', '394: the talk before probation ends is the managers'' task');
+select pg_temp.check(exists (select 1 from public.form_entries e join public.form_templates t on t.id = e.template_id where t.key = 'year_review' and e.person_id = '10000000-0000-0000-0000-00000000000d' and told_at is not null), '394: the one-year form is made and the person is told');
+select pg_temp.check((select count(*) from public.notifications where person_id = '10000000-0000-0000-0000-00000000000d' and kind = 'review_soon' and url = '#/myreviews') >= 1, '394: a notice a week before');
+insert into public.form_entries (template_id, template_version, fields, restaurant_id, stage, due_on) select id, version, fields, (select id from public.restaurants where code = 'BOTTEGA-GAL'), '2020-01', current_date from public.form_templates where key = 'hr_monthly';
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false); select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select public.save_form((select id from public.form_entries where stage = '2020-01'), '{"issues": "None", "outstanding": "All", "plans": "More"}');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'monthly_form' and person_id = '10000000-0000-0000-0000-00000000000a'), '394: the owner gets the monthly form');
+select pg_temp.check((select count(*) from public.notifications where kind = 'monthly_form') >= 2, '394: and group HR');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 -- ---------------------------------------------------------------- HR phase 4: Bottega's scored audits
 reset role; select set_config('request.jwt.claim.sub', '', false);
