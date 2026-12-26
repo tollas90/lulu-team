@@ -1791,7 +1791,7 @@ select public.save_form((select id from public.form_entries where stage = 'day30
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check((select count(*) from public.form_entries) = 0 and public.review_tracker() = '[]', '394: the person sees no table and no tracker');
 select pg_temp.check(public.my_reviews() -> 0 -> 'lines' @> '[{"answer": "Speed"}]' and public.my_reviews()::text !~ 'secret|Keep', '394: the copy leaves out what is only for HR');
-select public.read_review((public.my_reviews() -> 0 ->> 'id')::uuid);
+select public.read_review(id, 2) from (select (public.my_reviews() -> 0 ->> 'id')::uuid as id) x;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 select pg_temp.check(pg_temp.refused_with($$select public.save_form((select id from public.form_entries where stage = 'day30' and person_id = '10000000-0000-0000-0000-00000000000d'), '{"training": "Yes", "meets": "Yes", "improve": "x"}')$$, 'already done'), '394: read means closed');
 reset role; select set_config('request.jwt.claim.sub', '', false);
@@ -9593,9 +9593,74 @@ select pg_temp.check((select count(*) = 0 from public.form_entries where id::tex
 select set_config('request.jwt.claims', '{"aal": "aal2"}', true), set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000103', true);   -- the cook
 select pg_temp.check((select count(*) = 0 from public.form_entries) and public.my_reviews()::text like '%Knife work%' and public.my_reviews()::text !~ 'secret', '395: the cook only has the copy');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);   -- manager
-select pg_temp.check((select count(*) = 5 from public.form_entries where id::text like '39500000-%') and public.form_right('39500000-0000-0000-0000-000000000204') is null and public.form_side('39500000-0000-0000-0000-000000000204') = 'chef' and public.form_right('39500000-0000-0000-0000-000000000205') = 'fill', '395: the managers read the kitchen and fill in the floor');
+select pg_temp.check((select count(*) = 4 from public.form_entries where id::text like '39500000-%') and public.form_right('39500000-0000-0000-0000-000000000204') is null and public.form_side('39500000-0000-0000-0000-000000000204') = 'chef' and public.form_right('39500000-0000-0000-0000-000000000205') = 'fill', '395: the managers read the kitchen and fill in the floor');
 reset role; set local session_replication_role = replica; update public.people set head_chef = false where id = '39500000-0000-0000-0000-000000000001'; set local session_replication_role = origin; set local role authenticated;
 select pg_temp.check(public.form_right('39500000-0000-0000-0000-000000000204') = 'fill', '395: without a head chef it is the managers'' again');
+
+-- 396: head office's own reviews stay with head office; copies, corrections, leavers and reminders
+select pg_temp.check(not exists (select 1 from jsonb_array_elements(public.review_tracker()) x where x ->> 'side' = 'hq') and public.form_side('39500000-0000-0000-0000-000000000201') is null, '396: the managers do not see head office''s review');
+reset role; set local session_replication_role = replica; update public.people set head_chef = true where id = '39500000-0000-0000-0000-000000000001'; set local session_replication_role = origin;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true); set local role authenticated;   -- group HR
+select public.save_form('39500000-0000-0000-0000-000000000201', '{"training": "Yes", "meets": "Yes", "improve": "Orders", "decision": "Keep", "hr_note": "secret plan"}');
+select pg_temp.check((select x ->> 'side' = 'hq' from jsonb_array_elements(public.review_tracker()) x where x ->> 'id' = '39500000-0000-0000-0000-000000000201'), '396: group HR reads it');
+select pg_temp.check(public.person_export('39500000-0000-0000-0000-000000000001')::text ~ 'secret plan', '396: the file group HR makes has everything');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+select pg_temp.check(not exists (select 1 from public.form_entries where answers::text ~ 'secret plan'), '396: a manager does not read it when it is done');
+select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000101', true);   -- the head chef, about themselves
+select pg_temp.check(public.my_data_more()::text ~ 'Orders' and public.my_data_more()::text !~ 'secret plan|"Keep"', '396: the download has the copy, not the lines for HR');
+select pg_temp.check((public.my_reviews() -> 0 ->> 'rev')::int = 1, '396: the copy says which text it is');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
+select public.save_form('39500000-0000-0000-0000-000000000201', '{"training": "Yes", "meets": "Yes", "improve": "Orders", "decision": "Keep", "hr_note": "other"}');
+select pg_temp.check((select rev = 1 from public.form_entries where id = '39500000-0000-0000-0000-000000000201'), '396: a change only HR reads is no correction for the person');
+select public.save_form('39500000-0000-0000-0000-000000000201', '{"training": "Yes", "meets": "No", "improve": "Orders late", "decision": "Keep"}');
+select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000101', true);
+select pg_temp.check(pg_temp.refused_with($q$select public.read_review('39500000-0000-0000-0000-000000000201', 1)$q$, 'was corrected') and pg_temp.refused($q$select public.read_review('39500000-0000-0000-0000-000000000201')$q$), '396: an old text cannot be confirmed');
+select public.read_review('39500000-0000-0000-0000-000000000201', 2);
+reset role;
+select pg_temp.check((select read_at is not null from public.form_entries where id = '39500000-0000-0000-0000-000000000201') and exists (select 1 from public.notifications where person_id = '39500000-0000-0000-0000-000000000001' and title_en like '%corrected'), '396: the person hears of the correction and confirms the new text');
+-- the head chef is reminded, once; late once more
+select set_config('request.jwt.claim.sub', '', true); update public.form_entries set due_on = app.business_day() + 3 where id = '39500000-0000-0000-0000-000000000204'; select app.forms_daily(), app.forms_daily();
+select pg_temp.check((select count(*) = 1 from public.notifications where person_id = '39500000-0000-0000-0000-000000000001' and kind = 'talk_due' and ref = '39500000-0000-0000-0000-000000000204'), '396: the head chef is told of the talk');
+-- long leave: the talk waits; a leaver's is nobody's
+set local session_replication_role = replica;
+insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (current_setting('t.r395')::uuid, '39500000-0000-0000-0000-000000000005', 'maternity', app.business_day() - 5, app.business_day() + 90, 'approved');
+update public.people set end_date = app.business_day() - 2 where id = '39500000-0000-0000-0000-000000000004';
+set local session_replication_role = origin;
+create temp table t396 as select due_on from public.form_entries where id = '39500000-0000-0000-0000-000000000205';
+select app.tidy_talks();
+select pg_temp.check((select due_on = app.business_day() + 97 from public.form_entries where id = '39500000-0000-0000-0000-000000000205'), '396: a long leave moves the talk');
+update public.requests set status = 'cancelled' where person_id = '39500000-0000-0000-0000-000000000005'; select app.tidy_talks();
+select pg_temp.check((select e.due_on = b.due_on and e.due_base is null from public.form_entries e, t396 b where e.id = '39500000-0000-0000-0000-000000000205'), '396: a cancelled leave brings the date back');
+select pg_temp.check((select not is_open from app.key_info('form:39500000-0000-0000-0000-000000000204')), '396: a leaver''s talk is no task');
+select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000101', true); set local role authenticated;
+select pg_temp.check(not exists (select 1 from jsonb_array_elements(public.review_tracker()) x where x ->> 'id' = '39500000-0000-0000-0000-000000000204'), '396: and not in the tracker');
+reset role;
+-- after a new start in the other restaurant the copy is still there
+set local session_replication_role = replica;
+update public.people set user_id = null where id = '39500000-0000-0000-0000-000000000003';
+insert into public.people (id, full_name, restaurant_id, user_id, previous_id) values ('39500000-0000-0000-0000-000000000009', 'Kitchen 3', current_setting('t.r395')::uuid, '39500000-0000-0000-0000-000000000103', '39500000-0000-0000-0000-000000000003');
+set local session_replication_role = origin;
+select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000103', true); set local role authenticated;
+select pg_temp.check(public.my_reviews()::text like '%Knife work%', '396: the copy follows a new start');
+-- the welcome pack: asked again, name, first day, reminders
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
+create temp table w396 as select public.save_welcome(jsonb_build_object('restaurant_id', current_setting('t.r395'), 'full_name', 'Mika Test', 'job_title', 'Waiter', 'first_day', app.business_day() + 4, 'buddy_id', null)) j;
+grant all on w396 to public; reset role; select set_config('request.jwt.claim.sub', '', true);
+select public.welcome_in(j ->> 'token', j ->> 'code', 'save', '{"full_name": "Mika Test", "date_of_birth": "1998-05-14", "id_number": "1", "address": "Ulica 1", "bank_account": ""}'), public.welcome_in(j ->> 'token', j ->> 'code', 'send') from w396;
+select app.welcome_daily();
+select pg_temp.check(exists (select 1 from public.notifications n, w396 where n.kind = 'welcome_wait' and n.ref = (j ->> 'id') || ':check5'), '396: HR is reminded of a pack that waits for HR');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true); set local role authenticated;
+select public.welcome_again((j ->> 'id')::uuid, 'bank_account') from w396;
+reset role; select set_config('request.jwt.claim.sub', '', true);
+select pg_temp.check(public.welcome_in(j ->> 'token', j ->> 'code', 'save', '{"address": "Ulica 2"}') ->> 'status' = 'sent' and public.welcome_in(j ->> 'token', j ->> 'code', 'save', '{"bank_account": "160"}') ->> 'status' = 'filled', '396: what was asked for goes back to HR by itself') from w396;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true); set local role authenticated;
+select public.save_welcome(jsonb_build_object('id', j ->> 'id', 'full_name', 'Mika Test (sank)', 'job_title', 'Waiter', 'first_day', app.business_day() + 4)) from w396;
+select pg_temp.check(not (public.welcome_pack((j ->> 'id')::uuid) ->> 'dead')::boolean, '396: the link is alive') from w396;
+create temp table p396 as select public.welcome_accept((j ->> 'id')::uuid) id from w396;
+select pg_temp.check((select full_name = 'Mika Test (sank)' from public.people where id = (select id from p396)), '396: the name HR writes counts');
+update public.people set start_date = app.business_day() + 9 where id = (select id from p396);
+reset role;
+select pg_temp.check((select first_day = app.business_day() + 9 from public.welcome_packs where person_id = (select id from p396)), '396: a new first day reaches the pack');
 rollback;
 
 \echo ALL TESTS PASSED

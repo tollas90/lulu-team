@@ -22,7 +22,7 @@ const T = {
   shirt: ['Veličina majice', 'Shirt size'], shoe: ['Broj cipela', 'Shoe size'],
   how: ['Slikajte svaki papir na ravnoj podlozi. Sve četiri ivice treba da se vide.', 'Photograph each paper on a flat surface. All four edges should show.'],
   photo: ['Slikaj', 'Photo'], change: ['Promeni', 'Change'], up: ['Šalje se…', 'Sending…'], saved: ['Sačuvano', 'Saved'], later: ['Možete i kasnije', 'Can also come later'], opt: ['Ako imate', 'If you have one'],
-  again: ['HR moli za novu, jasniju sliku', 'HR asks for a new, clearer photo'], fix: ['HR moli da proverite ovaj podatak', 'HR asks you to check this'],
+  again: ['HR moli za novu, jasniju sliku', 'HR asks for a new, clearer photo'], ask: ['HR traži ovaj podatak', 'HR asks for this'], fix: ['HR moli da proverite ovaj podatak', 'HR asks you to check this'],
   id_front: ['Lična karta, prednja strana', 'ID card, front'], id_back: ['Lična karta, zadnja strana', 'ID card, back'], passport: ['Pasoš', 'Passport'], permit: ['Dozvola za boravak i rad', 'Residence and work permit'], health: ['Sanitarna knjižica', 'Health certificate'], diploma: ['Diploma', 'Diploma'],
   idcard: ['ličnu kartu', 'ID card'], h2: ['sanitarnu knjižicu', 'health certificate'], p2: ['pasoš', 'passport'], p3: ['dozvolu', 'permit'],
   all: ['Sve je spremno za slanje.', 'Everything is ready to send.'], mis: ['Još nedostaje:', 'Still missing:'], ml: ['Možete poslati i sada, a papire dodati kasnije preko istog linka.', 'You can send it now and add papers later with the same link.'],
@@ -63,7 +63,7 @@ function account(v) {
 
 function bar() { const on = W?.status === 'sent' && step > 0; $('bar').hidden = !on; $('bar').firstElementChild.style.width = `${step * 25}%`; }
 const head = (k) => `<h1 tabindex="-1">${esc(t(k))}</h1>`;
-const field = (k, o = '') => `<label for="f-${k}">${esc(t(k === 'id_number' && W.abroad ? 'pass_number' : k))}<input id="f-${k}" data-k="${k}" value="${esc(k === 'date_of_birth' ? dateOut(A[k]) : A[k])}" autocomplete="off" ${o}>${W.redo?.includes(k) ? `<span class="bad">${esc(t('fix'))}</span>` : ''}<span class="bad" id="e-${k}" role="alert" hidden></span></label>`;
+const field = (k, o = '') => `<label for="f-${k}">${esc(t(k === 'id_number' && W.abroad ? 'pass_number' : k))}<input id="f-${k}" data-k="${k}" value="${esc(k === 'date_of_birth' ? dateOut(A[k]) : A[k])}" autocomplete="off" ${o}>${W.redo?.includes(k) ? `<span class="bad">${esc(t(A[k] ? 'fix' : 'ask'))}</span>` : ''}<span class="bad" id="e-${k}" role="alert" hidden></span></label>`;
 const paper = (s) => { const has = W.docs.includes(s), redo = W.redo.includes(s);
   return `<div class="row"><span><b>${esc(t(s))}</b>${redo ? `<small class="bad">${esc(t('again'))}</small>` : has ? `<small class="ok">${esc(t('saved'))}</small>` : `<small>${esc(t(s === 'diploma' ? 'opt' : 'later'))}</small>`}<small class="bad" id="e-${s}" role="alert" hidden></small></span>
     <span class="pick">${esc(t(has && !redo ? 'change' : 'photo'))}<input type="file" accept="image/*,application/pdf" data-slot="${s}" aria-label="${esc(t(s))}"></span></div>`; };
@@ -111,7 +111,7 @@ async function next() {
       const r = await call('save', Object.fromEntries((step === 1 ? P1 : P2).map((k) => [k, A[k] || ''])));
       if (r.status === 'bad') { const e = $('e-date_of_birth'); if (e) { e.hidden = false; e.textContent = t('e_date'); } return; }
       if (!LIVE.includes(r.status)) return problem(r);
-      take(r); busy = false; go(step + 1);
+      take(r); busy = false; if (r.status !== 'sent') { mem.set('w-step', ''); step = 0; draw(true); return; } go(step + 1);
     } else if (step === 3) { busy = false; go(4); } else {
       const r = await call('send');
       if (r.status === 'bad') { busy = false; go(1); errors(); return; }
@@ -145,7 +145,9 @@ function wire() {
 async function enter() {
   const r = await call('open');
   if (!LIVE.includes(r.status)) return problem(r);
-  mem.set('w-code', code); take(r); if (r.status !== 'sent') step = 0; draw(true);
+  mem.set('w-code', code); take(r); if (r.status !== 'sent') step = 0;
+  else if (r.redo?.length) step = r.redo.some((k) => P1.includes(k)) ? 1 : r.redo.some((k) => P2.includes(k)) ? 2 : 3;   // HR asked for something: straight there
+  draw(true);
 }
 $('lang').onclick = () => { if (busy) return; keep(); sr = !sr; mem.set('w-lang', sr ? 'sr' : 'en'); draw(); };
 addEventListener('hashchange', () => location.reload());

@@ -2601,6 +2601,7 @@ async function groupInbox() {
       return rs.map((r) => ({ ...r, person: l.find((x) => x.id === r.id)?.person || '' })); }).catch(lostSrc),
   ]);
   const items = hr ? att.filter((x) => !x.people).concat(hr.items) : att;
+  for (const w of docsHr() ? await q(sb.rpc('welcome_list')).then((l) => (l || []).filter((x) => x.status === 'filled')).catch(lostSrc) || [] : []) items.push(inboxItem('approve', null, { rid: w.restaurant_id, href: `#/hr/new?id=${w.id}`, title: `${trText('New person')}: <span data-raw>${esc(w.full_name)}</span>`, sub: `<span data-raw>${esc(w.restaurant)}</span> · ${trText('first day')} ${trText(dayLabel(w.first_day))}`, tag: trText('Check and accept') }));
   for (const f of isOwner() ? await verifyWaiting() : []) items.push(inboxItem('approve', null, { href: `#/audits?r=${f.restaurant_id}`, title: `<span data-raw>${esc(f.restaurant)}</span>: ${trText('Verify a corrective action')}: <span data-raw>${esc(actionLabel(f))}</span>`, sub: trText(AUD_SEV[f.severity] || 'Minor'), tag: trText('To check') }));
   // Every open incident is for the owners too: where, what kind, how urgent. No words anyone typed.
   for (const i of Array.isArray(iss) ? iss : []) items.push(inboxItem('injury', dayOf(i.created_at), { href: `#/issues?r=${i.restaurant_id}`,
@@ -6527,6 +6528,8 @@ const seesHealth = (rid) => !!me?.hr_role || coversRole(['gm', 'manager', 'area_
 const HEALTH_NOTE = 'Health papers are seen by the managers and group HR.';
 const NEVER_IN = ['No health certificate', 'No hygiene minimum', 'No safety at work training'];
 const EXPIRY_CHECKS = ['health_check', 'work_permit', 'hygiene_minimum'];
+// done, or a health paper of which only the end date is known (it came with the welcome pack)
+const hasPaper = (c) => !!(c?.done_on || (c?.item === 'health_check' && c.expires_on));
 const HR_ONLY_CHECKS = ['croso_registered', 'croso_deregistered', 'final_pay', 'unused_leave_paid', 'parental_consent', 'medical_fitness'];
 // Work permit dates stop work when they run out: only group HR records them (fresh board K).
 const GROUP_HR_CHECKS = ['work_permit'];
@@ -6634,7 +6637,7 @@ async function showPerson(params) {
   // Managers see when a contract ends, not the contract (Zsolt, 25 Dec): group HR and owners open and change it.
   const con = isOwner() || docsHr(), conOff = con ? hrOnly : 'disabled', noCon = ho || !con ? 'hidden' : '';
   const chk = (k) => checks.find((c) => c.item === k);
-  const doneCount = listItems.filter(([k]) => chk(k)?.done_on).length;
+  const doneCount = listItems.filter(([k]) => hasPaper(chk(k))).length;
   const above = roles.filter((r) => r.role !== 'staff' && (!r.valid_until || r.valid_until >= today()));
   const byEmail = above.length > 0 || !!(p.group_chef || p.head_chef || p.sous_chef);   // signs in with email and a 2-step code, not a PIN
   // Owners and group HR take off the 2-step code of someone below them (an owner: anyone but themself).
@@ -7854,21 +7857,26 @@ async function showForm(params) {
     <p class="muted" data-raw>${sub.map(esc).join(' · ')}</p>
     ${done ? `<div class="ok">${esc(trText('Done'))}: <span data-raw>${esc(e.filler?.full_name || '')}</span>, ${fullDate((e.filled_at || '').slice(0, 10))}${e.shared_at ? ` · ${e.read_at ? `${trText('read by the person')} ${fullDate(e.read_at.slice(0, 10))}` : trText('the person has not read it yet')}` : ''}</div>`
       : `<p class="muted">${esc(trText('Due'))} ${fullStop(fullDate(e.due_on))}${editable ? '' : ` ${who}`}</p>`}
-    ${editable && copy ? `<p class="muted">${trText('Talk first, then fill it in together. They get a copy, without the lines for HR.')}</p>` : ''}
+    ${editable && copy ? `<p class="muted">${trText('Talk first, then fill it in. They get a copy. Fill in the lines for HR when you are alone: they are not in the copy.')}</p>` : ''}
     ${editable && !e.person_id ? `<p class="muted">${trText('Owners, the Admin and Group HR read this.')}</p>` : ''}
     ${editable ? `<form id="fm" class="card">${(e.fields || []).map(field).join('')}
       <p class="error" id="fm-m" role="alert"></p>
       <div class="row end"><button class="primary" type="submit">${esc(trText(done ? 'Save correction' : 'Done'))}</button></div></form>`
       : done ? `<div class="card">${(e.fields || []).map(field).join('')}</div>` : ''}`;
   if (!editable) return;
-  $('#fm').onsubmit = async (ev) => {
-    ev.preventDefault(); const b = $('#fm button[type=submit]'); b.disabled = true; $('#fm-m').textContent = '';
-    const ans = {};
+  const answers = () => { const ans = {};
     for (const f of e.fields || []) {
       const v = f.type === 'choice' ? view.querySelector(`input[name="f-${CSS.escape(f.id)}"]:checked`)?.value : $(`#f-${CSS.escape(f.id)}`)?.value.trim();
       if (v) ans[f.id] = v;
     }
-    try { await q(sb.rpc('save_form', { entry: e.id, ans, finish: true })); sessionStorage.setItem('flash', trText('Saved. Thank you.')); go(back[0] === '#/hr/forms' ? `#/hr/forms?r=${e.restaurant_id}` : '#/'); }
+    return ans; };
+  const was = JSON.stringify(answers()); let saved = false;
+  leaveGuard = () => !saved && !!$('#fm') && JSON.stringify(answers()) !== was;
+  $('#fm').onsubmit = async (ev) => {
+    ev.preventDefault(); const b = $('#fm button[type=submit]'), ans = answers(), miss = (e.fields || []).filter((f) => f.required && !ans[f.id]); $('#fm-m').textContent = '';
+    if (miss.length) { $('#fm-m').textContent = `${trText('Please answer')}: ${miss.map(fLabel).join('; ')}`; return; }
+    b.disabled = true;
+    try { await q(sb.rpc('save_form', { entry: e.id, ans, finish: true })); saved = true; sessionStorage.setItem('flash', trText('Saved. Thank you.')); go(back[0] === '#/hr/forms' ? `#/hr/forms?r=${e.restaurant_id}` : '#/'); }
     catch (err) { $('#fm-m').textContent = plainError(err); b.disabled = false; }
   };
 }
@@ -7902,11 +7910,11 @@ async function showMyReviews() {
   view.innerHTML = `<p class="eyebrow"><a href="#/me">${trText('Me')}</a></p><h1>${trText('Talks about my work')}</h1>
     ${l.length ? '' : `<div class="card"><p style="margin:0">${trText('Nothing here yet. You hear a week before each talk.')}</p></div>`}
     ${next.map((x) => `<section class="card"><b data-raw>${name(x)}</b><p style="margin:6px 0 0">${trText(SIDE_TALK[x.side] || SIDE_TALK.mgr)} ${fullStop(fullDate(x.due_on))}</p><p class="muted" style="margin:6px 0 0">${trText('Think about what goes well, what is hard and what you need.')}</p></section>`).join('')}
-    ${done.map((x) => `<section class="card"><h2 style="margin-top:0" data-raw>${name(x)}</h2><p class="muted"><span data-raw>${esc(x.by || '')}</span>, ${fullDate((x.filled_at || '').slice(0, 10))}</p>
+    ${done.map((x) => `<section class="card"><h2 style="margin-top:0" data-raw>${name(x)}</h2><p class="muted"><span data-raw>${esc(x.by || '')}</span>, ${fullDate((x.filled_at || '').slice(0, 10))}${x.rev > 1 ? ` · ${trText('corrected')}` : ''}</p>
       ${(x.lines || []).map((f) => `<div class="fread"><span class="lbl" data-raw>${esc(fLabel(f))}</span><p data-raw>${esc(f.type === 'choice' ? trText(f.answer) : f.answer)}</p></div>`).join('')}
-      ${x.read_at ? `<p class="ok">${trText('You read this on')} ${fullStop(fullDate(x.read_at.slice(0, 10)))}</p>` : `<p class="muted">${trText('Reading it does not mean you agree. Talk to your manager or HR if something is not right.')}</p><button class="primary" data-read="${x.id}">${trText('I have read it')}</button><p class="error" role="alert"></p>`}</section>`).join('')}`;
+      ${x.read_at ? `<p class="ok">${trText('You read this on')} ${fullStop(fullDate(x.read_at.slice(0, 10)))}</p>` : `<p class="muted">${trText('Reading it does not mean you agree. Talk to your manager or HR if something is not right.')}</p><button class="primary" data-read="${x.id}" data-rev="${x.rev}">${trText('I have read it')}</button><p class="error" role="alert"></p>`}</section>`).join('')}`;
   view.querySelectorAll('[data-read]').forEach((b) => { b.onclick = async () => { b.disabled = true;
-    try { await q(sb.rpc('read_review', { p_id: b.dataset.read })); sessionStorage.setItem('flash', trText('Thank you.')); render(); } catch (err) { b.nextElementSibling.textContent = plainError(err); b.disabled = false; } }; });
+    try { await q(sb.rpc('read_review', { p_id: b.dataset.read, p_rev: Number(b.dataset.rev) })); sessionStorage.setItem('flash', trText('Thank you.')); render(); } catch (err) { if (/^The text was corrected/.test(err?.message || '')) { await showMyReviews(); view.querySelector(`[data-read="${b.dataset.read}"]`)?.nextElementSibling?.append(plainError(err)); return; } b.nextElementSibling.textContent = plainError(err); b.disabled = false; } }; });
 }
 // ------------------------------------------------------------------ package V: opening and closing checklists, incidents and maintenance
 const CHECK_TITLE = { opening: 'Opening checklist', closing: 'Closing checklist', kitchen_opening: 'Kitchen opening checklist', kitchen_closing: 'Kitchen closing checklist' };
@@ -12124,7 +12132,7 @@ async function showHrChecks(params) {
     if (current && lawOn('fixed', p.restaurant_id) && p.contract_type === 'fixed_term' && p.start_date && p.contract_end && p.contract_end > plusMonths(p.start_date, 24)) add(p, 'Contracts', 'Fixed-term contract over 24 months', p.contract_end);
     if (current && isMinor(p.date_of_birth)) { const miss = CHECKS.minor.filter(([k]) => !ck(k)?.done_on && sees).map(([, l]) => l);
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
-    if (newish) { const miss = CHECKS.start.filter(([k]) => !ck(k)?.done_on && (sees || !HEALTH_CHECKS.includes(k))).map(([, l]) => l);
+    if (newish) { const miss = CHECKS.start.filter(([k]) => !hasPaper(ck(k)) && (sees || !HEALTH_CHECKS.includes(k))).map(([, l]) => l);
       if (miss.length) add(p, 'Starters', '', p.start_date, miss); }
     if (p.end_date && p.end_date <= until) { const miss = CHECKS.leave.filter(([k]) => !ck(k)?.done_on).map(([, l]) => l);
       if (miss.length) add(p, 'Leavers', '', p.end_date, miss); }
@@ -14195,18 +14203,20 @@ const wpName = (k, abroad) => trText(k === 'id_number' && abroad ? 'Passport num
 // The same words as on the person's own page, in the language of the message.
 const WP_ASK = { sr: { full_name: 'ime i prezime', date_of_birth: 'datum rođenja', id_number: 'JMBG ili broj pasoša', address: 'adresu', emergency_name: 'kontakt za hitan slučaj', emergency_phone: 'telefon za hitan slučaj', bank_account: 'broj računa', shirt: 'veličinu majice', shoe: 'broj cipela', id_front: 'ličnu kartu, prednju stranu', id_back: 'ličnu kartu, zadnju stranu', passport: 'pasoš', permit: 'dozvolu za boravak i rad', health: 'sanitarnu knjižicu', diploma: 'diplomu' },
   en: { full_name: 'your name', date_of_birth: 'your date of birth', id_number: 'your ID or passport number', address: 'your address', emergency_name: 'your emergency contact', emergency_phone: 'the emergency phone', bank_account: 'your bank account', shirt: 'your shirt size', shoe: 'your shoe size', id_front: 'the front of your ID card', id_back: 'the back of your ID card', passport: 'your passport', permit: 'your permit', health: 'your health certificate', diploma: 'your diploma' } };
+// What the person can still send now: after they have sent the pack, only papers, until HR asks for more.
+const wpNeed = (w) => (w.redo.length ? w.redo : w.status === 'filled' ? w.missing.filter((k) => WP_PAPER[k]) : w.missing);
 function wpText(w, link, lang) {
-  const n = w.full_name.split(' ')[0], sr = lang === 'sr', need = (w.redo.length ? w.redo : w.missing).map((k) => WP_ASK[lang][k]).join(', ');
+  const n = w.full_name.split(' ')[0], sr = lang === 'sr', need = wpNeed(w).map((k) => WP_ASK[lang][k]).join(', ');
   if (link) { const url = `${location.origin}/welcome#${link.token}`;
     return { first: sr ? `Dobro došli u ${w.restaurant}, ${n}! Popunite podatke ovde: ${url}` : `Welcome to ${w.restaurant}, ${n}! Please fill in your details: ${url}`, code: sr ? `Vaš kod: ${link.code}` : `Your code: ${link.code}` }; }
-  if (w.redo.length) return { first: sr ? `${n}, molim vas otvorite ponovo link koji sam vam poslao/la i pošaljite još jednom: ${need}.` : `${n}, please open the link I sent you again and send once more: ${need}.` };
+  if (w.redo.length) return { first: sr ? `${n}, molim vas otvorite ponovo link koji sam vam poslao/la i pošaljite: ${need}.` : `${n}, please open the link I sent you again and send: ${need}.` };
   return { first: sr ? `${n}, još nam treba: ${need}. Isti link i kod i dalje važe.` : `${n}, we still need: ${need}. The same link and code still work.` };
 }
 const intlPhone = (v) => { const d = String(v || '').replace(/[^\d+]/g, ''); return d.startsWith('+') ? d.slice(1).replace(/\D/g, '') : d.startsWith('00') ? d.slice(2) : d.startsWith('0') ? '381' + d.slice(1) : d; };
 const sendRow = (text, phone, k) => `<div class="card wpmsg"><p data-raw style="margin:0 0 10px;overflow-wrap:anywhere">${esc(text)}</p><div class="row"><a class="btn primary" target="_blank" rel="noopener" href="https://wa.me/${esc(intlPhone(phone))}?text=${encodeURIComponent(text)}">WhatsApp</a>
   <a class="btn" href="viber://forward?text=${encodeURIComponent(text)}">Viber</a><button type="button" class="link" data-copy="${k}">${trText('Copy')}</button></div></div>`;
 const wpState = (w) => (w.status === 'accepted' ? ['approved', trText('Ready for the first day')] : w.status === 'filled' ? ['pending', trText('Check and accept')]
-  : w.late ? ['declined', trText('Late: {a} of {b}').replace('{a}', w.done).replace('{b}', w.total)] : ['', w.opened ? trText('Filling in: {a} of {b}').replace('{a}', w.done).replace('{b}', w.total) : trText('Not opened yet')]);
+  : w.dead ? ['declined', trText('Link expired')] : w.late ? ['declined', trText('Late: {a} of {b}').replace('{a}', w.done).replace('{b}', w.total)] : ['', w.opened ? trText('Filling in: {a} of {b}').replace('{a}', w.done).replace('{b}', w.total) : trText('Not opened yet')]);
 const buddyOptions = (people, on) => `<option value="">${trText('No buddy yet')}</option>${people.map((p) => `<option value="${p.id}"${p.id === on ? ' selected' : ''}>${esc(p.full_name)}${p.job_title ? ` · ${esc(p.job_title)}` : ''}</option>`).join('')}`;
 const buddyPeople = async (rid) => (await q(sb.from('people').select('id, full_name, job_title, end_date, start_date').eq('restaurant_id', rid).eq('is_system', false).order('full_name'))).filter((p) => (!p.end_date || p.end_date >= today()) && (!p.start_date || p.start_date <= today()));
 
@@ -14266,22 +14276,24 @@ async function showNewPerson(id) {
   view.className = 'narrowpage';
   const open = ['sent', 'filled'].includes(w.status), link = wpLinks.get(id), a = w.answers, fields = Object.keys(WP_FIELD);
   let lang = sessionStorage.getItem('wp-lang:' + id) || (w.abroad ? 'en' : 'sr');
-  const asked = (k) => w.redo.includes(k), again = (k) => (open ? `<button type="button" class="link" data-again="${k}" aria-pressed="${asked(k)}">${trText(asked(k) ? 'Asked again' : 'Ask again')}</button>` : '');
+  const asked = (k) => w.redo.includes(k), again = (k, has = true) => (open && (has || w.filled_at) ? `<button type="button" class="link" data-again="${k}" aria-pressed="${asked(k)}">${trText(asked(k) ? 'Asked' : has ? 'Ask again' : 'Ask for it')}</button>` : '');
   const val = (k) => (k === 'date_of_birth' && a[k] ? srDate(a[k]) : a[k] || '');
-  const some = w.filled_at || fields.some((k) => a[k]) || Object.keys(w.docs).length, needsMsg = open && (link || w.redo.length || w.missing.length);
+  const some = w.filled_at || fields.some((k) => a[k]) || Object.keys(w.docs).length, dead = open && !link && w.dead, needsMsg = open && !dead && (link || wpNeed(w).length);
   view.innerHTML = `<p class="eyebrow"><a href="#/hr/new">${trText('New people')}</a></p><h1 data-raw>${esc(w.full_name)}</h1>
     <p class="lead"><span data-raw>${esc(w.job_title)} · ${esc(w.restaurant)}</span> · ${trText('first day')} ${trText(dayLabel(w.first_day))}, ${esc(w.arrive)}${open ? ` · <button type="button" class="link" id="wp-edit">${trText('Change')}</button>` : ''}</p>
     ${w.status === 'closed' ? `<div class="notice">${trText('Closed. What they sent is deleted 30 days after the agreed first day.')}</div>` : ''}
     ${w.before ? `<div class="notice">${trText('This person worked here before.')} <a href="#/person?id=${esc(w.before)}">${trText('Open the old record')}</a>. ${trText('You can connect it after you accept.')}</div>` : ''}
-    ${needsMsg ? `<section id="wp-send"><div class="row"><h2 style="margin:0">${trText(link ? 'Send these two messages' : w.redo.length ? 'Tell them what to send again' : 'Remind them')}</h2><span class="spacer"></span><button type="button" class="link" id="wp-lang">${lang === 'sr' ? 'English' : 'Srpski'}</button></div>
+    ${w.works ? `<div class="notice">${trText('This person already works in')} <a href="#/person?id=${esc(w.works.id)}" data-raw>${esc(w.works.restaurant)}</a>. ${trText('Do not add them twice: lend or move them from their page.')}</div>` : ''}
+    ${dead ? `<div class="notice">${trText('The link does not work any more. Make a new one and send it.')} <button type="button" class="primary" id="wp-link" style="display:block;margin-top:10px">${trText('Make a new link')}</button></div>` : ''}
+    ${needsMsg ? `<section id="wp-send"><div class="row"><h2 style="margin:0">${trText(link ? 'Send these two messages' : w.redo.length ? 'Tell them what to send' : 'Remind them')}</h2><span class="spacer"></span><button type="button" class="link" id="wp-lang">${lang === 'sr' ? 'English' : 'Srpski'}</button></div>
       <div id="wp-msgs"></div>${link ? `<p class="muted">${trText('The link is shown only now. It works for 14 days.')}</p>` : ''}</section>` : ''}
-    ${some ? `<section><h2>${trText('Details')}</h2><div class="card wplist">${fields.map((k) => `<div class="wprow"><span class="muted">${wpName(k, w.abroad)}</span><b data-raw>${val(k) ? esc(val(k)) : '–'}</b>${val(k) ? again(k) : ''}</div>`).join('')}</div></section>
+    ${some ? `<section><h2>${trText('Details')}</h2><div class="card wplist">${fields.map((k) => `<div class="wprow"><span class="muted">${wpName(k, w.abroad)}</span><b data-raw>${val(k) ? esc(val(k)) : '–'}</b>${again(k, !!val(k))}</div>`).join('')}</div></section>
     <section><h2>${trText('Papers')}</h2><div class="card wplist">${w.slots.map((s) => `<div class="wprow"><span>${wpName(s)}</span>${w.docs[s] ? `<button type="button" class="link" data-file="${s}">${trText('Open')}</button>${again(s)}` : `<span class="muted">${trText(s === 'diploma' ? 'Not sent (not needed)' : 'Not sent yet')}</span>`}
       ${w.docs[s] && open && ['health', 'permit'].includes(s) ? `<label class="wpdate">${trText('Valid until')} <input type="date" data-valid="${s}"></label>` : ''}</div>`).join('')}</div></section>` : ''}
     ${open ? `<label for="wp-buddy">${trText('Buddy for the first week')}</label><select id="wp-buddy" disabled><option>${esc(w.buddy || trText('No buddy yet'))}</option></select>
     <p class="error" id="wp-m" role="alert"></p>
     ${w.status === 'filled' || a.date_of_birth ? `<button type="button" class="primary big" id="wp-ok">${trText('Accept and add to the team')}</button><p class="muted">${trText(w.missing.length ? 'You can accept now and add the missing papers later on their page.' : 'Their details, papers and pay go to their page. The buddy and the managers are told.')}</p>` : ''}
-    <div class="row" style="margin-top:14px">${link ? '' : `<button type="button" class="link" id="wp-link">${trText('Make a new link')}</button>`}<span class="spacer"></span><button type="button" class="link danger" id="wp-close">${trText('They will not start')}</button></div>` : ''}`;
+    <div class="row" style="margin-top:14px">${link || dead ? '' : `<button type="button" class="link" id="wp-link">${trText('Make a new link')}</button>`}<span class="spacer"></span><button type="button" class="link danger" id="wp-close">${trText('They will not start')}</button></div>` : ''}`;
   const msgs = () => { if (!$('#wp-msgs')) return; const t = wpText(w, link, lang), l = [t.first, t.code].filter(Boolean);
     $('#wp-msgs').innerHTML = l.map((x, i) => sendRow(x, w.phone, i)).join('');
     view.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => { try { await navigator.clipboard.writeText(l[b.dataset.copy]); b.textContent = trText('Copied'); } catch (e) { fail(e); } }; }); };
@@ -14842,7 +14854,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 260;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 261;   // raise with app_min_version() in the database when an old app would break
 // The first open after a release can still be the old page with last release's style sheet: bring the one that belongs to this app.
 {
   const old = document.querySelector('link[rel="stylesheet"][href*="/style.css?v="]');
