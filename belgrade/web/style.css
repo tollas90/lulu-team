@@ -2233,3 +2233,11 @@ body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:n
   .kcmp { min-width: calc(110px + var(--n) * 92px); } .kcmp > summary, .kcmp.khead { grid-template-columns: minmax(110px, 1.3fr) repeat(var(--n), minmax(80px, 1fr)); }
   .kcmp .kc b { display: block; margin: 0; } .kcmp .kc .ktrend, .kcmp .kc .kbest { display: block; margin: 2px 0 0; }
 }
+/* v257: a new checklist, one short sheet */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.chips[hidden] { display: none; }
+.chips button { min-height: 44px; padding: 0 14px; font-weight: 400; background: transparent; }
+.chips button[aria-pressed=true] { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+.wdays button { min-width: 46px; padding: 0 8px; }
+.tasksheet textarea { width: 100%; }
+.ownlist { margin: 0 0 12px; }
