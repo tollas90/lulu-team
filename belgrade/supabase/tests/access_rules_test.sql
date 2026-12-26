@@ -8710,6 +8710,36 @@ do $$ begin perform public.save_audit_template(null, 'x1', 'x1', null, '[{"label
 do $$ begin perform public.set_checklist_items(current_setting('t.r335')::uuid, 'opening', '[{"label": "Door"}]'::jsonb); raise exception 'FAIL 335: changed the floor list'; exception when insufficient_privilege then null; end $$;
 do $$ declare l jsonb; begin select x -> 'items' into l from jsonb_array_elements(public.kitchen_lists(current_setting('t.r335')::uuid)) x where x ->> 'which' = 'kitchen_closing';
   if l is not null then perform public.set_checklist_items(current_setting('t.r335')::uuid, 'kitchen_closing', l); perform public.kitchen_list_everywhere(current_setting('t.r335')::uuid, 'kitchen_closing'); end if; end $$;
+-- 392: the corporate chef's own lists: made in one kitchen or more, each kitchen its own copy, only on its days; tasks for the kitchen
+do $x$ declare r1 uuid := current_setting('t.r335')::uuid; r2 uuid; w text; dow int := extract(isodow from app.business_day()); other int := case when extract(isodow from app.business_day()) = 7 then 1 else extract(isodow from app.business_day())::int + 1 end; n int; cook uuid; waiter uuid;
+begin
+  select id into r2 from public.restaurants where active and kind = 'restaurant' and id <> r1 order by name limit 1;
+  w := public.save_own_list(jsonb_build_object('kitchen', true, 'title', 'Deep 392', 'title_sr', 'Duboko 392', 'days', jsonb_build_array(dow), 'places', jsonb_build_array(r1), 'items', '[{"type":"yesno","label":"Hood"},{"type":"yesno","label":"Drains"}]'::jsonb));
+  perform pg_temp.check((select count(*) = 1 from jsonb_array_elements(public.kitchen_lists(r1)) x where x ->> 'which' = w and jsonb_array_length(x -> 'items') = 2 and x ->> 'title' = 'Deep 392'), '392: a new kitchen list is there');
+  if r2 is not null then
+    perform pg_temp.check((select count(*) = 0 from jsonb_array_elements(public.kitchen_lists(r2)) x where x ->> 'which' = w), '392: only in the chosen kitchen');
+    perform public.save_own_list(jsonb_build_object('which', w, 'from', r1, 'places', jsonb_build_array(r2)));
+    perform public.set_checklist_items(r2, w, '[{"type":"yesno","label":"Hood only"}]'::jsonb);
+    perform pg_temp.check((select jsonb_array_length(x -> 'items') = 2 from jsonb_array_elements(public.kitchen_lists(r1)) x where x ->> 'which' = w), '392: a change in one kitchen leaves the other as it was');
+    perform public.save_own_list(jsonb_build_object('which', w, 'places', jsonb_build_array(r2), 'stop', true));
+    perform pg_temp.check((select count(*) = 1 from jsonb_array_elements(public.kitchen_lists(r1)) x where x ->> 'which' = w), '392: stopped in one kitchen, used in the other');
+  end if;
+  perform pg_temp.check((select x -> 'safety' -> 'lists' @> jsonb_build_array(jsonb_build_object('which', w)) from jsonb_array_elements(public.group_chef_day() -> 'kitchens') x where (x ->> 'id')::uuid = r1) is not false, '392: due today');
+  perform public.save_own_list(jsonb_build_object('which', w, 'title', 'Deep 392', 'days', jsonb_build_array(other), 'places', jsonb_build_array(r1)));
+  perform pg_temp.check((select not (x -> 'safety' -> 'lists' @> jsonb_build_array(jsonb_build_object('which', w))) from jsonb_array_elements(public.group_chef_day() -> 'kitchens') x where (x ->> 'id')::uuid = r1) is not false, '392: not asked on another day');
+  begin perform public.save_own_list(jsonb_build_object('kitchen', false, 'title', 'Floor 392', 'places', jsonb_build_array(r1), 'items', '[{"label":"Door"}]'::jsonb)); raise exception 'FAIL 392: the corporate chef made a floor list'; exception when insufficient_privilege then null; end;
+  select (x ->> 'id')::uuid into cook from jsonb_array_elements(public.task_people(null, r1)) x limit 1;
+  select p.id into waiter from public.people p left join public.departments d on d.id = p.department_id where p.restaurant_id = r1 and coalesce(d.name, '') !~* 'kitchen|steward|pastry' and not p.head_chef and not p.sous_chef and not p.is_system and p.end_date is null limit 1;
+  if cook is not null then
+    perform pg_temp.check(public.create_task(jsonb_build_object('restaurant_id', r1, 'owner_id', cook, 'title', 'Costs 392', 'due_now', true)) is not null, '392: gives a cook a task');
+    perform pg_temp.check((select count(*) = 1 from jsonb_array_elements(public.tasks_i_gave()) x where x ->> 'title' = 'Costs 392'), '392: and follows it');
+  end if;
+  if waiter is not null then
+    begin perform public.create_task(jsonb_build_object('restaurant_id', r1, 'owner_id', waiter, 'title', 'No 392', 'due_now', true)); raise exception 'FAIL 392: a task outside the kitchen'; exception when insufficient_privilege then null; end;
+    perform pg_temp.check(not (public.task_people(null, r1) @> jsonb_build_array(jsonb_build_object('id', waiter))), '392: only kitchen people are offered');
+  end if;
+end $x$;
+select pg_temp.check(app.list_due(null, 31::smallint, '2027-02-28') and not app.list_due(null, 31::smallint, '2027-02-27') and app.list_due(null, null, '2027-02-27') and app.list_due('{1}', null, '2026-12-28') and not app.list_due('{1}', null, '2026-12-29'), '392: days and day of the month, short months too');
 select pg_temp.check((select count(*) from public.people where user_id is distinct from auth.uid()) = 0 and (select count(*) from public.shifts) = 0 and (select count(*) from public.pay_rates) = 0
   and (select count(*) from public.daily_closes) = 0 and (select count(*) from public.requests) = 0 and (select count(*) from public.hours) = 0, '335: no staff files, rota, pay, cash, leave or hours');
 reset role;
