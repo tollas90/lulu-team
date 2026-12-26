@@ -52,6 +52,9 @@ select id, '10000000-0000-0000-0000-00000000000d', '2026-01-01', 600 from public
 
 create function pg_temp.nt(r uuid) returns text language sql security definer as $$ select coalesce(q.note, (select n.note from public.request_notes n where n.request_id = q.id)) from public.requests q where q.id = r $$;
 create function pg_temp.rq(t text) returns uuid language sql security definer as $$ select id from public.requests where note = t union all select request_id from public.request_notes where note = t limit 1 $$;
+-- "Download my data" after the right PIN (397)
+create function pg_temp.my_data() returns jsonb language plpgsql as $$ declare j jsonb; begin perform set_config('app.pin_ok', 'on', true); j := public.my_data(); perform set_config('app.pin_ok', '', true); return j; end $$;
+create function pg_temp.my_data_more() returns jsonb language plpgsql as $$ declare j jsonb; begin perform set_config('app.pin_ok', 'on', true); j := public.my_data_more(); perform set_config('app.pin_ok', '', true); return j; end $$;
 create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
 begin
   if ok is distinct from true then raise exception 'FAILED: %', what; end if;
@@ -882,7 +885,7 @@ select pg_temp.check(exists (select 1 from public.hr_alerts() where what = 'Heal
 select pg_temp.check(exists (select 1 from public.rota_warnings((select id from public.restaurants where code = 'BOTTEGA-GAL'), '2027-03-01') where warning like 'Under 18%'),
                      'the rota warns about under-18s at night');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);   -- staff one
-select pg_temp.check((select (public.my_data() -> 'person' ->> 'full_name')) = 'Staff One', 'staff download their own data');
+select pg_temp.check((select (pg_temp.my_data() -> 'person' ->> 'full_name')) = 'Staff One', 'staff download their own data');
 select pg_temp.check((select count(*) from public.person_checks) = 3, 'staff see their own checks (health certificate and the two under-18 papers)');
 reset role; select set_config('request.jwt.claim.sub', '', false); update public.people set contract_end = null, contract_type = 'indefinite' where id = '10000000-0000-0000-0000-00000000000d';   -- shifts below are far ahead (an ended contract blocks them, 172)
 set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
@@ -3157,7 +3160,7 @@ reset role;
 select pg_temp.check((select payslip_consent_at is null from public.people where id = '10000000-0000-0000-0000-00000000000d')
   and exists (select 1 from public.audit_log where action = 'PAYSLIP CONSENT WITHDRAWN'), 'payslips go back to paper and it is logged');
 set role authenticated;
-select pg_temp.check((public.my_data_more() ? 'who_opened_my_documents'), 'my data includes who opened my documents');
+select pg_temp.check((pg_temp.my_data_more() ? 'who_opened_my_documents'), 'my data includes who opened my documents');
 select public.log_export('staff-test.csv', 3);
 select pg_temp.check(not exists (select 1 from public.export_log), 'staff cannot read the export log');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
@@ -4174,7 +4177,7 @@ select pg_temp.check((select doctor_note from public.request_health(array['60000
 -- one person's data, for group HR only
 select pg_temp.check(public.person_export('10000000-0000-0000-0000-0000000000e4') ?& array['person', 'hours', 'incidents', 'corrective_actions', 'files'], 'group HR exports a person (R7)');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false); select set_config('request.jwt.claims', '{}', false);
-select pg_temp.check(public.my_data_more() ? 'files', 'and the person downloads the same (R7)');
+select pg_temp.check(pg_temp.my_data_more() ? 'files', 'and the person downloads the same (R7)');
 select pg_temp.check(pg_temp.refused_with($$select public.person_export('10000000-0000-0000-0000-0000000000e1')$$, 'Only group HR'), 'nobody else exports (R7)');
 -- every open of a health photo is logged
 select public.log_photo_open('sick-notes', (select r1 from t_aud) || '/10000000-0000-0000-0000-0000000000e4/x.jpg');
@@ -4313,7 +4316,7 @@ select public.close_incident_details((select r1 from t_aud), (select d from t_r8
 -- data export: somebody else's report names a person but keeps its words
 select public.report_issue((select r1 from t_aud), 'incident', 'Secretword two', 'Secretword: ' || (select who from t_r8) || ' is pregnant', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000e4', false); select set_config('request.jwt.claims', '{}', false);
-select pg_temp.check((public.my_data_more() -> 'incidents')::text not like '%Secretword%' and (public.my_data_more() -> 'incidents') @> '[{"named_in_it": true}]', 'named in another''s report: date, place and kind only (R8)');
+select pg_temp.check((pg_temp.my_data_more() -> 'incidents')::text not like '%Secretword%' and (pg_temp.my_data_more() -> 'incidents') @> '[{"named_in_it": true}]', 'named in another''s report: date, place and kind only (R8)');
 -- a GM does not mark a doctor's note in
 reset role; select set_config('request.jwt.claim.sub', '', false);
 set session_replication_role = replica;
@@ -6276,7 +6279,7 @@ insert into ids select 'quiz', public.save_check(jsonb_build_object('title', 'Al
 select public.publish_check(pg_temp.id('quiz'));
 select pg_temp.be(4);
 select public.submit_check(pg_temp.id('quiz'), '{"q1":"b"}');
-select pg_temp.check(public.my_data_more()::text !~ '"correct"' and public.my_data_more()::text ~ 'Nuts\?' and public.my_data_more()::text ~ '"wrong"', 'the download never carries the answer key (186)');
+select pg_temp.check(pg_temp.my_data_more()::text !~ '"correct"' and pg_temp.my_data_more()::text ~ 'Nuts\?' and pg_temp.my_data_more()::text ~ '"wrong"', 'the download never carries the answer key (186)');
 
 -- M15, M11. watch tasks: sign off only, come back, at most 5 new a day
 reset role; select pg_temp.be(0);
@@ -6355,7 +6358,7 @@ select pg_temp.check(public.owner_tasks() = '[]', 'others see nothing there (186
 select pg_temp.be(2);
 select public.create_task(jsonb_build_object('restaurant_id', pg_temp.k(90), 'owner_id', pg_temp.k(6), 'title', 'Talk about lateness with Jovana Waiter', 'note', 'Three times', 'due_now', true));
 select pg_temp.be(5);
-select pg_temp.check(public.my_data_more()::text ~ 'Talk about lateness', 'a task that names them is in the download (186)');
+select pg_temp.check(pg_temp.my_data_more()::text ~ 'Talk about lateness', 'a task that names them is in the download (186)');
 reset role; select pg_temp.be(0);
 
 -- M13. a fully trained restaurant beats a half-trained one that only caught up late
@@ -6693,7 +6696,7 @@ select pg_temp.check(pg_temp.refused_with('select child_born from public.people'
 select pg_temp.check((select child_born = pg_temp.today_() - 300 and night_consent_at = pg_temp.today_() from public.parent_details(pg_temp.k(4))), 'the GM, who records them, reads them by the function (189)');
 select pg_temp.be(7); select pg_temp.check(exists (select 1 from public.parent_details(pg_temp.k(4))), 'group HR reads them (189)');
 select pg_temp.be(8); select pg_temp.check(exists (select 1 from public.parent_details(pg_temp.k(4))), 'an owner reads them (189)');
-select pg_temp.be(4); select pg_temp.check(exists (select 1 from public.parent_details(pg_temp.k(4))) and (public.my_data() -> 'person' ->> 'child_born') is not null, 'the person reads their own (189)');
+select pg_temp.be(4); select pg_temp.check(exists (select 1 from public.parent_details(pg_temp.k(4))) and (pg_temp.my_data() -> 'person' ->> 'child_born') is not null, 'the person reads their own (189)');
 select pg_temp.be(3); select pg_temp.check(not exists (select 1 from public.parent_details(pg_temp.k(4))), 'a colleague does not (189)');
 reset role; select pg_temp.be(0);
 select pg_temp.check(not has_function_privilege('anon', 'public.parent_details(uuid)', 'execute') and not has_function_privilege('anon', 'public.report(date,date,uuid)', 'execute'), 'nothing for anon (189)');
@@ -9607,7 +9610,7 @@ select pg_temp.check(public.person_export('39500000-0000-0000-0000-000000000001'
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
 select pg_temp.check(not exists (select 1 from public.form_entries where answers::text ~ 'secret plan'), '396: a manager does not read it when it is done');
 select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000101', true);   -- the head chef, about themselves
-select pg_temp.check(public.my_data_more()::text ~ 'Orders' and public.my_data_more()::text !~ 'secret plan|"Keep"', '396: the download has the copy, not the lines for HR');
+select pg_temp.check(pg_temp.my_data_more()::text ~ 'Orders' and pg_temp.my_data_more()::text !~ 'secret plan|"Keep"', '396: the download has the copy, not the lines for HR');
 select pg_temp.check((public.my_reviews() -> 0 ->> 'rev')::int = 1, '396: the copy says which text it is');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
 select public.save_form('39500000-0000-0000-0000-000000000201', '{"training": "Yes", "meets": "Yes", "improve": "Orders", "decision": "Keep", "hr_note": "other"}');
@@ -9620,7 +9623,7 @@ reset role;
 select pg_temp.check((select read_at is not null from public.form_entries where id = '39500000-0000-0000-0000-000000000201') and exists (select 1 from public.notifications where person_id = '39500000-0000-0000-0000-000000000001' and title_en like '%corrected'), '396: the person hears of the correction and confirms the new text');
 -- the head chef is reminded, once; late once more
 select set_config('request.jwt.claim.sub', '', true); update public.form_entries set due_on = app.business_day() + 3 where id = '39500000-0000-0000-0000-000000000204'; select app.forms_daily(), app.forms_daily();
-select pg_temp.check((select count(*) = 1 from public.notifications where person_id = '39500000-0000-0000-0000-000000000001' and kind = 'talk_due' and ref = '39500000-0000-0000-0000-000000000204'), '396: the head chef is told of the talk');
+select pg_temp.check((select count(*) = 1 from public.notifications where person_id = '39500000-0000-0000-0000-000000000001' and kind = 'talk_due' and ref like '39500000-0000-0000-0000-000000000204%'), '396: the head chef is told of the talk');
 -- long leave: the talk waits; a leaver's is nobody's
 set local session_replication_role = replica;
 insert into public.requests (restaurant_id, person_id, kind, start_date, end_date, status) values (current_setting('t.r395')::uuid, '39500000-0000-0000-0000-000000000005', 'maternity', app.business_day() - 5, app.business_day() + 90, 'approved');
@@ -9661,6 +9664,42 @@ select pg_temp.check((select full_name = 'Mika Test (sank)' from public.people w
 update public.people set start_date = app.business_day() + 9 where id = (select id from p396);
 reset role;
 select pg_temp.check((select first_day = app.business_day() + 9 from public.welcome_packs where person_id = (select id from p396)), '396: a new first day reaches the pack');
+-- 397: a person who never came leaves the list, with pay and papers; the managers are told
+insert into public.hr_documents (person_id, kind, title, file_path, mime, size_bytes) select id, 'id_card', 'x', 'x/gone-397.jpg', 'image/jpeg', 1 from p396;
+insert into public.pay_rates (restaurant_id, person_id, effective_from, hourly_rate) select current_setting('t.r395')::uuid, id, app.business_day() + 9, 600 from p396;
+insert into public.person_private (person_id, id_number) select id, '1' from p396 on conflict do nothing; grant select on p396 to public;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true); set local role authenticated;
+select pg_temp.check(pg_temp.refused($q$delete from public.people where id = (select id from p396)$q$) or exists (select 1 from public.people where id = (select id from p396)), '397: not by a manager');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true);
+delete from public.people where id = (select id from p396);
+reset role;
+select pg_temp.check(not exists (select 1 from public.people where id = (select id from p396)) and not exists (select 1 from public.pay_rates where person_id = (select id from p396)) and exists (select 1 from app.storage_delete_queue where path = 'x/gone-397.jpg')
+  and (select status = 'closed' from public.welcome_packs where person_id = (select id from p396)) and exists (select 1 from public.notifications where kind = 'welcome_new' and ref like (select id::text from p396) || ':off'), '397: gone, and told');
+select set_config('request.jwt.claim.sub', '', true);
+update public.welcome_packs set first_day = app.business_day() - 40, closed_at = now() - interval '40 days' where person_id = (select id from p396);
+select app.welcome_daily();
+select pg_temp.check((select count(*) > 0 and bool_and(old_row is null and new_row is null) from public.audit_log where table_name = 'person_private' and row_id like (select id::text from p396) || '%'), '397: the details leave the change log too');
+-- 397: the head chef on leave: head office talks with the sous chef, the sous chefs hear about the cooks
+set local session_replication_role = replica;
+update public.people set head_chef = true where id = '39500000-0000-0000-0000-000000000001'; update public.people set end_date = null where id::text like '39500000-%';
+update public.form_entries set status = 'open', due_on = app.business_day() + 3, due_base = null, told_at = null, by_hq = false, shared_at = null where id in ('39500000-0000-0000-0000-000000000202', '39500000-0000-0000-0000-000000000204');
+insert into public.requests (id, restaurant_id, person_id, kind, start_date, end_date, status) values ('39700000-0000-0000-0000-000000000001', current_setting('t.r395')::uuid, '39500000-0000-0000-0000-000000000001', 'annual_leave', app.business_day() - 1, app.business_day() + 9, 'approved');
+set local session_replication_role = origin;
+select app.forms_daily();
+select pg_temp.check((select by_hq from public.form_entries where id = '39500000-0000-0000-0000-000000000202') and not (select by_hq from public.form_entries where id = '39500000-0000-0000-0000-000000000204'), '397: head office talks with the sous chef while the head chef is away');
+select pg_temp.check(exists (select 1 from public.notifications where person_id = '39500000-0000-0000-0000-000000000002' and kind = 'talk_due' and ref like '39500000-0000-0000-0000-000000000204%'), '397: the sous chef hears about the cook');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true); set local role authenticated;
+select pg_temp.check(public.form_right('39500000-0000-0000-0000-000000000202') = 'fill', '397: group HR fills it in');
+reset role; select set_config('request.jwt.claim.sub', '', true);
+update public.requests set end_date = app.business_day() - 1 where id = '39700000-0000-0000-0000-000000000001'; select app.tidy_talks();
+select pg_temp.check((select not by_hq from public.form_entries where id = '39500000-0000-0000-0000-000000000202'), '397: and back to the head chef');
+select pg_temp.check((select fields::text like '%They did not want to talk%' from public.form_templates where key = 'year_review'), '397: a refused talk can be closed');
+-- 397: the download asks for the PIN
+select set_config('request.jwt.claims', '{"aal": "aal1"}', true), set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000105', true); set local role authenticated;
+select pg_temp.check(pg_temp.refused('select public.my_data()') and pg_temp.refused('select public.my_data_more()') and public.my_data_file('0000') is null, '397: no data without the PIN');
+reset role; insert into public.staff_pins (person_id, pin_hash) values ('39500000-0000-0000-0000-000000000005', crypt('4821', gen_salt('bf'))) on conflict (person_id) do update set pin_hash = excluded.pin_hash; set local role authenticated;
+select pg_temp.check(public.my_data_file('0000') is null and public.my_data_file('4821') -> 'person' ->> 'full_name' = 'Kitchen 5', '397: with the PIN');
+reset role;
 rollback;
 
 \echo ALL TESTS PASSED
