@@ -2220,12 +2220,16 @@ body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:n
 .kstory h2 { margin: 0; } .kstory p { margin: 4px 0 8px; } .kstory .up { color: var(--green); } .kstory .down { color: var(--bad); } .kstory .up, .kstory .down { margin-right: 6px; }
 .kcwrap { overflow-x: auto; border-top: 1px solid var(--line); }
 .kcmp { border-bottom: 1px solid var(--line); min-width: calc(130px + var(--n) * 100px); }
-.kcmp > summary, .kcmp.khead { display: grid; grid-template-columns: minmax(130px, 1.4fr) repeat(var(--n), minmax(100px, 1fr)); gap: 12px; align-items: baseline; padding: 14px 4px; }
+.kcmp > summary, .kcmp.khead { display: grid; grid-template-columns: minmax(130px, 1.4fr) repeat(var(--n), minmax(100px, 1fr)); gap: 12px; align-items: baseline; padding: 14px 0; }
 .kcmp > summary { cursor: pointer; list-style: none; } .kcmp > summary::-webkit-details-marker { display: none; }
 .kcmp > summary:hover .kn { text-decoration: underline; text-underline-offset: 3px; }
-.kcmp.khead { padding: 10px 4px; color: var(--muted); font-size: 14px; }
-.kcmp .kc b { font-size: 19px; font-weight: 500; margin-right: 6px; } .kbest { display: block; color: var(--green); font-size: 12px; }
-.kcmp > p { margin: 0 4px 10px; }
-.kbars { padding: 4px 4px 16px; } .kbars > div { display: flex; gap: 6px; align-items: flex-end; margin-top: 6px; }
+.kcmp.khead { padding: 10px 0; color: var(--muted); font-size: 14px; }
+.kcmp .kc b { font-size: 19px; font-weight: 500; margin-right: 6px; } .kbest { color: var(--green); font-size: 13px; margin-left: 6px; }
+.kcmp > p { margin: 0 0 10px; }
+.kbarset { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 0 40px; } .kbars { padding: 4px 0 16px; min-width: 0; } .kbars > div { display: flex; gap: 6px; align-items: flex-end; margin-top: 6px; }
 .kbars span { flex: 1; min-width: 34px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; font-size: 12px; } .kbars small { font-size: 11px; white-space: nowrap; }
 .kbars i { width: 60%; max-width: 26px; background: #e0cda6; margin: 3px 0; } .kbars .new i { background: var(--green); }
+@media (max-width: 600px) {
+  .kcmp { min-width: calc(110px + var(--n) * 92px); } .kcmp > summary, .kcmp.khead { grid-template-columns: minmax(110px, 1.3fr) repeat(var(--n), minmax(80px, 1fr)); }
+  .kcmp .kc b { display: block; margin: 0; } .kcmp .kc .ktrend, .kcmp .kc .kbest { display: block; margin: 2px 0 0; }
+}
