@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="sr-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#efe9df">
+<meta name="color-scheme" content="only light">
+<link rel="icon" type="image/png" href="/icons/icon-192.png?v=2">
+<title>Dobro došli · Lafayette Group</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400&display=swap">
+<style>
+* { box-sizing: border-box; min-width: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #fdfaf5; color: #2b2a28; font: 17px/1.5 "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif; }
+.top { background: #efe9df; padding: calc(10px + env(safe-area-inset-top)) 20px 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.top b { font-weight: 600; }
+main { max-width: 520px; margin: auto; padding: 24px 20px calc(40px + env(safe-area-inset-bottom)); display: grid; gap: 16px; }
+h1 { font: 400 32px/1.12 "Source Serif 4", Georgia, serif; margin: 0; } p { margin: 0; }
+.logo { height: 74px; max-width: 190px; object-fit: contain; object-position: left; filter: brightness(0); }
+.muted { color: #6b665e; font-size: 16px; } .bad { color: #a3382f; font-weight: 500; } .ok { color: #1f4a3d; font-weight: 600; }
+label { display: grid; gap: 5px; font-size: 16px; color: #57524a; }
+input { font: inherit; width: 100%; min-height: 50px; padding: 9px 13px; border: 1px solid #cfc6b7; background: #fff; color: #2b2a28; border-radius: 0; -webkit-appearance: none; appearance: none; }
+input.no { border-color: #a3382f; }
+button, .pick { font: 600 17px/1.2 "Source Sans 3", system-ui, sans-serif; min-height: 50px; padding: 11px 20px; border: 1px solid #cfc6b7; background: none; color: #2b2a28; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.go { background: #2b2a28; color: #fff; border-color: #2b2a28; } button:disabled { opacity: .45; cursor: default; }
+.lang { border: 0; padding: 0 4px; min-height: 44px; text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
+:focus-visible, .pick:focus-within { outline: 2px solid #1f4a3d; outline-offset: 3px; }
+.btns { display: flex; gap: 10px; margin-top: 6px; } .btns .go { flex: 1; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.bar { height: 5px; background: #dcd5c9; } .bar i { display: block; height: 5px; background: #1f4a3d; transition: width .3s; }
+.row { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-top: 1px solid #dcd5c9; padding: 12px 0; min-height: 74px; } .row > :last-child { flex: none; }
+.row small { display: block; font-size: 15px; color: #6b665e; } .row small.bad { color: #a3382f; } .row small.ok { color: #1f4a3d; } .pick { position: relative; overflow: hidden; } .pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.note { background: #ebf0eb; padding: 14px 16px; } .list { display: grid; } .code { letter-spacing: .5em; font-size: 26px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="top"><b id="place">Lafayette Group</b><button class="lang" id="lang" type="button">English</button></header>
+<div class="bar" id="bar" hidden><i></i></div>
+<main id="view" aria-live="polite"></main>
+<noscript>Uključite JavaScript da biste otvorili stranicu. / Turn on JavaScript to open this page.</noscript>
+<script type="module" src="/welcome.js"></script>
+</body>
+</html>

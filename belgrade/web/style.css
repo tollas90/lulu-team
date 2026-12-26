@@ -2241,3 +2241,9 @@ body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:n
 .wdays button { min-width: 46px; padding: 0 8px; }
 .tasksheet textarea { width: 100%; }
 .ownlist { margin: 0 0 12px; }
+/* Welcome pack: what a new person sent, line by line */
+.wprow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid var(--soft); min-height: 44px; }
+.wprow:last-child { border-bottom: 0; } .wprow > :first-child { flex: 1 1 38%; } .wprow b { font-weight: 500; overflow-wrap: anywhere; flex: 1 1 34%; }
+.wprow [aria-pressed=true] { color: #9a3412; } .wprow .wpdate { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; margin: 0; } .wprow .wpdate input { max-width: 180px; }
+.wpmsg { margin: 10px 0; } .coming { flex-wrap: wrap; } .comingbuddy { flex: 1 1 100%; display: flex; align-items: center; gap: 10px; margin: 0; } .comingbuddy select { max-width: 320px; }
+.buddytips { padding-left: 20px; display: grid; gap: 8px; margin: 0; }

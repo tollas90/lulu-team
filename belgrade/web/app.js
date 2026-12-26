@@ -589,7 +589,7 @@ function sideFold(f) {
 const H_ACADEMY = ['/academy', 'Academy', 'book', []], H_CHAT = ['/messages', 'Messages', 'chat', []];
 const H_REPORTS = ['/cc', 'Reports', 'chart', [['/cc', 'Overview'], ['/cc/labour', 'Labour'], ['/cc/cash', 'Cash'], ['/budget', 'Budget'], ['/cc/audits', 'Audits'], ['/exports', 'Exports']]];
 const H_PAY = ['/hr/payroll', 'Payroll', 'pay', [['/hr/payroll', 'Payroll'], ['/hr/pay', 'Pay items'], ['/hr/payslips', 'Payslips'], ['/exports', 'Exports']]];
-const H_PEOPLE = ['/people', 'People', 'people', [['/people', 'People'], ['/hr/leave', 'Leave and absence'], ['/hr/checks', 'Contracts and checks'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/hr/forms', 'Manager feedback']]];
+const H_PEOPLE = ['/people', 'People', 'people', [['/people', 'People'], ['/hr/new', 'New people'], ['/hr/leave', 'Leave and absence'], ['/hr/checks', 'Contracts and checks'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/hr/forms', 'Manager feedback']]];
 const H_ME = ['/me', 'Me', 'me', [['/me', 'My details'], ['/security', 'Sign-in and security'], ['/privacy', 'Your data']]];
 const H_SETTINGS = ['/settings', 'Settings', 'gear', [['/settings', 'Settings'], ['/budget', 'Budget'], ['/audit-templates', 'Audit templates'], ['/rewards-admin', 'Rewards admin'], ['/log', 'Change log']]];
 const HUBS = {
@@ -623,11 +623,11 @@ const HUBS = {
     H_CHAT, H_ACADEMY, H_ME],
 };
 // Pages that open from another one: the line of that one stays lit.
-const HUB_OF = { '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/journey', '/checkhistory': '/checklists', '/handhours': '/weekhours' };
+const HUB_OF = { '/buddy': '/journey', '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/journey', '/checkhistory': '/checklists', '/handhours': '/weekhours' };
 // The small tabs on top of a page: one place and one look for all of them (Zsolt, 25 Dec), each with its icon.
 const TAB_ICON = { '/lead': 'grid', '/team': 'cal', '/myhours': 'clock', '/leave': 'leave', '/tasks': 'tasks', '/checklists': 'list', '/kitchen-lists': 'list', '/issues': 'alert', '/audits': 'audit', '/inspect': 'shield',
   '/journey': 'star', '/team-wall': 'heart', '/rewards': 'gift', '/shout': 'horn', '/challenges': 'flag', '/rota': 'grid', '/requests': 'leave', '/borrow': 'swap', '/end': 'moon', '/weekhours': 'clock',
-  '/staff': 'people', '/people': 'people', '/doc-dates': 'doc', '/hr/surveys': 'smile', '/hr/leave': 'leave', '/hr/checks': 'pen', '/hr/forms': 'ask', '/cc': 'chart', '/cc/labour': 'people', '/cc/cash': 'pay', '/cc/audits': 'audit', '/budget': 'target', '/exports': 'down',
+  '/staff': 'people', '/people': 'people', '/hr/new': 'heart', '/doc-dates': 'doc', '/hr/surveys': 'smile', '/hr/leave': 'leave', '/hr/checks': 'pen', '/hr/forms': 'ask', '/cc': 'chart', '/cc/labour': 'people', '/cc/cash': 'pay', '/cc/audits': 'audit', '/budget': 'target', '/exports': 'down',
   '/hr/payroll': 'pay', '/hr/pay': 'list', '/hr/payslips': 'doc', '/me': 'me', '/security': 'lock', '/privacy': 'shield', '/settings': 'gear', '/audit-templates': 'audit', '/rewards-admin': 'gift', '/log': 'clock', '/kitchens': 'hat', '/kitchens/compare': 'chart',
   '/academy': 'book', '/academy/checks': 'check', '/academy/skills': 'star', '/academy/paths': 'flag', '/academy/team': 'people', '/academy/register': 'list', '/academy/passport': 'card' };
 // Reports and Payroll keep the chosen restaurant and dates when you change tab.
@@ -817,6 +817,7 @@ function moreGroups() {
     ]),
     g('People', [
       hr ? t('/people', 'People', 'people', 'Contracts, pay, documents and checks') : null,
+      docsHr() ? t('/hr/new', 'New people', 'heart', 'Send the welcome link, check and accept') : null,
       hr && !ccRestaurants().length ? t('/cc/team', 'Headcount and turnover', 'chart', 'Who started, who left, sickness and no-shows') : null,
       hr ? t('/hr/leave', 'Leave and absence', 'leave', 'Open requests and days used') : null,
       hr ? t('/hr/checks', 'Contracts and checks', 'check', 'Contracts, probation and certificates') : null,
@@ -2038,7 +2039,7 @@ async function showToday() {
   const dateLine = parseYmd(t).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   itemsFailed = null;
-  const [mine, todo, st, glance, news, borrowAsks, own, recog, kit, boss, take] = await Promise.all([
+  const [mine, todo, st, glance, news, borrowAsks, own, recog, kit, boss, take, buddies] = await Promise.all([
     hasShifts ? myShifts() : null,
     managed.length ? managerTodo(managed) : hrOnly ? managerTodo(hrRestaurants(), true) : null,
     hasShifts ? q(sb.rpc('clock_status')).catch((e) => { console.error(e); return 'failed'; }) : null,
@@ -2051,6 +2052,7 @@ async function showToday() {
     me.kitchen && me.person_id ? loadChecklists().catch(lostSrc) : [],
     !managed.length && hasShifts ? dutyManager() : null,
     !managed.length && hasShifts ? q(sb.rpc('shifts_to_take')).then((x) => x || []).catch(lostSrc) : [],
+    !managed.length && hasShifts ? q(sb.rpc('my_buddies')).catch(lostSrc) : [],
   ]);
   const delivery = kit.filter((c) => c.which === 'kitchen_opening').map((c) => `<a class="card item linkcard" href="#/checklists?r=${c.restaurant_id}&k=kitchen_opening&d=1"><div class="t"><b>${trText('Deliveries')}</b><span class="muted">${trText('Record a delivery as it arrives')}${kit.filter((x) => x.which === 'kitchen_opening').length > 1 ? ` · <span data-raw>${esc(c.restaurant)}</span>` : ''}</span></div><span class="chev">›</span></a>`).join('');
   const found = todo ? todo.items.concat(borrowItems(borrowAsks).map((x) => ({ ...x, ctx: true })), glance.opsItems || [], own) : own;
@@ -2087,6 +2089,7 @@ async function showToday() {
       ${audMine.html}
       ${todoHtml}
       ${takeHtml(take)}
+      ${buddyCard(buddies || [])}
       ${recogCard(recog)}
       ${onDuty ? `<a class="card item linkcard" href="#/inspect?r=${leadRid}"><div class="t"><b>${trText('Labour inspection')}</b><span class="muted">${trText('Who is here today and their papers, for an inspector')}</span></div><span class="chev">›</span></a>` : ''}
       ${lead}
@@ -6226,9 +6229,9 @@ async function showPeople(params) {
   view.innerHTML = `<p class="eyebrow">${roleKind() === 'hr' ? 'HR · ' : ''}${rid ? esc(rName(rid)) : trText('All restaurants')}</p>
     <div class="row"><h1 style="margin:0">People</h1>
       ${rid && mine.length > 1 && !pickerCovers(mine.map((r) => r.id)) ? `<div style="min-width:200px"><select id="p-r">${mine.map((r) => `<option value="${r.id}" ${r.id === rid ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
-      <span class="spacer"></span>${rid ? `${isHrOf(rid) && !office ? `${isOwner() || docsHr() ? '<button id="imp">Import from a spreadsheet</button>' : ''}<button id="slips">Print PIN slips</button>` : ''}<button class="primary" id="add">Add a person</button>` : ''}</div>
+      <span class="spacer"></span>${rid ? `${isHrOf(rid) && !office ? `${addsPeople() ? '<button id="imp">Import from a spreadsheet</button>' : ''}<button id="slips">Print PIN slips</button>` : ''}${addsPeople() ? '<button class="primary" id="add">Add a person</button>' : ''}` : ''}</div>
     ${ho && several.length ? `<p class="subtabs">${[['rest', 'Restaurants'], ['office', 'Head office']].map(([k, l]) => `<a href="#/people?t=${k}" class="${office === (k === 'office') ? 'on' : ''}"${office === (k === 'office') ? ' aria-current="page"' : ''}>${trText(l)}</a>`).join('')}</p>` : ''}
-    ${rid ? '' : `<p class="muted">${trText('Pick one restaurant to add a person, import a list or print PIN slips.')}</p>`}
+    ${rid ? '' : `<p class="muted">${trText(addsPeople() ? 'Pick one restaurant to add a person, import a list or print PIN slips.' : 'Pick one restaurant to print PIN slips.')}</p>`}
     ${hrRestaurants().length && !office ? `<div class="row peoplelinks noprint">${roleMenu().has('/hr/checks') ? '' : `<a class="btn" href="#/hr/checks${rq}">${trText('Contracts and checks')}</a><a class="btn" href="#/hr/leave${rq}">${trText('Leave and absence')}</a><a class="btn" href="#/hr/forms${rq}">${trText('Manager feedback')}</a>${canSurvey() ? `<a class="btn" href="#/hr/surveys">${trText('Staff surveys')}</a>` : ''}`}<span class="spacer"></span>${exportsBtn(rid || 'all')}</div>` : ''}
     <div class="row" style="margin:16px 0"><input id="find" type="search" aria-label="Search people by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
       <button class="link" id="left">${showLeft ? 'Show current team' : 'Show people who left'}</button></div>
@@ -6256,7 +6259,7 @@ async function showPeople(params) {
   view.querySelectorAll('[data-done]').forEach((b) => { b.onclick = () => doneStarter(b.dataset.done, b); });
   const newOnes = [...view.querySelectorAll('[data-before]')];
   if (newOnes.length) q(sb.rpc('worked_before', { pids: newOnes.map((x) => x.dataset.before) })).then((l) => newOnes.forEach((x) => { x.hidden = !(l || []).some((w) => w.person_id === x.dataset.before); })).catch((e) => console.error(e));
-  if ($('#add')) $('#add').onclick = () => go(`#/person?new=1&r=${rid}`);
+  if ($('#add')) $('#add').onclick = () => go(office || !docsHr() ? `#/person?new=1&r=${rid}` : `#/hr/new?add=1&r=${rid}`);
   if ($('#imp')) $('#imp').onclick = () => importPeople(rid, depts, people);
   if ($('#slips')) $('#slips').onclick = () => pinSlips(rid, people.filter((p) => (!p.end_date || p.end_date >= today()) && !rolesOf(p.id).length && !pin(p.id)?.has_pin));
   // Someone in another restaurant you manage: searched too, loaded once on the first search.
@@ -6540,6 +6543,7 @@ const PEOPLE_COLS = 'app_admin, head_chef, sous_chef, group_chef, id, user_id, r
 
 async function showPerson(params) {
   const isNew = params.get('new') === '1';
+  if (isNew && !addsPeople()) return noAccess();   // 26 Dec 2026: only group HR adds people
   // Only a restaurant this manager runs: a value typed into the link is never put on the page.
   const mineIds = peopleRestaurants().map((r) => r.id);
   let p = { restaurant_id: mineIds.includes(params.get('r')) ? params.get('r') : (mineIds.includes(me.restaurant_id) ? me.restaurant_id : mineIds[0]), employment_type: 'employee' };
@@ -6793,7 +6797,7 @@ async function showPerson(params) {
     ${!isNew && chk('work_permit')?.expires_on && chk('work_permit').expires_on < today() ? `<div class="notice" role="status"><b>${trText('The work permit expired on {d}.').replace('{d}', srDate(chk('work_permit').expires_on))}</b>
       ${p.permit_ok_until && p.permit_ok_until >= today() ? `${trText('Group HR allowed work until {d}').replace('{d}', srDate(p.permit_ok_until))}: <span data-raw>${esc(p.permit_ok_reason || '')}</span>` : trText('No rota, clock-in or hours until group HR saves the new expiry date.')}
       ${groupHr ? `<div class="row" style="margin-top:8px"><button type="button" id="pm-ok">${trText('Allow work while the permit is renewed')}</button></div>` : ''}</div>` : ''}
-    ${!isNew && !ho ? '<div id="wol-slot"></div><div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
+    ${!isNew && !ho ? '<div id="wol-slot"></div><div id="priv-slot"></div><div id="docs-slot"></div><div id="hrx-slot"></div>' : ''}
     ${ho ? `<div class="notice" role="status">${trText('Head office: no contract, pay, rota, leave or HR files are kept for this person.')}</div>` : ''}
     <details class="card fold" ${missingStart.length || minorMiss.length ? 'open' : ''} ${ho ? 'hidden' : ''}><summary>${leaving ? 'Starter and leaver list' : 'Starter list'} <span class="muted">${doneCount} of ${listItems.length} done</span></summary>
       <form id="f-chk"><div class="list checks">${listItems.concat(extraItems).map(([k, label, help]) => { const c = chk(k); return `<div class="card item chk" data-k="${k}">
@@ -7165,6 +7169,7 @@ async function showPerson(params) {
   }; });
   if ($('#transfer')) $('#transfer').onclick = () => transferSheet(p, companies);
   if ($('#wol-slot')) workedOnLeaveInto($('#wol-slot'), p).catch(intoFail($('#wol-slot')));
+  if ($('#priv-slot')) privateInto($('#priv-slot'), p).catch(intoFail($('#priv-slot')));
   if ($('#docs-slot')) personDocsInto($('#docs-slot'), p).catch(intoFail($('#docs-slot')));
   if ($('#hrx-slot')) hrExtrasInto($('#hrx-slot'), p);
   if ($('#allow-start')) $('#allow-start').onclick = () => askReason('Allow work before the checks', 'Reason (kept in the audit trail)', async (why) => {
@@ -7256,7 +7261,7 @@ function personSections(p, info) {
     contract: [form, $('#parentbox'), foldOf('#pinmsg'), foldOf('#rmsg'), $('#rehire'), ...view.querySelectorAll(':scope > p.muted')],
     pay: [foldOf('#paymsg'), foldOf('#f-item')],
     leave: [foldOf('#f-carry'), foldOf('#f-hrx'), $('#wol-slot'), $('#hrx-more')],
-    docs: [$('#docs-slot'), $('#hx-export')?.closest('.card')],
+    docs: [$('#priv-slot'), $('#docs-slot'), $('#hx-export')?.closest('.card')],
     checks: [foldOf('#f-chk'), $('#sop-slot')],
     history: [$('#hist')],
   };
@@ -7369,46 +7374,6 @@ function correctSheet(r, who) {
       await q(sb.rpc('correct_request', { req: r.id, p_start: cancel ? null : $('#cr-s', sheet).value, p_end: cancel ? null : $('#cr-e', sheet).value, p_cancel: cancel, why }));
       close(); sessionStorage.setItem('flash', trText(cancel ? 'Cancelled. It is kept in the history with the reason.' : 'Corrected. The old dates are kept in the history.')); render();
     } catch (err) { $('#cr-m', sheet).textContent = plainError(err); b.disabled = false; }
-  };
-}
-
-// Board 3, decision 5: a manager adds a starter with 5 fields. They get a PIN and go on the rota (once the contract and
-// CROSO are ticked); group HR completes the contract and approves the pay from "New starters" on People.
-function starterSheet(r, depts) {
-  sheet.innerHTML = `<form class="card" role="dialog" aria-modal="true" aria-label="${esc(trText('Add a starter'))}"><h2 style="margin-top:0">${esc(trText('Add a starter'))}</h2>
-    <p class="muted" style="margin-top:-8px">${trText('Group HR then completes the contract and approves the pay.')}</p>
-    <label for="st-n">${trText('Full name')}</label><input id="st-n" required maxlength="80">
-    <label for="st-j">${trText('Position')}</label><input id="st-j" required list="st-jl" maxlength="60">${positionList('st-jl')}
-    <label for="st-d">${trText('Department')}</label><select id="st-d"><option value="">–</option>${depts.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>
-    <label for="st-s">${trText('First day')}</label><input id="st-s" type="date" required value="${today()}">
-    <label for="st-b">${trText('Date of birth')}</label><input id="st-b" type="date" required max="${today()}">
-    <p class="fine" style="margin:2px 0 0">${trText('Needed for the under-18 rules (night work, 8 h a day, parent\'s consent).')}</p>
-    ${isPayOf(r.id) ? `<label for="st-r">${trText('Pay')}</label><div class="two"><input id="st-r" type="text" inputmode="decimal" data-num="1||1" required aria-label="${esc(trText('Amount in RSD'))}">
-      <select id="st-k" aria-label="${esc(trText('Per hour or per month'))}"><option value="h">${trText('RSD per hour')}</option><option value="m">${trText('RSD per month, gross')}</option></select></div>` : `<p class="fine" style="margin:8px 0 0">${trText('Group HR adds the pay rate.')}</p>`}
-    <p class="error" id="st-m" role="alert"></p>
-    <div class="row end" style="margin-top:16px"><button class="link" type="button" id="no">${trText('Back')}</button><button class="primary" type="submit">${trText('Add')}</button></div></form>`;
-  sheet.hidden = false;
-  // Round 33: once the person is saved, only the pay rate is left to retry. A second press never adds them again.
-  let made = null;
-  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; if (made) render(); };
-  $('#no', sheet).onclick = close;
-  sheet.onclick = (e) => { if (e.target === sheet) close(); };
-  $('form', sheet).onsubmit = async (e) => {
-    e.preventDefault(); const b = $('button[type=submit]', sheet); b.disabled = true;
-    const name = $('#st-n', sheet).value.trim().replace(/\s+/g, ' '); const start = $('#st-s', sheet).value; const amt = $('#st-r', sheet) ? numOf($('#st-r', sheet)) : null;
-    try {
-      if (!made) {
-        [made] = await q(sb.from('people').insert({ restaurant_id: r.id, full_name: name, job_title: $('#st-j', sheet).value.trim(),
-          department_id: $('#st-d', sheet).value || null, start_date: start, date_of_birth: $('#st-b', sheet).value || null }).select('id'));
-        sheet.querySelectorAll('#st-n, #st-j, #st-d, #st-s, #st-b').forEach((x) => { x.disabled = true; });
-        b.textContent = trText('Save the pay rate');
-      }
-      if (amt != null) await q(sb.from('pay_rates').insert({ restaurant_id: r.id, person_id: made.id, effective_from: start,
-        ...($('#st-k', sheet).value === 'm' ? { monthly_gross: amt } : { hourly_rate: amt }) }));
-      const before = await q(sb.rpc('worked_before', { pids: [made.id] })).catch((err) => { console.error(err); return []; });
-      stayNote([trText('{x} is added and waits for group HR. Give them a PIN with "New PIN".').replace('{x}', name.split(' ')[0]),
-        ...(before?.length ? [trText('They worked here before. Group HR connects the old record, so their years of service and papers carry on.')] : [])]); close();
-    } catch (err) { $('#st-m', sheet).textContent = made ? `${trText('Saved. The pay rate was not saved:')} ${plainError(err)}` : plainError(err); b.disabled = false; }
   };
 }
 
@@ -11290,7 +11255,7 @@ async function showTeamTraining(params) {
 // ------------------------------------------------------------------ Recognition (step 5): XP and levels, badges, thanks, team wall, challenges, rewards, cup
 const LEVEL_NAMES = ['Newcomer', 'Team member', 'Skilled', 'Trusted', 'Expert', 'Mentor', 'Master', 'Legend'];
 const THANK_TAGS = { hospitality: 'Hospitality', teamwork: 'Teamwork', care: 'Care', excellence: 'Excellence' };
-const XP_FOR = { sop: 'Procedure read', check: 'Check passed', skill: 'Skill verified', path: 'Path completed', thanks: 'A colleague thanked you', challenge: 'Team challenge', loyalty: 'Years with us', shout: 'Shout-out' };
+const XP_FOR = { sop: 'Procedure read', check: 'Check passed', skill: 'Skill verified', path: 'Path completed', thanks: 'A colleague thanked you', challenge: 'Team challenge', loyalty: 'Years with us', shout: 'Shout-out', buddy: 'Buddy of a new colleague' };
 const LOYAL = { m3: '3 months with us', y1: '1 year with us', y3: '3 years with us', y5: '5 years with us', y10: '10 years with us' };
 const RR_STATE = { requested: ['pending', 'Waiting for approval'], approved: ['approved', 'Approved'], handed: ['pending', 'Confirm with your PIN'], received: ['approved', 'Received'], disputed: ['declined', 'Not received: being checked'], declined: ['declined', 'Declined'], cancelled: ['', 'Cancelled'] };
 const GOALS = { check_all: 'Everyone passes a check', sop_all: 'Everyone reads a procedure', thanks: 'Thanks given in the team', audit_clean: 'No failed critical audit items' };
@@ -14189,6 +14154,163 @@ async function showSettings(params) {
   if (target && want !== 'restaurant') target.scrollIntoView({ block: 'start' });
 }
 
+// ------------------------------------------------------------------ welcome pack: a new person, from agreed to on the list
+// Zsolt, 26 Dec 2026: only group HR adds people, so the way in is one closed loop. HR enters the person and sends the private
+// link from their own phone; the person fills it in (welcome.html); HR checks and accepts. A manager only sees who is coming.
+const addsPeople = () => !!me?.strong && (!!me.is_group_hr || !!me.admin);
+const wpLinks = new Map();   // the link and code of a pack: shown once after they are made, never kept
+const WP_FIELD = { full_name: 'Full name', date_of_birth: 'Date of birth', id_number: 'ID number (JMBG)', address: 'Home address', emergency_name: 'Emergency contact', emergency_phone: 'Emergency phone', bank_account: 'Bank account', shirt: 'Shirt size', shoe: 'Shoe size' };
+const WP_PAPER = { id_front: 'ID card, front', id_back: 'ID card, back', passport: 'Passport', permit: 'Residence and work permit', health: 'Health certificate', diploma: 'Diploma' };
+const wpName = (k, abroad) => trText(k === 'id_number' && abroad ? 'Passport number' : WP_FIELD[k] || WP_PAPER[k]);
+// The same words as on the person's own page, in the language of the message.
+const WP_ASK = { sr: { full_name: 'ime i prezime', date_of_birth: 'datum rođenja', id_number: 'JMBG ili broj pasoša', address: 'adresu', emergency_name: 'kontakt za hitan slučaj', emergency_phone: 'telefon za hitan slučaj', bank_account: 'broj računa', shirt: 'veličinu majice', shoe: 'broj cipela', id_front: 'ličnu kartu, prednju stranu', id_back: 'ličnu kartu, zadnju stranu', passport: 'pasoš', permit: 'dozvolu za boravak i rad', health: 'sanitarnu knjižicu', diploma: 'diplomu' },
+  en: { full_name: 'your name', date_of_birth: 'your date of birth', id_number: 'your ID or passport number', address: 'your address', emergency_name: 'your emergency contact', emergency_phone: 'the emergency phone', bank_account: 'your bank account', shirt: 'your shirt size', shoe: 'your shoe size', id_front: 'the front of your ID card', id_back: 'the back of your ID card', passport: 'your passport', permit: 'your permit', health: 'your health certificate', diploma: 'your diploma' } };
+function wpText(w, link, lang) {
+  const n = w.full_name.split(' ')[0], sr = lang === 'sr', need = (w.redo.length ? w.redo : w.missing).map((k) => WP_ASK[lang][k]).join(', ');
+  if (link) { const url = `${location.origin}/welcome#${link.token}`;
+    return { first: sr ? `Dobro došli u ${w.restaurant}, ${n}! Popunite podatke ovde: ${url}` : `Welcome to ${w.restaurant}, ${n}! Please fill in your details: ${url}`, code: sr ? `Vaš kod: ${link.code}` : `Your code: ${link.code}` }; }
+  if (w.redo.length) return { first: sr ? `${n}, molim vas otvorite ponovo link koji sam vam poslao/la i pošaljite još jednom: ${need}.` : `${n}, please open the link I sent you again and send once more: ${need}.` };
+  return { first: sr ? `${n}, još nam treba: ${need}. Isti link i kod i dalje važe.` : `${n}, we still need: ${need}. The same link and code still work.` };
+}
+const intlPhone = (v) => { const d = String(v || '').replace(/[^\d+]/g, ''); return d.startsWith('+') ? d.slice(1).replace(/\D/g, '') : d.startsWith('00') ? d.slice(2) : d.startsWith('0') ? '381' + d.slice(1) : d; };
+const sendRow = (text, phone, k) => `<div class="card wpmsg"><p data-raw style="margin:0 0 10px;overflow-wrap:anywhere">${esc(text)}</p><div class="row"><a class="btn primary" target="_blank" rel="noopener" href="https://wa.me/${esc(intlPhone(phone))}?text=${encodeURIComponent(text)}">WhatsApp</a>
+  <a class="btn" href="viber://forward?text=${encodeURIComponent(text)}">Viber</a><button type="button" class="link" data-copy="${k}">${trText('Copy')}</button></div></div>`;
+const wpState = (w) => (w.status === 'accepted' ? ['approved', trText('Ready for the first day')] : w.status === 'filled' ? ['pending', trText('Check and accept')]
+  : w.late ? ['declined', trText('Late: {a} of {b}').replace('{a}', w.done).replace('{b}', w.total)] : ['', w.opened ? trText('Filling in: {a} of {b}').replace('{a}', w.done).replace('{b}', w.total) : trText('Not opened yet')]);
+const buddyOptions = (people, on) => `<option value="">${trText('No buddy yet')}</option>${people.map((p) => `<option value="${p.id}"${p.id === on ? ' selected' : ''}>${esc(p.full_name)}${p.job_title ? ` · ${esc(p.job_title)}` : ''}</option>`).join('')}`;
+const buddyPeople = async (rid) => (await q(sb.from('people').select('id, full_name, job_title, end_date, start_date').eq('restaurant_id', rid).eq('is_system', false).order('full_name'))).filter((p) => (!p.end_date || p.end_date >= today()) && (!p.start_date || p.start_date <= today()));
+
+async function showNewPeople(params) {
+  if (!docsHr()) return noAccess();
+  if (params.get('id')) return showNewPerson(params.get('id'));
+  const rests = hrRestaurants().filter((r) => r.kind !== 'head_office'), cur = groupKind() ? localStorage.getItem('hub_r') : currentRestaurant()?.id, pick = rests.find((r) => r.id === (params.get('r') || cur));
+  const list = await q(sb.rpc('welcome_list', { p_rid: pick?.id || null }));
+  const part = (title, note, l) => (l.length ? `<section><h2>${trText(title)} <span class="muted" style="font-weight:300">${l.length}</span></h2>${note ? `<p class="muted" style="margin-top:-8px">${trText(note)}</p>` : ''}<div class="list">${l.map((w) => { const [c, t] = wpState(w);
+    return `<a class="card item" style="text-decoration:none" href="${w.person_id ? `#/person?id=${w.person_id}` : `#/hr/new?id=${w.id}`}"><div class="t"><b data-raw>${esc(w.full_name)}</b><span class="muted"><span data-raw>${esc(w.job_title)}${pick ? '' : ` · ${esc(w.restaurant)}`}</span> · ${trText('first day')} ${trText(dayLabel(w.first_day))}</span></div><span class="pill ${c}">${t}</span><span class="chev">›</span></a>`; }).join('')}</div></section>` : '');
+  view.innerHTML = `<p class="eyebrow">${pick ? `<span data-raw>${esc(pick.name)}</span>` : trText('All restaurants')}</p><div class="row"><h1 style="margin:0">${trText('New people')}</h1><span class="spacer"></span><button type="button" class="primary" id="np-add">${trText('New person')}</button></div>
+    <p class="lead">${trText('Enter the person, send the link, check what comes back.')}</p>
+    ${part('To check', '', list.filter((w) => w.status === 'filled'))}
+    ${part('Waiting for the person', 'After two days without an answer you get a reminder.', list.filter((w) => w.status === 'sent'))}
+    ${part('Accepted', '', list.filter((w) => w.status === 'accepted'))}
+    ${list.length ? '' : `<div class="card"><p style="margin:0">${trText('Nobody is on their way right now.')}</p></div>`}
+    <p class="muted" style="margin-top:20px"><a href="#/person?new=1&r=${esc(pick?.id || rests[0]?.id || '')}">${trText('Add without a link')}</a> · ${trText('when you already have all the papers')}</p>`;
+  const add = () => newPersonSheet(rests, pick?.id || (rests.length === 1 ? rests[0].id : ''));
+  $('#np-add').onclick = add;
+  if (params.get('add')) { history.replaceState(null, '', `#/hr/new${pick ? `?r=${pick.id}` : ''}`); add(); }
+}
+
+function newPersonSheet(rests, rid, w = null) {
+  const form = openSheet(w ? 'Change' : 'New person', `
+    ${w ? '' : `<label for="np-r">${trText('Restaurant')}</label><select id="np-r" required><option value="">${trText('Choose')}</option>${rests.map((r) => `<option value="${r.id}"${r.id === rid ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`}
+    <label for="np-n">${trText('Full name')}</label><input id="np-n" required maxlength="80" value="${esc(w?.full_name || '')}">
+    <label for="np-p">${trText('Phone')}</label><input id="np-p" type="tel" maxlength="30" placeholder="+381 64 123 4567" value="${esc(w?.phone || '')}">
+    <label for="np-j">${trText('Position')}</label><input id="np-j" required list="np-jl" maxlength="60" value="${esc(w?.job_title || '')}">${positionList('np-jl')}
+    <label for="np-d">${trText('Department')}</label><select id="np-d"></select>
+    <div class="two"><div><label for="np-s">${trText('First day')}</label><input id="np-s" type="date" required value="${w?.first_day || ''}"></div><div><label for="np-t">${trText('Comes at')}</label><input id="np-t" type="time" required value="${w?.arrive || '09:30'}"></div></div>
+    <label for="np-b">${trText('Buddy for the first week')}</label><select id="np-b"></select>
+    <label for="np-a">${trText('Agreed pay')}</label><div class="two"><input id="np-a" type="text" inputmode="decimal" data-num="1||1" value="${w?.pay_amount ?? ''}" aria-label="${esc(trText('Amount in RSD'))}"><select id="np-k" aria-label="${esc(trText('Per hour or per month'))}"><option value="h">${trText('RSD per hour')}</option><option value="m"${w?.pay_kind === 'm' ? ' selected' : ''}>${trText('RSD per month, gross')}</option></select></div>
+    <label class="check"><input type="checkbox" id="np-x"${w?.abroad ? ' checked' : ''}> <span>${trText('From abroad: ask for a passport and a permit')}</span></label>`);
+  $('#ts-ok', sheet).textContent = trText(w ? 'Save' : 'Make the link');
+  const fill = async () => {
+    const r = w?.restaurant_id || $('#np-r', sheet).value, dSel = $('#np-d', sheet), bSel = $('#np-b', sheet); if (!r) { dSel.innerHTML = bSel.innerHTML = '<option value="">–</option>'; return; }
+    try {
+      const [depts, people] = await Promise.all([q(sb.from('departments').select('id, name').eq('restaurant_id', r).order('sort_order')), buddyPeople(r)]);
+      if (!dSel.isConnected) return;
+      dSel.innerHTML = `<option value="">–</option>${depts.map((d) => `<option value="${d.id}"${d.id === w?.department_id ? ' selected' : ''}>${esc(trText(d.name))}</option>`).join('')}`; bSel.innerHTML = buddyOptions(people, w?.buddy_id);
+    } catch (e) { $('#ts-m', sheet).textContent = plainError(e); }
+  };
+  if ($('#np-r', sheet)) $('#np-r', sheet).onchange = fill; fill();
+  sheetSubmit(form, async () => {
+    if (!form.reportValidity()) throw new Error(trText('Fill in the marked fields.'));
+    const amt = $('#np-a', sheet).value.trim() ? numOf($('#np-a', sheet)) : null;
+    const r = await q(sb.rpc('save_welcome', { p: { id: w?.id || null, restaurant_id: w?.restaurant_id || $('#np-r', sheet).value, full_name: $('#np-n', sheet).value, phone: $('#np-p', sheet).value, job_title: $('#np-j', sheet).value, department_id: $('#np-d', sheet).value || null,
+      first_day: $('#np-s', sheet).value, arrive: $('#np-t', sheet).value, buddy_id: $('#np-b', sheet).value || null, pay_amount: amt, pay_kind: $('#np-k', sheet).value, abroad: $('#np-x', sheet).checked } }));
+    if (r.token) wpLinks.set(r.id, r);
+    closeSheet(); go(`#/hr/new?id=${r.id}`);
+  });
+}
+
+async function showNewPerson(id) {
+  const w = await q(sb.rpc('welcome_pack', { p_id: id }));
+  if (w.status === 'accepted') { go(`#/person?id=${w.person_id}`); return; }
+  view.className = 'narrowpage';
+  const open = ['sent', 'filled'].includes(w.status), link = wpLinks.get(id), a = w.answers, fields = Object.keys(WP_FIELD);
+  let lang = sessionStorage.getItem('wp-lang:' + id) || (w.abroad ? 'en' : 'sr');
+  const asked = (k) => w.redo.includes(k), again = (k) => (open ? `<button type="button" class="link" data-again="${k}" aria-pressed="${asked(k)}">${trText(asked(k) ? 'Asked again' : 'Ask again')}</button>` : '');
+  const val = (k) => (k === 'date_of_birth' && a[k] ? srDate(a[k]) : a[k] || '');
+  const some = w.filled_at || fields.some((k) => a[k]) || Object.keys(w.docs).length, needsMsg = open && (link || w.redo.length || w.missing.length);
+  view.innerHTML = `<p class="eyebrow"><a href="#/hr/new">${trText('New people')}</a></p><h1 data-raw>${esc(w.full_name)}</h1>
+    <p class="lead"><span data-raw>${esc(w.job_title)} · ${esc(w.restaurant)}</span> · ${trText('first day')} ${trText(dayLabel(w.first_day))}, ${esc(w.arrive)}${open ? ` · <button type="button" class="link" id="wp-edit">${trText('Change')}</button>` : ''}</p>
+    ${w.status === 'closed' ? `<div class="notice">${trText('Closed. What they sent is deleted 30 days after the agreed first day.')}</div>` : ''}
+    ${w.before ? `<div class="notice">${trText('This person worked here before.')} <a href="#/person?id=${esc(w.before)}">${trText('Open the old record')}</a>. ${trText('You can connect it after you accept.')}</div>` : ''}
+    ${needsMsg ? `<section id="wp-send"><div class="row"><h2 style="margin:0">${trText(link ? 'Send these two messages' : w.redo.length ? 'Tell them what to send again' : 'Remind them')}</h2><span class="spacer"></span><button type="button" class="link" id="wp-lang">${lang === 'sr' ? 'English' : 'Srpski'}</button></div>
+      <div id="wp-msgs"></div>${link ? `<p class="muted">${trText('The link is shown only now. It works for 14 days.')}</p>` : ''}</section>` : ''}
+    ${some ? `<section><h2>${trText('Details')}</h2><div class="card wplist">${fields.map((k) => `<div class="wprow"><span class="muted">${wpName(k, w.abroad)}</span><b data-raw>${val(k) ? esc(val(k)) : '–'}</b>${val(k) ? again(k) : ''}</div>`).join('')}</div></section>
+    <section><h2>${trText('Papers')}</h2><div class="card wplist">${w.slots.map((s) => `<div class="wprow"><span>${wpName(s)}</span>${w.docs[s] ? `<button type="button" class="link" data-file="${s}">${trText('Open')}</button>${again(s)}` : `<span class="muted">${trText(s === 'diploma' ? 'Not sent (not needed)' : 'Not sent yet')}</span>`}
+      ${w.docs[s] && open && ['health', 'permit'].includes(s) ? `<label class="wpdate">${trText('Valid until')} <input type="date" data-valid="${s}"></label>` : ''}</div>`).join('')}</div></section>` : ''}
+    ${open ? `<label for="wp-buddy">${trText('Buddy for the first week')}</label><select id="wp-buddy" disabled><option>${esc(w.buddy || trText('No buddy yet'))}</option></select>
+    <p class="error" id="wp-m" role="alert"></p>
+    ${w.status === 'filled' || a.date_of_birth ? `<button type="button" class="primary big" id="wp-ok">${trText('Accept and add to the team')}</button><p class="muted">${trText(w.missing.length ? 'You can accept now and add the missing papers later on their page.' : 'Their details, papers and pay go to their page. The buddy and the managers are told.')}</p>` : ''}
+    <div class="row" style="margin-top:14px">${link ? '' : `<button type="button" class="link" id="wp-link">${trText('Make a new link')}</button>`}<span class="spacer"></span><button type="button" class="link danger" id="wp-close">${trText('They will not start')}</button></div>` : ''}`;
+  const msgs = () => { if (!$('#wp-msgs')) return; const t = wpText(w, link, lang), l = [t.first, t.code].filter(Boolean);
+    $('#wp-msgs').innerHTML = l.map((x, i) => sendRow(x, w.phone, i)).join('');
+    view.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => { try { await navigator.clipboard.writeText(l[b.dataset.copy]); b.textContent = trText('Copied'); } catch (e) { fail(e); } }; }); };
+  msgs();
+  if ($('#wp-lang')) $('#wp-lang').onclick = (e) => { lang = lang === 'sr' ? 'en' : 'sr'; sessionStorage.setItem('wp-lang:' + id, lang); e.target.textContent = lang === 'sr' ? 'English' : 'Srpski'; msgs(); };
+  if (!open) return;
+  const act = async (b, run) => { b.disabled = true; $('#wp-m').textContent = ''; try { await run(); } catch (e) { $('#wp-m').textContent = plainError(e); $('#wp-m').scrollIntoView({ block: 'center' }); } if (b.isConnected) b.disabled = false; };
+  // The dates typed from the papers stay while the page is drawn again.
+  const kept = JSON.parse(sessionStorage.getItem('wp-dates:' + id) || '{}');
+  view.querySelectorAll('[data-valid]').forEach((i) => { i.value = kept[i.dataset.valid] || ''; i.onchange = () => { kept[i.dataset.valid] = i.value; sessionStorage.setItem('wp-dates:' + id, JSON.stringify(kept)); }; });
+  view.querySelectorAll('[data-again]').forEach((b) => { b.onclick = () => act(b, async () => { await q(sb.rpc('welcome_again', { p_id: id, p_key: b.dataset.again, p_on: !asked(b.dataset.again) })); await showNewPerson(id); }); });
+  view.querySelectorAll('[data-file]').forEach((b) => { b.onclick = () => act(b, async () => { const f = await q(sb.rpc('welcome_file', { p_id: id, p_slot: b.dataset.file })); await showDocFile({ ...f, title: `${w.full_name}: ${wpName(b.dataset.file)}` }); }); });
+  $('#wp-edit').onclick = () => newPersonSheet([], w.restaurant_id, w);
+  if ($('#wp-link')) $('#wp-link').onclick = (e) => act(e.target, async () => { wpLinks.set(id, await q(sb.rpc('welcome_link', { p_id: id }))); await showNewPerson(id); scrollTo(0, 0); });
+  $('#wp-close').onclick = (e) => { if (!confirm(trText('Close this welcome pack? The link stops working at once.'))) return; act(e.target, async () => { await q(sb.rpc('welcome_close', { p_id: id })); wpLinks.delete(id); sessionStorage.setItem('flash', trText('Closed.')); go('#/hr/new'); }); };
+  if ($('#wp-ok')) $('#wp-ok').onclick = (e) => act(e.target, async () => {
+    const late = [...view.querySelectorAll('[data-valid]')].find((i) => !i.value);
+    if (late) { late.focus(); throw new Error(trText('Type until when the paper is valid. It is written on it.')); }
+    const pid = await q(sb.rpc('welcome_accept', { p_id: id, p_dates: Object.fromEntries([...view.querySelectorAll('[data-valid]')].map((i) => [i.dataset.valid, i.value])) }));
+    sessionStorage.removeItem('wp-dates:' + id); wpLinks.delete(id);
+    stayNote([trText('{x} is on the team list. Now: contract and CROSO on this page. They sign the contract before the first shift.').replace('{x}', w.full_name)]); go(`#/person?id=${pid}`);
+  });
+  bindBuddy($('#wp-buddy'), id, w.restaurant_id, w.buddy_id);
+}
+async function bindBuddy(sel, id, rid, on, people = null) {
+  const l = people || await buddyPeople(rid).catch((e) => { console.error(e); return null; }); if (!l || !sel?.isConnected) return;
+  sel.innerHTML = buddyOptions(l, on); sel.disabled = false;
+  sel.onchange = async () => { sel.disabled = true; try { await q(sb.rpc('welcome_buddy', { p_id: id, p_buddy: sel.value || null })); on = sel.value; calmToast(trText('Saved.')); } catch (e) { sel.value = on || ''; fail(e); } sel.disabled = false; };
+}
+// On the managers' Team page: who is coming, when, their uniform and their buddy. No papers, no details.
+async function comingInto(slot, r) {
+  const l = await q(sb.rpc('welcome_list', { p_rid: r.id })); if (!slot.isConnected) return;
+  if (!l.length) { slot.remove(); return; }
+  slot.innerHTML = `<h2>${trText('New people on their way')}</h2><div class="list">${l.map((w) => { const [c, t] = w.status === 'accepted' ? wpState(w) : ['', trText('HR is preparing the papers')];
+    return `<div class="card item coming"><div class="t"><b data-raw>${esc(w.full_name)}</b><span class="muted"><span data-raw>${esc(w.job_title)}</span> · ${trText('first day')} ${trText(dayLabel(w.first_day))}, ${esc(w.arrive)}${w.shirt || w.shoe ? ` · ${trText('Uniform')}: <span data-raw>${esc([w.shirt, w.shoe].filter(Boolean).join(' / '))}</span>` : ''}</span></div><span class="pill ${c}">${t}</span>
+      <label class="comingbuddy">${trText('Buddy')} <select data-buddy="${w.id}" data-on="${w.buddy_id || ''}" disabled><option>${esc(w.buddy || trText('No buddy yet'))}</option></select></label></div>`; }).join('')}</div>`;
+  const people = await buddyPeople(r.id); slot.querySelectorAll('[data-buddy]').forEach((s) => bindBuddy(s, s.dataset.buddy, r.id, s.dataset.on, people));
+}
+// The buddy: who comes, when, and what makes a good first week.
+const buddyCard = (l) => l.filter((b) => !b.xp && b.first_day <= addDays(businessDay(), 14) && b.first_day >= addDays(businessDay(), -7)).map((b) => `<a class="card item linkcard" href="#/buddy"><div class="t"><b>${trText('You are the buddy of {x}').replace('{x}', `<span data-raw>${esc(b.full_name)}</span>`)}</b><span class="muted">${trText('first day')} ${trText(dayLabel(b.first_day))}, ${esc(b.arrive)}</span></div><span class="chev">›</span></a>`).join('');
+async function showBuddy() {
+  view.className = 'narrowpage';
+  const l = await q(sb.rpc('my_buddies'));
+  view.innerHTML = `<p class="eyebrow">${trText('Recognition')}</p><h1>${trText('Buddy')}</h1>${l.length ? `<p class="lead">${trText('You help a new colleague through the first week.')}</p>` : `<div class="card"><p style="margin:0">${trText('You are nobody\'s buddy right now.')}</p></div>`}
+    ${l.map((b) => `<section class="card"><h2 style="margin-top:0" data-raw>${esc(b.full_name)}</h2><p><span data-raw>${esc(b.job_title)}</span> · ${trText('first day')} ${trText(dayLabel(b.first_day))}, ${esc(b.arrive)}</p>
+      ${b.shifts.length ? `<p class="muted">${trText('You work together on')}: ${b.shifts.map((d) => trText(dayLabel(d))).join(', ')}</p>` : ''}
+      <p class="${b.xp ? 'ok' : 'muted'}">${b.xp ? trText('Thank you. You got 100 XP.') : trText('100 XP are yours one week after the first day, when you worked at least 3 days together. So far: {n}.').replace('{n}', b.days)}</p></section>`).join('')}
+    ${l.length ? `<section><h2>${trText('A good first week')}</h2><ol class="buddytips">${['Meet them at the staff entrance and show them around.', 'Introduce them to everyone on the shift.', 'Eat the staff meal together.', 'Show one thing at a time, then let them try.', 'At the end of each shift ask what was hard. Tell the manager if they need help.'].map((t) => `<li>${trText(t)}</li>`).join('')}</ol></section>` : ''}`;
+}
+// Group HR's own block on a person's page: what the contract, the registration and the salary need.
+async function privateInto(slot, p) {
+  if (!docsHr() || !p?.id) { slot.remove(); return; }
+  const x = (await q(sb.from('person_private').select('*').eq('person_id', p.id).maybeSingle())) || {}, keys = Object.keys(WP_FIELD).filter((k) => !['full_name', 'date_of_birth'].includes(k));
+  slot.innerHTML = `<details class="card fold"><summary>${trText('Personal details')} <span class="muted">${trText('only group HR')}</span></summary><form id="f-priv">${keys.map((k) => `<label for="pv-${k}">${trText(k === 'id_number' ? 'JMBG or passport number' : WP_FIELD[k])}</label><input id="pv-${k}" autocomplete="off" maxlength="${{ address: 160, emergency_name: 80, bank_account: 40, shirt: 10, shoe: 10 }[k] || 30}" value="${esc(x[k] || '')}">`).join('')}
+    <p class="error" id="pv-m" role="alert"></p><div class="row end"><button type="submit">${trText('Save')}</button></div></form></details>`;
+  $('#f-priv', slot).onsubmit = async (e) => { e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true; $('#pv-m', slot).textContent = '';
+    try { await q(sb.rpc('save_person_private', { pid: p.id, p: Object.fromEntries(keys.map((k) => [k, $(`#pv-${k}`, slot).value])) })); calmToast(trText('Saved.')); } catch (err) { $('#pv-m', slot).textContent = plainError(err); } b.disabled = false; };
+}
+
 // ------------------------------------------------------------------ restaurant level: help the team sign in and clock in
 // Little to see here on purpose: names and positions, a new PIN when someone forgot theirs, and the way to fix clock times.
 async function showStaffHelp() {
@@ -14212,8 +14334,9 @@ async function showStaffHelp() {
     ${me.person_id && isManagerOf(r.id) ? `<div class="row rcacts">${takesPart() ? `<a class="btn" href="#/shout?r=${r.id}">${trText('Shout-out')}</a>` : ''}<a class="btn" href="#/challenges?r=${r.id}">${trText('Challenges')}</a></div>` : ''}
     <p class="lead">Help someone sign in or fix their clock times. Tap a name to open the person.</p>
     <div class="row" style="margin:12px 0 18px"><input id="find" type="search" aria-label="Search by name" placeholder="Search by name" style="max-width:320px"><span class="spacer"></span>
-      <a class="btn" href="#/end?at=hours">Fix clock times</a>${hr ? `<button id="addst">${trText('Add a starter')}</button><a class="btn" href="#/settings">Settings</a>` : ''}</div>
+      <a class="btn" href="#/end?at=hours">Fix clock times</a>${hr ? '<a class="btn" href="#/settings">Settings</a>' : ''}</div>
     <div id="pinmsg" role="status"></div>
+    <section id="coming"></section>
     <a class="card item linkcard" href="#/academy"><div class="t"><b>${trText('Academy')}</b><span class="muted">${trText('Step by step procedures, and who has read them')}</span></div><span class="chev">›</span></a>
     <div class="grid-wrap"><table class="board" id="tl"><thead><tr><th>Name</th><th>Position</th><th>Sign-in</th><th></th></tr></thead><tbody>
     ${list.map((p) => { const s = pin(p.id); const can = hr || !p.user_id;
@@ -14222,7 +14345,7 @@ async function showStaffHelp() {
         <td class="n">${byMail(p) ? `<a class="link" href="#/person?id=${p.id}&open=signin">${trText('Sign-in')}</a>` : can ? `<button class="link" data-pin="${p.id}" data-n="${esc(p.full_name)}">New PIN</button>` : '<span class="muted">Ask HR</span>'}</td></tr>`; }).join('')}
     </tbody></table></div>
     <p class="muted" style="font-size:13px">A new PIN works once: the person then chooses their own. If it is not used within 7 days it stops working.</p>`;
-  if ($('#addst')) $('#addst').onclick = () => starterSheet(r, depts);
+  comingInto($('#coming'), r).catch(intoFail($('#coming')));
   $('#find').oninput = () => { const f = fold($('#find').value); view.querySelectorAll('#tl tbody tr').forEach((tr) => { tr.hidden = f && !tr.dataset.name.includes(f); }); };
   view.querySelectorAll('[data-pin]').forEach((b) => { b.onclick = async () => {
     const v = newPin(); b.disabled = true; const m = $('#pinmsg');
@@ -14322,7 +14445,7 @@ async function renderOnce() {
     if (path === '/people' && params.get('budget') === '1') { go(`#/budget${params.get('r') ? `?r=${params.get('r')}` : ''}`); return; }   // older links
     const pages = { '/budget': showBudget, '/messages': showMessages, '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchens/compare': showKitchensCompare, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/new': showNewPeople, '/buddy': showBuddy, '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchens/compare': showKitchensCompare, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !ownSignIn()) || path === '/' ? showToday : pages[path])(params);
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
@@ -14689,7 +14812,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 257;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 258;   // raise with app_min_version() in the database when an old app would break
 // The first open after a release can still be the old page with last release's style sheet: bring the one that belongs to this app.
 {
   const old = document.querySelector('link[rel="stylesheet"][href*="/style.css?v="]');
