@@ -550,7 +550,7 @@ declare rid uuid := (select id from td_r where code = rc); oth uuid := (select i
         t public.form_templates; flds jsonb; ans jsonb; eid uuid; ts timestamptz; res record; who uuid; fixer uuid;
 begin
   if d >= current_date then return; end if;
-  select * into t from public.form_templates where key = tkey and kind = 'audit' and active and (restaurant_id is null or restaurant_id = rid) order by restaurant_id nulls last limit 1;
+  select * into t from public.form_templates where app.audit_base_key(key) = tkey and kind = 'audit' and active and (restaurant_id is null or restaurant_id = rid) order by restaurant_id nulls last limit 1;
   if t.id is null then return; end if;
   select jsonb_agg(f order by n) into flds from jsonb_array_elements(t.fields) with ordinality x(f, n) where not coalesce((f ->> 'retired')::boolean, false);
   select jsonb_object_agg(f ->> 'id', coalesce(fails ->> (f ->> 'id'), 'yes')) into ans from jsonb_array_elements(flds) f where f ->> 'type' = 'check';
