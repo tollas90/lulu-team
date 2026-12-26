@@ -2,7 +2,7 @@
 // background (stale-while-revalidate), so weak wifi never shows a white screen. A new version of this file brings a fresh copy.
 // Data (Supabase) is never cached: clock-ins, closes and hours always need the server.
 // app.js is not in the install list: the server gives it only to signed-in people, so it is kept once it has loaded.
-const CACHE = 'team-shell-v257';
+const CACHE = 'team-shell-v258';
 const SHELL = ['/', '/index.html', '/door.js', '/vendor/supabase-js-2.120.0.js', '/i18n.js', '/privacy.js', '/style.css', '/config.js', '/manifest.json', '/icons/icon-192.png', '/icons/badge-96.png', '/logos/lafayette.png', '/logos/bottega.png', '/logos/miya.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
@@ -27,6 +27,7 @@ self.addEventListener('fetch', (e) => {
   const own = url.origin === self.location.origin;
   const lib = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (!own && !lib) return;
+  if (own && url.pathname.startsWith('/welcome')) return;   // a new person's private page: never kept on the phone
   const fresh = fetch(req).then((res) => {
     if (res.ok && (own || res.type === 'cors')) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
     return res;

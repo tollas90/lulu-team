@@ -701,7 +701,7 @@ select pg_temp.check(app.norm_name('Đorđević Marko') = app.norm_name('marko d
 select pg_temp.check(app.norm_name('Staff  One') = app.norm_name('one staff'), 'extra spaces and word order do not matter');
 set role authenticated;
 select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- the GM
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);   -- group HR: only they add people (393)
 select pg_temp.check(pg_temp.refused_with($$insert into public.people (restaurant_id, full_name)
                                             select restaurant_id, 'One Staff' from public.people where id = '10000000-0000-0000-0000-00000000000d'$$, 'already has the name'),
                      'a second current person with the same name is refused');
@@ -1517,10 +1517,7 @@ insert into public.people (restaurant_id, full_name, week_hours, off_rota, emplo
 update public.people set week_hours = 32 where full_name = 'Board Starter';
 select pg_temp.check((select week_hours from pg_temp.cons() where full_name = 'Board Starter') = 32, 'HR adds and saves a person with contracted hours and employer');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);   -- manager
-insert into public.people (restaurant_id, full_name, week_hours) select id, 'Not HR', 20 from public.restaurants where code = 'BOTTEGA-GAL';
-select pg_temp.check((select week_hours is null and hr_pending from pg_temp.cons() where full_name = 'Not HR'), 'only HR sets contracted hours; a new person of a manager waits for HR (378)');
-insert into public.people (restaurant_id, full_name, off_rota) select id, 'Manager Starter', false from public.restaurants where code = 'BOTTEGA-GAL';
-select pg_temp.check(exists (select 1 from public.people where full_name = 'Manager Starter'), 'a manager adds a person with the form''s fields');
+select pg_temp.check(pg_temp.refused_with($$insert into public.people (restaurant_id, full_name) select id, 'Not HR' from public.restaurants where code = 'BOTTEGA-GAL'$$, 'Only group HR adds people'), 'a manager does not add people (393)');
 reset role; select set_config('request.jwt.claim.sub', '', false);
 delete from public.people where full_name in ('Board Starter', 'Manager Starter');
 
@@ -1631,9 +1628,10 @@ reset role;
 select pg_temp.check(pg_temp.refused_with($$update public.people set annual_leave_days = 15 where id = '10000000-0000-0000-0000-00000000000d'$$, 'at least 20'), 'annual leave is at least 20 days');
 -- ---------------------------------------------------------------- board decisions: starters, pay approval, signatory
 set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
-insert into public.people (restaurant_id, full_name, job_title, start_date)
-  select id, 'Gm Starter', 'Waiter', current_date + 2 from public.restaurants where code = 'BOTTEGA-GAL';
+reset role; select set_config('request.jwt.claim.sub', '', false);   -- added before 393: still waits for HR
+insert into public.people (restaurant_id, full_name, job_title, start_date, hr_pending)
+  select id, 'Gm Starter', 'Waiter', current_date + 2, true from public.restaurants where code = 'BOTTEGA-GAL';
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
 select pg_temp.check((select hr_pending from public.people where full_name = 'Gm Starter'), 'a starter the GM adds waits for HR');
 select pg_temp.check(exists (select 1 from public.role_assignments ra join public.people p on p.id = ra.person_id where p.full_name = 'Gm Starter' and ra.role = 'staff'), 'the starter gets team access straight away');
 select pg_temp.check(pg_temp.refused($$update public.people set hr_pending = false where full_name = 'Gm Starter'$$), 'the GM cannot mark the starter complete');
@@ -1735,7 +1733,7 @@ select pg_temp.check(pg_temp.refused_with($$update public.people set agency = tr
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', false);
 select pg_temp.check(pg_temp.refused($$update public.people set agency = true where id = '10000000-0000-0000-0000-00000000000d'$$)
                      or not (select agency from public.people where id = '10000000-0000-0000-0000-00000000000d'), 'staff cannot mark themselves agency');
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);   -- GM
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
 insert into public.people (restaurant_id, full_name, job_title, start_date, agency)
   select id, 'Agency Cook', 'Cook', current_date + 1, true from public.restaurants where code = 'BOTTEGA-GAL';
 select pg_temp.check(app.starter_block((select id from public.people where full_name = 'Agency Cook')) is null, 'agency staff are not stopped by contract or CROSO checks');
@@ -7170,9 +7168,9 @@ create function pg_temp.roles(who text) returns text language sql security defin
 grant execute on all functions in schema pg_temp to public;
 
 -- H1: the GM adds a person and imports two: the database gives the staff role, once, and the app adds none
+-- (added before 393: since then only group HR adds people)
+insert into public.people (full_name, restaurant_id, hr_pending) values ('R32 Hire', pg_temp.r(), true), ('R32 Import A', pg_temp.r(), true), ('R32 Import B', pg_temp.r(), true);
 set local role authenticated; select pg_temp.u('0c');
-insert into public.people (full_name, restaurant_id) values ('R32 Hire', pg_temp.r()) returning id;
-insert into public.people (full_name, restaurant_id) values ('R32 Import A', pg_temp.r()), ('R32 Import B', pg_temp.r()) returning id;
 select pg_temp.check((select bool_and(hr_pending) from public.people where full_name in ('R32 Hire', 'R32 Import A', 'R32 Import B')), 'and is waiting for HR, which is how the app knows (198)');
 select pg_temp.check(pg_temp.roles('R32 Hire') = 'staff' and pg_temp.roles('R32 Import B') = 'staff', 'a GM''s new starter has the team role once (198)');
 select pg_temp.check(pg_temp.refused(format('insert into public.role_assignments (person_id, role, restaurant_id) select id, ''manager'', %L from public.people where full_name = ''R32 Hire''', pg_temp.r())), 'the GM still cannot give a higher role (198)');
@@ -9483,4 +9481,62 @@ end $x$;
 select pg_temp.check(not has_table_privilege('authenticated', 'public.chat_files', 'select'), '374: the list of files is not open to anyone');
 reset role;
 rollback;
+-- ---------------------------------------------------------------- 393: the welcome pack
+reset role; select set_config('request.jwt.claim.sub', '', false);
+create temp table wp (j jsonb, who uuid); grant all on wp to authenticated;
+insert into wp (who) select p.id from public.people p join public.restaurants r on r.id = p.restaurant_id where r.code = 'BOTTEGA-GAL' and app.buddy_ok(p.id, r.id) and p.id not in (select person_id from public.role_assignments where role <> 'staff') order by p.id limit 1;
+set role authenticated; select set_config('request.jwt.claims', '{"aal": "aal2"}', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select pg_temp.check(pg_temp.refused_with($$select public.save_welcome(jsonb_build_object('restaurant_id', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'full_name', 'Nova Osoba', 'job_title', 'Waiter', 'first_day', current_date + 10))$$, 'Only group HR'), 'a manager sends no welcome pack');
+select pg_temp.check(pg_temp.refused($$select public.welcome_in('x', '1', 'open')$$), 'nobody signed in calls the person''s side');
+select pg_temp.check(pg_temp.refused($$select * from public.welcome_packs$$), 'the packs are read only through their functions');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select pg_temp.check(pg_temp.refused_with($$select public.save_welcome(jsonb_build_object('restaurant_id', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'full_name', 'Nova Osoba', 'job_title', 'Waiter', 'first_day', current_date + 10, 'buddy_id', (select id from public.people where full_name = 'Former Buddy' union all select gen_random_uuid() limit 1)))$$, 'buddy'), 'a buddy is from the same team');
+update wp set j = public.save_welcome(jsonb_build_object('restaurant_id', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'full_name', 'Nova Osoba', 'job_title', 'Waiter', 'first_day', current_date + 10, 'buddy_id', who, 'pay_amount', 500));
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check(public.welcome_in((select j ->> 'token' from wp), 'xx', 'open') ->> 'status' = 'wrong' and public.welcome_in(repeat('0', 64), '1111', 'open') ->> 'status' = 'gone', 'a wrong code or link opens nothing');
+select pg_temp.check(not (public.welcome_in((select j ->> 'token' from wp), 'xx', 'open') ? 'name'), 'and names nobody');
+select pg_temp.check(public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'open') ->> 'name' = 'Nova Osoba', 'the link and the code open the pack');
+select pg_temp.check(public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'send') ->> 'status' = 'bad', 'an empty pack is not sent');
+select pg_temp.check(public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'save', '{"date_of_birth": "2020-01-01"}') ->> 'status' = 'bad', 'a child is not hired');
+select public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'save', '{"full_name": "Nova Osoba Test", "date_of_birth": "1998-05-14", "id_number": "1405998710005", "address": "Ulica 1", "bank_account": "1", "shirt": "M", "status": "accepted"}');
+select pg_temp.check(public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'file', '{"slot": "health", "path": "other/health-1.jpg", "mime": "image/jpeg", "size": 10}') ->> 'status' = 'bad', 'a file of someone else is refused');
+select pg_temp.check((public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'file', jsonb_build_object('slot', 'health', 'path', (select person_id from public.welcome_packs where id = (select (j ->> 'id')::uuid from wp)) || '/health-1.jpg', 'mime', 'image/jpeg', 'size', 10)) -> 'docs') ? 'health', 'a photo is filed');
+select pg_temp.check(public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'send') ->> 'status' = 'filled', 'the pack is sent to HR');
+select pg_temp.check(public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'open') -> 'answers' = '{}', 'after sending the answers are not shown again');
+select pg_temp.check(not exists (select 1 from public.audit_log where table_name = 'welcome_packs' and new_row::text like '%1405998710005%'), 'the change log keeps no answers');
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select x ->> 'full_name' = 'Nova Osoba' and x ->> 'shirt' is null and x::text not like '%14059987%' from jsonb_array_elements(public.welcome_list()) x where x ->> 'id' = (select j ->> 'id' from wp)), 'a manager sees who is coming, not the answers');
+select pg_temp.check(pg_temp.refused($$select public.welcome_pack((select (j ->> 'id')::uuid from wp))$$) and pg_temp.refused($$select public.welcome_accept((select (j ->> 'id')::uuid from wp))$$), 'only group HR opens and accepts a pack');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+select public.welcome_again((select (j ->> 'id')::uuid from wp), 'health');
+select pg_temp.check((public.welcome_pack((select (j ->> 'id')::uuid from wp)) -> 'missing') ? 'health', 'asked again counts as missing');
+select public.welcome_accept((select (j ->> 'id')::uuid from wp), jsonb_build_object('health', current_date + 90));
+select pg_temp.check((select count(*) = 1 from public.people p join public.person_private x on x.person_id = p.id and x.id_number = '1405998710005' join public.hr_documents d on d.person_id = p.id and d.kind = 'health' and d.valid_until = current_date + 90
+   join public.person_checks c on c.person_id = p.id and c.item = 'health_check' and c.expires_on = current_date + 90 where p.full_name = 'Nova Osoba Test' and not p.hr_pending), 'accepting makes the person with details and papers');
+select pg_temp.check(pg_temp.refused($$select public.welcome_accept((select (j ->> 'id')::uuid from wp))$$), 'accepted once');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', false);
+select pg_temp.check((select count(*) = 0 from public.person_private), 'a manager reads no personal details');
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select answers = '{}' and docs = '{}' from public.welcome_packs where id = (select (j ->> 'id')::uuid from wp)), 'the answers leave the pack');
+select pg_temp.check(not (public.welcome_in((select j ->> 'token' from wp), (select j ->> 'code' from wp), 'open') ? 'answers'), 'the link then only shows the first day');
+select pg_temp.check(exists (select 1 from public.notifications where kind = 'buddy' and person_id = (select who from wp)), 'the buddy is told');
+-- XP after the first week, with three shared days
+update public.welcome_packs set first_day = app.business_day() - 8 where id = (select (j ->> 'id')::uuid from wp);
+select pg_temp.check(app.buddy_award() = 0, 'no shared days, no XP');
+set session_replication_role = replica;
+insert into public.hours (restaurant_id, person_id, work_date, start_at, end_at) select w.restaurant_id, p, d, d + time '10:00', d + time '14:00' from public.welcome_packs w, unnest(array[w.person_id, w.buddy_id]) p, (select app.business_day() - g as d from generate_series(6, 8) g) g where w.id = (select (j ->> 'id')::uuid from wp);
+set session_replication_role = origin;
+select pg_temp.check(app.buddy_award() = 1 and app.buddy_award() = 0, 'the award is given once');
+select pg_temp.check(exists (select 1 from public.xp_ledger where source = 'buddy' and xp = 100 and person_id = (select who from wp)), 'the buddy gets 100 XP once');
+-- someone who never starts: gone after 30 days
+set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', false);
+update wp set j = public.save_welcome(jsonb_build_object('restaurant_id', (select id from public.restaurants where code = 'BOTTEGA-GAL'), 'full_name', 'Nije Dosao', 'job_title', 'Waiter', 'first_day', current_date + 1));
+reset role; select set_config('request.jwt.claim.sub', '', false);
+select pg_temp.check((select bool_or(public.welcome_in((select j ->> 'token' from wp), 'bad', 'open') ->> 'status' = 'locked') from generate_series(1, 5)), 'five wrong codes pause the link');
+update public.welcome_packs set first_day = current_date - 40, docs = '{"health": {"path": "x/health-1.jpg"}}' where id = (select (j ->> 'id')::uuid from wp);
+select app.welcome_daily();
+select pg_temp.check(not exists (select 1 from public.welcome_packs where full_name = 'Nije Dosao') and exists (select 1 from app.storage_delete_queue where path = 'x/health-1.jpg'), 'after 30 days everything they sent is deleted');
+drop table wp;
+
 \echo ALL TESTS PASSED

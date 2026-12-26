@@ -2,6 +2,8 @@
 // A new column or table of the database that is logged gets its line here (tests/i18n_check.mjs has no view of these).
 export const TABLES = {
   "people": ["People", "Person", "Osoba"],
+  "welcome_packs": ["People", "Welcome pack", "Paket dobrodošlice"],
+  "person_private": ["People", "Personal details", "Lični podaci"],
   "role_assignments": ["Settings", "Access", "Pristup"],
   "person_checks": ["People", "Contracts and checks", "Ugovori i provere"],
   "contract_terms": ["People", "Contract", "Ugovor"],

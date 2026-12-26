@@ -16,6 +16,10 @@
   Cache-Control: no-cache
 /privacy.js
   Cache-Control: no-cache
+/welcome.js
+  Cache-Control: no-cache
+/welcome
+  Cache-Control: no-store
 /config.js
   Cache-Control: no-cache
 /style.css
