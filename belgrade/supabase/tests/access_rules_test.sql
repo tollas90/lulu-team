@@ -9727,6 +9727,18 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c
 select pg_temp.check(not exists (select 1 from jsonb_array_elements(coalesce((select public.goals_page(current_setting('t.r395')::uuid) where public.has_goals()), '{"roles": []}') -> 'roles') r where r ->> 'role' in ('head', 'sous')), '398: a manager does not see the chefs');
 reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
 select app.goals_daily();
+-- 399: no score out of a critical failure alone; the score belongs to those who had the role; somebody new does not see the one before; own data
+select pg_temp.check(app.goal_score('mgr', app.goal_plan(current_setting('t.r395')::uuid, 'mgr', date '2026-10-01'), '{"sales": [100, 9], "crit": 1}') ->> 'score' is null, '399: a critical failure alone is no score');
+select pg_temp.check((select count(*) from public.goal_holders where restaurant_id = current_setting('t.r395')::uuid and role = 'head') > 0, '399: the job writes down who has a role');
+update public.goal_holders set first_on = (select q from g398) - 5 where restaurant_id = current_setting('t.r395')::uuid and role = 'head';
+insert into public.goal_holders values (current_setting('t.r395')::uuid, 'head', '39500000-0000-0000-0000-000000000005', (select q from g398) - 200, (select q from g398) + 1) on conflict do nothing;
+select pg_temp.check(app.goal_held(current_setting('t.r395')::uuid, 'head', (select q from g398) - 1) = array['39500000-0000-0000-0000-000000000005'::uuid], '399: the one before keeps the score');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', true), set_config('request.jwt.claim.sub', (select user_id::text from public.people where id = '39500000-0000-0000-0000-000000000001'), true);
+insert into public.goal_results (restaurant_id, role, month, score, res, people) values (current_setting('t.r395')::uuid, 'head', ((select q from g398) - interval '1 month')::date, 71, '{"items": []}', array['39500000-0000-0000-0000-000000000005'::uuid])
+  on conflict (restaurant_id, role, month) do update set score = 71, people = excluded.people;
+insert into public.daily_closes (restaurant_id, business_date, net_sales, covers, closed_by) select current_setting('t.r395')::uuid, (select q from g398) - 20, 1000, 1, '39500000-0000-0000-0000-000000000001' where not exists (select 1 from public.daily_closes where restaurant_id = current_setting('t.r395')::uuid and business_date < (select q from g398));
+select pg_temp.check((select (r ->> 'hidden')::boolean and r -> 'res' ->> 'score' is null and r -> 'quarters' = '[]'::jsonb from jsonb_array_elements(public.goals_page(current_setting('t.r395')::uuid, ((select q from g398) - interval '3 months')::date) -> 'roles') r where r ->> 'role' = 'head'), '399: the score of the one before stays closed');
+select pg_temp.check(jsonb_array_length(app.goals_data_of('39500000-0000-0000-0000-000000000005') -> 'scores') = 1, '399: own data holds the scores');
 rollback;
 
 \echo ALL TESTS PASSED

@@ -2279,7 +2279,7 @@ body .todaycard .clockbtn:not(.out), body .todaycard .clockbtn:not(.out):hover:n
 .gsum { position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--green-soft); color: var(--green); font-weight: 600; text-align: center; }
 .gsum.bad { background: var(--warn-bg); color: var(--warn); }
 .ggm { border-top: 1px solid var(--line); padding: 12px 0; }
-.ggf { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) auto; gap: 10px; align-items: end; }
+.ggf { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; align-items: end; }
 @media (min-width: 1024px) { .gsum { bottom: 12px; } }
 @media (max-width: 700px) {
   .goal { grid-template-columns: minmax(0, 1fr); } .gv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .gv small:last-child { text-align: right; }
