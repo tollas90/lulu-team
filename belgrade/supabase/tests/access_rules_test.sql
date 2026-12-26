@@ -7833,6 +7833,7 @@ select pg_temp.check(not exists (select 1 from app.rota_warnings_base(pg_temp.r(
 set local session_replication_role = replica;
 -- at work today, whatever day the tests run on (a day off sends the task to the boss)
 insert into public.shifts (restaurant_id, person_id, work_date, start_at, end_at, break_min, kind) values (pg_temp.r(), pg_temp.p('0d'), app.task_today(), app.task_today() + time '12:00', app.task_today() + time '18:00', 0, 'work');
+update public.people set work_days = '{1,2,3,4,5,6,7}' where id = pg_temp.p('0c');
 insert into public.ops_issues (id, restaurant_id, kind, title, injury, status, created_by) values ('70000000-0000-0000-0000-000000000302', pg_temp.r(), 'maintenance', 'Tap leaks', false, 'open', pg_temp.p('0c'));
 set local session_replication_role = origin;
 select pg_temp.u('0c');
@@ -9025,6 +9026,7 @@ insert into public.form_entries (id, template_id, template_version, fields, rest
   select '33800000-0000-0000-0000-0000000000e1', t.id, t.version, t.fields, current_setting('t.r335')::uuid, 'x338', current_date, 'audit', 'done', now(), '33800000-0000-0000-0000-000000000003', '33800000-0000-0000-0000-000000000003', 60, true,
          (select jsonb_build_object(f ->> 'id', 'no') from jsonb_array_elements(t.fields) f where f ->> 'type' = 'check' limit 1) from public.form_templates t where t.key = 'audit_kitchen';
 insert into public.ops_issues (restaurant_id, kind, title, title_sr, category, check_item, created_at) values (current_setting('t.r335')::uuid, 'incident', 'Out of range: Fridge 338', 'Van granica: Frižider 338', 'food_safety', '{"id": "k01", "type": "number", "kitchen": true, "label": "Fridge 338"}', now() - interval '3 hours');
+update public.people set work_days = '{1,2,3,4,5,6,7}' where restaurant_id = current_setting('t.r335')::uuid and lead_department is not null;  -- also on a weekend
 set session_replication_role = origin;
 select app.audit_make_actions('33800000-0000-0000-0000-0000000000e1');
 select pg_temp.check((select assignee from public.audit_fixes where entry_id = '33800000-0000-0000-0000-0000000000e1') = app.dept_lead(current_setting('t.r335')::uuid, 'kitchen', app.task_today(), null), '338: the fix goes to the head of the kitchen');
