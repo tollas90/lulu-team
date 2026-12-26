@@ -9565,4 +9565,37 @@ select app.welcome_daily();
 select pg_temp.check(not exists (select 1 from public.welcome_packs where full_name = 'Nije Dosao') and exists (select 1 from app.storage_delete_queue where path = 'x/health-1.jpg'), 'after 30 days everything they sent is deleted');
 drop table wp;
 
+-- 395: the head chef talks with the kitchen team; the managers read, head office takes the head chef's own
+begin;
+reset role; select set_config('request.jwt.claim.sub', '', true); set local session_replication_role = replica;
+select set_config('t.r395', (select id::text from public.restaurants where code = 'BOTTEGA-GAL'), true);
+update public.people set head_chef = false, sous_chef = false where restaurant_id = current_setting('t.r395')::uuid;
+insert into public.departments (id, restaurant_id, name, section) values ('39500000-0000-0000-0000-0000000000d1', current_setting('t.r395')::uuid, 'Kitchen 395', 'BOH'), ('39500000-0000-0000-0000-0000000000d2', current_setting('t.r395')::uuid, 'Floor 395', 'FOH');
+insert into public.people (id, full_name, restaurant_id, department_id, user_id, head_chef, sous_chef, lead_department)
+select ('39500000-0000-0000-0000-00000000000' || n)::uuid, 'Kitchen ' || n, current_setting('t.r395')::uuid, ('39500000-0000-0000-0000-0000000000d' || case when n = 5 then 2 else 1 end)::uuid, ('39500000-0000-0000-0000-00000000010' || n)::uuid, n = 1, n = 2, case when n < 3 then '39500000-0000-0000-0000-0000000000d1'::uuid end from generate_series(1, 5) n;
+update public.people set work_days = '{1,2,3,4,5,6,7}' where id::text like '39500000-%';
+insert into public.role_assignments (person_id, role, restaurant_id) select ('39500000-0000-0000-0000-00000000000' || n)::uuid, 'staff', current_setting('t.r395')::uuid from generate_series(1, 5) n;
+insert into public.form_entries (id, kind, template_id, template_version, fields, restaurant_id, person_id, stage, due_on, by_hq)
+select ('39500000-0000-0000-0000-00000000020' || n)::uuid, 'hr', f.id, f.version, f.fields, current_setting('t.r395')::uuid, ('39500000-0000-0000-0000-00000000000' || n)::uuid, 'day30', app.business_day(), app.hq_talks(('39500000-0000-0000-0000-00000000000' || n)::uuid, current_setting('t.r395')::uuid) from public.form_templates f, generate_series(1, 5) n where f.key = 'starter_check';
+set local session_replication_role = origin;
+select pg_temp.check((select array_agg(by_hq order by id) = '{t,f,f,f,f}' from public.form_entries where id::text like '39500000-%'), '395: the form about the head chef is for head office');
+select pg_temp.check(app.key_holder('form:39500000-0000-0000-0000-000000000203') = '39500000-0000-0000-0000-000000000001' and app.key_holder('form:39500000-0000-0000-0000-000000000205') is distinct from '39500000-0000-0000-0000-000000000001', '395: the cook is the head chef''s task, the waiter is not');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', true), set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000101', true); set local role authenticated;   -- head chef
+select pg_temp.check((select array_agg(right(id::text, 1) order by id) = '{2,3,4}' from public.form_entries where id::text like '39500000-%'), '395: the head chef opens the forms of the kitchen, not the own one and no waiter');
+select pg_temp.check((select count(*) = 3 and bool_and((x ->> 'mine')::boolean) from jsonb_array_elements(public.review_tracker()) x where x ->> 'id' like '39500000-%'), '395: and sees them in the tracker');
+select pg_temp.check((select bool_and(x ->> 'person' like 'Kitchen %') from jsonb_array_elements(public.review_tracker()) x), '395: nobody else');
+select pg_temp.check(pg_temp.refused($q$select public.save_form('39500000-0000-0000-0000-000000000205', '{"training": "Yes", "meets": "Yes", "improve": "x"}')$q$), '395: no form of a waiter');
+select public.save_form('39500000-0000-0000-0000-000000000203', '{"training": "Yes", "meets": "Yes", "improve": "Knife work", "hr_note": "secret"}');
+select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000102', true);   -- sous chef
+select pg_temp.check((select array_agg(right(id::text, 1) order by id) = '{3,4}' from public.form_entries where id::text like '39500000-%') and public.form_right('39500000-0000-0000-0000-000000000204') = 'fill', '395: the sous chef the same, without the own form');
+select set_config('request.jwt.claims', '{"aal": "aal1"}', true);
+select pg_temp.check((select count(*) = 0 from public.form_entries where id::text like '39500000-%'), '395: not without the 2-step code');
+select set_config('request.jwt.claims', '{"aal": "aal2"}', true), set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000103', true);   -- the cook
+select pg_temp.check((select count(*) = 0 from public.form_entries) and public.my_reviews()::text like '%Knife work%' and public.my_reviews()::text !~ 'secret', '395: the cook only has the copy');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);   -- manager
+select pg_temp.check((select count(*) = 5 from public.form_entries where id::text like '39500000-%') and public.form_right('39500000-0000-0000-0000-000000000204') is null and public.form_side('39500000-0000-0000-0000-000000000204') = 'chef' and public.form_right('39500000-0000-0000-0000-000000000205') = 'fill', '395: the managers read the kitchen and fill in the floor');
+reset role; set local session_replication_role = replica; update public.people set head_chef = false where id = '39500000-0000-0000-0000-000000000001'; set local session_replication_role = origin; set local role authenticated;
+select pg_temp.check(public.form_right('39500000-0000-0000-0000-000000000204') = 'fill', '395: without a head chef it is the managers'' again');
+rollback;
+
 \echo ALL TESTS PASSED
