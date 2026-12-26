@@ -9700,6 +9700,33 @@ select pg_temp.check(pg_temp.refused('select public.my_data()') and pg_temp.refu
 reset role; insert into public.staff_pins (person_id, pin_hash) values ('39500000-0000-0000-0000-000000000005', crypt('4821', gen_salt('bf'))) on conflict (person_id) do update set pin_hash = excluded.pin_hash; set local role authenticated;
 select pg_temp.check(public.my_data_file('0000') is null and public.my_data_file('4821') -> 'person' ->> 'full_name' = 'Kitchen 5', '397: with the PIN');
 reset role;
+-- 398: goals: points, who sets, who sees, the weights, agreeing, Google numbers, the monthly count
+select pg_temp.check(app.goal_points('sales', 100, 94) = 0 and app.goal_points('sales', 100, 95) = 50 and app.goal_points('sales', 100, 100) = 100 and app.goal_points('sales', 100, 110) = 120
+  and app.goal_points('labour', 30, 33) = 0 and app.goal_points('labour', 30, 32) = 50 and app.goal_points('labour', 30, 28.5) = 120 and app.goal_points('team_k', 100, 100) = 100 and app.goal_points('spend', null, 5) is null, '398: points');
+select pg_temp.check((select bool_and((select sum((g ->> 1)::int) from jsonb_array_elements(app.goal_base(z)) g) = 100) from unnest(array['mgr', 'head', 'sous', 'waiter', 'bar']) z), '398: standard weights make 100');
+select pg_temp.check((app.goal_score('mgr', app.goal_plan(current_setting('t.r395')::uuid, 'mgr', date '2026-10-01'), '{"sales": [100, 9], "labour": [30, 9], "audit": [96, 2], "crit": 1}') ->> 'score')::int = 80
+  and app.goal_score('mgr', app.goal_plan(current_setting('t.r395')::uuid, 'mgr', date '2026-10-01'), '{"sales": [100, 9]}') ->> 'score' is null, '398: critical holds at 80, too little is no score');
+create temp table g398 as select date_trunc('quarter', app.business_day())::date as q, (select jsonb_agg(jsonb_build_object('key', g ->> 0, 'weight', (g ->> 1)::int, 'want', (g ->> 2)::numeric)) from jsonb_array_elements(app.goal_base('head')) g) as g; grant select on g398 to public;
+select set_config('request.jwt.claims', '{"aal": "aal2"}', true), set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000010', true); set local role authenticated;
+select public.save_goals(current_setting('t.r395')::uuid, 'head', q, g, 0) from g398;
+select pg_temp.check(pg_temp.refused($q$select public.save_goals(current_setting('t.r395')::uuid, 'head', q, g, 0) from g398$q$), '398: not over a newer version');
+select pg_temp.check(pg_temp.refused($q$select public.save_goals(current_setting('t.r395')::uuid, 'head', q, jsonb_set(g, '{0,weight}', '30'), 1) from g398$q$), '398: 105% is refused');
+select pg_temp.check(pg_temp.refused($q$select public.save_goals(current_setting('t.r395')::uuid, 'head', (q - interval '3 months')::date, g, 0) from g398$q$), '398: not a past quarter');
+select public.save_google(current_setting('t.r395')::uuid, date_trunc('month', app.business_day())::date, 4.7, 25, 90);
+select pg_temp.check(public.leaving_reason('39500000-0000-0000-0000-000000000005', 'planned') = 'planned', '398: HR says why someone left');
+select pg_temp.check(pg_temp.refused('select * from public.goal_plans') and pg_temp.refused('select * from public.leaving_reasons'), '398: tables are closed');
+reset role; select pg_temp.check(exists (select 1 from public.notifications where kind = 'goals_set' and person_id = '39500000-0000-0000-0000-000000000001'), '398: the head chef hears about the goals');
+select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000101', true); set local role authenticated;
+select pg_temp.check(public.has_goals() and (select array_agg(r ->> 'role') from jsonb_array_elements(public.goals_page() -> 'roles') r) <@ array['head', 'sous'] and public.goals_page() -> 'google' = 'null'::jsonb, '398: the head chef sees the kitchen roles only');
+select pg_temp.check(pg_temp.refused($q$select public.save_goals(current_setting('t.r395')::uuid, 'head', q, g, 1) from g398$q$) and pg_temp.refused($q$select public.save_google(current_setting('t.r395')::uuid, '2026-10-01', 5, 100)$q$) and pg_temp.refused($q$select public.leaving_reason('39500000-0000-0000-0000-000000000005')$q$), '398: and changes nothing');
+select public.agree_goals(current_setting('t.r395')::uuid, 'head', q, 1) from g398;
+select pg_temp.check(public.goals_page() #>> '{roles,0,people,0,agreed}' is not null, '398: agreed');
+select set_config('request.jwt.claim.sub', '39500000-0000-0000-0000-000000000105', true);
+select pg_temp.check(not public.has_goals() and pg_temp.refused('select public.goals_page()'), '398: a cook has no goals page');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+select pg_temp.check(not exists (select 1 from jsonb_array_elements(coalesce((select public.goals_page(current_setting('t.r395')::uuid) where public.has_goals()), '{"roles": []}') -> 'roles') r where r ->> 'role' in ('head', 'sous')), '398: a manager does not see the chefs');
+reset role; select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
+select app.goals_daily();
 rollback;
 
 \echo ALL TESTS PASSED

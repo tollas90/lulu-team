@@ -455,12 +455,14 @@ async function loadMe() {
     q(sb.rpc('my_access_all')),
     q(sb.from('form_templates').select('id, key, title, title_sr, restaurant_id').eq('kind', 'audit').eq('active', true).order('key')).catch((e) => { console.error(e); return { lost: e }; }),
     q(sb.rpc('audit_places')).catch((e) => { console.error(e); return { lost: e }; }),
+    q(sb.rpc('has_goals')).catch((e) => { console.error(e); return false; }),
   ]);
-  let [who, rows, aud, places] = await ask();
-  if (!who) { await sb.rpc('link_me'); [who, rows, aud, places] = await ask(); }
+  let [who, rows, aud, places, goals] = await ask();
+  if (!who) { await sb.rpc('link_me'); [who, rows, aud, places, goals] = await ask(); }
   me = who;
   // What this person can reach, per restaurant, from the access presets and any extra access.
   if (me) {
+    me.goals = goals === true;
     // Another person on this device: forget the last one's restaurant, page and "come back to" link.
     const prev = localStorage.getItem('last_pid');
     if (prev && prev !== me.person_id) { for (const k of ['hub_r', 'hub_p']) localStorage.removeItem(k); if (sessionStorage.getItem('after_login_pid') && sessionStorage.getItem('after_login_pid') !== me.person_id) sessionStorage.removeItem('after_login'); sessionStorage.removeItem('landed'); }
@@ -591,13 +593,14 @@ const H_REPORTS = ['/cc', 'Reports', 'chart', [['/cc', 'Overview'], ['/cc/labour
 const H_PAY = ['/hr/payroll', 'Payroll', 'pay', [['/hr/payroll', 'Payroll'], ['/hr/pay', 'Pay items'], ['/hr/payslips', 'Payslips'], ['/exports', 'Exports']]];
 const H_PEOPLE = ['/people', 'People', 'people', [['/people', 'People'], ['/hr/new', 'New people'], ['/hr/leave', 'Leave and absence'], ['/hr/checks', 'Contracts and checks'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/hr/forms', 'Manager feedback']]];
 const H_ME = ['/me', 'Me', 'me', [['/me', 'My details'], ['/security', 'Sign-in and security'], ['/privacy', 'Your data']]];
+const H_GOALS = ['/goals', 'Goals', 'target', []];
 const H_SETTINGS = ['/settings', 'Settings', 'gear', [['/settings', 'Settings'], ['/budget', 'Budget'], ['/audit-templates', 'Audit templates'], ['/rewards-admin', 'Rewards admin'], ['/log', 'Change log']]];
 const HUBS = {
   staff: [
     ['/', 'Today', 'check', []], ['/lead', 'My department', 'grid', []], ['/kitchens', 'Kitchen', 'hat', [['/kitchens', 'Kitchen'], ['/hr/forms', 'Talks with my team']]],
     ['/team', 'My rota', 'cal', [['/team', 'My shifts'], ['/myhours', 'My hours'], ['/leave', 'Days off']]],
     ['/tasks', 'Tasks', 'tasks', [['/tasks', 'My tasks'], ['/checklists', 'Checklists'], ['/issues', 'Incidents and repairs'], ['/audits', 'Audits'], ['/inspect', 'Labour inspection']]],
-    H_CHAT, H_ACADEMY,
+    H_CHAT, H_GOALS, H_ACADEMY,
     ['/journey', 'Recognition', 'star', [['/journey', 'My journey'], ['/team-wall', 'Team wall'], ['/rewards', 'Rewards']]],
     H_ME],
   mgr: [
@@ -607,20 +610,20 @@ const HUBS = {
     ['/end', 'End of day', 'moon', [['/end', 'End of day'], ['/weekhours', 'Hours for the week']]],
     H_CHAT,
     ['/staff', 'Team', 'people', [['/staff', 'Team'], ['/hr/forms', 'Manager feedback'], ['/doc-dates', 'Documents'], ['/hr/surveys', 'Staff surveys'], ['/inspect', 'Labour inspection']]],
-    H_REPORTS, H_ACADEMY,
+    H_REPORTS, H_GOALS, H_ACADEMY,
     ['/team-wall', 'Recognition', 'star', [['/team-wall', 'Team wall'], ['/shout', 'Shout-out'], ['/challenges', 'Challenges'], ['/journey', 'My journey'], ['/rewards', 'Rewards']]],
     ['/me', 'Me', 'me', [['/me', 'My details'], ['/team', 'My rota'], ['/myhours', 'My hours'], ['/leave', 'Days off'], ['/security', 'Sign-in and security'], ['/privacy', 'Your data']]],
     H_SETTINGS],
-  hr: [H_PEOPLE, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PAY, H_REPORTS,
+  hr: [H_PEOPLE, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PAY, H_REPORTS, H_GOALS,
     ['/audits', 'Audits', 'audit', [['/audits', 'Audits'], ['/audit-templates', 'Audit templates'], ['/inspect', 'Labour inspection']]],
     H_ACADEMY, H_ME, H_SETTINGS],
-  owner: [['/g/today', 'Today', 'check', []], H_REPORTS, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PEOPLE, H_PAY, H_ME, H_SETTINGS],
+  owner: [['/g/today', 'Today', 'check', []], H_REPORTS, H_GOALS, ['/tasks', 'Tasks', 'tasks', []], H_CHAT, H_PEOPLE, H_PAY, H_ME, H_SETTINGS],
   chef: [
     ['/kitchens', 'Kitchens', 'hat', [['/kitchens', 'Kitchens'], ['/kitchens/compare', 'Side by side'], ['/kitchen-lists', 'Checklists']]],
     ['/lead', 'Rota', 'grid', []],
     ['/tasks', 'Tasks', 'tasks', []],
     ['/audits', 'Audits', 'audit', [['/audits', 'Audits'], ['/audit-templates', 'Audit templates']]],
-    H_CHAT, H_ACADEMY, H_ME],
+    H_CHAT, H_GOALS, H_ACADEMY, H_ME],
 };
 // Pages that open from another one: the line of that one stays lit.
 const HUB_OF = { '/myreviews': '/me', '/form': '/hr/forms', '/buddy': '/journey', '/thanks': '/journey', '/cup': '/team-wall', '/challenges': '/journey', '/checkhistory': '/checklists', '/handhours': '/weekhours' };
@@ -826,6 +829,7 @@ function moreGroups() {
       (mgr && isHrOf(rc?.id)) || hr ? t(`/doc-dates${rq}`, 'Documents: valid until', 'doc', 'Expiry dates of papers') : null,
     ]),
     g('Money and reports', [
+      me.goals ? t('/goals', 'Goals', 'target', 'The weighted score of each quarter') : null,
       ccRestaurants().length ? t('/cc', 'Reports', 'chart', 'Sales, labour, cash and audits') : null,
       hr ? t('/budget', 'Budget', 'target', 'Monthly sales budget and labour target') : null,
       hr ? t('/hr/payroll', 'Payroll', 'pay', 'Month payroll, pay items and payslips') : null,
@@ -866,6 +870,7 @@ const MENU_FOR = {
 const PAGE_WORDS = {
   '/cup': 'prize winner ranking nagrada pobednik takmicenje kup',
   '/leave': 'holiday vacation leave sick absence bolovanje odmor odsustvo godisnji', '/requests': 'holiday vacation leave swap odmor odsustvo zamena', '/hr/leave': 'holiday vacation sick maternity bolovanje odmor porodiljsko',
+  '/goals': 'kpi target score quarter google bonus cilj rezultat kvartal ocena',
   '/me': 'payslip documents contract pin platni listic plata dokumenta ugovor', '/myhours': 'overtime clock prekovremeno sati', '/hr/payroll': 'salary wages pay payslip plata zarada platni listic', '/people': 'staff contract employee ugovor zaposleni osoblje',
   '/staff': 'people employee contract pin zaposleni osoblje ugovor', '/hr/checks': 'permit health certificate dozvola sanitarna ugovor', '/end': 'close day cash z report zatvaranje pazar kasa', '/weekhours': 'overtime confirm potvrda sati prekovremeno',
   '/rota': 'schedule shift raspored smena', '/team': 'schedule shift raspored smena', '/lead': 'schedule shift raspored smena', '/cc': 'sales labour budget prodaja promet budzet', '/exports': 'csv excel download izvoz', '/issues': 'broken fridge injury kvar popravka povreda',
@@ -6709,6 +6714,7 @@ async function showPerson(params) {
       <p class="muted" style="font-size:13px;margin:4px 0 0"${ho ? ' hidden' : ''}>${con ? trText('Leave: any day counts, at most this many in 7 days. Sick days: the days on the rota.') : ''} ${hrOnly ? trText('Contract, dates, leave days and working days are changed by HR or a manager.') : ''}</p>
       <label for="px">Last day (when someone leaves)</label><input ${hrOnly} id="px" type="date" value="${p.end_date || ''}">
       ${!hrOnly && !isNew && p.id !== me.person_id && !p.access_ended_at ? `<label class="check" id="pxnow-l" hidden><input type="checkbox" id="pxnow"> <span>${trText('Dismissed with immediate effect: close the app for this person now')}</span></label>` : ''}
+      ${!hrOnly && !isNew && !ho && me.is_group_hr ? `<div id="pxwhy-w"${p.end_date ? '' : ' hidden'}><label for="pxwhy">${trText('Why they leave (only Group HR sees this)')}</label><select id="pxwhy"><option value="">${trText('Choose')}</option><option value="own">${trText('Their own wish')}</option><option value="let_go">${trText('We ended it')}</option><option value="planned">${trText('Planned end: season, student work, retirement')}</option></select></div>` : ''}
       ${p.access_ended_at && p.end_date >= today() ? `<p class="notice" id="px-ended">${esc(trText('Access ended at {t}. A new last day opens the app again.').replace('{t}', timeBG(p.access_ended_at)))}</p>` : ''}
       ${!isNew && addsPeople() && !p.user_id && !p.previous_id && p.start_date && p.start_date >= addDays(today(), -14) ? `<p style="margin:6px 0 0"><button type="button" class="link danger" id="p-never">${trText('They will not start')}</button></p>` : ''}
       ${hrOnly ? '<p class="muted" style="font-size:13px;margin:4px 0 0">HR sets the last day. Tell HR when someone is leaving.</p>' : ''}
@@ -6848,6 +6854,9 @@ async function showPerson(params) {
     $('#pt').value = t.contract_type || 'indefinite'; $('#pce').value = t.contract_end || ''; $('#pwh').value = t.week_hours ?? '';
     view.querySelectorAll('input[name=wd]').forEach((x) => { x.checked = (t.work_days || [1, 2, 3, 4, 5]).includes(Number(x.value)); }); };
   // Accepted, but not coming after all: off the list, with pay and papers. The database refuses once there are hours.
+  if ($('#pxwhy')) { const w = $('#pxwhy');
+    $('#px').addEventListener('input', () => { $('#pxwhy-w').hidden = !$('#px').value; });
+    if (p.end_date) q(sb.rpc('leaving_reason', { p_pid: p.id })).then((v) => { if (v && !w.value) { w.value = v; w.dataset.was = v; } }).catch(console.error); }
   if ($('#p-never')) $('#p-never').onclick = async (e) => {
     if (!confirm(trText('Take {x} off the list? Their details, papers and pay are deleted. The managers are told.').replace('{x}', p.full_name))) return;
     e.target.disabled = true;
@@ -6925,6 +6934,7 @@ async function showPerson(params) {
         if (terms) { await q(sb.rpc('set_contract', terms)); delete row.contract_type; delete row.employment_type; delete row.contract_end; }
         if (Object.keys(row).length) await q(sb.from('people').update(row).eq('id', p.id));
         if (!hrOnly && ((row.no_nights_until ?? null) !== (p.no_nights_until || null) && 'no_nights_until' in row || 'date_of_birth' in row)) await tellConflicts(p.id);
+        if ($('#pxwhy')?.value && $('#px').value && $('#pxwhy').value !== $('#pxwhy').dataset.was) await q(sb.rpc('leaving_reason', { p_pid: p.id, p_set: $('#pxwhy').value }));
         if ($('#pxnow')?.checked) {
           await q(sb.rpc('end_access_now', { pid: p.id }));
           stayNote(trText('The app is closed for them from now. If they are clocked in, close it in End of day. A shift still on the rota needs someone else.'), 'notice');
@@ -7863,12 +7873,14 @@ async function showForm(params) {
     if (f.type === 'choice') return `<fieldset class="choice" style="border:0;padding:0;margin:0 0 14px"><legend class="lbl" style="padding:0;margin-bottom:6px"><span data-raw>${esc(fLabel(f))}</span>${req}${only(f)}</legend>${f.options.map((o) =>
       `<label class="check"><input type="radio" name="f-${esc(f.id)}" value="${esc(o)}" ${v === o ? 'checked' : ''}> ${esc(trText(o))}</label>`).join('')}</fieldset>`;
     return `<label for="f-${esc(f.id)}"><span data-raw>${esc(fLabel(f))}</span>${req}${only(f)}</label><textarea id="f-${esc(f.id)}" rows="3" maxlength="2000">${esc(v)}</textarea>`; };
+  const goals = e.stage === 'year1' && e.person_id ? await q(sb.rpc('goal_history', { p_pid: e.person_id })).catch((err) => { console.error(err); return []; }) : [];
   const who = editable || done ? '' : trText(SIDE_FILLS[await q(sb.rpc('form_side', { p_id: e.id })).catch(() => '')] || '');
   view.innerHTML = `<p class="eyebrow"><a href="${back[0]}">${esc(trText(back[1]))}</a></p><h1 data-raw>${esc(title)}</h1>
     <p class="muted" data-raw>${sub.map(esc).join(' · ')}</p>
     ${done ? `<div class="ok">${esc(trText('Done'))}: <span data-raw>${esc(e.filler?.full_name || '')}</span>, ${fullDate((e.filled_at || '').slice(0, 10))}${e.shared_at ? ` · ${e.read_at ? `${trText('read by the person')} ${fullDate(e.read_at.slice(0, 10))}` : trText('the person has not read it yet')}` : ''}</div>`
       : `<p class="muted">${esc(trText('Due'))} ${fullStop(fullDate(e.due_on))}${editable ? '' : ` ${who}`}</p>`}
     ${editable && copy ? `<p class="muted">${trText('Talk first, then fill it in. They get a copy. Fill in the lines for HR when you are alone: they are not in the copy.')}</p>` : ''}
+    ${goals.length ? `<section class="card"><h2 style="margin-top:0">${trText('Goals')}</h2>${goals.map((g) => `<div class="kv"><span>${quarterName(g.q)}</span><b>${g.score}</b></div>`).join('')}</section>` : ''}
     ${editable && !e.person_id ? `<p class="muted">${trText('Owners, the Admin and Group HR read this.')}</p>` : ''}
     ${editable ? `<form id="fm" class="card">${(e.fields || []).map(field).join('')}
       <p class="error" id="fm-m" role="alert"></p>
@@ -7926,6 +7938,94 @@ async function showMyReviews() {
       ${x.read_at ? `<p class="ok">${trText('You read this on')} ${fullStop(fullDate(x.read_at.slice(0, 10)))}</p>` : `<p class="muted">${trText('Reading it does not mean you agree. Talk to your manager or HR if something is not right.')}</p><button class="primary" data-read="${x.id}" data-rev="${x.rev}">${trText('I have read it')}</button><p class="error" role="alert"></p>`}</section>`).join('')}`;
   view.querySelectorAll('[data-read]').forEach((b) => { b.onclick = async () => { b.disabled = true;
     try { await q(sb.rpc('read_review', { p_id: b.dataset.read, p_rev: Number(b.dataset.rev) })); sessionStorage.setItem('flash', trText('Thank you.')); render(); } catch (err) { if (/^The text was corrected/.test(err?.message || '')) { await showMyReviews(); view.querySelector(`[data-read="${b.dataset.read}"]`)?.nextElementSibling?.append(plainError(err)); return; } b.nextElementSibling.textContent = plainError(err); b.disabled = false; } }; });
+}
+// ------------------------------------------------------------------ Goals: one weighted score per role and quarter (Zsolt, 26 Dec)
+const GOAL_ROLE = { mgr: 'Managers', head: 'Head chef', sous: 'Sous chefs', waiter: 'Head waiter', bar: 'Head bartender' };
+// [name, where it comes from, lowest and highest desired score on the slider, step]
+const GOAL = {
+  sales: ['Sales against budget', 'Daily closes and the monthly budget', 85, 115, 1], guest: ['Guest satisfaction', 'Average of the new Google reviews', 4, 5, .1],
+  g_food: ['Guest satisfaction', 'Google reviews that mention the food: how many are happy', 50, 100, 1], g_service: ['Guest satisfaction', 'Google reviews that mention the service: how many are happy', 50, 100, 1], g_drinks: ['Guest satisfaction', 'Google reviews that mention the drinks: how many are happy', 50, 100, 1],
+  labour: ['Labour cost', 'Share of sales. Lower is better.', 20, 45, .5], audit: ['Audit score', 'All audits by someone from outside the team', 60, 100, 1], audit_k: ['Kitchen audit score', 'Kitchen and pastry audits by someone from outside the team', 60, 100, 1],
+  audit_f: ['Service audit score', 'Front-of-house audits by someone from outside the team', 60, 100, 1], audit_b: ['Bar audit score', 'Bar audits by someone from outside the team', 60, 100, 1],
+  stay: ['People who stay', 'Who was here on the first day of the quarter and still is', 70, 100, 1], stay_k: ['People who stay', 'Kitchen and stewarding, since the first day of the quarter', 70, 100, 1],
+  survey: ['Team survey', 'Average answer, 1 to 5. Counts from five answers.', 3, 5, .1], flow: ['Guests per kitchen hour', 'Guests divided by the hours of kitchen and stewarding'], spend: ['Spend per guest', 'Sales without VAT divided by guests, RSD'],
+  lists_k: ['Kitchen lists on time', 'Opening, closing and the kitchen’s own lists', 70, 100, 1], lists_f: ['Opening and closing on time', 'The lists of the floor', 70, 100, 1], lists_b: ['Bar lists on time', 'Checklists with “bar” in the name', 70, 100, 1],
+  team_k: ['Team trained', 'Procedures read, checks passed', 50, 100, 5], team_c: ['Cooks trained', 'Procedures read, checks passed', 50, 100, 5], team_f: ['Waiters trained', 'Procedures read, checks passed', 50, 100, 5], team_b: ['Bar team trained', 'Procedures read, checks passed', 50, 100, 5],
+  fixes_k: ['Problems fixed on time', 'What the kitchen audits found', 50, 100, 5], fixes_b: ['Problems fixed on time', 'What the bar audits found', 50, 100, 5],
+};
+const goalVal = (k, v) => (v == null ? '–' : k === 'spend' ? rsdL(v) : k === 'flow' ? n2(v) : ['guest', 'survey'].includes(k) ? Number(v).toFixed(k === 'guest' ? 2 : 1).replace(/(\.\d)0$/, '$1') : `${n2(v)}%`);
+const goalWord = (s) => trText(s >= 105 ? 'Better than desired' : s >= 95 ? 'As desired' : s >= 70 ? 'Almost there' : 'Needs a talk');
+// Why a goal has no result yet.
+const goalWhy = (g, future) => (future ? trText('Starts with the quarter') : g.want == null ? trText('No desired score yet') : /^g/.test(g.key) ? (g.n > 0 && g.n < 20 ? trText('{n} new reviews so far, it counts from 20').replace('{n}', g.n) : trText('No reviews entered yet'))
+  : g.key === 'survey' ? trText('No survey closed in this quarter') : /^audit/.test(g.key) ? trText('No audit from outside the team yet') : g.key === 'lists_b' ? trText('No checklist with “bar” in the name') : trText('Not enough to measure yet'));
+async function showGoals(params) {
+  view.className = '';
+  if (!me.goals) return noAccessPage(trText('Goals are for managers, chefs and department heads.'));
+  const x = await q(sb.rpc('goals_page', { p_rid: params.get('r') || (groupKind() ? pickedRest()?.id : currentRestaurant()?.id) || null, p_q: /^\d{4}-\d\d-\d\d$/.test(params.get('q') || '') ? params.get('q') : null }));
+  const rid = x.rid, place = x.places.find((p) => p.id === rid)?.name || '', Q0 = x.quarter, link = (o) => { const p = { r: rid, q: Q0, g: params.get('g') || '', ...o }; return `#/goals?${Object.entries(p).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('&')}`; };
+  const R = x.roles.find((r) => r.role === params.get('g')) || x.roles[0], future = Q0 > x.current, step = (n) => { const d = parseYmd(Q0); d.setMonth(d.getMonth() + n); return ymd(d); };
+  const editable = R?.right === 'edit' && Q0 >= x.current && !R.res.final, items = R?.res.items || [];
+  const head = `<p class="eyebrow">Lafayette Group</p><h1>${trText('Goals')}</h1>${placePick(x.places.map((p) => [p.id, p.name]), rid, (id) => link({ r: id }))}
+    <nav class="goalq noprint" aria-label="${esc(trText('Quarter'))}">${Q0 > x.first ? `<a class="btn" href="${link({ q: step(-3) })}" aria-label="${esc(trText('Quarter before'))}">‹</a>` : ''}<b>${quarterName(Q0)}</b>${Q0 <= x.current ? `<a class="btn" href="${link({ q: step(3) })}" aria-label="${esc(trText('Next quarter'))}">›</a>` : ''}
+      <span class="muted">${future ? trText('Next quarter') : R?.res.final ? trText('Final score') : x.to ? `${trText('Counted until')} ${fullDate(x.to)}` : trText('Starts today')}</span></nav>
+    ${x.roles.length > 1 ? `<p class="subtabs">${x.roles.map((r) => `<a href="${link({ g: r.role })}" class="${r === R ? 'on' : ''}"${r === R ? ' aria-current="true"' : ''}>${trText(GOAL_ROLE[r.role])}</a>`).join('')}</p>` : ''}`;
+  if (!R) { view.innerHTML = `${head}<div class="card">${trText('Nobody has goals here yet.')}</div>`; return; }
+  const mine = R.people.find((p) => p.me), score = R.res.score, focus = items.find((g) => g.key === R.res.focus), shown = items.filter((g) => g.weight > 0), measured = shown.filter((g) => g.pts != null).reduce((a, g) => a + g.weight, 0);
+  const row = (g) => { const [name, src] = GOAL[g.key];
+    return `<div class="goal"><div class="gn"><b>${trText(name)}</b><small class="muted">${trText(src)}</small></div>
+      <div class="gv">${g.pts == null ? `<small class="muted">${esc(goalWhy(g, future))}</small>` : `<b>${esc(goalVal(g.key, g.v))}</b>`}<small class="muted">${trText('desired')} ${esc(goalVal(g.key, g.want))}${g.lo == null ? '' : ` · ${trText(g.key === 'labour' ? 'at most' : 'minimum')} ${esc(goalVal(g.key, g.lo))}`}</small></div>
+      <div class="gp"><i aria-hidden="true"><u class="${g.pts != null && g.pts < 50 ? 'low' : ''}" style="width:${g.pts == null ? 0 : Math.round(g.pts / 1.2)}%"></u></i><small>${g.pts == null ? '–' : `${Math.round(g.pts)} ${trText('points')}`} · ${trText('weight')} ${g.weight}%</small></div></div>`; };
+  const who = R.people.length ? R.people.map((p) => `<span class="gwho"><span data-raw>${esc(p.name)}</span>${R.saved ? ` <small class="${p.agreed ? 'gok' : 'muted'}">${p.agreed ? `✓ ${trText('agreed')}` : trText('not agreed yet')}</small>` : ''}</span>`).join('') : `<span class="muted">${trText('Nobody has this role now.')}</span>`;
+  const past = [...R.quarters.map((z) => [quarterName(z.q), z.score]), ...R.months.map((z) => [`${trText('End of')} ${monthName(z.month)}`, z.score])];
+  view.innerHTML = `${head}
+    <section class="card goalcard"><div class="gtop"><div><h2 style="margin:0">${trText(GOAL_ROLE[R.role])}</h2><p class="gpeople">${who}</p>${R.people.length > 1 ? `<p class="muted" style="margin:4px 0 0">${trText('One score for all of them.')}</p>` : ''}</div>
+      <div class="gscore">${score == null ? `<b>–</b><small>${trText(future ? 'Starts with the quarter' : 'Too little measured for a score')}</small>` : `<b>${score}</b><small>${esc(goalWord(score))}</small>`}</div></div>
+      ${score == null ? '' : `<p class="muted gscale">${trText('100 is as desired, 120 is the highest.')}${measured < 100 ? ` ${trText('{n}% of the weights are measured, the others wait.').replace('{n}', measured)}` : ''}</p>`}
+      ${R.res.crit ? `<p class="notice warn">${trText('A critical audit failure is open past its deadline: the score cannot go above 80.')} <a href="#/audits?r=${rid}">${trText('Audits')}</a></p>` : ''}
+      ${focus && !future ? `<p class="gfocus">${trText('Look first at')}: <b>${trText(GOAL[focus.key][0])}</b></p>` : ''}
+      <div id="g-list">${shown.map(row).join('')}</div>
+      <p class="error" id="g-m" role="alert"></p>
+      <div class="row end">${mine && R.saved && !mine.agreed && !R.res.final ? `<button type="button" class="primary" id="g-ok">${trText('I agree with these goals')}</button>` : ''}${editable ? `<button type="button" id="g-edit">${trText('Change goals')}</button>` : ''}</div>
+      <p class="muted" style="font-size:14px;margin:6px 0 0">${R.saved ? `${trText('Set by')} <span data-raw>${esc(R.set_by || '')}</span>, ${fullDate(dayBG(R.set_at))}` : trText('Standard goals. The owners can change them and save.')}</p></section>
+    ${past.length ? `<section class="card"><h2 style="margin-top:0">${trText('Before')}</h2>${past.map(([n, s]) => `<div class="kv"><span>${esc(n)}</span><b>${s ?? '–'}</b></div>`).join('')}</section>` : ''}
+    ${x.google?.length && !future ? googleForm(x) : ''}
+    <details class="fold"><summary>${trText('How the score works')}</summary><ul class="muted"><li>${trText('The minimum gives half of the points, the desired score gives all of them, a great result up to 120. Under the minimum gives nothing.')}</li><li>${trText('A goal that cannot be measured leaves its weight to the others.')}</li>
+      <li>${trText('Closed days are left out. Someone on sick leave or maternity leave, or with a planned end of work, does not count as a person lost.')}</li><li>${trText('On the 5th the month before is counted. Numbers can be corrected until the 15th.')}</li></ul></details>`;
+  if ($('#g-ok')) $('#g-ok').onclick = async (e) => { e.currentTarget.disabled = true;
+    try { await q(sb.rpc('agree_goals', { p_rid: rid, p_role: R.role, p_q: Q0, p_rev: R.rev })); sessionStorage.setItem('flash', trText('Thank you.')); render(); } catch (err) { $('#g-m').textContent = plainError(err); $('#g-ok').disabled = false; } };
+  if ($('#g-edit')) $('#g-edit').onclick = () => goalEdit(rid, R, Q0);
+  bindGoogle(rid);
+}
+// The sliders: how much a goal weighs and what is desired. Saved only when the weights make 100.
+function goalEdit(rid, R, Q0) {
+  const S = R.res.items.map((g) => ({ key: g.key, weight: g.weight, want: g.want ?? g.v })), was = JSON.stringify(S); let saved = false;
+  const range = (g) => { if (g.want == null) return null; if (g.key === 'spend') return [Math.round(g.want * .7 / 50) * 50, Math.round(g.want * 1.3 / 50) * 50, 50]; if (g.key === 'flow') return [Math.round(g.want * 14) / 20, Math.round(g.want * 26) / 20, .05]; return GOAL[g.key].slice(2); };
+  const sl = (id, label, [lo, hi, st], v) => `<div class="gsl"><label for="${id}">${trText(label)}</label><output id="${id}-o" for="${id}"></output><input type="range" id="${id}" min="${Math.min(lo, v)}" max="${Math.max(hi, v)}" step="${st}" value="${v}"></div>`;
+  $('#g-list').innerHTML = S.map((g, i) => { const r = range(g); if (r && g.want != null) { const f = Math.round(g.want / r[2]) * r[2]; g.want = Math.round(f * 100) / 100; }
+    return `<div class="goal gedit"><div class="gn"><b>${trText(GOAL[g.key][0])}</b><small class="muted">${trText(GOAL[g.key][1])}</small></div>${sl(`gw${i}`, 'Weight', [0, 60, 5], g.weight)}${r ? sl(`gd${i}`, 'Desired score', r, g.want) : `<p class="muted">${trText('The desired score can be set after the first closed days.')}</p>`}</div>`; }).join('') + '<p class="gsum" id="g-sum" role="status"></p>';
+  const btns = $('#g-edit').parentElement; btns.innerHTML = `<button type="button" id="g-no">${trText('Cancel')}</button><button type="button" class="primary" id="g-save">${trText('Save goals')}</button>`;
+  const draw = () => { const t = S.reduce((a, g) => a + g.weight, 0);
+    S.forEach((g, i) => { $(`#gw${i}-o`).textContent = g.weight ? `${g.weight}%` : trText('off'); if ($(`#gd${i}-o`)) $(`#gd${i}-o`).textContent = goalVal(g.key, g.want); $(`#gw${i}`).closest('.goal').classList.toggle('goff', !g.weight); });
+    $('#g-sum').textContent = t === 100 ? trText('Weights: 100%') : t < 100 ? trText('{n}% still to give to a goal').replace('{n}', 100 - t) : trText('{n}% too much: take it from a goal').replace('{n}', t - 100);
+    $('#g-sum').classList.toggle('bad', t !== 100); $('#g-save').disabled = t !== 100; };
+  S.forEach((g, i) => { $(`#gw${i}`).oninput = (e) => { g.weight = Number(e.target.value); draw(); }; if ($(`#gd${i}`)) $(`#gd${i}`).oninput = (e) => { g.want = Number(e.target.value); draw(); }; });
+  draw(); leaveGuard = () => !saved && !!$('#g-save') && JSON.stringify(S) !== was;
+  $('#g-no').onclick = () => { leaveGuard = null; render(); };
+  $('#g-save').onclick = async (e) => { e.currentTarget.disabled = true; $('#g-m').textContent = '';
+    try { await q(sb.rpc('save_goals', { p_rid: rid, p_role: R.role, p_q: Q0, p_goals: S, p_rev: R.rev })); saved = true; sessionStorage.setItem('flash', trText('Saved. They get a message and can agree here.')); render(); } catch (err) { $('#g-m').textContent = plainError(err); $('#g-save').disabled = false; } };
+}
+// Until Google approves the link, Group HR or an owner types in the new reviews of each month.
+function googleForm(x) {
+  const f = (m, k, label, v, w) => `<div><label for="gg-${k}-${m}">${trText(label)}</label><input id="gg-${k}-${m}" data-gk="${k}" type="text" inputmode="${k === 'reviews' ? 'numeric' : 'decimal'}" autocomplete="off" value="${v ?? ''}"${w ? ` placeholder="${w}"` : ''}></div>`;
+  return `<details class="fold" id="gg"><summary>${trText('Google reviews')} <span class="muted">${x.google.filter((m) => m.reviews != null).length}/${x.google.length}</span></summary><p class="muted">${trText('Only the new reviews of each month. The three shares are optional: of the reviews that mention it, how many are happy.')}</p>
+    ${x.google.map((m) => `<form class="ggm" data-gm="${m.month}"><b>${esc(monthName(m.month))}</b><div class="ggf">${f(m.month, 'rating', 'Average rating', m.rating, '4.6')}${f(m.month, 'reviews', 'New reviews', m.reviews, '40')}${f(m.month, 'food', 'Food, %', m.food)}${f(m.month, 'service', 'Service, %', m.service)}${f(m.month, 'drinks', 'Drinks, %', m.drinks)}<button type="submit">${trText('Save')}</button></div><p class="error" role="alert"></p></form>`).join('')}</details>`;
+}
+function bindGoogle(rid) {
+  view.querySelectorAll('[data-gm]').forEach((fm) => { fm.onsubmit = async (e) => { e.preventDefault(); const b = fm.querySelector('button'), m = fm.querySelector('.error'); m.textContent = '';
+    const v = {}; for (const i of fm.querySelectorAll('[data-gk]')) { const t = i.value.trim().replace(',', '.').replace('%', ''); if (t && !/^\d+(\.\d+)?$/.test(t)) { m.textContent = trText('Only numbers here'); i.focus(); return; } v[i.dataset.gk] = t ? Number(t) : null; }
+    if (v.reviews == null || !Number.isInteger(v.reviews) || (v.reviews > 0 && v.rating == null)) { m.textContent = trText('Type the average rating and the number of new reviews'); return; }
+    b.disabled = true;
+    try { await q(sb.rpc('save_google', { p_rid: rid, p_month: fm.dataset.gm, p_rating: v.rating, p_reviews: v.reviews, p_food: v.food, p_service: v.service, p_drinks: v.drinks })); sessionStorage.setItem('flash', trText('Saved.')); render(); } catch (err) { m.textContent = plainError(err); b.disabled = false; } }; });
 }
 // ------------------------------------------------------------------ package V: opening and closing checklists, incidents and maintenance
 const CHECK_TITLE = { opening: 'Opening checklist', closing: 'Closing checklist', kitchen_opening: 'Kitchen opening checklist', kitchen_closing: 'Kitchen closing checklist' };
@@ -14498,7 +14598,7 @@ async function renderOnce() {
     if (path === '/people' && params.get('budget') === '1') { go(`#/budget${params.get('r') ? `?r=${params.get('r')}` : ''}`); return; }   // older links
     const pages = { '/budget': showBudget, '/messages': showMessages, '/exports': showExports, '/log': showChangeLog, '/staff': showStaffHelp, '/rota': showRota, '/leave': showLeave, '/requests': showRequests, '/end': showEnd, '/weekhours': showWeekHours,
       '/cc': showCC, '/g/today': showGroupToday, '/people': showPeople, '/person': showPerson, '/security': showSecurity, '/letter': showLetter, '/team': showTeamRota,
-      '/hr/new': showNewPeople, '/buddy': showBuddy, '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/myreviews': showMyReviews, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchens/compare': showKitchensCompare, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
+      '/hr/new': showNewPeople, '/buddy': showBuddy, '/hr/checks': showHrChecks, '/hr/forms': showHrForms, '/myreviews': showMyReviews, '/goals': showGoals, '/form': showForm, '/signoff': showSignoff, '/borrow': showBorrow, '/handhours': showHandHours, '/extra': showExtra, '/audits': showAudits, '/kitchens': showKitchens, '/kitchens/compare': showKitchensCompare, '/kitchen-lists': showKitchenLists, '/audit-templates': showAuditTemplates, '/cc/audits': showCCAudits, '/doc-dates': showDocDates, '/inspect': showInspect, '/survey': showSurvey, '/hr/surveys': showHrSurveys, '/cc/rank': showCCRank, '/cc/labour': showCCLabour, '/cc/forecast': showCCForecast, '/cc/cash': showCCCash, '/cc/team': showCCTeam, '/cc/payroll': showCCPayroll, '/hr/leave': showHrLeave, '/hr/pay': showHrPay, '/hr/payroll': showHrPayroll, '/hr/payslips': showHrPayslips, '/privacy': () => showPrivacy(true), '/me': showMe, '/myhours': showMyHours, '/settings': showSettings, '/more': showMore, '/tasks': showTasks, '/tasks/templates': showTaskTemplates, '/academy': showAcademy, '/academy/sop': showSop, '/academy/edit': showSopEdit, '/academy/qr': showSopQr, '/academy/checks': showChecks, '/academy/check': showCheck, '/academy/check-edit': showCheckEdit, '/academy/skills': showSkills, '/academy/skill': showSkill, '/academy/skill-edit': showSkillEdit, '/academy/signoff': showSignoffSkill, '/academy/confirm': showSkillConfirm, '/academy/paths': showPaths, '/academy/path-edit': showPathEdit, '/academy/passport': showPassport, '/academy/team': showTeamTraining, '/academy/register': showTrainingRegister, '/journey': showJourney, '/thanks': showThanks, '/team-wall': showTeamWall, '/shout': showShout, '/challenges': showChallenges, '/rewards': showRewards, '/rewards-admin': showRewardsAdmin, '/cup': showCup, '/health': showHealth, '/checklists': showChecklists, '/checkhistory': showCheckHistory, '/issues': showIssues, '/lead': showLead };
     if (path !== '/' && !pages[path]) { notFoundPage(); afterPage(path); return; }
     await ((path === '/security' && !ownSignIn()) || path === '/' ? showToday : pages[path])(params);
     if (route().path !== path) return;   // the page sent us elsewhere: that render shows the note
@@ -14865,7 +14965,7 @@ document.addEventListener('toggle', (e) => {
 }, true);
 window.addEventListener('hashchange', render);
 render();
-const APP_V = 262;   // raise with app_min_version() in the database when an old app would break
+const APP_V = 263;   // raise with app_min_version() in the database when an old app would break
 // The first open after a release can still be the old page with last release's style sheet: bring the one that belongs to this app.
 {
   const old = document.querySelector('link[rel="stylesheet"][href*="/style.css?v="]');
